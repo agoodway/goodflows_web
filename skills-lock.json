@@ -13,12 +13,6 @@
       "skillPath": "skills/goodreview/SKILL.md",
       "computedHash": "4fc971805cbcc211c1ecccb19fee809a2ec39913e499999a25333e17b38399b3"
     },
-    "inspector-review-update": {
-      "source": "agoodway/GoodSkills",
-      "sourceType": "github",
-      "skillPath": "skills/inspector-review-update/SKILL.md",
-      "computedHash": "fade5c7a1728ad2f214abe1b27b979a38045afe8862b64234fbc240e465b60a6"
-    },
     "scratchpad": {
       "source": "agoodway/GoodSkills",
       "sourceType": "github",
