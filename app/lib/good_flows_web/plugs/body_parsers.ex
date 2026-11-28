@@ -56,7 +56,8 @@ defmodule GoodFlowsWeb.Plugs.BodyParsers do
   after authentication: creating a change request, reporting a merge, Git
   facts or claims, writing a review policy version, uploading, approving
   or rejecting a scenario set, uploading or committing a verify run,
-  syncing a feature index, pushing a stored change, answering a review
+  syncing a feature index, pushing a stored change or committing its
+  pending push, answering a review
   item, setting a parent or dependencies, retargeting, acquiring a merge
   lease and recording a defect. The state
   changes (`ready`, `draft`, `close`, `reopen`), marking a review task
@@ -138,6 +139,12 @@ defmodule GoodFlowsWeb.Plugs.BodyParsers do
   def strict_json_route?(%Plug.Conn{
         method: "POST",
         path_info: ["api", "v1", "projects", _project, "verify-runs", _run_id, "commit"]
+      }),
+      do: true
+
+  def strict_json_route?(%Plug.Conn{
+        method: "POST",
+        path_info: ["api", "v1", "projects", _project, "changes", "pushes", _push_id, "commit"]
       }),
       do: true
 

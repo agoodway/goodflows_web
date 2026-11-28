@@ -20,7 +20,8 @@ defmodule GoodFlowsWeb.Plugs.JsonBody do
   from the `{path, message}` list instead, for a route that names the
   value at fault.
 
-  The normalized document is stored at `:json_body` in `conn.private`.
+  The normalized document is stored at `:json_body` in `conn.private`,
+  and the SHA-256 of the raw body bytes at `:json_body_sha256`.
   """
   @behaviour Plug
 
@@ -67,7 +68,9 @@ defmodule GoodFlowsWeb.Plugs.JsonBody do
     with :ok <- JsonDocument.check_depth(body, @max_depth),
          {:ok, decoded} <- JsonDocument.decode(body),
          {:ok, document} <- JsonDocument.normalize(decoded) do
-      put_private(conn, :json_body, document)
+      conn
+      |> put_private(:json_body, document)
+      |> put_private(:json_body_sha256, :crypto.hash(:sha256, body))
     else
       {:error, :too_deep} ->
         reject(conn, {:invalid, ["is nested too deeply"]})

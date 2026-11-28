@@ -21,6 +21,17 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeJSON do
     }
   end
 
+  @doc "Renders a pending push: its id, expiry and one upload per missing digest."
+  def pending(%{pending: pending}) do
+    %{
+      data: %{
+        push_id: pending.push_id,
+        expires_at: DateTime.to_iso8601(pending.expires_at),
+        uploads: Enum.map(pending.uploads, &Map.take(&1, [:sha256, :paths, :url, :headers]))
+      }
+    }
+  end
+
   @doc "Renders one page of stored changes."
   def index(%{changes: changes, change_requests: links, next_cursor: next_cursor}) do
     %{
@@ -38,7 +49,11 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeJSON do
       data:
         version
         |> data(false)
-        |> Map.merge(%{files: files(version), change_requests: change_requests})
+        |> Map.merge(%{
+          files: files(version),
+          artifacts: artifacts(version),
+          change_requests: change_requests
+        })
     }
   end
 
@@ -62,7 +77,11 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeJSON do
       data:
         version
         |> data(false)
-        |> Map.merge(%{files: files(version), latest_status: version.stored_change.status})
+        |> Map.merge(%{
+          files: files(version),
+          artifacts: artifacts(version),
+          latest_status: version.stored_change.status
+        })
     }
   end
 
@@ -97,6 +116,20 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeJSON do
   defp pushed_by(_account_user, true), do: nil
   defp pushed_by(%AccountUser{user_id: id}, false), do: %{user_id: id}
   defp pushed_by(_account_user, false), do: %{user_id: nil}
+
+  # Each digest is listed with the size and content type the project stores it with.
+  defp artifacts(%Version{artifacts: artifacts}) do
+    artifacts
+    |> Enum.sort_by(& &1.path)
+    |> Enum.map(fn artifact ->
+      %{
+        path: artifact.path,
+        size: artifact.object.size,
+        content_type: artifact.object.content_type,
+        sha256: artifact.object.sha256
+      }
+    end)
+  end
 
   defp files(%Version{files: files}) do
     files |> Enum.sort() |> Enum.map(fn {path, text} -> %{path: path, text: text} end)

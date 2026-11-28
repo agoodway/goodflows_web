@@ -2,7 +2,13 @@ defmodule GoodFlowsWeb.Schemas.StoredChangeResponse do
   @moduledoc "OpenAPI schema: A stored change's latest version with its files and linked change requests."
   require OpenApiSpex
 
-  alias GoodFlowsWeb.Schemas.{StoredChangeFile, StoredChangeLink, StoredChangeVersion}
+  alias GoodFlowsWeb.Schemas.{
+    StoredChangeArtifact,
+    StoredChangeFile,
+    StoredChangeLink,
+    StoredChangeVersion
+  }
+
   alias OpenApiSpex.Schema
 
   OpenApiSpex.schema(%{
@@ -13,10 +19,11 @@ defmodule GoodFlowsWeb.Schemas.StoredChangeResponse do
     properties: %{
       data: %Schema{
         type: :object,
-        required: StoredChangeVersion.required() ++ [:files, :change_requests],
+        required: StoredChangeVersion.required() ++ [:files, :artifacts, :change_requests],
         properties:
           Map.merge(StoredChangeVersion.properties(), %{
             files: %Schema{type: :array, items: StoredChangeFile},
+            artifacts: %Schema{type: :array, items: StoredChangeArtifact},
             change_requests: %Schema{type: :array, items: StoredChangeLink}
           })
       }

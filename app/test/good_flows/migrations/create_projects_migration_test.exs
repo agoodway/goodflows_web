@@ -29,6 +29,8 @@ defmodule GoodFlows.Migrations.CreateProjectsMigrationTest do
   # tables and the review policy versions reference `projects` too (and the last index is
   # on `workflow_runs`), so they come first.
   @cache_migrations [
+    {20_261_128_095_019, GoodFlows.Repo.Migrations.CreateStoredChangeArtifacts,
+     "create_stored_change_artifacts"},
     {20_261_127_175_802, GoodFlows.Repo.Migrations.CreateStoredChanges, "create_stored_changes"},
     {20_261_124_144_912, GoodFlows.Repo.Migrations.AddChangeRequestIterationHistory,
      "add_change_request_iteration_history"},

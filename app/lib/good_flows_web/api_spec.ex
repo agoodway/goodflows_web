@@ -445,7 +445,7 @@ defmodule GoodFlowsWeb.ApiSpec do
         default lifetime is 6 hours.
         """
       },
-      paths: Paths.from_router(Router),
+      paths: Router |> Paths.from_router() |> glob_params(),
       components: %Components{
         securitySchemes: %{
           "bearerAuth" => %SecurityScheme{
@@ -459,5 +459,12 @@ defmodule GoodFlowsWeb.ApiSpec do
       },
       security: [%{"bearerAuth" => []}]
     })
+  end
+
+  # Phoenix glob segments (`*path`) become `{path}` path parameters.
+  defp glob_params(paths) do
+    Map.new(paths, fn {path, item} ->
+      {Regex.replace(~r{/\*([a-z_]+)}, path, "/{\\1}"), item}
+    end)
   end
 end

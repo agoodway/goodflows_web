@@ -1,7 +1,7 @@
 ---
 format: goodflows-change/1
 id: add-change-artifacts
-status: approved
+status: archived
 size: project
 door: one_way
 capabilities: [stored-changes, change-artifacts]
@@ -168,6 +168,31 @@ decisions:
     by: user
     why: "Accepted recommendation: versions are kept forever and any sk_ key can push, so storage would otherwise grow without bound; the default matches the cache quota"
     rejected: [unbounded storage]
+  - id: D26
+    question: "Where do the 202 body's fields sit, and what does a resend of a pending push answer once nothing is missing?"
+    answer: "Under data, like every other response: data holds push_id, expires_at and uploads. A resend of a pending push's body when no digest is still missing answers as a push whose digests are all stored"
+    by: user
+    why: "Found while building: every response of this API wraps its body in data, and a resend after every upload landed has nothing left to upload. Accepted recommendation"
+  - id: D27
+    question: What does a push that declares one sha256 with two sizes answer?
+    answer: "422 naming both paths, storing nothing, without errors.error artifact_size_mismatch, since no stored size exists to report"
+    by: user
+    why: "Found while building: artifact_size_mismatch reports a stored size, which such a push does not have. Accepted recommendation"
+  - id: D28
+    question: What does the artifact download route answer while no object store is configured?
+    answer: "503 for an sk_ key"
+    by: user
+    why: "Found while building: there is no store to sign a download from. Accepted recommendation"
+  - id: D29
+    question: What does a commit answer while no object store is configured?
+    answer: "503 with retry-after 1, storing nothing and leaving the push committable"
+    by: user
+    why: "Found while building: a commit cannot check its uploads without a store, and the push and commit 503s for a store that cannot answer already send retry-after 1. Accepted recommendation"
+  - id: D30
+    question: Does a resend that stores or matches a version count as the pending push's commit?
+    answer: "Yes. A resend of a pending push's body that stores (201) or matches (200 duplicate) a version counts as that pending push's first successful commit, so until it expires a commit of that push answers with the resend's status and body and stores nothing new"
+    by: user
+    why: "Found while building: without it, a commit after the resend could store the same content again as a new version once another push landed. Accepted recommendation"
 left_to_builder:
   - "Table layout for artifacts, pending pushes and digest reference counts, and how an unused object is found and deleted, as long as no object a stored version or unexpired pending push uses is ever deleted, an object nothing uses is eventually deleted, including one uploaded after its pending push expired, and a test can trigger the cleanup"
   - Response field names not fixed by D11, D14 and D21, and the OpenAPI schema names

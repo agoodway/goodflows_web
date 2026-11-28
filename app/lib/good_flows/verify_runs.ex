@@ -280,17 +280,8 @@ defmodule GoodFlows.VerifyRuns do
     end
   end
 
-  defp check_object(artifact) do
-    expected = artifact.sha256 |> Base.decode16!(case: :lower) |> Base.encode64()
-    size = artifact.size
-
-    case ObjectStore.head(artifact.object_key) do
-      {:ok, %{size: ^size, checksum_sha256: ^expected}} -> :ok
-      {:ok, _info} -> :bad
-      {:error, :not_found} -> :bad
-      {:error, _reason} -> :unavailable
-    end
-  end
+  defp check_object(artifact),
+    do: ObjectStore.check(artifact.object_key, artifact.size, artifact.sha256)
 
   defp finalize(project, api_key, run) do
     Repo.transaction(fn ->
