@@ -10,6 +10,9 @@ paths:
   - "app/lib/good_flows/accounts/account_user.ex"
   - "app/test/good_flows_web/live/dashboard_live_test.exs"
   - "app/test/good_flows/account_context_test.exs"
+  - "app/lib/good_flows_web/components/core_components.ex"
+  - "app/assets/css/app.css"
+  - ".agents/skills/verify-goodflows/features/account-dashboard.md"
 ---
 
 # Account dashboard
