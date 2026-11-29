@@ -55,7 +55,7 @@ A project with no written version SHALL have current version `0`: a default that
 - `claims`: `one_way_door` `needs_review`, `min_proof_level` `ran`, `open_items` `needs_review`.
 - `paths` `[]`, because sensitive paths depend on the project's language and layout.
 - `size`: `max_changed_files` `40`, `max_changed_lines` `1500`.
-- `coverage`: `unmapped_areas` and `undriven_features` `ignore`.
+- `coverage`: `unmapped_areas` and `undriven_features` `ignore`, `ignore_paths` `[]`.
 - `merge`: `lease_ttl` `10m`, `regrade_merge_result` true. The merge-result check applies only to a change request whose verdict grades a scenario set, so version 0 needs no merge-result run either.
 
 #### Scenario: New project
@@ -123,7 +123,7 @@ The write body MUST contain `previous_version` (a nonnegative integer), `policy`
 - **THEN** the API responds `422` with an error on `policy.format` and stores nothing
 
 ### Requirement: Each section holds fixed keys
-The allowed keys SHALL be: `scenarios`: `require_approved_intent`, `should_failures`, `spec_gaps`, `approver`, `diff_only`; `evidence`: `required_workflows`, `ignore_paths`; `claims`: `one_way_door`, `min_proof_level`, `open_items`; `paths`: a list of `{glob, outcome}`; `size`: `max_changed_files`, `max_changed_lines`; `coverage`: `unmapped_areas`, `undriven_features`; `merge`: `lease_ttl`, `regrade_merge_result`. Any other key MUST return `422` on that key.
+The allowed keys SHALL be: `scenarios`: `require_approved_intent`, `should_failures`, `spec_gaps`, `approver`, `diff_only`; `evidence`: `required_workflows`, `ignore_paths`; `claims`: `one_way_door`, `min_proof_level`, `open_items`; `paths`: a list of `{glob, outcome}`; `size`: `max_changed_files`, `max_changed_lines`; `coverage`: `unmapped_areas`, `undriven_features`, `ignore_paths`; `merge`: `lease_ttl`, `regrade_merge_result`. Any other key MUST return `422` on that key.
 
 #### Scenario: Unknown key in a section
 - **WHEN** an admin writes a policy with `claims.max_open_items` `3`
@@ -153,7 +153,7 @@ The allowed keys SHALL be: `scenarios`: `require_approved_intent`, `should_failu
 - **THEN** the API responds `422` with an error on `policy.scenarios.diff_only` and stores nothing
 
 ### Requirement: Other settings are validated
-`evidence.required_workflows` MUST hold at most 32 distinct workflow names under the workflow-run name rule. `evidence.ignore_paths` MUST hold at most 100 globs and `paths` at most 100 entries of only `glob` and `outcome`, with distinct globs. `size.max_changed_files` and `size.max_changed_lines` MUST be positive integers. `scenarios.require_approved_intent` and `merge.regrade_merge_result` MUST be booleans.
+`evidence.required_workflows` MUST hold at most 32 distinct workflow names under the workflow-run name rule. `evidence.ignore_paths` and `coverage.ignore_paths` MUST each hold at most 100 globs and `paths` at most 100 entries of only `glob` and `outcome`, with distinct globs. `size.max_changed_files` and `size.max_changed_lines` MUST be positive integers. `scenarios.require_approved_intent` and `merge.regrade_merge_result` MUST be booleans.
 
 #### Scenario: Duplicate required workflow
 - **WHEN** an admin writes `evidence.required_workflows` `["ci", "ci"]`

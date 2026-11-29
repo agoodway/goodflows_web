@@ -202,4 +202,58 @@ defmodule GoodFlowsWeb.Api.V1.ReviewPolicyControllerTest do
              |> put_json(rp_path(slug), body(0, %{"scenarios" => %{"diff_only" => "weakening"}}))
              |> json_response(201)
   end
+
+  describe "coverage.ignore_paths" do
+    test "is [] at version 0, stored when written and listed as active", ctx do
+      slug = ctx.project.slug
+
+      v0 = ctx.sk_conn |> get(rp_path(slug)) |> json_response(200)
+      assert v0["data"]["effective"]["coverage"]["ignore_paths"] == []
+
+      setup = %{
+        "evidence" => %{"required_workflows" => ["ci"]},
+        "coverage" => %{"unmapped_areas" => "needs_review", "ignore_paths" => ["app/config/**"]}
+      }
+
+      created = ctx.sk_conn |> put_json(rp_path(slug), body(0, setup)) |> json_response(201)
+      assert_schema(created, "ReviewPolicyResponse", ApiSpec.spec())
+      assert "coverage.ignore_paths" in created["data"]["active_settings"]
+
+      current = ctx.sk_conn |> get(rp_path(slug)) |> json_response(200)
+      assert current["data"]["version"] == 1
+      assert current["data"]["effective"]["coverage"]["ignore_paths"] == ["app/config/**"]
+
+      assert current["data"]["effective"]["evidence"]["ignore_paths"] ==
+               ["docs/**", "**/*.md"]
+    end
+
+    test "an invalid value is refused with 422 on that key and nothing is stored", ctx do
+      slug = ctx.project.slug
+      put = &(ctx.sk_conn |> put_json(rp_path(slug), body(0, %{"coverage" => &1})))
+
+      assert %{"errors" => %{"policy.coverage.ignore_paths" => [_ | _]}} =
+               put.(%{"ignore_paths" => "app/config/**"}) |> json_response(422)
+
+      too_many = Enum.map(1..101, &"app/config/#{&1}/**")
+
+      assert %{"errors" => %{"policy.coverage.ignore_paths" => [_ | _]}} =
+               put.(%{"ignore_paths" => too_many}) |> json_response(422)
+
+      assert %{"errors" => %{"policy.coverage.ignore_paths[0]" => [brace]}} =
+               put.(%{"ignore_paths" => ["app/{config,priv}/**"]}) |> json_response(422)
+
+      assert brace == "must not contain [ ] { } or \\; write each alternative as its own glob"
+
+      assert %{"errors" => %{"policy.coverage.ignore_paths[0]" => [star]}} =
+               put.(%{"ignore_paths" => ["app/config**"]}) |> json_response(422)
+
+      assert star ==
+               "must use ** only as a whole path segment, such as a/**/b.ex; use * within a segment"
+
+      assert ReviewPolicies.current(ctx.project).version == 0
+
+      assert %{"data" => %{"version" => 1}} =
+               put.(%{"ignore_paths" => Enum.take(too_many, 100)}) |> json_response(201)
+    end
+  end
 end

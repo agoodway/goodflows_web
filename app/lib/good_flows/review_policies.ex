@@ -56,8 +56,8 @@ defmodule GoodFlows.ReviewPolicies do
 
   @doc """
   The current version compiled for verdicts: its number, the effective
-  document, each `paths` glob with its outcome and regex, and the
-  `evidence.ignore_paths` regexes.
+  document, each `paths` glob with its outcome and regex, the
+  `evidence.ignore_paths` regexes, and the `coverage.ignore_paths` regexes.
   """
   @spec compiled(Ecto.UUID.t()) :: GoodFlows.ChangeRequests.Rules.policy()
   def compiled(project_id) do
@@ -74,7 +74,8 @@ defmodule GoodFlows.ReviewPolicies do
       version: number,
       effective: effective,
       globs: Enum.map(effective["paths"], &{&1["glob"], &1["outcome"], Glob.compile(&1["glob"])}),
-      ignore: Enum.map(effective["evidence"]["ignore_paths"], &Glob.compile/1)
+      ignore: Enum.map(effective["evidence"]["ignore_paths"], &Glob.compile/1),
+      coverage_ignore: Enum.map(effective["coverage"]["ignore_paths"], &Glob.compile/1)
     }
   end
 

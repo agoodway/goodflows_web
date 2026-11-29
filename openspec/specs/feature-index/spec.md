@@ -66,7 +66,7 @@ A sync whose features differ from the newest version's SHALL create the next ver
 - **THEN** the API responds `200` with version 2's features
 
 ### Requirement: Changed files map to features
-For a change request's head, the server SHALL map each `git-facts` diff file to every feature of the current index with a glob matching its `path` or, for a rename or copy, its `old_path`. A file matching no feature's glob is an unmapped area. A file whose `path` and, for a rename or copy, `old_path` both match `evidence.ignore_paths` MUST be left out of the mapping, as for run counting.
+For a change request's head, the server SHALL map each `git-facts` diff file to every feature of the current index with a glob matching its `path` or, for a rename or copy, its `old_path`. A file matching no feature's glob is an unmapped area. A file whose `path` and, for a rename or copy, `old_path` both match `evidence.ignore_paths` MUST be left out of the mapping, as for run counting. A file whose `path` and, for a rename or copy, `old_path` each match a glob in `evidence.ignore_paths` or `coverage.ignore_paths` MUST likewise be left out of the mapping; `coverage.ignore_paths` MUST NOT change run counting.
 
 #### Scenario: File in two features
 - **WHEN** `app/lib/shared/money.ex` matches a glob of `checkout` and of `billing`
@@ -79,6 +79,10 @@ For a change request's head, the server SHALL map each `git-facts` diff file to 
 #### Scenario: Ignored path
 - **WHEN** `docs/usage.md` matches no feature and `ignore_paths` is `["docs/**"]`
 - **THEN** it is not an unmapped area
+
+#### Scenario: Coverage-only ignored path
+- **WHEN** `app/config/runtime.exs` matches no feature and `coverage.ignore_paths` is `["app/config/**"]`
+- **THEN** it is not an unmapped area, and a later commit that changes it still keeps an earlier run from counting
 
 #### Scenario: Rename into an ignored path
 - **WHEN** a diff file is renamed from `app/x.ex` to `docs/x.md`, no feature matches either path, and `ignore_paths` is `["docs/**"]`
