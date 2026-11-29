@@ -857,7 +857,7 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
       doc = conn |> get(~p"/api/v1/openapi") |> json_response(200)
       conflict = doc["paths"]["/api/v1/projects/{project}"]["delete"]["responses"]["409"]
       assert conflict["description"] =~ "change requests"
-      assert conflict["description"] =~ "verify runs"
+      assert conflict["description"] =~ "verification runs"
     end
   end
 end

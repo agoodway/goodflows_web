@@ -143,7 +143,7 @@ defmodule GoodFlows.ScenarioSets.DocumentTest do
           intent([scenario("S1")], %{"run" => %{"id" => "x"}})
         ] do
       assert %{"content" => [message]} = errors(set_body(fm))
-      assert message =~ "verify run"
+      assert message =~ "verification run"
     end
   end
 

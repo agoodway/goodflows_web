@@ -202,7 +202,7 @@ defmodule GoodFlows.ChangeRequests.Rules do
         "merge_result_ungraded",
         "pending",
         [base],
-        "No counted verify run grades the merge result on the lease's base"
+        "No counted verification run grades the merge result on the lease's base"
       )
 
     grading
@@ -331,7 +331,7 @@ defmodule GoodFlows.ChangeRequests.Rules do
             "scenario_results_missing",
             "pending",
             [source],
-            "No counted verify run grades the #{source} scenario set at the head"
+            "No counted verification run grades the #{source} scenario set at the head"
           )
         ]
 
@@ -440,7 +440,7 @@ defmodule GoodFlows.ChangeRequests.Rules do
                   "unmapped_area",
                   unmapped_outcome,
                   [path],
-                  "A changed file matches no feature"
+                  "No feature for this changed file"
                 )
 
         undriven =
@@ -452,7 +452,7 @@ defmodule GoodFlows.ChangeRequests.Rules do
                   "undriven_feature",
                   undriven_outcome,
                   [id],
-                  "No counted verify run drove a changed feature"
+                  "No verification run for this changed feature"
                 )
 
         unmapped ++ undriven

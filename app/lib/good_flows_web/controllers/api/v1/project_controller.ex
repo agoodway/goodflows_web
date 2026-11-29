@@ -132,7 +132,7 @@ defmodule GoodFlowsWeb.Api.V1.ProjectController do
     summary: "Delete a project",
     description:
       "Only a project without recipes, test reports, workflow runs, change requests " <>
-        "(in any state), verify runs (in any status) or stored changes can be deleted; " <>
+        "(in any state), verification runs (in any status) or stored changes can be deleted; " <>
         "otherwise `409`. " <>
         "Cache entries, cache keys, review policy versions and feature index versions are " <>
         "deleted with the project.",
@@ -145,7 +145,7 @@ defmodule GoodFlowsWeb.Api.V1.ProjectController do
       not_found: {"No such project in this account", "application/json", ErrorResponse},
       conflict:
         {"The project still has recipes, test reports, workflow runs, change requests, " <>
-           "verify runs or stored changes", "application/json", ConflictResponse},
+           "verification runs or stored changes", "application/json", ConflictResponse},
       unprocessable_entity: {"Invalid project slug", "application/json", ValidationErrorResponse}
     ]
   )

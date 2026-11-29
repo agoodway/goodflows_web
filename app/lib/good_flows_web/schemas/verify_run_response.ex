@@ -7,7 +7,7 @@ defmodule GoodFlowsWeb.Schemas.VerifyRunResponse do
   OpenApiSpex.schema(%{
     title: "VerifyRunResponse",
     description:
-      "One verify run. Public keys see results' `reason` and `failed_step`, features' `entry_point`, `source.changed_files` and `links.threads` as null, and no artifact URLs.",
+      "One verification run. Public keys see results' `reason` and `failed_step`, features' `entry_point`, `source.changed_files` and `links.threads` as null, and no artifact URLs.",
     type: :object,
     required: [:data],
     properties: %{

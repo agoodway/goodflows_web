@@ -54,8 +54,8 @@ defmodule GoodFlowsWeb.ReviewPolicyLive.Show do
      ]},
     {"coverage", "Coverage",
      [
-       {"unmapped_areas", "Outcome for changed files no feature maps"},
-       {"undriven_features", "Outcome for touched features no run drove"}
+       {"unmapped_areas", "Outcome when a changed file has no feature"},
+       {"undriven_features", "Outcome when a changed feature has no verification run"}
      ]},
     {"merge", "Merge",
      [
