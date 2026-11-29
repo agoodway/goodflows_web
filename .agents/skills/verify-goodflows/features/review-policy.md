@@ -10,6 +10,9 @@ paths:
   - "app/test/good_flows_web/controllers/api/v1/review_policy_controller_test.exs"
   - "app/test/good_flows_web/live/review_policy_live_test.exs"
   - ".agents/skills/verify-goodflows/features/review-policy.md"
+  - "goodflows/changes/add-coverage-ignore-paths/**"
+  - "goodflows/changes/archive/*-add-coverage-ignore-paths/**"
+  - "goodflows/specs/review-policy/**"
 ---
 
 # Review policy
