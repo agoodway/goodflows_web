@@ -4,6 +4,7 @@ paths:
   - "app/lib/good_flows_web/components/change_request_components.ex"
   - "app/test/good_flows_web/live/change_request_live_test.exs"
   - ".agents/skills/verify-goodflows/features/change-request-page.md"
+  - ".agents/skills/verify-goodflows/features/README.md"
   - "goodflows/changes/withdraw-review-answers/**"
   - "goodflows/changes/archive/*-withdraw-review-answers/**"
 ---
