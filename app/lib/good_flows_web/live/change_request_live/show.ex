@@ -82,8 +82,15 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
     "question" => "Question",
     "sensitive_path" => "Sensitive path",
     "size" => "Size",
-    "unmapped_area" => "Unmapped area",
-    "undriven_feature" => "Undriven feature"
+    "unmapped_area" => "No feature for changed files",
+    "undriven_feature" => "No verification run for changed features"
+  }
+
+  @kind_explainers %{
+    "unmapped_area" =>
+      "No feature's paths match these files, so no verification run covers them. Approve a file that needs no feature, or add it to a feature's paths and sync the feature index.",
+    "undriven_feature" =>
+      "A file in each of these features changed, but no counted verification run drove the feature and passed."
   }
 
   @answer_labels %{
@@ -475,7 +482,10 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
               <h3 class="font-mono text-xs font-semibold uppercase tracking-wide">
                 {kind_label(group.kind)}
               </h3>
-              <span :if={group.message} class="break-words text-sm text-muted">
+              <span
+                :if={group.message && !kind_explainer(group.kind)}
+                class="break-words text-sm text-muted"
+              >
                 {group.message}
               </span>
               <span class="ml-auto inline-flex flex-wrap items-center gap-2">
@@ -498,6 +508,13 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
                 </.button>
               </span>
             </div>
+            <p
+              :if={kind_explainer(group.kind)}
+              id={"review-group-#{group.kind}-explainer"}
+              class="text-sm text-muted"
+            >
+              {kind_explainer(group.kind)}
+            </p>
             <ul class="divide-y divide-base-300">
               <li
                 :for={item <- group.items}
@@ -606,7 +623,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
           <:item :if={!@active? and @loaded.verdict} title="Review count">
             <span id="evidence-review-count" class="font-mono">{cleared(@loaded.verdict)}</span>
           </:item>
-          <:item title="Counted verify runs">
+          <:item title="Counted verification runs">
             <span :if={counted_runs(@loaded.verdict) == []} class="text-muted">None</span>
             <span class="inline-flex flex-wrap justify-end gap-1">
               <.tag :for={run <- counted_runs(@loaded.verdict)}>{run}</.tag>
@@ -652,7 +669,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
         </div>
         <div id="verify-runs-section" class="mt-8 space-y-3">
           <h3 class="font-mono text-xs font-semibold uppercase tracking-wide text-muted">
-            Verify runs
+            Verification runs
           </h3>
           <.table
             id="verify-runs"
@@ -684,7 +701,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
             </:col>
             <:empty_state>
               <p id="no-verify-runs" class="p-4 text-sm text-muted">
-                No verify run grades a set of this change request.
+                No verification run grades a set of this change request.
               </p>
             </:empty_state>
           </.table>
@@ -1593,7 +1610,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
           Run result
         </h4>
         <p :if={!@detail} id={"#{@dom_id}-no-result"} class="text-sm text-muted">
-          No verify run result for this scenario.
+          No verification run result for this scenario.
         </p>
         <div :if={@detail} class="space-y-2">
           <p :if={@detail.failed_step} id={"#{@dom_id}-failed-step"} class="font-mono text-xs">
@@ -1768,11 +1785,11 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
 
   defp not_graded_note("intent"),
     do:
-      "Not graded. No verify run counts until the current version of the intent set is approved."
+      "Not graded. No verification run counts until the current version of the intent set is approved."
 
   defp not_graded_note("diff"),
     do:
-      "Not graded. The set's revision does not name the head, so no verify run counts until a diff set for the head is uploaded."
+      "Not graded. The set's revision does not name the head, so no verification run counts until a diff set for the head is uploaded."
 
   defp tallies(rows) do
     for priority <- ~w(must should could),
@@ -1828,6 +1845,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   end
 
   defp kind_label(kind), do: Map.get(@kinds, kind, kind)
+  defp kind_explainer(kind), do: Map.get(@kind_explainers, kind)
   defp answer_label(answer), do: Map.fetch!(@answer_labels, answer)
 
   defp answer_verb(%{answer: "approve"}), do: "Approved"
@@ -1945,8 +1963,10 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
     "question" => {"question", "questions"},
     "sensitive_path" => {"sensitive path", "sensitive paths"},
     "size" => {"size limit", "size limits"},
-    "unmapped_area" => {"unmapped file", "unmapped files"},
-    "undriven_feature" => {"undriven feature", "undriven features"}
+    "unmapped_area" => {"changed file without a feature", "changed files without a feature"},
+    "undriven_feature" =>
+      {"changed feature without a verification run",
+       "changed features without a verification run"}
   }
 
   defp bulk_kind?(kind), do: kind in @bulk_kinds

@@ -197,7 +197,7 @@ defmodule GoodFlowsWeb.ProjectLive.Index do
       <p class="mt-2 text-muted">
         Its caches, cache keys, review policy, feature index, and events are deleted with it.
         A project that still has recipes, test reports, workflow runs, change requests, or
-        verify runs can't be deleted. This can't be undone.
+        verification runs can't be deleted. This can't be undone.
       </p>
     </.confirm_dialog>
     """
@@ -382,7 +382,7 @@ defmodule GoodFlowsWeb.ProjectLive.Index do
   defp blocker(:has_test_reports), do: "test reports"
   defp blocker(:has_workflow_runs), do: "workflow runs"
   defp blocker(:has_change_requests), do: "change requests"
-  defp blocker(:has_verify_runs), do: "verify runs"
+  defp blocker(:has_verify_runs), do: "verification runs"
 
   defp format_datetime(datetime), do: Calendar.strftime(datetime, "%Y-%m-%d %H:%M UTC")
 end

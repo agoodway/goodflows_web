@@ -49,7 +49,7 @@ defmodule GoodFlowsWeb.FallbackController do
   def call(conn, {:error, :has_verify_runs}) do
     conn
     |> put_status(:conflict)
-    |> json(%{errors: %{detail: "The project has verify runs and cannot be deleted"}})
+    |> json(%{errors: %{detail: "The project has verification runs and cannot be deleted"}})
   end
 
   def call(conn, {:error, :has_stored_changes}) do
@@ -94,7 +94,9 @@ defmodule GoodFlowsWeb.FallbackController do
   def call(conn, {:error, :verify_run_conflict}) do
     conn
     |> put_status(:conflict)
-    |> json(%{errors: %{detail: "A different verify run is already stored under this run id"}})
+    |> json(%{
+      errors: %{detail: "A different verification run is already stored under this run id"}
+    })
   end
 
   def call(conn, {:error, :artifact_too_large}) do

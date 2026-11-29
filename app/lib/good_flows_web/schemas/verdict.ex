@@ -51,7 +51,7 @@ defmodule GoodFlowsWeb.Schemas.Verdict do
       counted_runs: %Schema{
         type: :array,
         items: %Schema{type: :string},
-        description: "Verify run IDs that counted for this verdict"
+        description: "Verification run IDs that counted for this verdict"
       },
       review: %Schema{
         type: :object,

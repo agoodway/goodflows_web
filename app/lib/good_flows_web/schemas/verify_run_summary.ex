@@ -6,7 +6,7 @@ defmodule GoodFlowsWeb.Schemas.VerifyRunSummary do
 
   OpenApiSpex.schema(%{
     title: "VerifyRunSummary",
-    description: "A verify run summary.",
+    description: "A verification run summary.",
     type: :object,
     required: [:id, :run_id, :status, :started_at, :finished_at, :source, :scenario_set, :counts],
     properties: %{
