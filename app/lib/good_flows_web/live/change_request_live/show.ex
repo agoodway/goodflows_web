@@ -13,12 +13,13 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   closed change request shows them from its stored verdict, marked as
   frozen, with only `Counts` or `Not counted` for verify runs.
 
-  On a `draft` or `open` change request, the verdict panel lists the
-  `blocked` and `pending` reasons (and any `needs_review` reason no item
-  holds), grouped by rule and outcome, and summarizes the rest as item
-  counts by kind linking to the review items, which are grouped by kind
-  with each item's subject. A merged change request lists every reason at
-  merge, grouped the same way.
+  The verdict panel shows one summary line per outcome, blocked first, in
+  the plain words of `GoodFlowsWeb.ChangeRequestLive.ReasonText`, and a
+  closed list with one sentence per reason. On a `draft` or `open` change
+  request, the needs-review line counts review items by kind, each count
+  linking to its group of review items, which are grouped by kind with
+  each item's subject, and the list holds the reasons no item holds. A
+  merged change request summarizes every reason at merge the same way.
 
   On a `draft` or `open` change request, a member answers review items
   here (`GoodFlows.Review.answer/4` with a `dashboard` actor). The answer
@@ -62,7 +63,6 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   alias GoodFlows.Projects
   alias GoodFlows.Repo
   alias GoodFlows.Review
-  alias GoodFlows.Review.Items
   alias GoodFlows.Review.Packet
   alias GoodFlows.ReviewPolicies
   alias GoodFlows.ScenarioSets
@@ -70,6 +70,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   alias GoodFlows.StoredChanges
   alias GoodFlows.VerifyRuns
   alias GoodFlows.WorkflowRuns
+  alias GoodFlowsWeb.ChangeRequestLive.ReasonText
   alias GoodFlowsWeb.ScenarioMarkdown
 
   @refresh_ms 500
@@ -118,19 +119,6 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
     diff_not_at_head: "Diff set does not name the head",
     no_git_facts: "No Git facts at the head",
     commit_not_counted: "Commit does not count at the head"
-  }
-
-  # Reasons whose subject is one value: its label and whether it is a SHA.
-  @subject_labels %{
-    "git_facts_missing" => {"Head", :sha},
-    "claims_missing" => {"Head", :sha},
-    "diff_set_revision" => {"Names commit", :sha},
-    "merge_result_ungraded" => {"Lease base", :sha},
-    "required_workflow_failed" => {"Workflow", :text},
-    "required_workflow_missing" => {"Workflow", :text},
-    "dependency_not_merged" => {"Change", :text},
-    "unmapped_area" => {"File", :text},
-    "undriven_feature" => {"Feature", :text}
   }
 
   @results %{"passed" => "Passed", "failed" => "Failed", "not_run" => "Not run"}
@@ -332,10 +320,17 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
 
     assigns =
       assign(assigns,
-        listed:
-          for(
-            group <- listed_groups(assigns.shown, assigns.packet),
-            do: Map.put(group, :entries, reason_entries(group, assigns.subject_context))
+        verdict_summary:
+          verdict_summary(
+            assigns.shown,
+            assigns.packet,
+            Map.merge(assigns.subject_context, %{
+              merged?: assigns.change_request.state == "merged",
+              head: assigns.shown && assigns.shown.head,
+              target: assigns.change_request.target_branch,
+              claims: assigns.claims,
+              evidence?: assigns.evidence != nil
+            })
           ),
         summary: Enum.reject(assigns.item_groups, &(&1.kind == "scenario_set_approval"))
       )
@@ -391,66 +386,69 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
                 else: "Nothing blocks merging"}{if @shown.head,
                 do: " at commit #{short_sha(@shown.head)}"}.
             </p>
-            <ol :if={@listed != []} id="reasons" class="space-y-3">
-              <li
-                :for={{group, index} <- Enum.with_index(@listed)}
-                id={"reason-#{index}"}
-                data-rule={group.rule}
-                data-outcome={group.outcome}
-                class="space-y-1 border-b border-base-300 pb-3 last:border-b-0 last:pb-0"
+            <div :if={@verdict_summary.lines != []} id="verdict-lines">
+              <div
+                :for={line <- @verdict_summary.lines}
+                :if={verdict_phrases(line, @summary) != []}
+                id={"verdict-line-#{line.outcome}"}
+                data-outcome={line.outcome}
+                class="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-base-300 py-2 text-sm first:pt-0 last:border-b-0 last:pb-0"
               >
-                <div :for={{entry, e} <- Enum.with_index(group.entries)} class="space-y-1">
-                  <div class="flex flex-wrap items-center gap-2">
-                    <.verdict_badge :if={e == 0} state={group.outcome} />
-                    <span class="text-sm">{entry.message}</span>
-                  </div>
-                  <ul
-                    :if={entry.lines != []}
-                    id={"reason-#{index}-#{e}-subject"}
-                    class="space-y-1 text-sm"
+                <.verdict_badge state={line.outcome} />
+                <%= for {entry, i} <- Enum.with_index(verdict_phrases(line, @summary)) do %>
+                  <span :if={i > 0} aria-hidden="true" class="text-muted">·</span>
+                  <.link
+                    :if={entry.href}
+                    id={entry[:id]}
+                    href={entry.href}
+                    class="underline decoration-base-300 underline-offset-2 hover:decoration-current"
                   >
-                    <li :for={line <- entry.lines} class="break-words">
-                      <.link
-                        :if={line.href}
-                        href={line.href}
-                        class="underline decoration-base-300 underline-offset-2 hover:decoration-current"
-                      >
-                        {line.text}
-                      </.link>
-                      <span :if={!line.href && line.text}>{line.text}</span>
-                      <.tag :for={tag <- line.tags}>{tag}</.tag>
-                    </li>
-                  </ul>
-                </div>
-                <p class="text-xs text-muted">
-                  Rule
-                  <.tag>{group.rule}</.tag>
-                </p>
-              </li>
-            </ol>
-            <div
-              :if={@summary != []}
-              id="review-summary"
-              class={[
-                "flex flex-wrap items-center gap-x-2 gap-y-1 text-sm",
-                @listed != [] && "mt-3 border-t border-base-300 pt-3"
-              ]}
-            >
-              <.verdict_badge state="needs_review" />
-              <%= for {group, i} <- Enum.with_index(@summary) do %>
-                <span :if={i > 0} aria-hidden="true" class="text-muted">·</span>
-                <.link
-                  id={"summary-#{group.kind}"}
-                  href={"#review-group-#{group.kind}"}
-                  class="underline decoration-base-300 underline-offset-2 hover:decoration-current"
+                    {entry.text}
+                  </.link>
+                  <span :if={!entry.href} id={entry[:id]}>{entry.text}</span>
+                <% end %>
+                <span
+                  :if={line.outcome == "needs_review" and @summary != []}
+                  id="summary-cleared"
+                  class="font-mono text-xs text-muted"
                 >
-                  {summary_label(group)}
-                </.link>
-              <% end %>
-              <span id="summary-cleared" class="font-mono text-xs text-muted">
-                · {cleared(@loaded.verdict)}
-              </span>
+                  · {cleared(@loaded.verdict)}
+                </span>
+              </div>
             </div>
+            <details
+              :if={@verdict_summary.sentences != []}
+              id="reason-details"
+              phx-mounted={JS.ignore_attributes(["open"])}
+              class="group mt-2 border-t border-base-300 pt-3"
+            >
+              <summary class="flex cursor-pointer list-none items-center gap-1 rounded-sm text-sm text-muted hover:text-base-content focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+                <.icon
+                  name="hero-chevron-right-mini"
+                  class="size-4 transition-transform group-open:rotate-90"
+                />
+                {if @change_request.state == "merged",
+                  do: "Every reason at merge",
+                  else: "Why it cannot merge yet"} ({length(@verdict_summary.sentences)})
+              </summary>
+              <ol id="reasons" class="mt-2 space-y-2 pl-5 text-sm">
+                <li
+                  :for={{sentence, index} <- Enum.with_index(@verdict_summary.sentences)}
+                  id={"reason-#{index}"}
+                  data-rule={sentence.rule}
+                  class="break-words"
+                >
+                  {sentence.text}
+                  <.link
+                    :if={sentence.link}
+                    href={sentence.link.href}
+                    class="ml-1 underline decoration-base-300 underline-offset-2 hover:decoration-current"
+                  >
+                    {sentence.link.label}
+                  </.link>
+                </li>
+              </ol>
+            </details>
             <p class="mt-4 font-mono text-xs text-muted">
               <.link
                 id="verdict-policy-link"
@@ -995,7 +993,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
     <.editor_dialog
       :if={@bulk}
       id="bulk-dialog"
-      title={"Approve #{length(@bulk.items)} #{summary_noun(@bulk.kind, length(@bulk.items))}"}
+      title={"Approve #{ReasonText.count_label(@bulk.kind, length(@bulk.items))}"}
       on_cancel="cancel_bulk"
     >
       <.form for={@bulk_form} id="bulk-form" phx-submit="submit_bulk">
@@ -1954,105 +1952,12 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   defp subject_context(assigns) do
     %{
       names: Map.new((assigns.evidence && assigns.evidence.sets) || [], &{&1.source, &1.names}),
-      question_ids: for(q <- (assigns.claims || %{})["questions"] || [], do: q["id"]),
-      review?: assigns.packet != nil,
       item_ids: MapSet.new((assigns.packet && assigns.packet.items) || [], & &1.id),
       parent_path: &show_path(assigns.current_account, assigns.project, &1)
     }
   end
 
-  # What a reason's subject points at, in plain words: one line per thing,
-  # each with optional text, a link and code tags.
-  defp subject_lines(%{"subject" => subject}, _context) when subject in [nil, []], do: []
-
-  defp subject_lines(%{"subject" => subject}, _context) when is_binary(subject),
-    do: [line(nil, [subject])]
-
-  defp subject_lines(%{"rule" => rule, "subject" => [source, id]}, context)
-       when rule in ~w(must_failed should_failed should_not_run merge_result_failed diff_set_weakened) do
-    name = context.names[source][id]
-    text = "#{set_title(source)} · scenario #{id}" <> if(name, do: ": #{name}", else: "")
-    [line(text, [], name && "#scenario-#{source}-#{id}")]
-  end
-
-  defp subject_lines(%{"rule" => "open_items", "subject" => subject}, context) do
-    questions = Enum.count(subject, &(&1 in context.question_ids))
-
-    text =
-      [
-        questions > 0 && plural_count(questions, "question", "questions"),
-        length(subject) > questions &&
-          plural_count(length(subject) - questions, "open risk", "open risks")
-      ]
-      |> Enum.filter(& &1)
-      |> Enum.join(" · ")
-
-    [line(text, [], context.review? && "#review-panel")]
-  end
-
-  defp subject_lines(%{"rule" => "spec_gap", "subject" => parts}, _context),
-    do: [line(Enum.join(parts, " › "))]
-
-  defp subject_lines(%{"rule" => "path_match", "subject" => [glob | paths]}, _context),
-    do: [line("Pattern", [glob]) | Enum.map(paths, &line(nil, [&1]))]
-
-  defp subject_lines(%{"rule" => "proof_below_minimum", "subject" => facts}, _context),
-    do: Enum.map(facts, &line/1)
-
-  defp subject_lines(%{"rule" => "scenario_results_missing", "subject" => [source]}, context),
-    do: [line(set_title(source), [], context.names[source] && "#qa-set-#{source}")]
-
-  defp subject_lines(%{"rule" => "scenario_set_approval", "subject" => [digest]}, context) do
-    id = Items.id("scenario_set_approval", [digest])
-
-    href =
-      cond do
-        MapSet.member?(context.item_ids, id) -> "#" <> item_dom_id(%{id: id})
-        context.names["intent"] -> "#qa-set-intent"
-        true -> nil
-      end
-
-    [line("Intent set, digest", [short_sha(digest)], href)]
-  end
-
-  defp subject_lines(%{"rule" => rule, "subject" => [number]}, context)
-       when rule in ~w(parent_not_merged parent_closed),
-       do: [line("Parent change request ##{number}", [], context.parent_path.(number))]
-
-  defp subject_lines(%{"rule" => rule, "subject" => [value]}, _context)
-       when is_map_key(@subject_labels, rule) do
-    {label, kind} = @subject_labels[rule]
-    [line(label, [if(kind == :sha, do: short_sha(value), else: value)])]
-  end
-
-  defp subject_lines(%{"subject" => subject}, _context), do: [line(nil, subject)]
-
-  defp line(text, tags \\ [], href \\ nil), do: %{text: text, tags: tags, href: href || nil}
-
-  defp plural_count(1, one, _many), do: "1 #{one}"
-  defp plural_count(n, _one, many), do: "#{n} #{many}"
-
   @bulk_kinds ~w(unmapped_area undriven_feature)
-  @outcome_rank %{"blocked" => 0, "pending" => 1, "needs_review" => 2}
-
-  @summary_nouns %{
-    "scenario_set_approval" => {"set approval", "set approvals"},
-    "diff_only_set" => {"diff-only set", "diff-only sets"},
-    "diff_set_weakened" => {"weakened diff scenario", "weakened diff scenarios"},
-    "failed_scenario" => {"failed scenario", "failed scenarios"},
-    "not_run" => {"scenario not run", "scenarios not run"},
-    "spec_gap" => {"spec gap", "spec gaps"},
-    "one_way_door" => {"one-way door", "one-way doors"},
-    "unproven_claim" => {"unproven claim", "unproven claims"},
-    "open_item" => {"open risk", "open risks"},
-    "question" => {"question", "questions"},
-    "sensitive_path" => {"sensitive path", "sensitive paths"},
-    "size" => {"size limit", "size limits"},
-    "unmapped_area" => {"changed file without a feature", "changed files without a feature"},
-    "undriven_feature" =>
-      {"changed feature without a verification run",
-       "changed features without a verification run"}
-  }
 
   defp bulk_kind?(kind), do: kind in @bulk_kinds
 
@@ -2125,43 +2030,53 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
 
   defp unanswered(group), do: Enum.filter(group.items, &(&1.answer == nil))
 
-  defp summary_noun(kind, count) do
-    {one, many} = Map.get(@summary_nouns, kind, {kind, kind})
-    if count == 1, do: one, else: many
-  end
+  defp summary_label(group), do: ReasonText.count_label(group.kind, length(group.items))
 
-  defp summary_label(group),
-    do: "#{length(group.items)} #{summary_noun(group.kind, length(group.items))}"
+  # A line's phrases; the needs-review line on an active change request
+  # starts with the item counts, each linking to its review group.
+  defp verdict_phrases(%{outcome: "needs_review", phrases: phrases}, summary),
+    do:
+      for(
+        group <- summary,
+        do: %{
+          id: "summary-#{group.kind}",
+          text: summary_label(group),
+          href: "#review-group-#{group.kind}"
+        }
+      ) ++ phrases
 
-  # The reasons the verdict panel lists one by one: all of them without a
-  # packet (merged), else those no review item holds. Reasons of one rule
-  # and outcome share an entry; each message keeps its subjects.
-  defp listed_groups(nil, _packet), do: []
+  defp verdict_phrases(line, _summary), do: line.phrases
 
-  defp listed_groups(shown, packet) do
+  # The verdict panel's summary: one line of phrases per outcome, blocked
+  # first, and one sentence per reason for the list below. On an active
+  # change request, a needs-review reason that a review item holds is
+  # counted from the items (`@summary`) and has no sentence.
+  defp verdict_summary(nil, _packet, _ctx), do: %{lines: [], sentences: []}
+
+  defp verdict_summary(shown, packet, ctx) do
     item_rules = MapSet.new((packet && packet.items) || [], & &1.rule)
 
-    shown.reasons
-    |> Enum.reject(
-      &(packet != nil and &1["outcome"] == "needs_review" and
-          MapSet.member?(item_rules, &1["rule"]))
-    )
-    |> Enum.with_index()
-    |> Enum.group_by(fn {reason, _index} -> {reason["outcome"], reason["rule"]} end)
-    |> Enum.sort_by(fn {{outcome, _rule}, [{_reason, index} | _]} ->
-      {Map.get(@outcome_rank, outcome, 3), index}
-    end)
-    |> Enum.map(fn {{outcome, rule}, pairs} ->
-      %{outcome: outcome, rule: rule, reasons: Enum.map(pairs, &elem(&1, 0))}
-    end)
-  end
+    rest =
+      shown.reasons
+      |> Enum.reject(
+        &(packet != nil and &1["outcome"] == "needs_review" and
+            MapSet.member?(item_rules, &1["rule"]))
+      )
+      |> Enum.sort_by(
+        &Enum.find_index(~w(blocked pending needs_review), fn o -> o == &1["outcome"] end)
+      )
 
-  defp reason_entries(group, context) do
-    group.reasons
-    |> Enum.chunk_by(& &1["message"])
-    |> Enum.map(fn [first | _] = reasons ->
-      %{message: first["message"], lines: Enum.flat_map(reasons, &subject_lines(&1, context))}
-    end)
+    lines =
+      for outcome <- ~w(blocked pending needs_review),
+          reasons = Enum.filter(rest, &(&1["outcome"] == outcome)),
+          reasons != [] or (outcome == "needs_review" and packet != nil),
+          do: %{outcome: outcome, phrases: ReasonText.phrases(reasons, ctx)}
+
+    sentences =
+      for reason <- rest,
+          do: reason |> ReasonText.sentence(ctx) |> Map.put(:rule, reason["rule"])
+
+    %{lines: lines, sentences: sentences}
   end
 
   defp bulk_line(%{kind: "undriven_feature", data: data}),

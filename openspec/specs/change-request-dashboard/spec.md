@@ -76,7 +76,7 @@ The detail page SHALL show the change request's number, title, state, verdict st
 - **THEN** the page shows `No head yet` as its head
 
 ### Requirement: The detail page explains the verdict
-The detail page SHALL explain every reason of the stored verdict as `goodflows/specs/change-request-dashboard/spec.md` requires ("The verdict panel summarizes an active verdict" and "The verdict at merge lists its reasons grouped by rule"): blocked and pending reasons with their outcome, message, rule and subject, and needs-review reasons as counts of review items by kind. With no reasons it MUST say that no rule fired at the head. A merged change request SHALL show the reasons stored with the merge report, not the stored verdict.
+The detail page SHALL explain every reason of the stored verdict as `goodflows/specs/change-request-dashboard/spec.md` requires ("The verdict panel summarizes an active verdict" and "The verdict at merge is summarized the same way"): a summary line per outcome in plain words, a closed list with one sentence per reason, and needs-review reasons as counts of review items by kind. With no reasons it MUST say that no rule fired at the head. A merged change request SHALL show the reasons stored with the merge report, not the stored verdict.
 
 #### Scenario: Needs review
 - **WHEN** change request 46's verdict is `needs_review` with reasons `one_way_door` (subject `[]`) and `path_match` (subject `["priv/repo/migrations/**"]`)

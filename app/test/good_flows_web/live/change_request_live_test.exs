@@ -329,8 +329,23 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
 
       {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
 
-      pending = "#reasons li[data-rule=required_workflow_missing][data-outcome=pending]"
-      assert has_element?(view, pending, "ci")
+      short = String.slice(sha(1), 0, 7)
+
+      assert has_element?(
+               view,
+               "#verdict-line-pending a[href='#workflow-run-ci']",
+               "The ci workflow has not finished"
+             )
+
+      refute has_element?(view, "#verdict-panel", "required_workflow_missing")
+      refute has_element?(view, "#verdict-panel", "head")
+
+      assert has_element?(
+               view,
+               "#reasons li[data-rule=required_workflow_missing]",
+               "The ci workflow has not finished a run on the latest commit, #{short}."
+             )
+
       assert has_element?(view, "#summary-unmapped_area", "6 changed files without a feature")
       refute has_element?(view, "#reasons", "scripts/1.sh")
       assert has_element?(view, "#review-group-unmapped_area li", "scripts/6.sh")
@@ -345,16 +360,16 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
       )
 
       {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
-      blocked = "#reasons li[data-rule=unmapped_area][data-outcome=blocked]"
-      assert has_element?(view, "#reasons > li[data-outcome=pending]", "ci")
-      assert has_element?(view, "#reasons > li:first-child[data-outcome=blocked]")
+      assert has_element?(view, "#verdict-line-blocked + #verdict-line-pending")
+      assert has_element?(view, "#verdict-line-blocked", "6 changed files without a feature")
+      refute has_element?(view, "#verdict-line-blocked", "scripts/1.sh")
+      assert has_element?(view, "#reason-details:not([open])", "Why it cannot merge yet (7)")
 
-      for path <- paths, do: assert(has_element?(view, blocked, path))
+      for path <- paths,
+          do: assert(has_element?(view, "#reasons li[data-rule=unmapped_area]", path))
 
-      refute has_element?(
-               view,
-               "#reasons li[data-rule=unmapped_area] + li[data-rule=unmapped_area]"
-             )
+      assert has_element?(view, "#reason-0[data-rule=unmapped_area]")
+      assert has_element?(view, "#reason-6[data-rule=required_workflow_missing]")
     end
 
     test "mergeable says nothing blocks merging; no head says so", ctx do
@@ -524,13 +539,16 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
       refute has_element?(view, "#header-verdict")
       assert has_element?(view, "#verdict-panel", "Verdict at merge")
 
+      assert has_element?(view, "#verdict-line-needs_review", "1 one-way door")
+      refute has_element?(view, "#verdict-line-needs_review a")
+      assert has_element?(view, "#reason-details", "Every reason at merge (1)")
+
       assert has_element?(
                view,
-               "#reasons li[data-rule=one_way_door][data-outcome=needs_review]",
-               "one-way door"
+               "#reasons li[data-rule=one_way_door]",
+               "The change description says this change was hard to undo."
              )
 
-      refute has_element?(view, "#review-summary")
       assert has_element?(view, "#evidence-panel", "Last computed evidence")
       assert has_element?(view, "#evidence-frozen", "merged")
       assert has_element?(view, "#evidence-panel", "Review count")
@@ -1824,6 +1842,13 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
       )
 
       {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+
+      assert has_element?(
+               view,
+               "#verdict-line-blocked a[href='#scenario-diff-retry-backoff']",
+               "Required scenario retry-backoff failed"
+             )
+
       toggle(view, "diff", "retry-backoff")
       html = toggle(view, "diff", "D2")
 
