@@ -239,6 +239,34 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
   end
 
   describe "detail" do
+    test "the change id links to its stored change only when one is stored", ctx do
+      change_md = "---\nformat: goodflows-change/1\nid: add-login\nstatus: proposed\n---\n"
+
+      {:ok, :created, _version, _replaced} =
+        GoodFlows.StoredChanges.push(ctx.project, ctx.sk_key, %{
+          "files" => %{"change.md" => change_md},
+          "source" => %{"commit" => nil, "branch" => nil, "dirty" => false}
+        })
+
+      stored = create!(ctx, %{"change_id" => "add-login"})
+      unstored = create!(ctx, %{"change_id" => "add-ghost", "source_branch" => "feat/ghost"})
+      changes = "/dashboard/accounts/#{ctx.account.id}/projects/#{ctx.slug}/changes"
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, stored.number))
+
+      assert has_element?(
+               view,
+               "#details-panel a#change-id-link[href='#{changes}/add-login']",
+               "add-login"
+             )
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, unstored.number))
+
+      assert has_element?(view, "#details-panel #change-id-tag", "add-ghost")
+      refute has_element?(view, "#details-panel a#change-id-link")
+      refute has_element?(view, "#details-panel a[href^='#{changes}']")
+    end
+
     test "needs_review is summarized by kind and each item shows its subject", ctx do
       policy!(ctx.sk_conn, ctx.slug, %{
         "paths" => [%{"glob" => "priv/repo/migrations/**", "outcome" => "needs_review"}]
@@ -303,10 +331,11 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
 
       pending = "#reasons li[data-rule=required_workflow_missing][data-outcome=pending]"
       assert has_element?(view, pending, "ci")
-      assert has_element?(view, "#summary-unmapped_area", "6 unmapped files")
+      assert has_element?(view, "#summary-unmapped_area", "6 changed files without a feature")
       refute has_element?(view, "#reasons", "scripts/1.sh")
       assert has_element?(view, "#review-group-unmapped_area li", "scripts/6.sh")
       assert has_element?(view, "#review-group-unmapped_area-cleared", "0 of 6 cleared")
+      assert has_element?(view, "#review-group-unmapped_area-explainer", "feature's paths")
 
       policy!(
         ctx.sk_conn,
@@ -1923,7 +1952,7 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
 
       assert has_element?(view, "#qa-set-intent-run", "No counted run")
       assert has_element?(view, "#scenario-intent-S1-text", "Why: S1.")
-      assert has_element?(view, "#scenario-intent-S1-no-result", "No verify run result")
+      assert has_element?(view, "#scenario-intent-S1-no-result", "No verification run result")
     end
 
     test "a merged change request shows the same details from its stored verdict", ctx do

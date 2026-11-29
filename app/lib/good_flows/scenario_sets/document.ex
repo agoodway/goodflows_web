@@ -41,7 +41,7 @@ defmodule GoodFlows.ScenarioSets.Document do
   @max_covers 100
   @max_coverage 1_000
   @max_regressions 200
-  @run_results "must not hold run results; results belong in a verify run"
+  @run_results "must not hold run results; results belong in a verification run"
 
   @typedoc "A validated upload: the raw content, its front matter and sections."
   @type upload :: %{

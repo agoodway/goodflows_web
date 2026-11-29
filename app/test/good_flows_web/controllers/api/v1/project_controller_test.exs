@@ -237,7 +237,7 @@ defmodule GoodFlowsWeb.Api.V1.ProjectControllerTest do
 
       body = ctx.sk_conn |> delete(~p"/api/v1/projects/#{project.slug}") |> json_response(409)
       assert_schema(body, "ConflictResponse", ApiSpec.spec())
-      assert body["errors"]["detail"] == "The project has verify runs and cannot be deleted"
+      assert body["errors"]["detail"] == "The project has verification runs and cannot be deleted"
       assert ctx.sk_conn |> get(~p"/api/v1/projects/#{project.slug}") |> json_response(200)
 
       indexed = project_fixture(ctx.account)

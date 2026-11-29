@@ -7,7 +7,7 @@ defmodule GoodFlowsWeb.Schemas.VerifyRunAcknowledgement do
   OpenApiSpex.schema(%{
     title: "VerifyRunAcknowledgement",
     description:
-      "A stored verify run and, while it is `uploading`, one presigned PUT per artifact. Presigned URLs are bearer credentials.",
+      "A stored verification run and, while it is `uploading`, one presigned PUT per artifact. Presigned URLs are bearer credentials.",
     type: :object,
     required: [:data],
     properties: %{

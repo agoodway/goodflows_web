@@ -34,7 +34,7 @@ defmodule GoodFlowsWeb.Api.V1.VerifyRunController do
 
   action_fallback GoodFlowsWeb.FallbackController
 
-  tags(["Verify runs"])
+  tags(["Verification runs"])
 
   @run_id_param [
     run_id: [
@@ -49,7 +49,7 @@ defmodule GoodFlowsWeb.Api.V1.VerifyRunController do
   @not_acceptable {"`Accept` does not allow JSON", "application/json", ErrorResponse}
 
   operation(:create,
-    summary: "Upload a verify run",
+    summary: "Upload a verification run",
     description: """
     Stores one `verify-run/1` document for the project. `scenario_set.digest`
     must be a stored set of the project with that `source`, and `results`
@@ -99,7 +99,7 @@ defmodule GoodFlowsWeb.Api.V1.VerifyRunController do
   end
 
   operation(:commit,
-    summary: "Commit an uploading verify run",
+    summary: "Commit an uploading verification run",
     description: """
     Checks each artifact object's length and SHA-256 and makes the run
     `final` (`200`). Missing or mismatched objects are `422` on
@@ -133,7 +133,7 @@ defmodule GoodFlowsWeb.Api.V1.VerifyRunController do
   end
 
   operation(:index,
-    summary: "List a project's verify runs",
+    summary: "List a project's verification runs",
     description:
       "Newest `finished_at` first, ties by `run_id` descending, keyset-paged. Filters " <>
         "`commit`, `digest` (scenario set digest) and `status` are exact.",
@@ -178,7 +178,7 @@ defmodule GoodFlowsWeb.Api.V1.VerifyRunController do
   end
 
   operation(:show,
-    summary: "Show a verify run",
+    summary: "Show a verification run",
     description: """
     The stored `document` and its artifacts with `expired`. A private key
     gets a `download_url` for each unexpired artifact of a `final` run.

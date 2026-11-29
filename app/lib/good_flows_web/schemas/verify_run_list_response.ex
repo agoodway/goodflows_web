@@ -6,7 +6,7 @@ defmodule GoodFlowsWeb.Schemas.VerifyRunListResponse do
 
   OpenApiSpex.schema(%{
     title: "VerifyRunListResponse",
-    description: "One page of verify runs.",
+    description: "One page of verification runs.",
     type: :object,
     required: [:data, :next_cursor],
     properties: %{

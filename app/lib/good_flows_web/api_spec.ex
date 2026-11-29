@@ -45,7 +45,7 @@ defmodule GoodFlowsWeb.ApiSpec do
            live under `/api/v1/projects/{project}`; a slug with no project
            is `404` and is never created implicitly. A project that still
            has recipes, stored test reports, stored workflow runs, change
-           requests or verify runs cannot be deleted (`409`).
+           requests or verification runs cannot be deleted (`409`).
         2. **Set the Sprites credential** with `PUT /api/v1/sprites-credential`
            (a private key of an account owner or admin). The token is stored
            encrypted and is never returned; every VM operation for the account
@@ -306,7 +306,7 @@ defmodule GoodFlowsWeb.ApiSpec do
         Write bodies are strict JSON (claims: Markdown) read after
         authentication: `413`, `415`, `400` and `422` as for workflow runs.
 
-        ## Scenario sets, verify runs and the feature index
+        ## Scenario sets, verification runs and the feature index
 
         `…/change-requests/{number}/scenario-sets` holds the `qa-scenarios/2`
         intent and diff sets a change request is graded against, uploaded
@@ -363,8 +363,8 @@ defmodule GoodFlowsWeb.ApiSpec do
         `slot_taken` with the holder; there is no queue. Name the lease as
         `lease_id` when reporting the merge, or the merge is flagged
         `merge.merged_without_lease`. With `merge.regrade_merge_result` and a
-        base that moved since grading, the verdict also needs a passing verify
-        run whose `merge_result.base` is the lease's base.
+        base that moved since grading, the verdict also needs a passing
+        verification run whose `merge_result.base` is the lease's base.
         `PUT …/change-requests/{number}/parent` stacks a change request on a
         lower-numbered one, and `POST …/retarget` moves it to the parent's
         target once the parent merged. `…/defects` records defects found after
