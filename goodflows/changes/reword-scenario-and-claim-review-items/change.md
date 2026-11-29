@@ -4,7 +4,7 @@ id: reword-scenario-and-claim-review-items
 status: approved
 size: project
 door: two_way
-capabilities: [change-request-dashboard, change-request-review]
+capabilities: [change-request-dashboard, change-request-review, change-requests]
 depends_on: [summarize-verdict-reasons]
 goals:
   - {id: G1, text: "A reviewer reading the diff-only or the unproven-claim review item knows what they are deciding: whether the scenarios written with the change are enough, or whether a claim holds without the proof the policy asks for"}
@@ -43,7 +43,7 @@ decisions:
     rejected: ["Waiting on you", "change only the two reworded kinds", "keep No answer"]
   - id: D4
     question: What does the diff_only_set item explain, and where does the count come from?
-    answer: "The item says that no scenarios were approved before the change was built, how many scenarios grade it (the count in the graded diff set version, with the right singular or plural), that they were written with the change, and that a person decides whether they are enough. The dashboard composes this from the item's data and shows it in place of the reason message, on the item and in its answer dialog."
+    answer: "The item says that no scenarios were approved before the change was built, how many scenarios the diff set version the verdict holds has (with the right singular or plural), that they were written with the change and, when the set is graded at the head, that they grade it, and that a person decides whether they are enough. The dashboard composes this from the item's data and shows it in place of the reason message, on the item and in its answer dialog."
     by: agent
     why: "The count changes with each diff set version, so the page writes its own sentence from data it already has; tbrewer's sentence is the example to follow."
     rejected: ["put the count into the verdict reason message"]
@@ -90,11 +90,11 @@ decisions:
     why: "CLI readers have the same jargon problem, and the proof message has a plural mistake ('1 safe-because claims'). No test, spec or program in this repository matches either message, and the CLI prints them rather than parsing them (N4). Item ids come from rule and subject, not the message."
     rejected: ["keep both messages", "rewrite stored verdicts' messages"]
   - id: D11
-    question: Where do these requirements live, given goodflows/specs has no change-request-review spec yet and packet data per kind is specified in openspec/specs/change-request-review?
-    answer: "They are ADDED to goodflows/specs/change-request-dashboard and goodflows/specs/change-request-review."
+    question: How do these requirements relate to the durable specs, now that every openspec capability spec lives in goodflows/specs?
+    answer: "New behavior is ADDED to goodflows/specs/change-request-dashboard and goodflows/specs/change-request-review. The three migrated requirements it contradicts are MODIFIED: 'The detail page shows the review packet' (the message and the unanswered state), 'Members answer review items in the dashboard' (the two kinds' answer names) and 'Item data per kind' (version and graded in diff-only data)."
     by: agent
-    why: "goodflows change validate needs targets in goodflows/specs or a depends_on change for MODIFIED, so new behavior is ADDED; summarize-verdict-reasons made the same call (its D6)."
-    rejected: ["copy the whole openspec change-request-review spec into goodflows/specs within this change", "MODIFY summarize-verdict-reasons' 'Review items are grouped by kind and show their subject' as well (the added requirements only add to what it lists, and the added requirements already say what each card shows)"]
+    why: "The openspec specs were migrated into goodflows/specs and openspec/specs was deleted, so the migrated requirements are the durable text; leaving them unchanged would leave the spec contradicting the ADDED requirements once archived."
+    rejected: ["ADD only and leave the migrated requirements contradicting them", "MODIFY 'Review items are grouped by kind and show their subject' as well (the added requirements only add to what it lists)"]
   - id: D14
     question: Does a diff_only_set answer carry over to a new diff set version, and may add-review-answer-reapply re-apply it?
     answer: "No to both. Uploading a new diff set version supersedes every diff_only_set answer, the way it already supersedes diff_set_weakened answers, so the item needs an answer again. add-review-answer-reapply excludes diff_only_set from re-apply, as it excludes scenario_set_approval and diff_set_weakened. unproven_claim answers keep today's behavior."
@@ -112,7 +112,6 @@ left_to_builder:
   - "Exact wording of the two reason messages, as long as they carry what D10 lists and drop 'diff scenario set grades' and 'safe-because'."
   - "Wording of the answered state badges, the answer dialog titles, the open tasks a request_change answer creates, and the verdict summary counts for the two kinds, as long as neither uses 'diff-only' or 'unproven' and an answered item reads as being about the scenarios or the claim, not the change request (A2)."
   - "How the changed-file list is collapsed and labelled, as long as it is closed by default and lists every changed path at the head."
-  - "Keeping openspec/specs/change-request-review ('Diff-only set item' data) and openspec/specs/change-request-dashboard ('Members answer review items in the dashboard', 'The detail page shows the review packet') consistent with these requirements, as summarize-verdict-reasons did for its own."
   - "How each requirement is tested, with the bar that breaking the behavior of any Must scenario fails an automated test."
 ---
 
@@ -124,11 +123,13 @@ Two review items on a change request page ask a person for a decision without sa
 
 `GoodFlowsWeb.ChangeRequestLive.Show` labels groups and items from `@kinds` ("Diff-only scenario set", "Unproven claim"), labels buttons from `@answer_labels` shared by every kind, shows "No answer" from `state_label/1` for every unanswered item (already in the neutral style; only the text is the problem), and counts the kinds in the verdict summary as "diff-only set(s)" and "unproven claim(s)". Each group header shows the reason message from `GoodFlows.ChangeRequests.Rules`: "Only a diff scenario set grades this" and "N safe-because claims are proven below <level>"; the goodflows CLI prints the same messages for `cr verdict`.
 
+Every openspec capability spec now lives in goodflows/specs (openspec/specs was deleted).
+
 The diff-only item's subject row reads `data.version`, but `GoodFlows.Review.Packet` gives `diff_only_set` data only `digest`, `revision` and `scenarios` (`id`, `priority`, `result`, `run_id`), so only the digest shows. The page lists the diff set's scenarios in its diff set section, with an Accepted / Not accepted badge that only `diff_set_weakened` answers set.
 
 The unproven-claim item's data is `min_proof_level` and `claims` (`fact`, `location`, `proof`, `evidence`, `covers`); the line "Proof pointed, needs ran · <location>" was added by the `summarize-verdict-reasons` build (3f9f241). Proof levels are `stated` < `pointed` < `walked` < `ran`. The server checks neither `location` nor `evidence`, knows no repository URL, and serves no diff content beyond the claims document's hunks. Any member may answer either item; the approver rule applies only to set approvals and weakened diff sets.
 
-This change depends on `summarize-verdict-reasons`, built but not archived, which adds the grouped review items and their subjects this change rewords. The openspec change `add-review-answer-reapply`, not built, re-applies answers by item id, which this change keeps unchanged, and labels its actions after the answer (see D13 and D14).
+This change depends on `summarize-verdict-reasons`, now archived, which added the grouped review items and their subjects this change rewords. The unbuilt openspec change `add-review-answer-reapply`, to be rewritten as a goodflows change, re-applies answers by item id, which this change keeps unchanged, and labels its actions after the answer. It contradicts this change today: it makes diff_only_set answers re-applicable, names the action Re-approve for every kind, and MODIFIES 'The detail page shows the review packet' from older text. This change lands first; the rewritten goodflows change lists it in depends_on, excludes diff_only_set from re-apply, uses D2's verbs for these two kinds (D13, D14), and MODIFIES that requirement from this change's text.
 
 ## Approaches
 

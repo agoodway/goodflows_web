@@ -2,7 +2,7 @@
 format: qa-scenarios/2
 source: intent
 change: "reword-scenario-and-claim-review-items"
-specs: 63e274d
+specs: uncommitted
 review: null
 scenarios:
   - id: 1
@@ -12,12 +12,18 @@ scenarios:
       - capability: "change-request-dashboard"
         requirement: "An unanswered review item reads as needing an answer"
         implied: true
+      - capability: "change-request-dashboard"
+        requirement: "The detail page shows the review packet"
+        implied: true
   - id: 2
     name: "Diff-only item explains the decision and answers stay approve"
     priority: must
     covers:
       - capability: "change-request-dashboard"
         requirement: "The diff-only item says what the reviewer decides"
+        implied: true
+      - capability: "change-request-dashboard"
+        requirement: "Members answer review items in the dashboard"
         implied: true
   - id: 3
     name: "Diff-only item shows the set version, counts, results and link"
@@ -52,13 +58,13 @@ scenarios:
     priority: must
     covers:
       - capability: "change-request-review"
-        requirement: "Diff-only item data carries the set version"
+        requirement: "Item data per kind"
         implied: true
   - id: 8
     name: "Reworded reason messages keep item ids and earlier answers"
     priority: must
     covers:
-      - capability: "change-request-review"
+      - capability: "change-requests"
         requirement: "The diff-only and proof reasons explain themselves"
         implied: true
   - id: 10
@@ -77,7 +83,7 @@ scenarios:
         implied: true
   - id: 9
     name: "Confirming the diff-only item leaves the diff set Not accepted"
-    priority: should
+    priority: must
     covers:
       - capability: "change-request-dashboard"
         requirement: "The diff-only item says what the reviewer decides"
@@ -103,7 +109,7 @@ Run against a seeded GoodFlows dashboard with a project whose review policy has 
    - Expect: the group is titled "Confirm scenarios written with the change"; the item says no scenarios were approved before the change was built, that the 12 scenarios grading it were written with the change, and that a person decides whether they are enough; the words "diff-only" do not appear on the item.
    - Expect: its buttons say "Confirm these scenarios" and "Ask for more scenarios"; no button on the item says "Approve".
 2. Click "Confirm these scenarios" and confirm the dialog.
-   - Expect: the dialog uses the same words; `GET /api/v1/projects/<slug>/change-requests/<n>/review` returns the item with `answer.answer` `approve`.
+   - Expect: the dialog uses the same words; `GET /api/v1/projects/<slug>/change-requests/<n>/review` returns the item with `answer.answer` `approve`, and the item's state badge is about the scenarios and does not say Approved.
 
 ### 3. Diff-only item shows the set version, counts, results and link (Must)
 
@@ -116,11 +122,11 @@ Run against a seeded GoodFlows dashboard with a project whose review policy has 
 
 1. Look at the group for the claims with two facts below `ran`.
    - Expect: the group is titled "Check a claim yourself"; the item says 2 claims about why the change is safe have less proof than the policy asks for, says in plain words that the policy wants a command or test that ran, and does not use "safe-because", "unproven" or "false".
-   - Expect: its buttons say "Confirm the claim" and "Ask for stronger proof".
+   - Expect: its buttons say the plural form of "Confirm the claim" and "Ask for stronger proof".
 2. Click "Ask for stronger proof", enter a note and confirm.
-   - Expect: the API returns the item with `answer.answer` `request_change` and the note.
+   - Expect: the API returns the item with `answer.answer` `request_change` and the note, and the item's state badge is about the claims and does not say the change request was changed or rejected.
 3. Change the policy's `claims.min_proof_level` to `walked` and reload with one `pointed` fact left below it.
-   - Expect: the item says 1 claim, singular, and names the walked level's meaning instead of a run.
+   - Expect: the item says 1 claim, singular, names the walked level's meaning instead of a run, and its approve button says "Confirm the claim".
 
 ### 5. Each claim shows its proof, the wanted proof and what it points at (Must)
 
@@ -137,6 +143,8 @@ Run against a seeded GoodFlows dashboard with a project whose review policy has 
    - Expect: a changed files control is closed and no file path from it is visible.
 2. Open it.
    - Expect: it lists every path in the head's Git facts `diff.files`, the same number of paths as the seeded Git facts report, with the old path beside a renamed file.
+3. Trigger a page refresh, for example by having another member answer an unmapped file item.
+   - Expect: the list is still open.
 
 ### 7. API diff-only item data carries the version (Must)
 
@@ -148,8 +156,8 @@ Run against a seeded GoodFlows dashboard with a project whose review policy has 
 1. On a change request whose two items were answered before the change, note both items' ids and answers, deploy the change, and have the verdict recomputed at the same head, for example by setting a new review policy version with the same settings.
    - Expect: `goodflows cr verdict` prints the new diff-only message about scenarios written with the change and a proof message with the right singular or plural and no "safe-because".
    - Expect: the review packet shows the same item ids for both items, with their earlier answers still applied.
-2. Read a verdict stored before the change through the API.
-   - Expect: its reason messages are the old ones, unchanged.
+2. Read the merge report of a change request merged before the deploy.
+   - Expect: its stored reason messages are the old ones, unchanged.
 
 ### 10. Diff-only item for a set that does not name the head (Must)
 
@@ -163,10 +171,10 @@ Run against a seeded GoodFlows dashboard with a project whose review policy has 
    - Expect: the item shows "Needs an answer" and v2, and the API returns the item with `answer` null.
 2. Confirm the unproven-claim item, then upload a new diff set version.
    - Expect: the unproven-claim item keeps its answer.
-3. Push a new head with no other change after confirming the diff-only item.
+3. Once add-review-answer-reapply has landed, push a new head with no other change after confirming the diff-only item.
    - Expect: no action offers to re-apply the earlier diff-only answer.
 
-### 9. Confirming the diff-only item leaves the diff set Not accepted (Should)
+### 9. Confirming the diff-only item leaves the diff set Not accepted (Must)
 
 1. Confirm the diff-only item, then look at the diff set section.
    - Expect: the diff set still shows Not accepted, and the verdict's `scenarios.diff.accepted` is false.
