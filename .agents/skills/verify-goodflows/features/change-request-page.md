@@ -7,6 +7,8 @@ paths:
   - ".agents/skills/verify-goodflows/features/README.md"
   - "goodflows/changes/withdraw-review-answers/**"
   - "goodflows/changes/archive/*-withdraw-review-answers/**"
+  - "goodflows/specs/change-request-dashboard/**"
+  - "goodflows/specs/change-request-review/**"
 ---
 
 # Change request page

@@ -1,7 +1,7 @@
 ---
 format: goodflows-change/1
 id: withdraw-review-answers
-status: approved
+status: archived
 size: small
 door: two_way
 capabilities: [change-request-review, change-request-dashboard]
