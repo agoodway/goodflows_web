@@ -31,7 +31,7 @@ scenarios:
         implied: true
   - id: 4
     name: "Another member's approval can be withdrawn"
-    priority: must
+    priority: could
     covers:
       - capability: "change-request-review"
         requirement: "Members withdraw an approval in the dashboard"
@@ -83,7 +83,9 @@ Run against a local GoodFlows Web with two seeded account members and a project 
 1. On the item approved in scenario 1, click Unapprove.
    - Expect: no dialog opens; the item shows No answer and offers Approve again, the review count reads 0 of 1 cleared, the verdict is Needs review, and the event feed has one `answer_withdrawn` event for the item at the head.
 
-### 4. Another member's approval can be withdrawn (Must)
+### 4. Another member's approval can be withdrawn (Could)
+
+Needs a second member of the account, which the dashboard cannot add; the LiveView test "approve is one click and unapprove withdraws it, whoever approved" covers it with a second member's key.
 
 1. Have the first member approve the item, then sign in as the second member and click Unapprove on it.
    - Expect: the item shows No answer and the `answer_withdrawn` event's actor is the second member.
@@ -100,5 +102,5 @@ Run against a local GoodFlows Web with two seeded account members and a project 
 
 ### 7. Set approval items offer no Unapprove (Should)
 
-1. Approve the intent scenario set item from the review items.
-   - Expect: the item shows Approved and offers Reject, not Unapprove.
+1. On a change request whose policy requires an approved intent set, click Approve on the scenario set approval item.
+   - Expect: no dialog opens, the QA panel shows the intent set as Approved, and the item leaves the review items because its reason clears; no Unapprove is offered for it anywhere on the page.
