@@ -197,6 +197,14 @@ defmodule GoodFlows.ChangeRequests.GradingRulesTest do
 
       verdict = evaluate(grading: only)
       assert {"diff_only_set", "needs_review", []} in reasons(verdict)
+
+      assert [message] =
+               for(%{"rule" => "diff_only_set", "message" => m} <- verdict.reasons, do: m)
+
+      assert message ==
+               "No approved scenarios came before this change; a person must confirm " <>
+                 "the scenarios written with it are enough"
+
       refute Enum.any?(reasons(verdict), &(elem(&1, 0) == "scenario_set_missing"))
     end
 

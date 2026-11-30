@@ -270,7 +270,15 @@ defmodule GoodFlows.ChangeRequests.Rules do
   defp diff_only_reasons(%{diff: diff, intent: nil} = grading, policy) when diff != nil do
     case {require?(policy), policy.effective["scenarios"]["diff_only"]} do
       {true, "needs_review"} ->
-        [reason("diff_only_set", "needs_review", [], "Only a diff scenario set grades this")]
+        [
+          reason(
+            "diff_only_set",
+            "needs_review",
+            [],
+            "No approved scenarios came before this change; a person must confirm " <>
+              "the scenarios written with it are enough"
+          )
+        ]
 
       {true, "weakening"} when diff.graded and not grading.linked? ->
         Enum.map(Map.get(diff, :weakened, []), &weakened_reason(&1, diff))
@@ -678,11 +686,19 @@ defmodule GoodFlows.ChangeRequests.Rules do
             "proof_below_minimum",
             "needs_review",
             Enum.sort(facts),
-            "#{length(facts)} safe-because claims are proven below #{minimum}"
+            proof_message(length(facts), minimum)
           )
         ]
     end
   end
+
+  defp proof_message(1, minimum),
+    do:
+      "1 claim about why the change is safe has less proof than the policy's minimum, #{minimum}"
+
+  defp proof_message(count, minimum),
+    do:
+      "#{count} claims about why the change is safe have less proof than the policy's minimum, #{minimum}"
 
   defp rank(level), do: Enum.find_index(Document.proof_levels(), &(&1 == level))
 

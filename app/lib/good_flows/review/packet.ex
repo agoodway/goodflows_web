@@ -179,6 +179,8 @@ defmodule GoodFlows.Review.Packet do
 
     %{
       digest: set["digest"],
+      version: set["version"],
+      graded: set["graded"],
       revision: current && current.front_matter["revision"],
       scenarios: Enum.map(set["scenarios"] || [], &Map.take(&1, ~w(id priority result run_id)))
     }

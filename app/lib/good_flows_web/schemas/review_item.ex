@@ -13,7 +13,9 @@ defmodule GoodFlowsWeb.Schemas.ReviewItem do
 
     - `scenario_set_approval`: `digest`, `version`, `approved_digest` (last approved, or
       null), `changes` (weakening first)
-    - `diff_only_set`: `digest`, `revision`, `scenarios` (`id`, `priority`, `result`, `run_id`)
+    - `diff_only_set`: `digest`, `version` (the graded diff version), `graded` (whether
+      that version names the head), `revision`, `scenarios` (`id`, `priority`, `result`,
+      `run_id`). A new diff version supersedes its answer
     - `diff_set_weakened`: `id`, `change` (`removed` or `demoted`), `from_priority`,
       `to_priority`, `version` and `digest` (the current diff version), `baseline`
       (`version`, `digest`), `edited_musts` (IDs that are `must` in both versions with a
