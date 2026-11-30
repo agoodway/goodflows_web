@@ -332,6 +332,7 @@ defmodule GoodFlowsWeb.Api.V1.CacheEntryControllerTest do
     test "an exact hit returns metadata and a download URL", ctx do
       entry = entry_fixture(ctx.project, scope: "feature/login", size: 52_428_800)
       entry_fixture(ctx.project, key: entry.key, scope: "main")
+      before = DateTime.utc_now(:second)
 
       body =
         ctx.sk_conn
@@ -349,8 +350,10 @@ defmodule GoodFlowsWeb.Api.V1.CacheEntryControllerTest do
       assert data["created_at"]
       assert data["download_url"] =~ entry.object_key
       assert data["download_url"] =~ "X-Amz-Expires=900"
+      # The server adds the TTL to the request's whole-second time.
       {:ok, expires, 0} = DateTime.from_iso8601(data["download_url_expires_at"])
-      assert_in_delta DateTime.diff(expires, DateTime.utc_now()), 900, 5
+      assert DateTime.compare(expires, DateTime.add(before, 900)) != :lt
+      assert DateTime.compare(expires, DateTime.add(DateTime.utc_now(:second), 900)) != :gt
     end
 
     test "falls back to main; never reads another branch; no scope reads main only", ctx do
