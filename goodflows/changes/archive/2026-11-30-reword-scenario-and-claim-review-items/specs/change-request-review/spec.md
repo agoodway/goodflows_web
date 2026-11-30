@@ -1,8 +1,8 @@
 ## ADDED Requirements
 
 ### Requirement: A new diff set version clears diff-only answers
-Refs: D14, A2
-Storing a new diff set version SHALL supersede every `diff_only_set` answer of the change request, as it supersedes `diff_set_weakened` answers, so the item has no answer until someone answers it again. A `diff_only_set` answer MUST NOT be re-applied to a later head. `unproven_claim` answers SHALL keep today's behavior.
+Refs: D14, D16, A2
+Storing a new diff set version SHALL supersede every `diff_only_set` answer of the change request, as it supersedes `diff_set_weakened` answers, and every `open` task those answers created SHALL become `stale`, so the item has no answer until someone answers it again. A `diff_only_set` answer MUST NOT be re-applied to a later head. `unproven_claim` answers SHALL keep today's behavior.
 
 ## MODIFIED Requirements
 

@@ -39,8 +39,8 @@ defmodule GoodFlows.Review do
   actor, once every `diff_set_weakened` item of the stored
   verdict has a current `approve`. The accepted digest becomes the diff
   baseline, so the recompute drops those reasons. Storing a diff version
-  supersedes every `diff_set_weakened` answer
-  (`supersede_diff_answers/1`), so they count only while the diff digest
+  supersedes every `diff_set_weakened` and `diff_only_set` answer
+  (`supersede_diff_answers/1`), so they count only while the diff version
   they were given on is current.
   """
   import Ecto.Query
@@ -532,10 +532,11 @@ defmodule GoodFlows.Review do
   end
 
   @doc """
-  Supersedes every current `diff_set_weakened` answer of the change
-  request, at every head, and makes their `open` tasks `stale`. Called in
-  the transaction that stores a diff version, before its recompute, so an
-  answer given on one diff digest never counts for another.
+  Supersedes every current `diff_set_weakened` and `diff_only_set` answer
+  of the change request, at every head, and makes their `open` tasks
+  `stale`. Called in the transaction that stores a diff version, before
+  its recompute, so an answer given on one diff version never counts for
+  another.
   """
   @spec supersede_diff_answers(ChangeRequest.t()) :: :ok
   def supersede_diff_answers(%ChangeRequest{id: id}) do
@@ -545,7 +546,7 @@ defmodule GoodFlows.Review do
       Repo.update_all(
         from(a in Answer,
           where:
-            a.change_request_id == ^id and a.kind == "diff_set_weakened" and
+            a.change_request_id == ^id and a.kind in ~w(diff_set_weakened diff_only_set) and
               is_nil(a.superseded_at),
           select: a.id
         ),
