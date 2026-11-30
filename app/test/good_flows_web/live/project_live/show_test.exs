@@ -83,11 +83,33 @@ defmodule GoodFlowsWeb.ProjectLive.ShowTest do
 
     crumbs =
       document
-      |> LazyHTML.query(~s(nav[aria-label="Breadcrumb"] li))
+      |> LazyHTML.query(~s(nav[aria-label="Breadcrumb"] > ol > li))
       |> Enum.map(&(&1 |> LazyHTML.text() |> String.replace("/", "") |> String.trim()))
 
-    assert crumbs == ["Dashboard", "Projects", "web"]
+    assert ["Dashboard", "Projects", "web" <> _menu] = crumbs
     assert has_element?(view, ~s(#sidebar a[aria-current="page"]), "Projects")
+  end
+
+  test "the slug crumb links to its overview and its menu switches projects", ctx do
+    project_fixture(ctx.account, %{slug: "api"})
+    project_fixture(account_fixture(), %{slug: "secret"})
+    {:ok, view, _html} = live(ctx.conn, path(ctx) <> "/runs")
+
+    menu = ~s(nav[aria-label="Breadcrumb"] .menu-panel)
+    projects = "/dashboard/accounts/#{ctx.account.id}/projects"
+
+    assert has_element?(
+             view,
+             ~s(nav[aria-label="Breadcrumb"] > ol > li > a[href="#{projects}/web"])
+           )
+
+    assert has_element?(view, ~s(#{menu} a[href="#{projects}/web"][aria-current="true"]), "web")
+    refute has_element?(view, menu, "secret")
+
+    assert {:error, {:live_redirect, %{to: to}}} =
+             view |> element(~s(#{menu} a[href="#{projects}/api"])) |> render_click()
+
+    assert to == "#{projects}/api"
   end
 
   test "a project of another account redirects with Project not found", ctx do

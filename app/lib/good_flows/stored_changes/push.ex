@@ -1,7 +1,8 @@
 defmodule GoodFlows.StoredChanges.Push do
   @moduledoc """
-  Validates a stored change push: a JSON body of exactly `files` (path to
-  file text) and `source` (exactly `commit`, `branch` and `dirty`).
+  Validates a stored change push: a JSON body of `files` (path to file
+  text), `source` (exactly `commit`, `branch` and `dirty`) and optional
+  `artifacts`, declarations checked by `GoodFlows.StoredChanges.Artifacts`.
 
   Checks, in order, each answered `422` with errors keyed by what is at
   fault (`source.commit`, `files.<path>`, `files.change.md.status`):
@@ -13,7 +14,10 @@ defmodule GoodFlows.StoredChanges.Push do
       `specs/<capability>/spec.md` (`<capability>` one or more
       `/`-separated `[a-z0-9][a-z0-9-]*` segments), at most 512 bytes, and
       no file contains U+0000
-    * at most 100 files and 2,097,152 bytes of file text
+    * at most 100 files and 2,097,152 bytes of file text; artifacts do
+      not count toward either, and every declaration is well formed
+    * every citation in `qa-scenarios.md`'s text names a declared artifact
+      with its SHA-256
     * `change.md` is present with front matter `format`
       `goodflows-change/1`, an `id` of 1 to 64 bytes matching
       `[a-z0-9][a-z0-9-]*` and a `status` of `proposed`, `approved` or
@@ -32,6 +36,7 @@ defmodule GoodFlows.StoredChanges.Push do
   alias GoodFlows.FrontMatter
   alias GoodFlows.JsonDocument
   alias GoodFlows.ScenarioSets.Document
+  alias GoodFlows.StoredChanges.Artifacts
   alias GoodFlows.TestReports.Shape
 
   @segment "[a-z0-9][a-z0-9-]*"
@@ -59,6 +64,7 @@ defmodule GoodFlows.StoredChanges.Push do
           capabilities: [String.t()] | nil,
           depends_on: [String.t()] | nil,
           files: %{String.t() => String.t()},
+          artifacts: [Artifacts.t()],
           digest: binary(),
           source: %{commit: String.t() | nil, branch: String.t() | nil, dirty: boolean()}
         }
@@ -84,15 +90,19 @@ defmodule GoodFlows.StoredChanges.Push do
   @spec validate(term()) :: {:ok, t()} | {:error, {:invalid_body, DocumentErrors.errors()}}
   def validate(body) do
     with :ok <- check_shape(body),
-         :ok <- check_files(body["files"]),
+         artifacts = Map.get(body, "artifacts", []),
+         :ok <- check_files(body["files"], artifacts),
+         :ok <- check_citations(body["files"]["qa-scenarios.md"], artifacts),
          {:ok, fields} <- read_change(body["files"]["change.md"]),
          :ok <- check_scenarios(body["files"]["qa-scenarios.md"], fields.change_id) do
       source = body["source"]
+      artifacts = Artifacts.normalize(artifacts)
 
       {:ok,
        Map.merge(fields, %{
          files: body["files"],
-         digest: digest(body["files"]),
+         artifacts: artifacts,
+         digest: digest(body["files"], artifacts),
          source: %{commit: source["commit"], branch: source["branch"], dirty: source["dirty"]}
        })}
     end
@@ -125,7 +135,13 @@ defmodule GoodFlows.StoredChanges.Push do
          "dirty" => :boolean
        }}
 
-    spec = {:object, %{"files" => {:fun, &files_shape/2, :files}, "source" => source}}
+    spec =
+      {:object,
+       %{
+         "files" => {:fun, &files_shape/2, :files},
+         "source" => source,
+         "artifacts" => {:optional, {:fun, fn _artifacts, _path -> [] end, :artifacts}}
+       }}
 
     case Shape.check(body, spec, []) do
       [] -> :ok
@@ -136,7 +152,7 @@ defmodule GoodFlows.StoredChanges.Push do
   defp files_shape(files, _path) when is_map(files), do: []
   defp files_shape(_files, path), do: [{path, "must be an object from path to file text"}]
 
-  defp check_files(files) do
+  defp check_files(files, artifacts) do
     path_errors = Enum.flat_map(Enum.sort(files), &file_errors/1)
 
     limit_errors =
@@ -159,11 +175,20 @@ defmodule GoodFlows.StoredChanges.Push do
         do: [],
         else: [{"files.change.md", "is required; push the change directory's change.md"}]
 
-    case path_errors ++ limit_errors ++ required do
+    case path_errors ++ limit_errors ++ required ++ Artifacts.errors(artifacts) do
       [] -> :ok
       errors -> invalid(render(errors))
     end
   end
+
+  defp check_citations(text, artifacts) when is_binary(text) do
+    case Artifacts.citation_errors(text, artifacts) do
+      [] -> :ok
+      errors -> invalid(render(errors))
+    end
+  end
+
+  defp check_citations(_text, _artifacts), do: :ok
 
   defp text_bytes(files),
     do:
@@ -284,8 +309,11 @@ defmodule GoodFlows.StoredChanges.Push do
 
   defp invalid(errors), do: {:error, {:invalid_body, errors}}
 
-  # Each path and text is length-prefixed, so no two file sets share a digest input.
-  defp digest(files) do
+  # Each path and text is length-prefixed, so no two file sets share a
+  # digest input. Artifacts (path and SHA-256, by path) follow a marker no
+  # path length can equal, and a push without artifacts keeps the digest
+  # of its files alone, as versions stored before artifacts existed have.
+  defp digest(files, artifacts) do
     data =
       files
       |> Enum.sort()
@@ -293,6 +321,14 @@ defmodule GoodFlows.StoredChanges.Push do
         [<<byte_size(path)::64>>, path, <<byte_size(text)::64>>, text]
       end)
 
-    :crypto.hash(:sha256, data)
+    marked =
+      if artifacts == [],
+        do: [],
+        else: [
+          <<-1::64>>
+          | Enum.map(artifacts, &[<<byte_size(&1.path)::64>>, &1.path, &1.sha256])
+        ]
+
+    :crypto.hash(:sha256, [data | marked])
   end
 end

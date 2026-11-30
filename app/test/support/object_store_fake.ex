@@ -287,6 +287,10 @@ defmodule GoodFlows.Caches.ObjectStore.Fake do
     Agent.update(__MODULE__, &put_in(&1, [:objects, object_key], object))
   end
 
+  @doc "The headers signed into the last presigned PUT of `object_key`, or `nil`."
+  @spec signed_headers(String.t()) :: map() | nil
+  def signed_headers(object_key), do: Agent.get(__MODULE__, &get_in(&1, [:signed, object_key]))
+
   @doc "Whether the store holds `object_key`."
   @spec exists?(String.t()) :: boolean()
   def exists?(object_key), do: Agent.get(__MODULE__, &Map.has_key?(&1.objects, object_key))

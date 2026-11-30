@@ -71,14 +71,15 @@ defmodule GoodFlows.ChangeRequests.Rules do
   @gated ~w(needs_review blocked)
 
   @typedoc """
-  A compiled policy: its version, effective document, `paths` regexes and
-  `evidence.ignore_paths` regexes.
+  A compiled policy: its version, effective document, `paths` regexes,
+  `evidence.ignore_paths` regexes, and `coverage.ignore_paths` regexes.
   """
   @type policy :: %{
           required(:version) => non_neg_integer(),
           required(:effective) => map(),
           required(:globs) => [{String.t(), String.t(), Regex.t()}],
-          optional(:ignore) => [Regex.t()]
+          optional(:ignore) => [Regex.t()],
+          optional(:coverage_ignore) => [Regex.t()]
         }
 
   @typedoc "The newest clean run of a required workflow on the head, or nil."
@@ -463,7 +464,7 @@ defmodule GoodFlows.ChangeRequests.Rules do
     FeatureIndex.map_files(
       document["diff"]["files"],
       grading.index.features,
-      Map.get(policy, :ignore, [])
+      Map.get(policy, :ignore, []) ++ Map.get(policy, :coverage_ignore, [])
     )
   end
 

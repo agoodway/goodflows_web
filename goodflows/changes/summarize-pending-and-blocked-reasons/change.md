@@ -71,6 +71,12 @@ decisions:
     by: agent
     why: "The page refreshes on every project event, and a list that closes under the reader while they read it is a bug."
     rejected: []
+  - id: D10
+    question: "How does this change keep the rule, added on main while it was built, that a mergeable merge folds its cleared needs-review reasons into one 'Review cleared before merge' line naming each rule?"
+    answer: "It keeps the folded line, with a Cleared badge and the review count, but names the cleared reasons as plain item counts by kind (such as 1 one-way door) instead of rule names, and leaves them out of the closed list."
+    by: agent
+    why: "Found while building: main's fix 5bdceae landed after this change was approved. Keeping the fold respects that fix; naming rules would break G2 and D5, which tbrewer set."
+    rejected: [name each rule as main did, drop the folded line]
 left_to_builder:
   - "Exact wording of each phrase and sentence, as long as it follows D5, uses no internal term, and says no more than the reason (A2). The table tbrewer approved in the thread is the starting point."
   - "When reasons of one kind share a phrase with a count and when each gets its own phrase, as long as a reader can tell how many there are."

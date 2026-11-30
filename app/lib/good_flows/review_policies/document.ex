@@ -58,7 +58,11 @@ defmodule GoodFlows.ReviewPolicies.Document do
     },
     "paths" => [],
     "size" => %{"max_changed_files" => 40, "max_changed_lines" => 1500},
-    "coverage" => %{"unmapped_areas" => "ignore", "undriven_features" => "ignore"},
+    "coverage" => %{
+      "unmapped_areas" => "ignore",
+      "undriven_features" => "ignore",
+      "ignore_paths" => []
+    },
     "merge" => %{"lease_ttl" => "10m", "regrade_merge_result" => true}
   }
 
@@ -78,6 +82,7 @@ defmodule GoodFlows.ReviewPolicies.Document do
     size.max_changed_lines
     coverage.unmapped_areas
     coverage.undriven_features
+    coverage.ignore_paths
     merge.lease_ttl
     merge.regrade_merge_result
   )
@@ -170,7 +175,8 @@ defmodule GoodFlows.ReviewPolicies.Document do
        "coverage" =>
          section(%{
            "unmapped_areas" => {:enum, @outcomes},
-           "undriven_features" => {:enum, @outcomes}
+           "undriven_features" => {:enum, @outcomes},
+           "ignore_paths" => {:list, glob_spec(), max: @max_globs}
          }),
        "merge" =>
          section(%{

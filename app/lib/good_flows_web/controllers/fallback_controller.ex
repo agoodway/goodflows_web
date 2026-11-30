@@ -71,6 +71,49 @@ defmodule GoodFlowsWeb.FallbackController do
     })
   end
 
+  def call(conn, {:error, {:uploads_missing, paths}}) do
+    conn
+    |> put_status(:conflict)
+    |> json(%{
+      errors: %{
+        error: "uploads_missing",
+        detail:
+          "These artifacts are not in the object store with their declared size and " <>
+            "SHA-256: #{Enum.join(paths, ", ")}; upload them, or send the push again for " <>
+            "fresh upload URLs, then commit again",
+        paths: paths
+      }
+    })
+  end
+
+  def call(conn, {:error, {:artifact_size_mismatch, %{sha256: sha256, size: size, path: path}}}) do
+    conn
+    |> put_status(:unprocessable_entity)
+    |> json(%{
+      errors: %{
+        error: "artifact_size_mismatch",
+        detail:
+          "#{path} declares sha256 #{sha256}, which this project stores with size #{size}; " <>
+            "declare the file's real size",
+        sha256: sha256,
+        size: size
+      }
+    })
+  end
+
+  def call(conn, {:error, {:artifact_quota_exceeded, cap}}) do
+    conn
+    |> put_status(507)
+    |> json(%{
+      errors: %{
+        detail:
+          "The push's new artifacts would bring the project's artifact storage over its cap " <>
+            "of #{cap} bytes; delete stored changes the project no longer needs, or push " <>
+            "smaller artifacts"
+      }
+    })
+  end
+
   def call(conn, {:error, {:stored_change_linked, change_requests}}) do
     numbers = Enum.map_join(change_requests, ", ", &"##{&1.number} (#{&1.state})")
 
@@ -109,6 +152,12 @@ defmodule GoodFlowsWeb.FallbackController do
     conn
     |> put_status(:service_unavailable)
     |> json(%{errors: %{detail: "Artifacts need object storage, which is not configured"}})
+  end
+
+  def call(conn, {:error, {:object_store_unconfigured, detail}}) when is_binary(detail) do
+    conn
+    |> put_status(:service_unavailable)
+    |> json(%{errors: %{detail: detail}})
   end
 
   def call(conn, {:error, {:invalid_body, errors}}) when is_map(errors) do

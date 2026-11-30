@@ -64,6 +64,8 @@ defmodule GoodFlowsWeb.Api.V1.CacheKeyControllerTest do
 
   describe "mint" do
     test "a bound read-write key with a TTL", ctx do
+      before = DateTime.utc_now(:second)
+
       body =
         ctx.sk_conn
         |> mint(ctx.project, %{
@@ -78,8 +80,7 @@ defmodule GoodFlowsWeb.Api.V1.CacheKeyControllerTest do
       assert %{"token" => "ck_" <> _, "access" => "read_write", "scope" => "feature/login"} =
                body["data"]
 
-      {:ok, expires_at, 0} = DateTime.from_iso8601(body["data"]["expires_at"])
-      assert_in_delta DateTime.diff(expires_at, DateTime.utc_now()), 3600, 5
+      assert_expires_in(body, before, 3600)
 
       key = Repo.get!(ApiKey, body["data"]["id"])
       assert key.type == :cache_write
@@ -93,9 +94,9 @@ defmodule GoodFlowsWeb.Api.V1.CacheKeyControllerTest do
     end
 
     test "omitting ttl_seconds gives 21,600 seconds", ctx do
+      before = DateTime.utc_now(:second)
       body = ctx.sk_conn |> mint(ctx.project, %{"access" => "read"}) |> json_response(201)
-      {:ok, expires_at, 0} = DateTime.from_iso8601(body["data"]["expires_at"])
-      assert_in_delta DateTime.diff(expires_at, DateTime.utc_now()), 21_600, 5
+      assert_expires_in(body, before, 21_600)
     end
 
     test "a named read key without expiry", ctx do
@@ -305,5 +306,13 @@ defmodule GoodFlowsWeb.Api.V1.CacheKeyControllerTest do
 
       assert lookup(token, ctx.project) |> json_response(404)
     end
+  end
+
+  # The server sets expires_at to the request's whole-second time plus the TTL,
+  # so it lies between the TTL added to the clock read before and after the call.
+  defp assert_expires_in(body, before, ttl) do
+    {:ok, expires_at, 0} = DateTime.from_iso8601(body["data"]["expires_at"])
+    assert DateTime.compare(expires_at, DateTime.add(before, ttl)) != :lt
+    assert DateTime.compare(expires_at, DateTime.add(DateTime.utc_now(:second), ttl)) != :gt
   end
 end

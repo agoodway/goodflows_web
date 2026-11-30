@@ -13,6 +13,7 @@ defmodule GoodFlows.StoredChangesConcurrencyTest do
   alias Ecto.Adapters.SQL.Sandbox
   alias GoodFlows.Accounts
   alias GoodFlows.Accounts.{Account, User}
+  alias GoodFlows.Caches.ObjectStore.Fake
   alias GoodFlows.ChangeRequests
   alias GoodFlows.ChangeRequests.ChangeRequest
   alias GoodFlows.Repo
@@ -31,7 +32,18 @@ defmodule GoodFlows.StoredChangesConcurrencyTest do
 
     on_exit(fn ->
       unboxed(fn ->
+        project_id = Ecto.UUID.dump!(ctx.project.id)
+        Repo.delete_all(from p in "stored_change_pushes", where: p.project_id == ^project_id)
         Repo.delete_all(from c in Change, where: c.project_id == ^ctx.project.id)
+        Repo.delete_all(from o in "stored_change_objects", where: o.project_id == ^project_id)
+
+        # The delete trigger queued those objects; committed queue rows would
+        # reach other tests' cache sweeps.
+        Repo.delete_all(
+          from d in "cache_object_deletions",
+            where: like(d.object_key, ^"stored-changes/#{ctx.project.id}/%")
+        )
+
         Repo.delete_all(from c in ChangeRequest, where: c.account_id == ^ctx.account.id)
         Repo.delete_all(from a in Account, where: a.id == ^ctx.account.id)
         Repo.delete_all(from u in User, where: u.id == ^ctx.user.id)
@@ -93,6 +105,42 @@ defmodule GoodFlows.StoredChangesConcurrencyTest do
 
     assert Enum.count(results, &match?({:ok, :created, _v, nil}, &1)) == 1
     assert Enum.sort(replaced) == Enum.to_list(1..9)
+  end
+
+  test "concurrent commits of pending pushes keep consecutive versions", ctx do
+    pending =
+      for i <- 1..5 do
+        bytes = "artifact #{i}"
+        digest = :sha256 |> :crypto.hash(bytes) |> Base.encode16(case: :lower)
+
+        artifact = %{
+          "path" => "artifacts/shot-#{i}.png",
+          "size" => byte_size(bytes),
+          "content_type" => "image/png",
+          "sha256" => digest
+        }
+
+        push = Map.put(body("add-login", "same text"), "artifacts", [artifact])
+
+        {:ok, :pending, %{push_id: push_id, uploads: [upload]}} =
+          unboxed(fn -> StoredChanges.push(ctx.project, ctx.api_key, push) end)
+
+        :ok = Fake.put(upload.url, upload.headers, bytes)
+        push_id
+      end
+
+    results =
+      race(5, fn i -> StoredChanges.commit(ctx.project, ctx.api_key, Enum.at(pending, i - 1)) end)
+
+    assert Enum.all?(results, &match?({:ok, :created, _version, _replaced}, &1))
+
+    numbers =
+      unboxed(fn -> Repo.all(from v in Version, order_by: v.version, select: v.version) end)
+
+    assert numbers == Enum.to_list(1..5)
+    replaced = for {:ok, :created, _v, number} <- results, do: number
+    assert Enum.count(replaced, &is_nil/1) == 1
+    assert replaced |> Enum.reject(&is_nil/1) |> Enum.sort() == [1, 2, 3, 4]
   end
 
   # Each racer reports its backend pid, so the test can wait until

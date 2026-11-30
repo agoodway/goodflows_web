@@ -78,7 +78,18 @@ defmodule GoodFlowsWeb.Schemas.ReviewPolicyDocument do
       coverage: %Schema{
         type: :object,
         additionalProperties: false,
-        properties: %{unmapped_areas: @outcome, undriven_features: @outcome}
+        properties: %{
+          unmapped_areas: @outcome,
+          undriven_features: @outcome,
+          ignore_paths: %Schema{
+            type: :array,
+            maxItems: 100,
+            items: %Schema{type: :string},
+            description:
+              "Globs of files left out of the feature mapping only, in addition to " <>
+                "`evidence.ignore_paths`; they still need evidence"
+          }
+        }
       },
       merge: %Schema{
         type: :object,

@@ -19,7 +19,10 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   request, the needs-review line counts review items by kind, each count
   linking to its group of review items, which are grouped by kind with
   each item's subject, and the list holds the reasons no item holds. A
-  merged change request summarizes every reason at merge the same way.
+  merged change request summarizes every reason at merge the same way,
+  except at a `mergeable` merge, where the cleared needs-review reasons
+  fold into one `Review cleared before merge` line. The needs-review
+  line carries a `Cleared` badge once every review item is cleared.
 
   On a `draft` or `open` change request, a member answers review items
   here (`GoodFlows.Review.answer/4` with a `dashboard` actor). The answer
@@ -52,6 +55,8 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   or bulk dialog and the open scenario rows.
   """
   use GoodFlowsWeb, :live_view
+
+  alias GoodFlowsWeb.Breadcrumbs
 
   import GoodFlowsWeb.ChangeRequestComponents
   import GoodFlowsWeb.WorkflowRunComponents
@@ -144,10 +149,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
          breadcrumbs: [
            %{label: "Dashboard", to: ~p"/dashboard/accounts/#{account.id}"},
            %{label: "Projects", to: projects},
-           %{
-             label: project.slug,
-             to: ~p"/dashboard/accounts/#{account.id}/projects/#{project.slug}"
-           },
+           Breadcrumbs.project(account, project),
            %{
              label: "Change requests",
              to: ~p"/dashboard/accounts/#{account.id}/projects/#{project.slug}/change-requests"
@@ -335,6 +337,13 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
         summary: Enum.reject(assigns.item_groups, &(&1.kind == "scenario_set_approval"))
       )
 
+    assigns =
+      assign(
+        assigns,
+        :summary_cleared?,
+        Enum.all?(assigns.summary, &(&1.cleared == length(&1.items)))
+      )
+
     ~H"""
     <div class="mx-auto max-w-5xl space-y-4 lg:space-y-6">
       <.header icon="hero-arrows-right-left">
@@ -394,7 +403,16 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
                 data-outcome={line.outcome}
                 class="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-base-300 py-2 text-sm first:pt-0 last:border-b-0 last:pb-0"
               >
-                <.verdict_badge state={line.outcome} />
+                <.status_badge
+                  :if={line.outcome == "needs_review" and @summary != [] and @summary_cleared?}
+                  kind="primary"
+                >
+                  Cleared
+                </.status_badge>
+                <.verdict_badge
+                  :if={!(line.outcome == "needs_review" and @summary != [] and @summary_cleared?)}
+                  state={line.outcome}
+                />
                 <%= for {entry, i} <- Enum.with_index(verdict_phrases(line, @summary)) do %>
                   <span :if={i > 0} aria-hidden="true" class="text-muted">·</span>
                   <.link
@@ -415,6 +433,24 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
                   · {cleared(@loaded.verdict)}
                 </span>
               </div>
+            </div>
+            <div
+              :if={@verdict_summary.cleared != []}
+              id="cleared-at-merge"
+              class={[
+                "flex flex-wrap items-center gap-x-2 gap-y-1 text-sm",
+                @verdict_summary.lines != [] && "mt-2 border-t border-base-300 pt-2"
+              ]}
+            >
+              <.status_badge kind="primary">Cleared</.status_badge>
+              <span>Review cleared before merge:</span>
+              <%= for {entry, i} <- Enum.with_index(@verdict_summary.cleared) do %>
+                <span :if={i > 0} aria-hidden="true" class="text-muted">·</span>
+                <span>{entry.text}</span>
+              <% end %>
+              <span :if={@loaded.verdict} class="font-mono text-xs text-muted">
+                · {cleared(@loaded.verdict)}
+              </span>
             </div>
             <details
               :if={@verdict_summary.sentences != []}
@@ -1415,6 +1451,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
       computed_at: verdict.computed_at
     }
 
+  # The rules whose review a mergeable merge had cleared, in reason order.
   defp may_answer?(_item, _may_approve?, nil), do: false
 
   defp may_answer?(%{kind: kind}, may_approve?, _membership) when kind in @approval_kinds,
@@ -2050,14 +2087,19 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   # The verdict panel's summary: one line of phrases per outcome, blocked
   # first, and one sentence per reason for the list below. On an active
   # change request, a needs-review reason that a review item holds is
-  # counted from the items (`@summary`) and has no sentence.
-  defp verdict_summary(nil, _packet, _ctx), do: %{lines: [], sentences: []}
+  # counted from the items (`@summary`) and has no sentence. At a
+  # mergeable merge, needs-review reasons fold into `cleared`.
+  defp verdict_summary(nil, _packet, _ctx), do: %{lines: [], sentences: [], cleared: []}
 
   defp verdict_summary(shown, packet, ctx) do
     item_rules = MapSet.new((packet && packet.items) || [], & &1.rule)
 
+    # At a mergeable merge every needs-review reason was cleared by review.
+    folded? = &(packet == nil and shown.state == "mergeable" and &1["outcome"] == "needs_review")
+    {cleared, reasons} = Enum.split_with(shown.reasons, folded?)
+
     rest =
-      shown.reasons
+      reasons
       |> Enum.reject(
         &(packet != nil and &1["outcome"] == "needs_review" and
             MapSet.member?(item_rules, &1["rule"]))
@@ -2076,7 +2118,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
       for reason <- rest,
           do: reason |> ReasonText.sentence(ctx) |> Map.put(:rule, reason["rule"])
 
-    %{lines: lines, sentences: sentences}
+    %{lines: lines, sentences: sentences, cleared: ReasonText.phrases(cleared, ctx)}
   end
 
   defp bulk_line(%{kind: "undriven_feature", data: data}),

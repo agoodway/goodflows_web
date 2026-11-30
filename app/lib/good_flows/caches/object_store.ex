@@ -150,6 +150,23 @@ defmodule GoodFlows.Caches.ObjectStore do
     Base.encode16(digest, case: :lower) <> "-" <> Integer.to_string(length(md5s))
   end
 
+  @doc """
+  Checks that `object_key` is in the store with `size` bytes and the
+  SHA-256 `sha256` (64 lowercase hex): `:ok`, `:bad` (missing or
+  different), or `:unavailable` when the store cannot answer.
+  """
+  @spec check(String.t(), non_neg_integer(), String.t()) :: :ok | :bad | :unavailable
+  def check(object_key, size, sha256) do
+    expected = sha256 |> Base.decode16!(case: :lower) |> Base.encode64()
+
+    case head(object_key) do
+      {:ok, %{size: ^size, checksum_sha256: ^expected}} -> :ok
+      {:ok, _info} -> :bad
+      {:error, :not_found} -> :bad
+      {:error, _reason} -> :unavailable
+    end
+  end
+
   @doc "See the `c:presign_put/2` callback."
   @spec presign_put(String.t(), map()) :: {String.t(), upload_headers()}
   def presign_put(object_key, opts), do: adapter().presign_put(object_key, opts)

@@ -21,6 +21,8 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
   """
   use GoodFlowsWeb, :live_view
 
+  alias GoodFlowsWeb.Breadcrumbs
+
   import GoodFlowsWeb.ChangeRequestComponents
   import GoodFlowsWeb.StoredChangeComponents
   import GoodFlowsWeb.WorkflowRunComponents
@@ -55,7 +57,7 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
            breadcrumbs: [
              %{label: "Dashboard", to: ~p"/dashboard/accounts/#{account.id}"},
              %{label: "Projects", to: ~p"/dashboard/accounts/#{account.id}/projects"},
-             %{label: project.slug}
+             Breadcrumbs.project(account, project, current_page?: true)
            ],
            refresh_scheduled: false
          )
