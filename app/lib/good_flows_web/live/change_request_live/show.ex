@@ -18,7 +18,10 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   holds), grouped by rule and outcome, and summarizes the rest as item
   counts by kind linking to the review items, which are grouped by kind
   with each item's subject. The counts carry a `Needs review` badge while
-  any item is open and a `Cleared` badge once every item is cleared. A
+  any item is open and a `Cleared` badge once every item is cleared. When
+  the stored verdict is `blocked` with `review.requested_changes` above 0,
+  the panel first says a reviewer asked for changes on that many items and
+  links to each item with a current `request_change` or `reject` answer. A
   merged change request lists every reason at merge, grouped the same way.
 
   On a `draft` or `open` change request, a member answers review items
@@ -338,7 +341,8 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
             do: Map.put(group, :entries, reason_entries(group, assigns.subject_context))
           ),
         summary: Enum.reject(assigns.item_groups, &(&1.kind == "scenario_set_approval")),
-        cleared_rules: cleared_rules(assigns.change_request, assigns.shown)
+        cleared_rules: cleared_rules(assigns.change_request, assigns.shown),
+        requested: requested_changes(assigns)
       )
 
     assigns =
@@ -393,6 +397,31 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
               The verdict has not been computed.
             </p>
           <% true -> %>
+            <div
+              :if={@requested}
+              id="requested-changes"
+              class="mb-3 space-y-1 border-b border-base-300 pb-3"
+            >
+              <div class="flex flex-wrap items-center gap-2">
+                <.verdict_badge state="blocked" />
+                <span class="text-sm">
+                  A reviewer asked for changes on {@requested.count} {if @requested.count == 1,
+                    do: "item",
+                    else: "items"}. Merging waits until those items are approved or a new head is reported.
+                </span>
+              </div>
+              <ul id="requested-changes-items" class="space-y-1 text-sm">
+                <li :for={item <- @requested.items} class="break-words">
+                  <.link
+                    href={"##{item_dom_id(item)}"}
+                    class="underline decoration-base-300 underline-offset-2 hover:decoration-current"
+                  >
+                    {kind_label(item.kind)}
+                  </.link>
+                  <span class="text-muted">· {state_label(item)}</span>
+                </li>
+              </ul>
+            </div>
             <p :if={@shown.reasons == []} id="no-reasons" class="text-sm">
               {if @change_request.state == "merged",
                 do: "Nothing blocked the merge",
@@ -1439,6 +1468,24 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
       policy_version: verdict.policy_version,
       computed_at: verdict.computed_at
     }
+
+  # On a draft or open change request whose stored verdict is blocked by
+  # reviewers' requests for changes: their count, and the packet items
+  # with a current request_change or reject answer, which stay listed
+  # after their tasks are done.
+  defp requested_changes(%{active?: true, shown: %{state: "blocked"}} = assigns) do
+    count = (assigns.loaded.verdict.review || %{})["requested_changes"] || 0
+
+    items =
+      for item <- (assigns.packet && assigns.packet.items) || [],
+          item.kind != "scenario_set_approval",
+          item_state(item) == "changes",
+          do: item
+
+    if count > 0, do: %{count: count, items: items}
+  end
+
+  defp requested_changes(_assigns), do: nil
 
   # The rules whose review a mergeable merge had cleared, in reason order.
   defp cleared_rules(%{state: "merged"}, %{state: "mergeable", reasons: reasons}),

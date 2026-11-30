@@ -56,10 +56,19 @@ defmodule GoodFlowsWeb.Schemas.Verdict do
       review: %Schema{
         type: :object,
         description:
-          "The number of review packet `items` at the head and how many are `cleared` " <>
-            "(a current `approve` or `choose` answer at the head). A `scenario_set_approval` item " <>
-            "is counted in `items` but never in `cleared`: the set's approval removes it.",
-        properties: %{items: %Schema{type: :integer}, cleared: %Schema{type: :integer}}
+          "The number of review packet `items` at the head, how many are `cleared` " <>
+            "(a current `approve` or `choose` answer at the head), and how many have " <>
+            "`requested_changes` (a current `request_change` or `reject` answer at the head). " <>
+            "A `needs_review` verdict with `requested_changes` above 0 is `blocked`, with " <>
+            "its reasons unchanged. A `scenario_set_approval` item is counted in `items` but " <>
+            "never in `cleared` or `requested_changes`: the set's approval removes it. " <>
+            "`requested_changes` is 0 on a verdict stored before the count existed.",
+        required: [:items, :cleared, :requested_changes],
+        properties: %{
+          items: %Schema{type: :integer},
+          cleared: %Schema{type: :integer},
+          requested_changes: %Schema{type: :integer}
+        }
       },
       computed_at: %Schema{type: :string, format: :"date-time"}
     }

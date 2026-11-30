@@ -797,7 +797,7 @@ defmodule GoodFlowsWeb.Api.V1.ReviewControllerTest do
 
       verdict = verdict(ctx.sk_conn, slug, 1)
       assert verdict["state"] == "mergeable"
-      assert verdict["review"] == %{"items" => 1, "cleared" => 1}
+      assert verdict["review"] == %{"items" => 1, "cleared" => 1, "requested_changes" => 0}
       assert [%{"rule" => "one_way_door"}] = verdict["reasons"]
     end
 
@@ -904,7 +904,7 @@ defmodule GoodFlowsWeb.Api.V1.ReviewControllerTest do
              } = task
 
       assert task["head"] == sha(1)
-      assert verdict(ctx.sk_conn, slug, 1)["state"] == "needs_review"
+      assert verdict(ctx.sk_conn, slug, 1)["state"] == "blocked"
 
       _ =
         ctx.sk_conn
@@ -1036,16 +1036,20 @@ defmodule GoodFlowsWeb.Api.V1.ReviewControllerTest do
         })
         |> json_response(201)
 
-      assert %{"state" => "needs_review", "review" => %{"items" => 3, "cleared" => 2}} =
-               verdict(ctx.sk_conn, slug, 1)
+      assert %{
+               "state" => "blocked",
+               "review" => %{"items" => 3, "cleared" => 2, "requested_changes" => 1}
+             } = verdict(ctx.sk_conn, slug, 1)
 
       _ =
         ctx.sk_conn
         |> answer(slug, 1, q2["id"], %{"head" => head, "answer" => "choose", "option" => "b"})
         |> json_response(201)
 
-      assert %{"state" => "mergeable", "review" => %{"items" => 3, "cleared" => 3}} =
-               verdict(ctx.sk_conn, slug, 1)
+      assert %{
+               "state" => "mergeable",
+               "review" => %{"items" => 3, "cleared" => 3, "requested_changes" => 0}
+             } = verdict(ctx.sk_conn, slug, 1)
     end
 
     test "blocked stays blocked with every item approved", ctx do

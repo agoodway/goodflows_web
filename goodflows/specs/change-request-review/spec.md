@@ -356,7 +356,7 @@ When an `approve` answer leaves every `diff_set_weakened` item answered `approve
 
 #### Scenario: One of two weakenings accepted
 - **WHEN** `diff_set_weakened` items exist for `S3` and `S5` on digest `d2` and only `S3` is answered `approve`
-- **THEN** no decision is recorded on `d2`, the verdict stays `needs_review`, and its `review` is `{"items": 2, "cleared": 1}`
+- **THEN** no decision is recorded on `d2`, the verdict stays `needs_review`, and its `review` is `{"items": 2, "cleared": 1, "requested_changes": 0}`
 
 #### Scenario: Decision records the completing answer
 - **WHEN** member M approves the item for `S3` and member N then approves the item for `S5` on digest `d2`

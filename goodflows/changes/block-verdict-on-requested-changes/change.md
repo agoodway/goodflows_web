@@ -66,6 +66,18 @@ decisions:
     by: agent
     why: "The merge report stores no review object, and adding one needs a migration this small change does not otherwise need"
     rejected: ["store review with the merge report"]
+  - id: D9
+    question: What does a client read for requested_changes when the change request has no stored verdict?
+    answer: "Nothing: the verdict stays null and GET verdict stays 404, as D5 says. requested_changes is 0 only on a verdict that is returned, including one whose stored review predates this change or is missing"
+    by: agent
+    why: "Found while building: the requirement 'The verdict's review object counts requested changes' said requested_changes is 0 when the change request has no stored verdict, which contradicts D5; the API returns no verdict object to carry it, and the code keeps D5's null and 404"
+    rejected: ["invent a verdict with requested_changes 0 when none is stored"]
+  - id: D10
+    question: Where do the durable rewrites D6 names live?
+    answer: "In goodflows/specs/change-requests/spec.md and goodflows/specs/change-request-review/spec.md. The requirements and the scenario D6 names are rewritten there; openspec/specs no longer exists"
+    by: agent
+    why: "Found while building: D6 names openspec/specs/change-requests, but the openspec specs were migrated to goodflows/specs before this change was built, so the rewrites D6 asks for were made in the migrated files"
+    rejected: ["recreate openspec/specs/change-requests to hold the rewrites"]
 left_to_builder:
   - "Where in the verdict panel the requested-changes explanation sits and its wording, within the requirement 'The verdict panel says when a reviewer's request blocks merging'"
   - "Where in the recompute the block is applied, as long as the verdict rules never read answers or tasks and reasons stay as the rules give them"

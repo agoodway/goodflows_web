@@ -148,10 +148,14 @@ defmodule GoodFlowsWeb.Api.V1.ChangeRequestJSON do
       scenarios: verdict.scenarios || %{"intent" => nil, "diff" => nil},
       coverage: coverage(verdict.coverage, redact?),
       counted_runs: verdict.counted_runs,
-      review: verdict.review || %{"items" => 0, "cleared" => 0},
+      review: review(verdict.review),
       computed_at: DateTime.to_iso8601(verdict.computed_at)
     }
   end
+
+  # A review stored before `requested_changes` existed, or none, reads 0.
+  defp review(review),
+    do: Map.merge(%{"items" => 0, "cleared" => 0, "requested_changes" => 0}, review || %{})
 
   defp coverage(nil, _redact?), do: %{"version" => nil, "unmapped_areas" => [], "features" => []}
   defp coverage(coverage, false), do: coverage

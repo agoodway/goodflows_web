@@ -340,8 +340,10 @@ defmodule GoodFlowsWeb.ApiSpec do
         context. `POST …/review/items/{item_id}/answers` answers an item at
         a `head` (`approve`, `reject`, `request_change` or `choose`). A
         `needs_review` verdict becomes `mergeable` once every item has a
-        current `approve` or `choose` at the head; `blocked` and `pending`
-        are never overridden. A new head starts a full review, and makes
+        current `approve` or `choose` at the head, and `blocked` while any
+        item has a current `request_change` or `reject` there (the verdict's
+        `review.requested_changes` counts them; its reasons stay those of the
+        rules); `blocked` and `pending` are never overridden. A new head starts a full review, and makes
         open tasks `stale`. `request_change` and `reject` create tasks the
         author agent lists at `…/tasks` and closes with
         `…/tasks/{task_id}/done`. These routes take private keys only.

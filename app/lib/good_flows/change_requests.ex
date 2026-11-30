@@ -31,7 +31,9 @@ defmodule GoodFlows.ChangeRequests do
   never recomputed.
 
   A recompute resolves a `needs_review` verdict with the review answers at
-  the head (`GoodFlows.Review.Items.resolve/3`) and records a
+  the head (`GoodFlows.Review.Items.resolve/3`): `mergeable` when every
+  item is cleared, `blocked` while an item has a current `request_change`
+  or `reject` answer, with the rules' reasons unchanged. It records a
   `verdict_changed` event when anything the verdict shows changed: its
   state, head, policy version, reasons, scenarios, coverage, counted runs
   or review counts. State changes and merge reports record
@@ -58,6 +60,8 @@ defmodule GoodFlows.ChangeRequests do
   a close closes them with `closed`.
   """
   import Ecto.Query
+
+  require Logger
 
   alias GoodFlows.Accounts.{Account, ApiKey}
   alias GoodFlows.ChangeRequests.{ChangeRequest, Claims, ClaimsDocument, Event}
@@ -1576,5 +1580,61 @@ defmodule GoodFlows.ChangeRequests do
       end)
 
     count
+  end
+
+  @doc """
+  Recomputes every `draft` and `open` change request of every project,
+  each in its own transaction under its row lock (`FOR UPDATE`, the lock
+  answers take). A change request that left `draft` and `open` before its
+  turn is skipped. A change request whose recompute raises is rolled back
+  and logged with its project and number, and the run goes on to the next
+  one. Returns how many were recomputed and the
+  `"<project slug>#<number>"` of each one that failed. Run once after a
+  deploy that changes how a verdict is computed from stored inputs
+  (`GoodFlows.Release.recompute_active_verdicts/0`); it is safe to run
+  again, and a run with no input change since the last one changes no
+  verdict and records no event.
+  """
+  @spec recompute_active() :: {non_neg_integer(), [String.t()]}
+  def recompute_active do
+    from(c in ChangeRequest,
+      join: p in assoc(c, :project),
+      where: c.state in @active_states,
+      order_by: [c.project_id, c.number],
+      select: {c.id, p.id, p.slug, c.number}
+    )
+    |> Repo.all()
+    |> Enum.reduce({0, []}, fn {id, project_id, slug, number}, {count, failed} ->
+      case recompute_locked(id) do
+        {:ok, true} ->
+          {count + 1, failed}
+
+        {:ok, false} ->
+          {count, failed}
+
+        {:error, error} ->
+          Logger.error(
+            "Could not recompute the verdict of change request ##{number} of project " <>
+              "#{slug} (#{project_id}); it was left as it was and the run went on. " <>
+              "Fix it and run bin/recompute_verdicts again.\n" <> error
+          )
+
+          {count, failed ++ ["#{slug}##{number}"]}
+      end
+    end)
+  end
+
+  defp recompute_locked(id) do
+    {:ok, recomputed?} =
+      Repo.transaction(fn ->
+        change_request =
+          Repo.one(from c in ChangeRequest, where: c.id == ^id, lock: "FOR UPDATE")
+
+        change_request != nil and recompute(change_request) == :ok
+      end)
+
+    {:ok, recomputed?}
+  rescue
+    exception -> {:error, Exception.format(:error, exception, __STACKTRACE__)}
   end
 end

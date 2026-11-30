@@ -2023,4 +2023,100 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
              )
     end
   end
+
+  describe "requested changes in the verdict panel" do
+    test "a request for changes made in the dashboard explains the block and links to the item",
+         ctx do
+      cr = create!(ctx)
+      one_way!(ctx, cr.number, sha(1))
+      door_id = item_id(ctx, cr.number, "one_way_door")
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+      refute has_element?(view, "#requested-changes")
+
+      view |> element("##{door_id}-request_change") |> render_click()
+      view |> form("#answer-form", answer: %{note: "add a down migration"}) |> render_submit()
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+      assert has_element?(view, "#header-verdict", "Blocked")
+      assert has_element?(view, "#verdict-panel #requested-changes", "Blocked")
+
+      assert has_element?(
+               view,
+               "#requested-changes",
+               "A reviewer asked for changes on 1 item"
+             )
+
+      assert has_element?(view, "#requested-changes a[href='##{door_id}']")
+
+      [task] =
+        ctx.sk_conn
+        |> get(cr_path(ctx.slug, cr.number, "/tasks"))
+        |> json_response(200)
+        |> Map.fetch!("data")
+
+      _ =
+        ctx.sk_conn
+        |> post(cr_path(ctx.slug, cr.number, "/tasks/#{task["id"]}/done"))
+        |> json_response(200)
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+      assert has_element?(view, "#requested-changes a[href='##{door_id}']")
+      assert has_element?(view, "##{door_id}-state", "Change requested")
+    end
+
+    test "two requested items are counted and each is linked", ctx do
+      cr = create!(ctx)
+
+      one_way!(ctx, cr.number, sha(1), %{
+        "questions" => [
+          %{
+            "id" => "q1",
+            "text" => "Keep the old route?",
+            "options" => ["keep", "drop"],
+            "recommendation" => "keep"
+          }
+        ]
+      })
+
+      packet = packet(ctx.sk_conn, ctx.slug, cr.number)
+
+      for {kind, body} <- [
+            {"one_way_door", %{"answer" => "request_change", "note" => "add a down migration"}},
+            {"question", %{"answer" => "request_change", "note" => "neither option"}}
+          ] do
+        ctx.sk_conn
+        |> answer(ctx.slug, cr.number, item!(packet, kind)["id"], Map.put(body, "head", sha(1)))
+        |> json_response(201)
+      end
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+      assert has_element?(view, "#requested-changes", "A reviewer asked for changes on 2 items")
+
+      assert has_element?(
+               view,
+               "#requested-changes a[href='##{item_id(ctx, cr.number, "one_way_door")}']"
+             )
+
+      assert has_element?(
+               view,
+               "#requested-changes a[href='##{item_id(ctx, cr.number, "question")}']"
+             )
+    end
+
+    test "a change request blocked only by a failing rule shows no requested-changes line",
+         ctx do
+      policy!(ctx.sk_conn, ctx.slug, %{"evidence" => %{"required_workflows" => ["ci"]}})
+      cr = create!(ctx)
+      one_way!(ctx, cr.number, sha(1))
+
+      _ =
+        ctx.sk_conn
+        |> post_json("/api/v1/projects/#{ctx.slug}/workflow-runs", run_document(sha(1), "failed"))
+        |> json_response(201)
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+      assert has_element?(view, "#header-verdict", "Blocked")
+      refute has_element?(view, "#requested-changes")
+    end
+  end
 end

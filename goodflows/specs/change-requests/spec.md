@@ -518,7 +518,7 @@ Responses to a `pk_` key SHALL be redacted without changing stored rows or addin
 - **THEN** `description` and `opened_by.user_id` are null and the history entries have `user_id` null
 
 ### Requirement: The verdict has four states
-A change request's verdict SHALL have `state` `pending` (an input is missing at the head), `blocked` (an input fails), `needs_review` (rules fired that need a person) or `mergeable` (no rule fired, or every reason is a `needs_review` reason cleared by answers at the head). It MUST carry the `head` (or null), the `policy_version`, `reasons`, the input digests under `inputs`, and `computed_at`. A verdict is computed in `draft` and `open`.
+A change request's verdict SHALL have `state` `pending` (an input is missing at the head), `blocked` (an input fails, or a reviewer's current `request_change` or `reject` answer at the head holds a `needs_review` verdict), `needs_review` (rules fired that need a person) or `mergeable` (no rule fired, or every reason is a `needs_review` reason cleared by answers at the head). It MUST carry the `head` (or null), the `policy_version`, `reasons`, the input digests under `inputs`, and `computed_at`. A verdict is computed in `draft` and `open`.
 
 #### Scenario: Nothing fired
 - **WHEN** a change request has Git facts and claims for head `H`, every required workflow passed on `H`, and no rule fires
@@ -529,7 +529,7 @@ A change request's verdict SHALL have `state` `pending` (an input is missing at 
 - **THEN** its verdict is computed and is not `pending` because of the state
 
 ### Requirement: The verdict takes the highest-precedence outcome
-The verdict `state` MUST be the highest-precedence outcome of all rules that fired, with precedence `pending`, then `blocked`, then `needs_review`, and `mergeable` when no rule fired or every reason that fired is a `needs_review` reason cleared by answers at the head. `reasons` MUST list every rule that fired, cleared or not, ordered by outcome precedence, then `rule`, then `subject`.
+The verdict `state` MUST be the highest-precedence outcome of all rules that fired, with precedence `pending`, then `blocked`, then `needs_review`, and `mergeable` when no rule fired or every reason that fired is a `needs_review` reason cleared by answers at the head. When that outcome is `needs_review` and a packet item other than `scenario_set_approval` has a current `request_change` or `reject` answer at the head, the state MUST be `blocked`. `reasons` MUST list every rule that fired, cleared or not, ordered by outcome precedence, then `rule`, then `subject`.
 
 #### Scenario: Pending outranks blocked
 - **WHEN** required workflow `ci` failed on the head and required workflow `e2e` has no run on it
@@ -942,7 +942,7 @@ Each change request SHALL keep the set of verify runs that counted in any verdic
 - **THEN** R stays recorded as counted by change request 42
 
 ### Requirement: Answers resolve needs_review
-A verdict whose highest-precedence outcome is `needs_review` SHALL become `mergeable` when every review packet item at the current head has a current answer of `approve` or `choose`. A reason is cleared when every item made from it is, so an `open_items` reason needs all of its `question` and `open_item` items. An item whose current answer is `request_change` or `reject`, or that has no answer, MUST keep the verdict at `needs_review`. The reasons MUST stay in the verdict after they are cleared, except `diff_set_weakened` reasons, which are gone once the answers accept the diff digest and make it the baseline.
+A verdict whose highest-precedence outcome is `needs_review` SHALL become `mergeable` when every review packet item at the current head has a current answer of `approve` or `choose`. A reason is cleared when every item made from it is, so an `open_items` reason needs all of its `question` and `open_item` items. An item that has no answer MUST keep the verdict at `needs_review`. An item other than `scenario_set_approval` whose current answer at the head is `request_change` or `reject` MUST make the verdict `blocked`, with its `reasons` as the rules give them, until no item has such an answer at the head. The reasons MUST stay in the verdict after they are cleared, except `diff_set_weakened` reasons, which are gone once the answers accept the diff digest and make it the baseline.
 
 #### Scenario: All items approved
 - **WHEN** change request 42 has `one_way_door` and `size` items at head `a1b2c3d…`, and both are answered `approve` at that head
@@ -950,7 +950,7 @@ A verdict whose highest-precedence outcome is `needs_review` SHALL become `merge
 
 #### Scenario: One item asks for a change
 - **WHEN** one of two items is answered `approve` and the other `request_change`
-- **THEN** the verdict stays `needs_review`
+- **THEN** the verdict is `blocked` and its reasons are the same `needs_review` reasons as before
 
 #### Scenario: Question answered by choose
 - **WHEN** the only item is a `question` answered `choose` with option `keep`
@@ -983,15 +983,15 @@ The verdict SHALL be recomputed inside the transaction that stores an answer, re
 - **THEN** the verdict read right after the `201` is `mergeable`
 
 ### Requirement: The verdict reports review progress
-The verdict response SHALL include `review` with `items` (the number of packet items at the head) and `cleared` (the number with a current `approve` or `choose` answer at the head). A `scenario_set_approval` item is counted in `items` but never in `cleared`: it is cleared only by the set's approval, which removes it from the packet.
+The verdict response SHALL include `review` with `items` (the number of packet items at the head), `cleared` (the number with a current `approve` or `choose` answer at the head) and `requested_changes` (the number with a current `request_change` or `reject` answer at the head; `0` when the stored `review` predates it). A `scenario_set_approval` item is counted in `items` but never in `cleared` or `requested_changes`: it is cleared only by the set's approval, which removes it from the packet.
 
 #### Scenario: Progress counts
 - **WHEN** a head has 3 items, 2 answered `approve` and 1 answered `request_change`
-- **THEN** the verdict has `review` `{"items": 3, "cleared": 2}`
+- **THEN** the verdict has `review` `{"items": 3, "cleared": 2, "requested_changes": 1}`
 
 #### Scenario: New head resets progress
 - **WHEN** a new head is reported with 3 items
-- **THEN** the verdict has `review` `{"items": 3, "cleared": 0}`
+- **THEN** the verdict has `review` `{"items": 3, "cleared": 0, "requested_changes": 0}`
 
 ### Requirement: A change request may name a parent
 

@@ -1,12 +1,12 @@
 ## ADDED Requirements
 
 ### Requirement: A requested change blocks a needs_review verdict
-Refs: D1, D6, D7, G1
+Refs: D1, D6, D7, D10, G1
 When the verdict rules give `needs_review` and at least one packet item other than `scenario_set_approval` has a current `request_change` or `reject` answer at the head, the stored verdict state SHALL be `blocked`. The verdict's `reasons` SHALL stay exactly as the rules give them. A verdict the rules give as `pending` or `blocked` SHALL keep that state, and the `mergeable` resolution for fully cleared items SHALL keep today's behavior.
 
 ### Requirement: The verdict's review object counts requested changes
-Refs: D2, D5, G2, A1
-Every verdict the API returns SHALL carry `review.requested_changes`, the number of packet items other than `scenario_set_approval` whose current answer at the head is `request_change` or `reject`. It SHALL be `0` when there are none, when the stored `review` predates this change, and when the change request has no stored verdict. `items` and `cleared` SHALL keep their meaning and values.
+Refs: D2, D5, D9, G2, A1
+Every verdict the API returns SHALL carry `review.requested_changes`, the number of packet items other than `scenario_set_approval` whose current answer at the head is `request_change` or `reject`. It SHALL be `0` when there are none, when the stored `review` predates this change, and when the stored `review` is missing. A change request with no stored verdict SHALL keep returning a null verdict, and `GET` verdict SHALL keep its `404`. `items` and `cleared` SHALL keep their meaning and values.
 
 ### Requirement: The block follows the current answers at the head
 Refs: D3, A2

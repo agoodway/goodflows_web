@@ -263,7 +263,7 @@ defmodule GoodFlowsWeb.Api.V1.ChangeRequestGradingFlowTest do
                v3["data"]["scenarios"]["diff"]
 
       assert v3["data"]["reasons"] == []
-      assert v3["data"]["review"] == %{"items" => 0, "cleared" => 0}
+      assert v3["data"]["review"] == %{"items" => 0, "cleared" => 0, "requested_changes" => 0}
     end
   end
 

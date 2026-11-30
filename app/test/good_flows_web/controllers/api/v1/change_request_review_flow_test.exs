@@ -174,7 +174,7 @@ defmodule GoodFlowsWeb.Api.V1.ChangeRequestReviewFlowTest do
 
       verdict = verdict(ctx.sk_conn, ctx.slug, 1)
       assert verdict["state"] == "needs_review"
-      assert verdict["review"] == %{"items" => 2, "cleared" => 1}
+      assert verdict["review"] == %{"items" => 2, "cleared" => 1, "requested_changes" => 0}
       assert decisions(ctx, 2) == []
     end
 
@@ -232,7 +232,7 @@ defmodule GoodFlowsWeb.Api.V1.ChangeRequestReviewFlowTest do
 
       assert %{"state" => "open", "note" => "S3 must stay a Must"} = task
       assert %{"answer" => %{"answer" => "reject"}} = weakened!(ctx, "S3")
-      assert verdict(ctx.sk_conn, ctx.slug, 1)["state"] == "needs_review"
+      assert verdict(ctx.sk_conn, ctx.slug, 1)["state"] == "blocked"
     end
 
     test "rejecting twice with the same note adds one decision row", ctx do
@@ -270,7 +270,7 @@ defmodule GoodFlowsWeb.Api.V1.ChangeRequestReviewFlowTest do
       assert decisions(ctx, 3) == []
       verdict = verdict(ctx.sk_conn, ctx.slug, 1)
       assert verdict["state"] == "needs_review"
-      assert verdict["review"] == %{"items" => 2, "cleared" => 1}
+      assert verdict["review"] == %{"items" => 2, "cleared" => 1, "requested_changes" => 0}
     end
   end
 end
