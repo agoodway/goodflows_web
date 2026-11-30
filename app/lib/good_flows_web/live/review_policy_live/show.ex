@@ -16,6 +16,8 @@ defmodule GoodFlowsWeb.ReviewPolicyLive.Show do
   """
   use GoodFlowsWeb, :live_view
 
+  alias GoodFlowsWeb.Breadcrumbs
+
   import GoodFlowsWeb.ChangeRequestComponents, only: [format_time: 1]
 
   alias GoodFlows.Accounts
@@ -55,7 +57,8 @@ defmodule GoodFlowsWeb.ReviewPolicyLive.Show do
     {"coverage", "Coverage",
      [
        {"unmapped_areas", "Outcome when a changed file has no feature"},
-       {"undriven_features", "Outcome when a changed feature has no verification run"}
+       {"undriven_features", "Outcome when a changed feature has no verification run"},
+       {"ignore_paths", "Paths left out of coverage only"}
      ]},
     {"merge", "Merge",
      [
@@ -82,10 +85,7 @@ defmodule GoodFlowsWeb.ReviewPolicyLive.Show do
            breadcrumbs: [
              %{label: "Dashboard", to: ~p"/dashboard/accounts/#{account.id}"},
              %{label: "Projects", to: ~p"/dashboard/accounts/#{account.id}/projects"},
-             %{
-               label: project.slug,
-               to: ~p"/dashboard/accounts/#{account.id}/projects/#{project.slug}"
-             },
+             Breadcrumbs.project(account, project),
              %{label: "Review policy"}
            ],
            refresh_scheduled: false

@@ -44,6 +44,7 @@ paths:
   - "app/lib/good_flows/project_events.ex"
   - ".agents/skills/verify-goodflows/features/change-requests-api.md"
   - "goodflows/specs/change-requests/**"
+  - "goodflows/specs/feature-index/**"
 ---
 
 # Change requests API

@@ -17,13 +17,26 @@ defmodule GoodFlows.ReviewPolicies.Glob do
   @spec error(term()) :: String.t() | nil
   def error(glob) when is_binary(glob) do
     cond do
-      glob == "" -> "can't be blank"
-      byte_size(glob) > @max_bytes -> "is too long"
-      Regex.match?(@control, glob) -> "must not contain control characters"
-      String.starts_with?(glob, "/") -> "must be relative"
-      String.contains?(glob, @forbidden) -> "is invalid"
-      partial_double_star?(glob) -> "is invalid"
-      true -> nil
+      glob == "" ->
+        "can't be blank"
+
+      byte_size(glob) > @max_bytes ->
+        "is too long"
+
+      Regex.match?(@control, glob) ->
+        "must not contain control characters"
+
+      String.starts_with?(glob, "/") ->
+        "must be relative"
+
+      String.contains?(glob, @forbidden) ->
+        "must not contain [ ] { } or \\; write each alternative as its own glob"
+
+      partial_double_star?(glob) ->
+        "must use ** only as a whole path segment, such as a/**/b.ex; use * within a segment"
+
+      true ->
+        nil
     end
   end
 

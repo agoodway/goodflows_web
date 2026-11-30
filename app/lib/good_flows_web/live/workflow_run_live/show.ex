@@ -16,6 +16,8 @@ defmodule GoodFlowsWeb.WorkflowRunLive.Show do
   """
   use GoodFlowsWeb, :live_view
 
+  alias GoodFlowsWeb.Breadcrumbs
+
   import GoodFlowsWeb.ChangeRequestComponents
   import GoodFlowsWeb.WorkflowRunComponents
 
@@ -44,7 +46,7 @@ defmodule GoodFlowsWeb.WorkflowRunLive.Show do
          breadcrumbs: [
            %{label: "Dashboard", to: ~p"/dashboard/accounts/#{account.id}"},
            %{label: "Projects", to: projects},
-           %{label: project.slug, to: ~p"/dashboard/accounts/#{account.id}/projects/#{slug}"},
+           Breadcrumbs.project(account, project),
            %{label: "Runs", to: ~p"/dashboard/accounts/#{account.id}/projects/#{slug}/runs"},
            %{label: String.slice(run_id, 0, 8)}
          ],

@@ -333,7 +333,15 @@ defmodule GoodFlows.Review.Packet do
       if feature do
         regexes = Enum.map(feature["paths"], &Glob.compile/1)
 
+        ignore =
+          Enum.map(
+            inputs.effective["evidence"]["ignore_paths"] ++
+              inputs.effective["coverage"]["ignore_paths"],
+            &Glob.compile/1
+          )
+
         for file <- diff_files(inputs),
+            not FeatureIndex.ignored?(file, ignore),
             path <- Enum.filter([file["path"], file["old_path"]], &is_binary/1),
             Enum.any?(regexes, &Glob.match?(&1, path)),
             uniq: true,

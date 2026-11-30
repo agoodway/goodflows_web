@@ -868,6 +868,37 @@ defmodule GoodFlowsWeb.Api.V1.ReviewControllerTest do
     end
   end
 
+  test "an undriven feature item leaves out files the mapping leaves out", ctx do
+    slug = ctx.project.slug
+
+    policy!(ctx.sk_conn, slug, %{
+      "coverage" => %{"undriven_features" => "needs_review", "ignore_paths" => ["app/config/**"]}
+    })
+
+    _ = create_cr(ctx.sk_conn, slug)
+
+    _ =
+      ctx.sk_conn
+      |> post_json("/api/v1/projects/#{slug}/feature-index", %{
+        "features" => [feature("lib", ["lib/**", "app/config/**", "docs/**"])]
+      })
+      |> json_response(201)
+
+    ignored = [file("app/config/runtime.exs"), file("docs/usage.md")]
+    facts!(ctx.sk_conn, slug, 1, sha(1), files: ignored)
+    claims!(ctx.sk_conn, slug, 1, sha(1), %{"cr" => 1})
+    assert items(packet(ctx.sk_conn, slug, 1), "undriven_feature") == []
+
+    facts!(ctx.sk_conn, slug, 1, sha(2), files: [file("lib/a.ex") | ignored])
+    claims!(ctx.sk_conn, slug, 1, sha(2), %{"cr" => 1})
+
+    assert item!(packet(ctx.sk_conn, slug, 1), "undriven_feature")["data"] == %{
+             "id" => "lib",
+             "title" => "Feature lib",
+             "paths" => ["lib/a.ex"]
+           }
+  end
+
   test "weakened diff set item: data, and the author is 403 under other_member", ctx do
     slug = ctx.project.slug
 

@@ -377,6 +377,84 @@ defmodule GoodFlows.ChangeRequests.GradingRulesTest do
              )
     end
 
+    test "coverage.ignore_paths leaves files out of the mapping but not out of evidence" do
+      policy =
+        strict(%{
+          "coverage" => %{
+            "unmapped_areas" => "needs_review",
+            "undriven_features" => "ignore",
+            "ignore_paths" => ["config/**"]
+          }
+        })
+
+      verdict =
+        evaluate(policy: policy, files: [file("config/runtime.exs"), file("other/new.ex")])
+
+      assert reasons(verdict) == [{"unmapped_area", "needs_review", ["other/new.ex"]}]
+      assert verdict.coverage["unmapped_areas"] == ["other/new.ex"]
+
+      docs_only = [commit(10, ["lib/a.ex"]), commit(11, ["docs/usage.md"])]
+      config_only = [commit(10, ["lib/a.ex"]), commit(11, ["config/runtime.exs"])]
+      assert Grading.counts?(sha(10), sha(11), docs_only, policy.ignore)
+      refute Grading.counts?(sha(10), sha(11), config_only, policy.ignore)
+    end
+
+    test "coverage.ignore_paths: a rename or copy needs path and old_path each in either list" do
+      policy =
+        strict(%{
+          "evidence" => %{"ignore_paths" => ["docs/**"]},
+          "coverage" => %{
+            "unmapped_areas" => "needs_review",
+            "undriven_features" => "ignore",
+            "ignore_paths" => ["app/config/**"]
+          }
+        })
+
+      moved = &file(&1, %{"status" => &3, "old_path" => &2})
+
+      into_config = moved.("app/config/x.exs", "app/lib/x.ex", "renamed")
+      verdict = evaluate(policy: policy, files: [into_config])
+      assert reasons(verdict) == [{"unmapped_area", "needs_review", ["app/config/x.exs"]}]
+
+      out_of_config = moved.("app/lib/x.ex", "app/config/x.exs", "copied")
+      verdict = evaluate(policy: policy, files: [out_of_config])
+      assert reasons(verdict) == [{"unmapped_area", "needs_review", ["app/lib/x.ex"]}]
+
+      mixed = [
+        moved.("app/config/runtime.exs", "docs/runtime.md", "renamed"),
+        moved.("docs/config.md", "app/config/config.exs", "copied")
+      ]
+
+      verdict = evaluate(policy: policy, files: mixed)
+      assert reasons(verdict) == []
+      assert verdict.coverage["unmapped_areas"] == []
+    end
+
+    test "coverage.ignore_paths keeps path_match and size counting the file" do
+      policy =
+        strict(%{
+          "paths" => [%{"glob" => "app/config/runtime.exs", "outcome" => "needs_review"}],
+          "size" => %{"max_changed_files" => 1, "max_changed_lines" => 5},
+          "coverage" => %{
+            "unmapped_areas" => "needs_review",
+            "undriven_features" => "ignore",
+            "ignore_paths" => ["app/config/**"]
+          }
+        })
+
+      files = [file("lib/a.ex"), file("app/config/runtime.exs", %{"additions" => 5})]
+      verdict = evaluate(policy: policy, files: files)
+
+      assert reasons(verdict) == [
+               {"max_changed_files", "needs_review", []},
+               {"max_changed_lines", "needs_review", []},
+               {"path_match", "needs_review",
+                ["app/config/runtime.exs", "app/config/runtime.exs"]}
+             ]
+
+      assert verdict.coverage["unmapped_areas"] == []
+    end
+
     test "feature_index_missing replaces both coverage rules; off when both ignore" do
       verdict = evaluate(grading: grading(index: nil))
       assert reasons(verdict) == [{"feature_index_missing", "pending", []}]
