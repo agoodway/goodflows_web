@@ -2,7 +2,7 @@
 format: qa-scenarios/2
 source: intent
 change: "switch-dashboard-routing-to-account-slug"
-specs: 4720623
+specs: "4720623"
 review: null
 scenarios:
   - id: 1
