@@ -224,7 +224,8 @@ defmodule GoodFlows.FeatureIndex do
   end
 
   @doc """
-  Whether a `git-facts` file matches `evidence.ignore_paths`: its `path`
+  Whether a `git-facts` file matches `evidence.ignore_paths` or
+  `GoodFlows.ReviewPolicies.Document.builtin_ignore_paths/0`: its `path`
   and, for a rename or copy, its `old_path` must each match an `ignore`
   regex.
   """

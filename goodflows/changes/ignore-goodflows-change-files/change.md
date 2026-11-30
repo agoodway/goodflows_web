@@ -60,6 +60,12 @@ decisions:
     by: user
     why: "Accepted recommendation: counting earlier CI runs reverses an existing rule and would reach every project's whole ignore list, not just goodflows files; it can be planned as its own change."
     rejected: ["also count earlier required-workflow runs in this change"]
+  - id: D8
+    question: Does a review packet for a verdict stored before the deploy apply the built-in paths to an undriven_feature item's paths?
+    answer: "Yes. Packets are built when read, so a packet built after the deploy leaves goodflows change and spec Markdown files out of an undriven_feature item's paths, including for a verdict stored before. The stored verdict and its reasons are not rewritten."
+    by: agent
+    why: "Found while building: the packet reads the verdict's stored policy version and adds the current built-in globs, the same list the verdict now uses, and no requirement said what an older verdict's packet shows. Keeping the stored policy's own list out of the built-ins would need a second ignore list for packets only."
+    rejected: ["keep goodflows Markdown files in packets of verdicts stored before the deploy"]
 left_to_builder:
   - "Where the built-in globs are defined and how they join the compiled ignore list, as long as policy versions, data.policy and data.effective do not change."
   - "Layout and wording of the built-in globs on the policy page, as long as each is shown and marked as built in rather than set by the project."

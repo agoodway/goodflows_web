@@ -72,7 +72,8 @@ defmodule GoodFlows.ChangeRequests.Rules do
 
   @typedoc """
   A compiled policy: its version, effective document, `paths` regexes,
-  `evidence.ignore_paths` regexes, and `coverage.ignore_paths` regexes.
+  `evidence.ignore_paths` regexes with `Document.builtin_ignore_paths/0`
+  added, and `coverage.ignore_paths` regexes.
   """
   @type policy :: %{
           required(:version) => non_neg_integer(),

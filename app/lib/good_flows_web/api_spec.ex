@@ -321,8 +321,8 @@ defmodule GoodFlowsWeb.ApiSpec do
         documents: one agent grading one commit against one stored set.
         Artifacts are uploaded like cache entries: presigned PUTs, then
         `…/verify-runs/{run_id}/commit`. Only final, clean runs count, on the
-        head or on an earlier commit followed only by `evidence.ignore_paths`
-        changes.
+        head or on an earlier commit followed only by changes to files that
+        match `evidence.ignore_paths` or the policy's `builtin_ignore_paths`.
 
         `/api/v1/projects/{project}/feature-index` holds the synced features
         and their path globs; the verdict maps changed files to features and

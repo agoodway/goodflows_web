@@ -17,7 +17,8 @@ defmodule GoodFlowsWeb.Schemas.ReviewPolicyVersion do
       :note,
       :written_by,
       :inserted_at,
-      :active_settings
+      :active_settings,
+      :builtin_ignore_paths
     ],
     properties: %{
       version: %Schema{type: :integer, minimum: 0},
@@ -35,6 +36,14 @@ defmodule GoodFlowsWeb.Schemas.ReviewPolicyVersion do
         type: :array,
         items: %Schema{type: :string},
         description: "Dotted settings that take effect in this server version"
+      },
+      builtin_ignore_paths: %Schema{
+        type: :array,
+        items: %Schema{type: :string},
+        description:
+          "Globs the server always leaves out of evidence and coverage, on top of " <>
+            "`effective.evidence.ignore_paths`. A policy cannot remove them, and they are " <>
+            "not part of `policy` or `effective`"
       }
     }
   })
