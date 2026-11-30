@@ -2089,27 +2089,21 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   # change request, a needs-review reason that a review item holds is
   # counted from the items (`@summary`) and has no sentence. At a
   # mergeable merge, needs-review reasons fold into `cleared`.
+  @outcomes ~w(blocked pending needs_review)
+
   defp verdict_summary(nil, _packet, _ctx), do: %{lines: [], sentences: [], cleared: []}
 
   defp verdict_summary(shown, packet, ctx) do
     item_rules = MapSet.new((packet && packet.items) || [], & &1.rule)
-
-    # At a mergeable merge every needs-review reason was cleared by review.
-    folded? = &(packet == nil and shown.state == "mergeable" and &1["outcome"] == "needs_review")
-    {cleared, reasons} = Enum.split_with(shown.reasons, folded?)
+    {cleared, reasons} = Enum.split_with(shown.reasons, &folded?(&1, shown, packet))
 
     rest =
       reasons
-      |> Enum.reject(
-        &(packet != nil and &1["outcome"] == "needs_review" and
-            MapSet.member?(item_rules, &1["rule"]))
-      )
-      |> Enum.sort_by(
-        &Enum.find_index(~w(blocked pending needs_review), fn o -> o == &1["outcome"] end)
-      )
+      |> Enum.reject(&(packet != nil and item_reason?(&1, item_rules)))
+      |> Enum.sort_by(&Enum.find_index(@outcomes, fn o -> o == &1["outcome"] end))
 
     lines =
-      for outcome <- ~w(blocked pending needs_review),
+      for outcome <- @outcomes,
           reasons = Enum.filter(rest, &(&1["outcome"] == outcome)),
           reasons != [] or (outcome == "needs_review" and packet != nil),
           do: %{outcome: outcome, phrases: ReasonText.phrases(reasons, ctx)}
@@ -2120,6 +2114,15 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
 
     %{lines: lines, sentences: sentences, cleared: ReasonText.phrases(cleared, ctx)}
   end
+
+  # At a mergeable merge every needs-review reason was cleared by review.
+  defp folded?(%{"outcome" => "needs_review"}, %{state: "mergeable"}, nil), do: true
+  defp folded?(_reason, _shown, _packet), do: false
+
+  defp item_reason?(%{"outcome" => "needs_review", "rule" => rule}, item_rules),
+    do: MapSet.member?(item_rules, rule)
+
+  defp item_reason?(_reason, _item_rules), do: false
 
   defp bulk_line(%{kind: "undriven_feature", data: data}),
     do: Enum.join(Enum.filter([data[:title], data[:id]], & &1), " · ")
