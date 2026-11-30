@@ -55,7 +55,7 @@ A project with no written version SHALL have current version `0`: a default that
 - `claims`: `one_way_door` `needs_review`, `min_proof_level` `ran`, `open_items` `needs_review`.
 - `paths` `[]`, because sensitive paths depend on the project's language and layout.
 - `size`: `max_changed_files` `40`, `max_changed_lines` `1500`.
-- `coverage`: `unmapped_areas` and `undriven_features` `ignore`.
+- `coverage`: `unmapped_areas` and `undriven_features` `ignore`, `ignore_paths` `[]`.
 - `merge`: `lease_ttl` `10m`, `regrade_merge_result` true. The merge-result check applies only to a change request whose verdict grades a scenario set, so version 0 needs no merge-result run either.
 
 #### Scenario: New project
@@ -123,7 +123,7 @@ The write body MUST contain `previous_version` (a nonnegative integer), `policy`
 - **THEN** the API responds `422` with an error on `policy.format` and stores nothing
 
 ### Requirement: Each section holds fixed keys
-The allowed keys SHALL be: `scenarios`: `require_approved_intent`, `should_failures`, `spec_gaps`, `approver`, `diff_only`; `evidence`: `required_workflows`, `ignore_paths`; `claims`: `one_way_door`, `min_proof_level`, `open_items`; `paths`: a list of `{glob, outcome}`; `size`: `max_changed_files`, `max_changed_lines`; `coverage`: `unmapped_areas`, `undriven_features`; `merge`: `lease_ttl`, `regrade_merge_result`. Any other key MUST return `422` on that key.
+The allowed keys SHALL be: `scenarios`: `require_approved_intent`, `should_failures`, `spec_gaps`, `approver`, `diff_only`; `evidence`: `required_workflows`, `ignore_paths`; `claims`: `one_way_door`, `min_proof_level`, `open_items`; `paths`: a list of `{glob, outcome}`; `size`: `max_changed_files`, `max_changed_lines`; `coverage`: `unmapped_areas`, `undriven_features`, `ignore_paths`; `merge`: `lease_ttl`, `regrade_merge_result`. Any other key MUST return `422` on that key.
 
 #### Scenario: Unknown key in a section
 - **WHEN** an admin writes a policy with `claims.max_open_items` `3`
@@ -153,7 +153,7 @@ The allowed keys SHALL be: `scenarios`: `require_approved_intent`, `should_failu
 - **THEN** the API responds `422` with an error on `policy.scenarios.diff_only` and stores nothing
 
 ### Requirement: Other settings are validated
-`evidence.required_workflows` MUST hold at most 32 distinct workflow names under the workflow-run name rule. `evidence.ignore_paths` MUST hold at most 100 globs and `paths` at most 100 entries of only `glob` and `outcome`, with distinct globs. `size.max_changed_files` and `size.max_changed_lines` MUST be positive integers. `scenarios.require_approved_intent` and `merge.regrade_merge_result` MUST be booleans.
+`evidence.required_workflows` MUST hold at most 32 distinct workflow names under the workflow-run name rule. `evidence.ignore_paths` and `coverage.ignore_paths` MUST each hold at most 100 globs and `paths` at most 100 entries of only `glob` and `outcome`, with distinct globs. `size.max_changed_files` and `size.max_changed_lines` MUST be positive integers. `scenarios.require_approved_intent` and `merge.regrade_merge_result` MUST be booleans.
 
 #### Scenario: Duplicate required workflow
 - **WHEN** an admin writes `evidence.required_workflows` `["ci", "ci"]`
@@ -273,3 +273,12 @@ When a policy omits `scenarios.diff_only`, including policy version 0, its `effe
 #### Scenario: Version 0
 - **WHEN** a client reads the review policy of a project that never wrote one
 - **THEN** `effective.scenarios.diff_only` is `needs_review` and `active_settings` contains `scenarios.diff_only`
+
+### Requirement: The policy accepts coverage.ignore_paths
+A `review-policy/1` document SHALL accept the optional key `coverage.ignore_paths`: a list of at most 100 globs under the same glob rules as `evidence.ignore_paths`. When it is omitted the effective value SHALL be `[]`, and version 0 SHALL have `[]`. A value that is not such a list MUST be refused with `422` on that key. `active_settings` SHALL list `coverage.ignore_paths`.
+
+### Requirement: coverage.ignore_paths leaves files out of the feature mapping
+When the server maps a head's changed files to features, a file SHALL be left out of the mapping when its `path` and, for a rename or copy, its `old_path` each match a glob in `evidence.ignore_paths` or `coverage.ignore_paths`. A file left out of the mapping MUST NOT add an `unmapped_area` reason, MUST NOT map to a feature, MUST NOT appear in the verdict's coverage `unmapped_areas`, and MUST NOT be listed among the changed paths of an `undriven_feature` review item.
+
+### Requirement: coverage.ignore_paths does not change evidence
+`coverage.ignore_paths` MUST NOT change which runs count at a head, whether a diff set revision names the head, which `paths` entries match, or the changed file and line counts that `size` reads.

@@ -267,6 +267,145 @@ defmodule GoodFlowsWeb.Api.V1.ChangeRequestGradingFlowTest do
     end
   end
 
+  describe "coverage.ignore_paths and evidence" do
+    setup ctx do
+      policy!(ctx, %{
+        "evidence" => %{"required_workflows" => ["ci"]},
+        "scenarios" => %{"require_approved_intent" => true},
+        "coverage" => %{"unmapped_areas" => "needs_review", "ignore_paths" => ["app/config/**"]}
+      })
+
+      slug = ctx.project.slug
+      _ = create_cr(ctx.sk_conn, slug, %{"change_id" => "add-export"})
+
+      _ =
+        ctx.sk_conn
+        |> post_json(cr_path(slug, 1, "/git-facts"), git_facts(sha(1)))
+        |> json_response(201)
+
+      _ =
+        ctx.sk_conn
+        |> post_markdown(cr_path(slug, 1, "/claims"), claims(front_matter(sha(1), %{"cr" => 1})))
+        |> json_response(201)
+
+      _ =
+        ctx.sk_conn
+        |> post_json("/api/v1/projects/#{slug}/workflow-runs", run_document(sha(1), "passed"))
+        |> json_response(201)
+
+      _ =
+        ctx.sk_conn
+        |> post_json("/api/v1/projects/#{slug}/feature-index", %{
+          "features" => [feature("lib", ["lib/**"])]
+        })
+        |> json_response(201)
+
+      digest =
+        ctx.sk_conn
+        |> post_json(cr_path(slug, 1, "/scenario-sets"), set_body(intent_fm("add-export")))
+        |> json_response(201)
+        |> get_in(["data", "digest"])
+
+      _ =
+        ctx.sk_conn
+        |> post_json(cr_path(slug, 1, "/scenario-sets/intent/approvals"), %{"digest" => digest})
+        |> json_response(201)
+
+      doc = run_doc(digest, "intent", sha(1), [result("S1"), result("S2")])
+
+      _ =
+        ctx.sk_conn
+        |> post_json("/api/v1/projects/#{slug}/verify-runs", doc)
+        |> json_response(201)
+
+      %{run_id: doc["run_id"]}
+    end
+
+    defp commit_one!(ctx, head, changed) do
+      slug = ctx.project.slug
+
+      facts = %{
+        "format" => "git-facts/1",
+        "head" => head,
+        "target" => %{"branch" => "main", "merge_base" => sha(0)},
+        "commits" => [
+          %{"sha" => sha(1), "parents" => [sha(0)], "changed_files" => [file("lib/a.ex")]},
+          %{"sha" => head, "parents" => [sha(1)], "changed_files" => [file(changed)]}
+        ],
+        "diff" => %{"files" => [file("lib/a.ex"), file(changed)]}
+      }
+
+      _ =
+        ctx.sk_conn |> post_json(cr_path(slug, 1, "/git-facts"), facts) |> json_response(201)
+
+      _ =
+        ctx.sk_conn
+        |> post_markdown(cr_path(slug, 1, "/claims"), claims(front_matter(head, %{"cr" => 1})))
+        |> json_response(201)
+
+      verdict(ctx.sk_conn, ctx)["data"]
+    end
+
+    defp rules(verdict), do: Enum.map(verdict["reasons"], &{&1["rule"], &1["subject"]})
+
+    test "a config-only commit still needs fresh runs", ctx do
+      assert %{"state" => "mergeable", "counted_runs" => [run_id]} =
+               verdict(ctx.sk_conn, ctx)["data"]
+
+      assert run_id == ctx.run_id
+
+      v = commit_one!(ctx, sha(2), "app/config/config.exs")
+      assert %{"head" => head, "state" => "pending", "counted_runs" => []} = v
+      assert head == sha(2)
+      assert {"required_workflow_missing", ["ci"]} in rules(v)
+      assert {"scenario_results_missing", ["intent"]} in rules(v)
+      assert v["coverage"]["unmapped_areas"] == []
+    end
+
+    test "a docs-only commit keeps the earlier verify run counting", ctx do
+      v = commit_one!(ctx, sha(3), "docs/usage.md")
+      assert %{"head" => head, "counted_runs" => [run_id]} = v
+      assert head == sha(3)
+      assert run_id == ctx.run_id
+      refute Enum.any?(rules(v), &match?({"scenario_results_missing", _}, &1))
+    end
+
+    test "diff set revision naming, paths and size still see a coverage-ignored file", ctx do
+      slug = ctx.project.slug
+
+      settings = %{
+        "evidence" => %{"required_workflows" => ["ci"]},
+        "scenarios" => %{"require_approved_intent" => true},
+        "paths" => [%{"glob" => "app/config/config.exs", "outcome" => "needs_review"}],
+        "size" => %{"max_changed_files" => 1, "max_changed_lines" => 1},
+        "coverage" => %{"unmapped_areas" => "needs_review", "ignore_paths" => ["app/config/**"]}
+      }
+
+      _ =
+        ctx.sk_conn
+        |> put_json("/api/v1/projects/#{slug}/review-policy", %{
+          "previous_version" => 1,
+          "policy" => Map.merge(%{"format" => "review-policy/1"}, settings)
+        })
+        |> json_response(201)
+
+      _ =
+        ctx.sk_conn
+        |> post_json(cr_path(slug, 1, "/scenario-sets"), set_body(diff_fm(sha(1))))
+        |> json_response(201)
+
+      v = commit_one!(ctx, sha(2), "app/config/config.exs")
+      assert {"diff_set_revision", [sha(1)]} in rules(v)
+      assert {"path_match", ["app/config/config.exs", "app/config/config.exs"]} in rules(v)
+      assert {"max_changed_files", []} in rules(v)
+      assert {"max_changed_lines", []} in rules(v)
+      assert v["coverage"]["unmapped_areas"] == []
+
+      v = commit_one!(ctx, sha(3), "docs/usage.md")
+      refute Enum.any?(rules(v), &match?({"diff_set_revision", _}, &1))
+    end
+  end
+
   describe "verdict response" do
     setup ctx do
       policy!(ctx, %{

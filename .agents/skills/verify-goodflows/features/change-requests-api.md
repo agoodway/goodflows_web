@@ -43,6 +43,7 @@ paths:
   - "app/lib/good_flows_web/plugs/json_body.ex"
   - "app/lib/good_flows/project_events.ex"
   - ".agents/skills/verify-goodflows/features/change-requests-api.md"
+  - "goodflows/specs/feature-index/**"
 ---
 
 # Change requests API
