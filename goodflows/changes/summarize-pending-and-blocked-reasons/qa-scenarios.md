@@ -2,7 +2,7 @@
 format: qa-scenarios/2
 source: intent
 change: "summarize-pending-and-blocked-reasons"
-specs: uncommitted
+specs: b89a824
 review: null
 scenarios:
   - id: 1
