@@ -7,6 +7,8 @@ paths:
   - ".agents/skills/verify-goodflows/features/README.md"
   - "goodflows/changes/withdraw-review-answers/**"
   - "goodflows/changes/archive/*-withdraw-review-answers/**"
+  - "goodflows/changes/block-verdict-on-requested-changes/**"
+  - "goodflows/changes/archive/*-block-verdict-on-requested-changes/**"
   - "goodflows/specs/change-request-dashboard/**"
   - "goodflows/specs/change-request-review/**"
 ---
@@ -17,7 +19,7 @@ A signed-in member opens a project's change requests from the Projects page and 
 
 ## Sub-features
 
-- `crp-detail` shows the change request's number, title, state and verdict in the header (`#header-verdict`), the verdict reasons, and the review items panel (`#review-panel`) with its cleared count (`#review-cleared`).
+- `crp-detail` shows the change request's number, title, state and verdict in the header (`#header-verdict`), the verdict reasons, and the review items panel (`#review-panel`) with its cleared count (`#review-cleared`). While a reviewer's `Request change` or reject answer is current at the head, the verdict panel shows `#requested-changes`: `Blocked`, `A reviewer asked for changes on <n> item(s)`, and a link to each such item (`#item-<rule>-<digest>`); a change request blocked only by a rule shows no such block.
 - `crp-approve` approves an item from the main part of its Approve split button (`#<item>-approve`) with no dialog; the item shows `Approved` and the cleared count rises.
 - `crp-approve-note` opens the Approve menu (`#<item>-approve-menu-trigger`), chooses `Approve with note…` (`#<item>-approve-note`), and confirms the answer dialog (`#answer-dialog`) with a note.
 - `crp-unapprove` withdraws an approval with `Unapprove` (`#<item>-unapprove`) with no dialog; the item shows `No answer` and the verdict is recomputed.

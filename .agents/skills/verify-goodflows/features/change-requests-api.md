@@ -44,6 +44,11 @@ paths:
   - "app/lib/good_flows/project_events.ex"
   - ".agents/skills/verify-goodflows/features/change-requests-api.md"
   - "goodflows/specs/feature-index/**"
+  - "goodflows/specs/change-requests/**"
+  - "app/lib/good_flows_web/api_spec.ex"
+  - "app/lib/good_flows/release.ex"
+  - "app/rel/overlays/bin/recompute_verdicts"
+  - "app/test/good_flows_web/controllers/api/v1/requested_changes_test.exs"
 ---
 
 # Change requests API
@@ -57,7 +62,7 @@ An agent takes a branch through a change request, the record that replaces a pul
 - `cr-scenarios` uploads a `qa-scenarios/2` diff set as version 1 of the change request's diff set.
 - `cr-claims` uploads the `change-claims/2` claims file for the head and turns its questions and weak proofs into review items.
 - `cr-ready` moves the draft to `open`.
-- `cr-review` lists the items that need a person, each with the answer commands it allows, and records answers bound to the head.
+- `cr-review` lists the items that need a person, each with the answer commands it allows, and records answers bound to the head. A current `request_change` or `reject` answer at the head turns a `needs_review` verdict `blocked` (a `pending` one stays `pending`) without adding a reason, and the verdict's `review` counts them as `requested_changes`; approving the item again, or a new head, lifts the block.
 - `cr-lease` takes the target branch's merge slot for a mergeable head and prints a lease id.
 - `cr-merged` records the merge with the verdict at merge and frees the lease.
 - `cr-claims-invalid` refuses a claims file the server cannot accept, such as one with an integer question `id`, with 422 and stores nothing.
@@ -97,3 +102,4 @@ Run every `$GF` command from `$W/checkout`.
 - The server requires question and decision `id` values in claims to be strings, such as `id: "1"`. A bare integer gets 422 `questions[0].id: must be a string`. `gs-change-request` writes quoted ids, and `goodflows cr validate` reports a bare one in CLI releases after `4ba3522`; an older CLI misses it.
 - Without a policy, the verdict reaches `mergeable` once every item is answered. The policy rules for required workflows, coverage, and sensitive paths need `$GF policy set` with an owner's key, and coverage needs `$GF features sync`.
 - Change requests are scoped to the key's project and account. A key made while the dashboard showed Globex Industries gets 404 for `verify-cr`.
+- After a deploy, `bin/recompute_verdicts` in a release recomputes every draft and open verdict once. To drive it against a run database, build `cd app && MIX_ENV=dev mix release --path /tmp/gfrel --overwrite` and run `BRANCH_DB=<run branch db> /tmp/gfrel/bin/recompute_verdicts`; without `BRANCH_DB` it reads `good_flows_dev`. A second run records no `verdict_changed` event.
