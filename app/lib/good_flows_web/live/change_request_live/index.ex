@@ -13,6 +13,8 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Index do
   """
   use GoodFlowsWeb, :live_view
 
+  alias GoodFlowsWeb.Breadcrumbs
+
   import GoodFlowsWeb.ChangeRequestComponents
 
   alias GoodFlows.ChangeRequests
@@ -42,10 +44,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Index do
            breadcrumbs: [
              %{label: "Dashboard", to: ~p"/dashboard/accounts/#{account.id}"},
              %{label: "Projects", to: ~p"/dashboard/accounts/#{account.id}/projects"},
-             %{
-               label: project.slug,
-               to: ~p"/dashboard/accounts/#{account.id}/projects/#{project.slug}"
-             },
+             Breadcrumbs.project(account, project),
              %{label: "Change requests"}
            ],
            refresh_scheduled: false

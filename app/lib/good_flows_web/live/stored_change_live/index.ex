@@ -12,6 +12,8 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
   """
   use GoodFlowsWeb, :live_view
 
+  alias GoodFlowsWeb.Breadcrumbs
+
   import GoodFlowsWeb.ChangeRequestComponents, only: [state_badge: 1, format_time: 1]
   import GoodFlowsWeb.StoredChangeComponents
 
@@ -43,10 +45,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
            breadcrumbs: [
              %{label: "Dashboard", to: ~p"/dashboard/accounts/#{account.id}"},
              %{label: "Projects", to: ~p"/dashboard/accounts/#{account.id}/projects"},
-             %{
-               label: project.slug,
-               to: ~p"/dashboard/accounts/#{account.id}/projects/#{project.slug}"
-             },
+             Breadcrumbs.project(account, project),
              %{label: "Changes"}
            ],
            refresh_scheduled: false

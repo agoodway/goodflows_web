@@ -732,7 +732,7 @@ defmodule GoodFlowsWeb.CoreComponents do
       </.menu>
   """
   attr :label, :string, required: true, doc: "the accessible name of the trigger"
-  attr :position, :string, default: "end", values: ~w(end top)
+  attr :position, :string, default: "end", values: ~w(start end top)
   attr :class, :any, default: nil
   attr :trigger_class, :any, default: nil
   attr :panel_class, :any, default: nil
@@ -1374,6 +1374,11 @@ defmodule GoodFlowsWeb.CoreComponents do
   the last two items show, and the earlier ones stay available to screen
   readers. The current page shrinks last, so its label stays whole.
 
+  An item with a `:menu` (a list of `%{label, to}` maps, one of them
+  `current: true`) gets a chevron after its label that opens a menu of
+  links, such as the project switcher from
+  `GoodFlowsWeb.Breadcrumbs.project/3`.
+
   ## Examples
 
       <.breadcrumbs items={[
@@ -1418,6 +1423,32 @@ defmodule GoodFlowsWeb.CoreComponents do
           >
             {item.label}
           </span>
+          <.menu
+            :if={Map.has_key?(item, :menu)}
+            label={"Switch from #{item.label}"}
+            position="start"
+            class="-mx-1.5 shrink-0"
+            trigger_class="p-0.5 hover:text-base-content"
+            panel_class="z-40 mt-1 max-h-80 w-56 overflow-y-auto"
+          >
+            <:trigger>
+              <.icon name="hero-chevron-up-down-micro" class="size-3.5 shrink-0" />
+            </:trigger>
+            <li :for={entry <- item.menu}>
+              <.link
+                navigate={entry.to}
+                class="menu-item"
+                aria-current={entry[:current] && "true"}
+              >
+                <span class="min-w-0 flex-1 truncate">{entry.label}</span>
+                <.icon
+                  :if={entry[:current]}
+                  name="hero-check-mini"
+                  class="size-4 shrink-0 text-primary"
+                />
+              </.link>
+            </li>
+          </.menu>
         </li>
       </ol>
     </nav>

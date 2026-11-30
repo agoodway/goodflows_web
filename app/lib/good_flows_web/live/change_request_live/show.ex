@@ -53,6 +53,8 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   """
   use GoodFlowsWeb, :live_view
 
+  alias GoodFlowsWeb.Breadcrumbs
+
   import GoodFlowsWeb.ChangeRequestComponents
   import GoodFlowsWeb.WorkflowRunComponents
 
@@ -157,10 +159,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
          breadcrumbs: [
            %{label: "Dashboard", to: ~p"/dashboard/accounts/#{account.id}"},
            %{label: "Projects", to: projects},
-           %{
-             label: project.slug,
-             to: ~p"/dashboard/accounts/#{account.id}/projects/#{project.slug}"
-           },
+           Breadcrumbs.project(account, project),
            %{
              label: "Change requests",
              to: ~p"/dashboard/accounts/#{account.id}/projects/#{project.slug}/change-requests"
