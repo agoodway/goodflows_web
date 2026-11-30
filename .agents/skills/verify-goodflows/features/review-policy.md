@@ -12,6 +12,8 @@ paths:
   - ".agents/skills/verify-goodflows/features/review-policy.md"
   - "goodflows/changes/add-coverage-ignore-paths/**"
   - "goodflows/changes/archive/*-add-coverage-ignore-paths/**"
+  - "goodflows/changes/ignore-goodflows-change-files/**"
+  - "goodflows/changes/archive/*-ignore-goodflows-change-files/**"
   - "goodflows/specs/review-policy/**"
 ---
 
