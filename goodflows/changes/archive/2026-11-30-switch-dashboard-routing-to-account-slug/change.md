@@ -1,7 +1,7 @@
 ---
 format: goodflows-change/1
 id: switch-dashboard-routing-to-account-slug
-status: approved
+status: archived
 size: project
 door: two_way
 capabilities: [account-dashboard-routing, change-request-dashboard, project-overview, run-history-dashboard, stored-changes-dashboard]

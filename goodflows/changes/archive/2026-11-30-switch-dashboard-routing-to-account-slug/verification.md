@@ -4,11 +4,20 @@ change: switch-dashboard-routing-to-account-slug
 base: 41f4000dadc3674fd559fd780fa21e3a1d48c309
 deltas:
   "account-dashboard-routing": 16d61dd4fd00e97860de4afd3d682c142e22b9f65aae99954c45fc2b052adfa0
-  "change-request-dashboard": 13b9d04efd62a7cda4c1f4bf0c425ede5e3ab921d22054982c98f997960a3ad4
+  "change-request-dashboard": cbe1edafb9fd4dfd8fea105e826fa83e498ce678f16cedba4ffac6cc4715fe4d
   "project-overview": 49c6dacaf38d6dee8313546d0b9c209fdddcfecc53881c62a4c877496fbf4ecc
   "run-history-dashboard": 511321e4ab709e43db974d1bac35e2e3ad3c8ccd590c156aaccba72bd038ae50
   "stored-changes-dashboard": cd2bc61245709ed789a40c0478c85be6329e44717dd673b31cbf901580499276
 files:
+  ".agents/skills/verify-goodflows/SKILL.md": 5b9710dc1eb9a36a719933b2d4dca6b65008649a3bb2b1472ba98d1b94b21008
+  ".agents/skills/verify-goodflows/features/README.md": 3aebf07dc8c81415368ff0403623e8b783612d99b56a12d36af9cddfaceb1cae
+  ".agents/skills/verify-goodflows/features/account-dashboard.md": 14922e071f2de23f0dcc863855a0128027a922586629470f62e6ebf3ee8fdab8
+  ".agents/skills/verify-goodflows/features/api-keys.md": d442a229d0ab5e9bee0fa468dcefd5dcde957f999d07cac522ec3c38ed876198
+  ".agents/skills/verify-goodflows/features/change-request-page.md": 8489c0b9505556560c66d76e1e797ceeaabf43de533342fe7dad3d48110ce2d4
+  ".agents/skills/verify-goodflows/features/projects-page.md": c30cd6ccfb272a60597e4424f4060884b5631fde8465d22a0bec61e5bc8542e1
+  ".agents/skills/verify-goodflows/features/review-policy-page.md": a784966d52cc5e89a3beb2cfb7c72bd0d52ed58f317e5c6c21ac26a53f22c42b
+  ".agents/skills/verify-goodflows/features/run-history-dashboard.md": 80ddb91ef1d8cb70e801b43f59f2dd3cf775dcaa09686be3b9e836e7a7308229
+  ".agents/skills/verify-goodflows/features/stored-changes-dashboard.md": 7c0fefb162babd7b4cf6c943464214f0f5bf31f078373cc3bb00af39120c757e
   "app/lib/good_flows/account_context.ex": 12475ad872da78719db2dfecb572fdfd3bb978173eb0e6f12a14aa5d71d74914
   "app/lib/good_flows_web/breadcrumbs.ex": 4278b3e1ba59400bf0d543de2cdfb722a8713d5eb827b2634a1327bf3b67afc0
   "app/lib/good_flows_web/components/account_switcher.ex": 89039c92a78557e5c3a7dc4a9cce76f732ae0206d107dfa0ec3159c25a1e5b0e
@@ -46,8 +55,7 @@ files:
   "app/test/good_flows_web/live/test_report_live/show_test.exs": 8a363346842d6bd0ab7f9760a2099b780bcdc4bf76101c878d92949961074d1a
   "app/test/good_flows_web/live/workflow_run_live/index_test.exs": 6c0e10b681ae33a602e1299e462c70d0a774a2442aa3ab2731e66bf59a15f9c3
   "app/test/good_flows_web/live/workflow_run_live/show_test.exs": a03beb444ae0c301cb5b89657415ce5eb2c388439e1ea86ec8b17d7fa9f8ea0f
-open:
-  - "Unknown projects and change requests redirect | question | .goodflows/build/switch-dashboard-routing-to-account-slug/build-2.md | Its scenario \"Project of another account\" still says \"with their own account ID\"; should the change add this requirement as MODIFIED to reword the scenario for the slug? | Recommend: MODIFIED, WHEN reads \"…opens the change request list with their own account's slug and the slug of a project that belongs only to another account\"; requirement text unchanged"
+open: []
 ---
 
 # Verification: switch-dashboard-routing-to-account-slug
@@ -59,6 +67,8 @@ Base 41f4000. The full gate `goodflows run ci --env orb` passed all 8 jobs (comp
 - **verify-qa-1** (QA scenarios in the running app, run folder `.verify/goodflows/20261130T111147Z-41f4000/`): Must scenarios 1–6 and Could scenario 7 passed. The run folder validates. Feature-map drift in the verify skill was noted and is out of scope.
 - **verify-bars-1/2/3** (decisions, goals, anti-goals, left_to_builder, test bar): D1–D5 are unchanged and D6 is an allowed agent decision. A1 holds, and the left_to_builder items are met. bars-1 reported a weak fresh-session test for "first account by name" (warning, then a suggestion after fix-1). Fix-2 inserts a backdated "Zulu" account, and mutation runs now catch creation-time, join-time, no-ORDER-BY and descending-name orderings (8/8 seeds each). verify-bars-3 reported no rows.
 
+- **D7** (person-approved after close-1, commit 4720623): the MODIFIED requirement "Unknown projects and change requests redirect" in the change-request-dashboard delta rewords the "Project of another account" scenario for the slug, with Must QA scenario 8. No code changed. The existing test "a project of another account redirects with Project not found" in `app/test/good_flows_web/live/change_request_live_test.exs` covers it. A targeted run of that file passed (66 tests, 0 failures), and the full gate `goodflows run ci --env orb` passed all 8 jobs at 010a211.
+
 Not verified: none.
 
-Open: one question from held.md. The durable scenario "Project of another account" under "Unknown projects and change requests redirect" still says "account ID"; should the change MODIFY it to say slug? This needs a person's answer, so the change is not archived.
+Open: none. held.md is empty; the person answered its one question by approving D7.

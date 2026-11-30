@@ -7,7 +7,7 @@ Gives account members a change request list and detail page per project in the d
 ## Requirements
 
 ### Requirement: Change request pages are scoped to the account's projects
-The dashboard SHALL serve a change request list at `/dashboard/accounts/:account_id/projects/:slug/change-requests` and a detail page at `/dashboard/accounts/:account_id/projects/:slug/change-requests/:number`. Both MUST require a signed-in user who is a member of the account; every member, whatever their role, SHALL see them.
+The dashboard SHALL serve a change request list at `/dashboard/accounts/:account_slug/projects/:slug/change-requests` and a detail page at `/dashboard/accounts/:account_slug/projects/:slug/change-requests/:number`. Both MUST require a signed-in user who is a member of the account; every member, whatever their role, SHALL see them.
 
 #### Scenario: Member opens the list
 - **WHEN** a signed-in member with role `member` opens the change request list of project `web` in their account
@@ -17,7 +17,7 @@ The dashboard SHALL serve a change request list at `/dashboard/accounts/:account
 A slug that names no project of the account, a number that names no change request of the project, or a number that is not a positive integer MUST redirect to the account's Projects page with the error flash `Change request not found` or `Project not found`, and MUST NOT show another account's data.
 
 #### Scenario: Project of another account
-- **WHEN** a signed-in user opens the change request list with their own account ID and the slug of a project that belongs only to another account
+- **WHEN** a signed-in user opens the change request list with their own account's slug and the slug of a project that belongs only to another account
 - **THEN** they are redirected to their account's Projects page with the flash `Project not found`
 
 #### Scenario: Unknown number
@@ -115,6 +115,7 @@ On a `draft` or `open` change request, an item whose answers include `approve` a
 
 ### Requirement: An approved item offers Unapprove
 On a `draft` or `open` change request, an item with a current `approve` at the head, of a kind other than `scenario_set_approval` and `diff_set_weakened`, SHALL offer Unapprove in place of Approve to a member who may answer it. Unapprove MUST withdraw the approval at the head the page showed without asking for confirmation. When the withdrawal is refused the page SHALL say why and show the item as it is at the current head. The item's other answers SHALL stay offered.
+
 ### Requirement: The detail page shows the review count and open tasks
 For a change request in state `draft` or `open`, the detail page SHALL show the number of items cleared of the total, and every `open` task of the change request with its item, answer, note and creator.
 
@@ -363,7 +364,7 @@ The details row SHALL show, from the verify run the row's result came from, the 
 - **THEN** the row shows the text of the version and the result details of run `3b9e…` from the stored verdict
 
 ### Requirement: Members download verify run evidence from the dashboard
-`GET /dashboard/accounts/:account_id/projects/:slug/verify-runs/:run_id/artifacts/:artifact_id` SHALL redirect a signed-in member of the account to a short-lived presigned download URL for that artifact of a `final` run. Presigned URLs MUST NOT appear in the detail page's HTML.
+`GET /dashboard/accounts/:account_slug/projects/:slug/verify-runs/:run_id/artifacts/:artifact_id` SHALL redirect a signed-in member of the account to a short-lived presigned download URL for that artifact of a `final` run. Presigned URLs MUST NOT appear in the detail page's HTML.
 
 #### Scenario: Download evidence
 - **WHEN** a member follows the download link of artifact `shot-3` of final run `3b9e…`
@@ -388,7 +389,7 @@ Each run in the detail page's workflow runs panel SHALL link to that run's detai
 - **THEN** the `ci` row links to run X's detail page
 
 ### Requirement: The linked change id links to its stored change
-On a change request's detail page, the change id SHALL link to the stored change's detail page at `/dashboard/accounts/:account_id/projects/:slug/changes/:change_id` when the project has a stored change with that id, and SHALL stay plain text when it has none.
+On a change request's detail page, the change id SHALL link to the stored change's detail page at `/dashboard/accounts/:account_slug/projects/:slug/changes/:change_id` when the project has a stored change with that id, and SHALL stay plain text when it has none.
 
 #### Scenario: Stored change
 - **WHEN** a member opens change request 12, whose change id `add-login` is stored in project `web`
