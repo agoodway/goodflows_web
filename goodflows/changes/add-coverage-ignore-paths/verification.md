@@ -5,6 +5,8 @@ base: b0453498317d6fbb23d8399464eeb4eb0902690a
 deltas:
   "review-policy": 655a027c0b9dfa60d5287dac89af32e96729a850f2041a473cf406964ac2fc00
 files:
+  ".agents/skills/verify-goodflows/features/README.md": e651c33d7e3f1d922962489d5ef67bebf6253ef9d17d2208ef7545f34e6587c9
+  ".agents/skills/verify-goodflows/features/review-policy.md": a2a185cf85fb557369aad65bf464424373fab38fd3b5e1e0b67eedabd496f1f5
   "app/lib/good_flows/change_requests/rules.ex": bf010d5b1b5989e42cd2e051690a90aed87f2f1cbf161857f0fd4bf785a4954e
   "app/lib/good_flows/review/packet.ex": 0e6e2359a3a8a9325bd8f245a3d381581bfd6979f4c4ac9a3a0042a8df82f10f
   "app/lib/good_flows/review_policies.ex": e44a5fdb940cea2d5ad5c75324a4998765479c164ec652c17172fdd8c3f8bdd5
@@ -19,8 +21,7 @@ files:
   "openspec/specs/feature-index/spec.md": bb2d3b9ccd3debeaf5c8d3fdad22d5972c7b2410197ebfc884e34812ab4b7055
   "openspec/specs/review-policy/spec.md": 4ca2da674294a7db844d20c68179e8428d6446051dba29d627269008a1904f63
 open:
-  - "scenario 5.2 | question | .goodflows/build/add-coverage-ignore-paths/build-1.md | Step 2 expects the earlier ci run to still count after a docs-only commit, but required workflow runs only count on the exact head; evidence.ignore_paths only carries verify runs and diff-set revisions over. Reword step 2? | Recommend: reword to \"the earlier verify run still counts; ci still needs a run on the new head\""
-  - "review-policy feature files | question | .goodflows/build/add-coverage-ignore-paths/verify-qa-1.md | No verify-goodflows feature file maps the review-policy code (review_policies.ex, review_policies/document.ex, review_policy_live/show.ex, schemas/review_policy_document.ex), so the change request will get unmapped_area items. Add a review-policy feature file via gs-maintain-verification-skill and sync the index? | Recommend: yes, add a review-policy feature file"
+  - "scenario_set_approval | verdict | .goodflows/build/add-coverage-ignore-paths/ship-1.md | Intent set v1 is not approved | Recommend: approve after rewording scenario 5 step 2"
 ---
 
 # Verification: add-coverage-ignore-paths

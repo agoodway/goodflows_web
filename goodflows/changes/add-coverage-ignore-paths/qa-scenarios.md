@@ -103,8 +103,8 @@ Run against a local server with a seeded project, an owner `sk_` key, a synced f
 
 1. On a change request whose head has a passing `ci` run, push one commit that changes only `app/config/config.exs`, and upload Git facts for the new head without a new `ci` run.
    - Expect: the verdict is `pending` for the missing `ci` run at the new head, not `mergeable`.
-2. Repeat with a commit that changes only `docs/usage.md`.
-   - Expect: the earlier `ci` run still counts and no missing-run reason is added.
+2. Repeat with a commit that changes only `docs/usage.md`, again without a new `ci` run or verify run.
+   - Expect: the earlier verify run still counts at the new head (no `scenario_results_missing` reason), and the verdict is still `pending` for the missing `ci` run, because a required workflow run counts only on the exact head.
 
 ### 6. Sensitive path rule still fires on a coverage-ignored file (Should)
 
