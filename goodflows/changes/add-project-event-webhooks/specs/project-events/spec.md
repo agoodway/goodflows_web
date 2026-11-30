@@ -5,7 +5,7 @@ Refs: D9, G2
 `GET /api/v1/projects/:project/events` SHALL accept an optional `change_request`, a change request number of the project, and then return only events whose `number` is that change request, with `after`, `limit`, `wait` and the retention `410` behaving as they do without it. A value that is not a positive integer, or names no change request of the project, MUST return `422` on `change_request`.
 
 ### Requirement: A filtered read moves its cursor past the events it skips
-Refs: D8, D21, G2
+Refs: D8, D21, D23, G2
 With `change_request`, when the page holds `limit` events, `next_cursor` SHALL be the id of the last returned event. Otherwise it SHALL be the higher of the last returned event's id and the project's newest event id as read no later than the page itself, or `after` when there is neither. A filtered read MUST NOT move the cursor past a matching event it did not return. Without `change_request`, `next_cursor` SHALL keep today's rule. A long-poll with `change_request` SHALL return as soon as a matching event commits, or with an empty page when `wait` passes.
 
 #### Scenario: Only other change requests' events arrive

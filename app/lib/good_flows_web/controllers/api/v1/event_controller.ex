@@ -37,6 +37,15 @@ defmodule GoodFlowsWeb.Api.V1.EventController do
     were 0. Events are kept 90 days: a cursor whose following events were
     deleted is `410` with `latest_cursor`. Public keys see every `note` and
     `actor` as null.
+
+    With `change_request`, only that change request's events are returned.
+    When the page holds fewer than `limit` events, `next_cursor` moves past
+    the other events it examined: it is the higher of the last returned
+    `id` and the project's newest event `id` read no later than the page,
+    or `after` when there is neither. It never passes a matching event the
+    page did not return. A filtered read with `wait` keeps waiting past
+    other change requests' events and returns as soon as a matching event
+    commits, or with an empty page when `wait` passes.
     """,
     parameters:
       ApiParams.project() ++
@@ -57,6 +66,14 @@ defmodule GoodFlowsWeb.Api.V1.EventController do
             schema: %Schema{type: :integer, minimum: 0, maximum: 30, default: 0},
             description: "Seconds to wait for a new event",
             required: false
+          ],
+          change_request: [
+            in: :query,
+            schema: %Schema{type: :integer, minimum: 1},
+            description:
+              "A change request number of the project; only its events are returned. " <>
+                "`422` when it is not a positive integer or names no change request of the project",
+            required: false
           ]
         ],
     responses: [
@@ -68,8 +85,8 @@ defmodule GoodFlowsWeb.Api.V1.EventController do
       gone:
         {"Events after `after` were deleted by retention", "application/json", EventsGoneResponse},
       unprocessable_entity:
-        {"Invalid `after`, `limit`, `wait` or project slug", "application/json",
-         ValidationErrorResponse}
+        {"Invalid `after`, `limit`, `wait` or project slug, or a `change_request` that is not a positive integer or names no change request of the project",
+         "application/json", ValidationErrorResponse}
     ]
   )
 
@@ -77,7 +94,11 @@ defmodule GoodFlowsWeb.Api.V1.EventController do
   def index(conn, params) do
     %{project: project, current_account: account} = conn.assigns
 
-    case ProjectEvents.read(project, account.id, Map.take(params, ~w(after limit wait))) do
+    case ProjectEvents.read(
+           project,
+           account.id,
+           Map.take(params, ~w(after limit wait change_request))
+         ) do
       {:ok, page} ->
         render(conn, :index,
           events: page.events,

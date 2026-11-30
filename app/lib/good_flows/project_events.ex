@@ -9,14 +9,19 @@ defmodule GoodFlows.ProjectEvents do
   transaction-level advisory lock, held until commit, so event `id`s of a
   project are handed out in commit order: once a reader has seen an event,
   every event committed later has a higher `id` and `after` never skips
-  one. It then sends `pg_notify`, which Postgres delivers only on commit;
+  one. While the project has an active webhook it adds the event to the
+  webhook outbox (`GoodFlows.Webhooks.record_outbox/2`), in the same
+  transaction, so only committed events are delivered. It then sends `pg_notify`, which Postgres delivers only on commit;
   `GoodFlows.ProjectEvents.Listener` turns it into a local PubSub
   broadcast on `topic/1`.
 
   `read/3` returns the events after a cursor and, when there are none and
   `wait` is positive, subscribes to the project's topic and waits (holding
   no database connection) until an event commits or `wait` seconds pass,
-  then reads again. Each node allows at most
+  then reads again. With `"change_request"`, a read returns only that
+  change request's events; its cursor moves past the other events it
+  examined, and a waiting read keeps waiting past them. Each node allows
+  at most
   `config :good_flows, :project_events_max_waiters_per_account` (default
   20) waiting reads per account; a read over the limit is answered as
   if `wait` were 0.
@@ -28,10 +33,12 @@ defmodule GoodFlows.ProjectEvents do
   import Ecto.Query
 
   alias GoodFlows.Accounts.AccountUser
+  alias GoodFlows.ChangeRequests.ChangeRequest
   alias GoodFlows.ProjectEvents.{Event, Listener}
   alias GoodFlows.Projects.Project
   alias GoodFlows.Repo
   alias GoodFlows.Review
+  alias GoodFlows.Webhooks
 
   @types ~w(cr_state_changed cr_retargeted cr_parent_changed cr_dependencies_changed
             verdict_changed
@@ -80,11 +87,7 @@ defmodule GoodFlows.ProjectEvents do
   def record(project_id, number, type, data, actor) when type in @types do
     {membership_id, key_id} = actor_ids(actor)
 
-    Repo.query!(
-      "SELECT pg_advisory_xact_lock(hashtextextended('project_events:' || $1, 0))",
-      [project_id],
-      log: false
-    )
+    lock_feed(project_id)
 
     event =
       Repo.insert!(
@@ -100,8 +103,26 @@ defmodule GoodFlows.ProjectEvents do
         log: false
       )
 
+    Webhooks.record_outbox(project_id, event.id)
     Repo.query!("SELECT pg_notify($1, $2)", [Listener.channel(), project_id], log: false)
     event
+  end
+
+  @doc """
+  Takes the project's event feed lock: a transaction-level advisory lock,
+  held until commit, that `record/5` takes before inserting an event.
+  `GoodFlows.Webhooks` takes it to order a registration against events.
+  It locks no row.
+  """
+  @spec lock_feed(Ecto.UUID.t()) :: :ok
+  def lock_feed(project_id) do
+    Repo.query!(
+      "SELECT pg_advisory_xact_lock(hashtextextended('project_events:' || $1, 0))",
+      [project_id],
+      log: false
+    )
+
+    :ok
   end
 
   defp actor_ids(nil), do: {nil, nil}
@@ -112,16 +133,26 @@ defmodule GoodFlows.ProjectEvents do
   @doc """
   Reads one page of the project's events, oldest first. Params: `"after"`
   (an event `id`), `"limit"` (1 to #{@max_limit}, default
-  #{@default_limit}) and `"wait"` (0 to #{@max_wait} seconds, default 0).
-  `account_id` is counted against the waiter limit. Returns a changeset
-  for bad params and `{:error, {:gone, latest_cursor}}` when events after
-  `after` were deleted by retention.
+  #{@default_limit}), `"wait"` (0 to #{@max_wait} seconds, default 0) and
+  `"change_request"` (a change request number of the project; only its
+  events are returned). `account_id` is counted against the waiter limit.
+  Returns a changeset for bad params, including a `change_request` that
+  names no change request of the project, and
+  `{:error, {:gone, latest_cursor}}` when events after `after` were
+  deleted by retention.
+
+  `next_cursor` is the last returned event's `id`, or `after` when none
+  is returned. With `change_request` and fewer than `limit` events, it is
+  instead the higher of the last returned `id` and the project's newest
+  event `id` read before the page, or `after` when there is neither, so a
+  filtered reader moves past other change requests' events without
+  passing a matching one it was not given.
   """
   @spec read(Project.t(), Ecto.UUID.t(), map()) ::
           {:ok, page()}
           | {:error, Ecto.Changeset.t() | {:gone, non_neg_integer() | nil}}
   def read(%Project{id: project_id}, account_id, params) do
-    with {:ok, params} <- read_params(params),
+    with {:ok, params} <- read_params(project_id, params),
          {:ok, page} <- fetch(project_id, params) do
       case page do
         %{events: []} when params.wait > 0 -> wait(project_id, account_id, params)
@@ -130,10 +161,10 @@ defmodule GoodFlows.ProjectEvents do
     end
   end
 
-  defp read_params(params) do
-    types = %{after: :integer, limit: :integer, wait: :integer}
+  defp read_params(project_id, params) do
+    types = %{after: :integer, limit: :integer, wait: :integer, change_request: :integer}
 
-    {%{after: nil, limit: @default_limit, wait: 0}, types}
+    {%{after: nil, limit: @default_limit, wait: 0, change_request: nil}, types}
     |> Ecto.Changeset.cast(params, Map.keys(types), empty_values: [])
     |> Ecto.Changeset.validate_number(:after, greater_than_or_equal_to: 0)
     |> Ecto.Changeset.validate_number(:limit,
@@ -144,14 +175,40 @@ defmodule GoodFlows.ProjectEvents do
       greater_than_or_equal_to: 0,
       less_than_or_equal_to: @max_wait
     )
+    |> Ecto.Changeset.validate_number(:change_request, greater_than: 0)
+    |> validate_change_request(project_id)
     |> Ecto.Changeset.apply_action(:read)
     |> case do
       {:ok, params} ->
-        {:ok, %{cursor: Map.fetch!(params, :after), limit: params.limit, wait: params.wait}}
+        {:ok,
+         %{
+           cursor: Map.fetch!(params, :after),
+           limit: params.limit,
+           wait: params.wait,
+           change_request: params.change_request
+         }}
 
       error ->
         error
     end
+  end
+
+  defp validate_change_request(changeset, project_id) do
+    Ecto.Changeset.validate_change(changeset, :change_request, fn :change_request, number ->
+      exists? =
+        changeset.errors[:change_request] != nil or
+          Repo.exists?(
+            from c in ChangeRequest, where: c.project_id == ^project_id and c.number == ^number
+          )
+
+      if exists?,
+        do: [],
+        else: [
+          change_request:
+            "names no change request of this project; send the number of one of its change " <>
+              "requests, such as the one goodflows cr status shows"
+        ]
+    end)
   end
 
   defp check_retention(_project_id, nil), do: :ok
@@ -177,44 +234,84 @@ defmodule GoodFlows.ProjectEvents do
     with :ok <- check_retention(project_id, params.cursor), do: {:ok, page}
   end
 
-  defp fetch_page(project_id, params) do
-    events =
-      Event
-      |> where(project_id: ^project_id)
-      |> then(&if params.cursor, do: where(&1, [e], e.id > ^params.cursor), else: &1)
-      |> order_by(asc: :id)
-      |> limit(^params.limit)
-      |> preload(:actor_membership)
-      |> Repo.all()
-
+  defp fetch_page(project_id, %{change_request: nil} = params) do
+    events = page_events(project_id, params)
     next = if events == [], do: params.cursor, else: List.last(events).id
     %{events: events, next_cursor: next}
+  end
+
+  # `newest` is read before the page. Ids follow commit order, so once
+  # `newest` is visible every lower id has committed or rolled back, and
+  # the page (a later snapshot) sees every matching event up to it. A
+  # cursor of `newest` therefore never passes a matching event the page
+  # did not return; a full page stops at its last event instead.
+  defp fetch_page(project_id, params) do
+    newest = latest_cursor(project_id)
+    events = page_events(project_id, params)
+
+    next =
+      case {events, newest} do
+        {events, _newest} when length(events) == params.limit -> List.last(events).id
+        {[], nil} -> params.cursor
+        {[], newest} -> newest
+        {events, nil} -> List.last(events).id
+        {events, newest} -> max(List.last(events).id, newest)
+      end
+
+    %{events: events, next_cursor: next}
+  end
+
+  defp page_events(project_id, params) do
+    Event
+    |> where(project_id: ^project_id)
+    |> then(&if params.cursor, do: where(&1, [e], e.id > ^params.cursor), else: &1)
+    |> then(
+      &if params.change_request,
+        do: where(&1, [e], e.change_request_number == ^params.change_request),
+        else: &1
+    )
+    |> order_by(asc: :id)
+    |> limit(^params.limit)
+    |> preload(:actor_membership)
+    |> Repo.all()
   end
 
   # Subscribes before registering as a waiter and reading again, so an
   # event committed after the first read is never missed.
   defp wait(project_id, account_id, params) do
+    deadline = System.monotonic_time(:millisecond) + params.wait * 1_000
     Phoenix.PubSub.subscribe(GoodFlows.PubSub, topic(project_id))
     waiter? = acquire_waiter(account_id)
 
     try do
       case fetch(project_id, params) do
-        {:ok, %{events: []}} when waiter? ->
-          receive do
-            {:project_event, ^project_id} -> :ok
-          after
-            params.wait * 1_000 -> :ok
-          end
-
-          fetch(project_id, params)
-
-        result ->
-          result
+        {:ok, %{events: []}} when waiter? -> await(project_id, params, deadline)
+        result -> result
       end
     after
       Phoenix.PubSub.unsubscribe(GoodFlows.PubSub, topic(project_id))
       if waiter?, do: Registry.unregister(@waiters, account_id)
       flush(project_id)
+    end
+  end
+
+  # Reads again when an event of the project commits or the deadline
+  # passes. A filtered read that finds only other change requests' events
+  # keeps waiting for the time left.
+  defp await(project_id, params, deadline) do
+    remaining = max(deadline - System.monotonic_time(:millisecond), 0)
+
+    receive do
+      {:project_event, ^project_id} ->
+        case fetch(project_id, params) do
+          {:ok, %{events: []}} when params.change_request != nil ->
+            await(project_id, params, deadline)
+
+          result ->
+            result
+        end
+    after
+      remaining -> fetch(project_id, params)
     end
   end
 

@@ -154,6 +154,24 @@ decisions:
     by: user
     why: "Accepted recommendation: D1 sends full payloads because only write keys can register; a revoked key's receiver must not keep getting review notes, and the plugin registers again with the current key on its next load"
     rejected: ["keep delivering after revocation"]
+  - id: D23
+    question: Where does the build make the durable feed rewrites D21 names?
+    answer: "In goodflows/specs/project-events/spec.md: 'The cursor never skips an event' and 'Long-poll waits up to 30 seconds' keep today's rules without change_request and defer to 'A filtered read moves its cursor past the events it skips' with it"
+    by: agent
+    why: "Found while building: D21 names openspec/specs/project-events, which no longer exists; the project-events capability now lives under goodflows/specs/"
+    rejected: ["recreating openspec/specs/project-events"]
+  - id: D24
+    question: What happens to a webhook when the key that last registered it is deleted?
+    answer: "It is disabled with a reason, as for a revoked key, dropping its pending deliveries; registering it again with a valid sk_ key makes it active"
+    by: agent
+    why: "Found while building: a key is deleted with its membership or user, which leaves the webhook with no registering key; delivering on would send full payloads (D1) for a key that no longer exists, which D22 rules out for a revoked one"
+    rejected: ["keep delivering until the webhook is deleted"]
+  - id: D25
+    question: Which Retry-After values on a 429 count as invalid?
+    answer: "A header that is not delay-seconds or an HTTP date, or that names a time more than 24 hours ahead, in either form; the next backoff step applies instead"
+    by: agent
+    why: "Found while building: D7 does not define an invalid Retry-After, and retries stop 24 hours after the event, so a longer pause can never be honored; honoring one, such as an HTTP date in year 9999, would leave an active webhook never claimed while deliveries pile up toward nothing"
+    rejected: ["honor any future time", "clamp the pause to 24 hours"]
 left_to_builder:
   - "The storage of webhooks and pending deliveries, the job queue and its concurrency, as long as D12 holds (A3), the 100 limit holds under concurrent registrations without locking the project row that event inserts share, and a slow or failing receiver never delays delivery to another (A4): at least 10 deliveries to different webhooks run at once per node, and one receiver that never answers delays no other webhook's delivery"
   - "The exact backoff schedule within D7, as long as retries back off exponentially and stop 24 hours after the event"
