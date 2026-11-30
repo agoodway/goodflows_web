@@ -7,6 +7,8 @@ paths:
   - ".agents/skills/verify-goodflows/features/README.md"
   - "goodflows/changes/withdraw-review-answers/**"
   - "goodflows/changes/archive/*-withdraw-review-answers/**"
+  - "goodflows/changes/summarize-pending-and-blocked-reasons/**"
+  - "goodflows/changes/archive/*-summarize-pending-and-blocked-reasons/**"
   - "goodflows/specs/change-request-dashboard/**"
   - "goodflows/specs/change-request-review/**"
 ---
@@ -18,6 +20,7 @@ A signed-in member opens a project's change requests from the Projects page and 
 ## Sub-features
 
 - `crp-detail` shows the change request's number, title, state and verdict in the header (`#header-verdict`), the verdict reasons, and the review items panel (`#review-panel`) with its cleared count (`#review-cleared`).
+- `crp-verdict-summary` shows the verdict reasons as one line per outcome (`#verdict-line-blocked`, `#verdict-line-pending`, `#verdict-line-needs_review`) in plain words, each phrase linking to where a person acts, and a list closed by default (`#reason-details`) with one sentence per reason that stays open across live refreshes. A merged change request shows the same lines under `Verdict at merge`.
 - `crp-approve` approves an item from the main part of its Approve split button (`#<item>-approve`) with no dialog; the item shows `Approved` and the cleared count rises.
 - `crp-approve-note` opens the Approve menu (`#<item>-approve-menu-trigger`), chooses `Approve with note…` (`#<item>-approve-note`), and confirms the answer dialog (`#answer-dialog`) with a note.
 - `crp-unapprove` withdraws an approval with `Unapprove` (`#<item>-unapprove`) with no dialog; the item shows `No answer` and the verdict is recomputed.
@@ -39,6 +42,7 @@ Preconditions:
 - **Approve in one click.** Run `$C browser click 'button[phx-click="approve"]'` and `$C browser wait '[id$="-unapprove"]'`. No dialog opens, the item shows `Approved`, and `#header-verdict` reads `Mergeable`.
 - **Unapprove.** Run `$C browser click '[id$="-unapprove"]'` and `$C browser wait 'button[phx-click="approve"]'`. The item shows `No answer`, `#header-verdict` reads `Needs review`, and `$C db "select type, data->>'answer' from project_events where type like 'answer_%' order by id"` lists `answer_recorded` then `answer_withdrawn`.
 - **Approve with note.** Run `$C browser click '[id$="-approve-menu-trigger"]'`, `$C browser click '[id$="-approve-note"]'`, `$C browser wait '#answer-dialog'`, fill `#answer_note` with `ok for v1`, then `$C browser click '#answer-confirm'`. The item shows `Approved` with the note.
+- **Verdict summary.** With a review policy requiring the `ci` workflow and no `ci` run on the head, `#verdict-line-pending` reads `The ci workflow has not finished` with a link to `#workflow-run-ci`, and no rule name shows. `$C browser click '#reason-details summary'` opens one sentence per reason naming the short head commit. Post a workflow run for any commit to the project's `/workflow-runs`; after the refresh `$C browser eval 'document.getElementById("reason-details").open'` still prints `true`.
 - **Proof.** Keep a screenshot of each state and an ARIA snapshot of `#review-panel` (`$C browser snapshot -s '#review-panel'`).
 
 ## Gotchas
