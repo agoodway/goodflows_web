@@ -17,8 +17,9 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   `blocked` and `pending` reasons (and any `needs_review` reason no item
   holds), grouped by rule and outcome, and summarizes the rest as item
   counts by kind linking to the review items, which are grouped by kind
-  with each item's subject. A merged change request lists every reason at
-  merge, grouped the same way.
+  with each item's subject. The counts carry a `Needs review` badge while
+  any item is open and a `Cleared` badge once every item is cleared. A
+  merged change request lists every reason at merge, grouped the same way.
 
   On a `draft` or `open` change request, a member answers review items
   here (`GoodFlows.Review.answer/4` with a `dashboard` actor). The answer
@@ -51,6 +52,8 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   or bulk dialog and the open scenario rows.
   """
   use GoodFlowsWeb, :live_view
+
+  alias GoodFlowsWeb.Breadcrumbs
 
   import GoodFlowsWeb.ChangeRequestComponents
   import GoodFlowsWeb.WorkflowRunComponents
@@ -156,10 +159,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
          breadcrumbs: [
            %{label: "Dashboard", to: ~p"/dashboard/accounts/#{account.id}"},
            %{label: "Projects", to: projects},
-           %{
-             label: project.slug,
-             to: ~p"/dashboard/accounts/#{account.id}/projects/#{project.slug}"
-           },
+           Breadcrumbs.project(account, project),
            %{
              label: "Change requests",
              to: ~p"/dashboard/accounts/#{account.id}/projects/#{project.slug}/change-requests"
@@ -337,7 +337,15 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
             group <- listed_groups(assigns.shown, assigns.packet),
             do: Map.put(group, :entries, reason_entries(group, assigns.subject_context))
           ),
-        summary: Enum.reject(assigns.item_groups, &(&1.kind == "scenario_set_approval"))
+        summary: Enum.reject(assigns.item_groups, &(&1.kind == "scenario_set_approval")),
+        cleared_rules: cleared_rules(assigns.change_request, assigns.shown)
+      )
+
+    assigns =
+      assign(
+        assigns,
+        :summary_cleared?,
+        Enum.all?(assigns.summary, &(&1.cleared == length(&1.items)))
       )
 
     ~H"""
@@ -429,6 +437,20 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
               </li>
             </ol>
             <div
+              :if={@cleared_rules != []}
+              id="cleared-at-merge"
+              class={[
+                "flex flex-wrap items-center gap-x-2 gap-y-1 text-sm",
+                @listed != [] && "mt-3 border-t border-base-300 pt-3"
+              ]}
+            >
+              <span>Review cleared before merge</span>
+              <.tag :for={rule <- @cleared_rules}>{rule}</.tag>
+              <span :if={@loaded.verdict} class="font-mono text-xs text-muted">
+                · {cleared(@loaded.verdict)}
+              </span>
+            </div>
+            <div
               :if={@summary != []}
               id="review-summary"
               class={[
@@ -436,7 +458,8 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
                 @listed != [] && "mt-3 border-t border-base-300 pt-3"
               ]}
             >
-              <.verdict_badge state="needs_review" />
+              <.status_badge :if={@summary_cleared?} kind="primary">Cleared</.status_badge>
+              <.verdict_badge :if={!@summary_cleared?} state="needs_review" />
               <%= for {group, i} <- Enum.with_index(@summary) do %>
                 <span :if={i > 0} aria-hidden="true" class="text-muted">·</span>
                 <.link
@@ -1417,6 +1440,12 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
       computed_at: verdict.computed_at
     }
 
+  # The rules whose review a mergeable merge had cleared, in reason order.
+  defp cleared_rules(%{state: "merged"}, %{state: "mergeable", reasons: reasons}),
+    do: for(%{"outcome" => "needs_review", "rule" => rule} <- reasons, uniq: true, do: rule)
+
+  defp cleared_rules(_cr, _shown), do: []
+
   defp may_answer?(_item, _may_approve?, nil), do: false
 
   defp may_answer?(%{kind: kind}, may_approve?, _membership) when kind in @approval_kinds,
@@ -2133,9 +2162,10 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   defp summary_label(group),
     do: "#{length(group.items)} #{summary_noun(group.kind, length(group.items))}"
 
-  # The reasons the verdict panel lists one by one: all of them without a
-  # packet (merged), else those no review item holds. Reasons of one rule
-  # and outcome share an entry; each message keeps its subjects.
+  # The reasons the verdict panel lists one by one: those no review item
+  # holds, and at a mergeable merge none that needed review, since every
+  # item was cleared. Reasons of one rule and outcome share an entry; each
+  # message keeps its subjects.
   defp listed_groups(nil, _packet), do: []
 
   defp listed_groups(shown, packet) do
@@ -2143,8 +2173,11 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
 
     shown.reasons
     |> Enum.reject(
-      &(packet != nil and &1["outcome"] == "needs_review" and
-          MapSet.member?(item_rules, &1["rule"]))
+      &(&1["outcome"] == "needs_review" and
+          if(packet,
+            do: MapSet.member?(item_rules, &1["rule"]),
+            else: shown.state == "mergeable"
+          ))
     )
     |> Enum.with_index()
     |> Enum.group_by(fn {reason, _index} -> {reason["outcome"], reason["rule"]} end)

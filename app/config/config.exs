@@ -64,6 +64,10 @@ config :good_flows,
   cache_upload_url_ttl_seconds: 900,
   cache_download_url_ttl_seconds: 900
 
+# Stored change artifacts: the cap on each project's distinct artifact
+# bytes, counting digests reserved by unexpired pending pushes.
+config :good_flows, stored_change_artifact_quota_bytes: 53_687_091_200
+
 # Configure the mailer
 #
 # By default it uses the "Local" adapter which stores the emails

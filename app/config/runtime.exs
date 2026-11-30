@@ -205,6 +205,10 @@ if config_env() != :test do
     cache_reservation_ttl_seconds: reservation_ttl,
     cache_upload_url_ttl_seconds: upload_url_ttl,
     cache_download_url_ttl_seconds: env_int.("CACHE_DOWNLOAD_URL_TTL_SECONDS", "900")
+
+  config :good_flows,
+    stored_change_artifact_quota_bytes:
+      env_int.("STORED_CHANGE_ARTIFACT_QUOTA_BYTES", "53687091200")
 end
 
 # Spry run owner ids embed the node name; production nodes must be

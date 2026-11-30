@@ -29,7 +29,7 @@ eval "$($C launch)"                                  # exports RUN_ID, GF_URL, G
 eval "$($C launch --scenarios <qa-scenarios.md>)"    # also grade a scenario set
 ```
 
-A run uploads to a goodflows change request only when it graded a scenario set, such as the diff set `gs-qa-scenarios` writes to `.goodflows/change-requests/<branch>/qa-scenarios.md` or an OpenSpec change's `qa-scenarios.md`. Pass it with `--scenarios`, or set `VERIFY_SCENARIOS`. Launch from a clean, committed tree: goodflows stores a run built from a dirty tree but never counts it.
+A run uploads to a goodflows change request only when it graded a scenario set, such as the diff set `gs-qa-scenarios` writes to `.goodflows/change-requests/<branch>/qa-scenarios.md` or a goodflows change's `goodflows/changes/<id>/qa-scenarios.md`. Pass it with `--scenarios`, or set `VERIFY_SCENARIOS`. Launch from a clean, committed tree: goodflows stores a run built from a dirty tree but never counts it.
 
 Launch does this:
 

@@ -3,7 +3,7 @@
 ## Requirements
 
 ### Requirement: A push stores a new version of a change
-`POST /api/v1/projects/:project/changes` SHALL accept a JSON body with `files`, an object from path to file text, and `source`, `{commit, branch, dirty}`. It SHALL take the change id only from `change.md`'s front matter `id`, store the files byte for byte as the change's next version (version 1 for a new change), and answer `201` with the new version and `replaced_version`, the number of the version that was latest before the push, or null for a new change.
+`POST /api/v1/projects/:project/changes` SHALL accept a JSON body with `files`, an object from path to file text, `source`, `{commit, branch, dirty}`, and optional `artifacts`, a list of declared artifacts. It SHALL take the change id only from `change.md`'s front matter `id`, store the files byte for byte as the change's next version (version 1 for a new change), and answer `201` with the new version and `replaced_version`, the number of the version that was latest before the push, or null for a new change. A push with an artifact digest the project does not store SHALL instead answer as *Missing artifacts upload before the version exists* requires.
 
 ### Requirement: A push is checked only for what the server relies on
 A push SHALL be refused with `422`, storing nothing, unless `change.md` is present with front matter whose `format` is `goodflows-change/1`, whose `id` is 1 to 64 bytes matching `[a-z0-9][a-z0-9-]*`, and whose `status` is `proposed`, `approved` or `archived`, and unless `qa-scenarios.md`, when present, passes the front matter check the scenario-set upload applies, with `source: intent` and `change` equal to that id. No other `goodflows change validate` rule SHALL refuse a push.
@@ -18,10 +18,10 @@ A push SHALL be refused with `422`, storing nothing, when any path is not `chang
 A push SHALL be refused with `422`, storing nothing, when it has more than 100 files or more than 2,097,152 UTF-8 bytes of file text in total, and with `413` when its request body exceeds 16 MiB. A body that is not valid JSON SHALL be `400`, and one that is not `application/json` SHALL be `415`, as on the other strict JSON routes. Every stored version SHALL be kept until its change is deleted.
 
 ### Requirement: An identical push stores no version
-When a push's paths and every file's bytes equal the change's latest version, the server SHALL store no version, record no event, and answer `200` with `duplicate: true` and the latest version unchanged, including the `source` of the push that created it, with `replaced_version` equal to that latest version's number.
+When a push's paths, every file's bytes, and every artifact's path and SHA-256 equal the change's latest version, the server SHALL store no version, record no event, and answer `200` with `duplicate: true` and the latest version unchanged, including the `source` of the push that created it, with `replaced_version` equal to that latest version's number.
 
 ### Requirement: The push source is stored as given
-The server SHALL store `source` with the version it creates, accepting `commit` as a 7 to 64 character lowercase hex SHA or null, `branch` as 1 to 256 bytes without control characters or null, and `dirty` as a boolean, and SHALL NOT check them against anything else. A push without a well-formed `source`, or with any key other than `files` and `source` at the top level or `commit`, `branch` and `dirty` in `source`, SHALL be `422`.
+The server SHALL store `source` with the version it creates, accepting `commit` as a 7 to 64 character lowercase hex SHA or null, `branch` as 1 to 256 bytes without control characters or null, and `dirty` as a boolean, and SHALL NOT check them against anything else. A push without a well-formed `source`, or with any key other than `files`, `source` and `artifacts` at the top level or `commit`, `branch` and `dirty` in `source`, SHALL be `422`.
 
 ### Requirement: An archived change takes no further pushes
 A push whose change's latest stored version has status `archived` SHALL be refused with `409`, storing nothing, with the body `errors: {error: "change_archived", detail}`, unless it is identical to that version; a push that also fails a `422` check SHALL be `422`. A push whose own status is `archived` SHALL be stored like any other status.

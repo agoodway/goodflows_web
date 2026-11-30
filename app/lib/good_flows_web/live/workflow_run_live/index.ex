@@ -22,6 +22,8 @@ defmodule GoodFlowsWeb.WorkflowRunLive.Index do
   """
   use GoodFlowsWeb, :live_view
 
+  alias GoodFlowsWeb.Breadcrumbs
+
   import GoodFlowsWeb.WorkflowRunComponents
 
   alias GoodFlows.Projects
@@ -76,7 +78,7 @@ defmodule GoodFlowsWeb.WorkflowRunLive.Index do
            breadcrumbs: [
              %{label: "Dashboard", to: ~p"/dashboard/accounts/#{account.id}"},
              %{label: "Projects", to: ~p"/dashboard/accounts/#{account.id}/projects"},
-             %{label: project.slug, to: ~p"/dashboard/accounts/#{account.id}/projects/#{slug}"},
+             Breadcrumbs.project(account, project),
              %{label: "Runs"}
            ],
            values: WorkflowRuns.filter_values(project),

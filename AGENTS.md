@@ -13,3 +13,7 @@ skill's default format:
 
 After writing, run the validator the schema names and fix every error it lists.
 <!-- /goodflows:formats -->
+
+## CI
+
+- No GitHub Actions or other hosted CI: `goodflows run ci` from the repo root is the only CI, so run it before pushing and don't subscribe to or wait on GitHub checks. See `.agents/skills/run-ci-goodflows`.

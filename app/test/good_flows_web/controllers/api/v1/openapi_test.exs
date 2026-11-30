@@ -129,7 +129,9 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
     {"/api/v1/projects/{project}/changes/{change_id}", "get"},
     {"/api/v1/projects/{project}/changes/{change_id}", "delete"},
     {"/api/v1/projects/{project}/changes/{change_id}/versions", "get"},
-    {"/api/v1/projects/{project}/changes/{change_id}/versions/{n}", "get"}
+    {"/api/v1/projects/{project}/changes/{change_id}/versions/{n}", "get"},
+    {"/api/v1/projects/{project}/changes/{change_id}/versions/{n}/artifacts/{path}", "get"},
+    {"/api/v1/projects/{project}/changes/pushes/{push_id}/commit", "post"}
   ]
 
   test "documents the project slug rule on every project path parameter", %{conn: conn} do

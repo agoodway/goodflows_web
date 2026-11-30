@@ -16,6 +16,8 @@ defmodule GoodFlowsWeb.ReviewPolicyLive.Show do
   """
   use GoodFlowsWeb, :live_view
 
+  alias GoodFlowsWeb.Breadcrumbs
+
   import GoodFlowsWeb.ChangeRequestComponents, only: [format_time: 1]
 
   alias GoodFlows.Accounts
@@ -83,10 +85,7 @@ defmodule GoodFlowsWeb.ReviewPolicyLive.Show do
            breadcrumbs: [
              %{label: "Dashboard", to: ~p"/dashboard/accounts/#{account.id}"},
              %{label: "Projects", to: ~p"/dashboard/accounts/#{account.id}/projects"},
-             %{
-               label: project.slug,
-               to: ~p"/dashboard/accounts/#{account.id}/projects/#{project.slug}"
-             },
+             Breadcrumbs.project(account, project),
              %{label: "Review policy"}
            ],
            refresh_scheduled: false
