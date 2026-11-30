@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Webhook receiver for QA: records every request and answers from a script.
+
+Usage: webhook-receiver <port> <log.jsonl>
+
+Every request not under /__ is appended to the log as one JSON line
+(time, method, path, headers, body). The answer comes from a queue set with
+POST /__script (JSON list of {"status": int, "headers": {...}} or
+{"hang": true}); when the queue is empty the default answer is used
+(POST /__default with one such object; initially 200). GET /__log returns
+the log lines; POST /__reset clears log, queue and default.
+"""
+import json
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+PORT = int(sys.argv[1])
+LOG = sys.argv[2]
+lock = threading.Lock()
+state = {"queue": [], "default": {"status": 200}}
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *args):
+        pass
+
+    def _body(self):
+        n = int(self.headers.get("content-length") or 0)
+        return self.rfile.read(n) if n else b""
+
+    def _send(self, status, headers=None, body=b""):
+        self.send_response(status)
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.send_header("content-length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _control(self, body):
+        if self.path == "/__script":
+            with lock:
+                state["queue"] = json.loads(body)
+            return self._send(204)
+        if self.path == "/__default":
+            with lock:
+                state["default"] = json.loads(body)
+            return self._send(204)
+        if self.path == "/__reset":
+            with lock:
+                state["queue"] = []
+                state["default"] = {"status": 200}
+                open(LOG, "w").close()
+            return self._send(204)
+        if self.path == "/__log":
+            with open(LOG, "rb") as f:
+                return self._send(200, {"content-type": "application/x-ndjson"}, f.read())
+        return self._send(404)
+
+    def _handle(self):
+        body = self._body()
+        if self.path.startswith("/__"):
+            return self._control(body)
+        with lock:
+            answer = state["queue"].pop(0) if state["queue"] else state["default"]
+            entry = {
+                "at": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + ".%03dZ" % (int(time.time() * 1000) % 1000),
+                "t": time.time(),
+                "port": PORT,
+                "method": self.command,
+                "path": self.path,
+                "headers": dict(self.headers.items()),
+                "body": body.decode("utf-8", "replace"),
+                "answer": answer,
+            }
+            with open(LOG, "a") as f:
+                f.write(json.dumps(entry) + "\n")
+        if answer.get("hang"):
+            time.sleep(3600)
+            return
+        self._send(answer.get("status", 200), answer.get("headers"))
+
+    do_GET = do_POST = do_PUT = do_DELETE = _handle
+
+
+ThreadingHTTPServer.daemon_threads = True
+ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
