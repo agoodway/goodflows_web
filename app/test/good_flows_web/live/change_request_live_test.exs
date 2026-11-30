@@ -373,6 +373,9 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
                "Nothing blocks merging at commit #{String.slice(sha(1), 0, 7)}."
              )
 
+      assert has_element?(view, "#no-items")
+      refute has_element?(view, "#review-summary")
+
       merge!(ctx, cr.number)
       {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
 
@@ -414,6 +417,21 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
       assert has_element?(view, "##{door_id}-answer", "by ")
       assert has_element?(view, "##{path_id}[data-state=open] ##{path_id}-state", "No answer")
       assert has_element?(view, "##{door_id}[data-state=cleared] ##{door_id}-state", "Approved")
+      assert has_element?(view, "#review-summary", "Needs review")
+      refute has_element?(view, "#review-summary", "Cleared")
+
+      path = item!(packet(ctx.sk_conn, ctx.slug, cr.number), "sensitive_path")
+
+      _ =
+        ctx.sk_conn
+        |> answer(ctx.slug, cr.number, path["id"], %{"head" => sha(1), "answer" => "approve"})
+        |> json_response(201)
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+      assert has_element?(view, "#header-verdict", "Mergeable")
+      assert has_element?(view, "#summary-cleared", "2 of 2 cleared")
+      assert has_element?(view, "#review-summary", "Cleared")
+      refute has_element?(view, "#review-summary", "Needs review")
 
       facts!(ctx.sk_conn, ctx.slug, cr.number, sha(2), files: [file("priv/a.sql")])
       claims!(ctx.sk_conn, ctx.slug, cr.number, sha(2), %{"cr" => cr.number, "door" => "one_way"})

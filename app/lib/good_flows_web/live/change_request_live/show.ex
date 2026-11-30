@@ -17,8 +17,9 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   `blocked` and `pending` reasons (and any `needs_review` reason no item
   holds), grouped by rule and outcome, and summarizes the rest as item
   counts by kind linking to the review items, which are grouped by kind
-  with each item's subject. A merged change request lists every reason at
-  merge, grouped the same way.
+  with each item's subject. The counts carry a `Needs review` badge while
+  any item is open and a `Cleared` badge once every item is cleared. A
+  merged change request lists every reason at merge, grouped the same way.
 
   On a `draft` or `open` change request, a member answers review items
   here (`GoodFlows.Review.answer/4` with a `dashboard` actor). The answer
@@ -341,6 +342,13 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
         cleared_rules: cleared_rules(assigns.change_request, assigns.shown)
       )
 
+    assigns =
+      assign(
+        assigns,
+        :summary_cleared?,
+        Enum.all?(assigns.summary, &(&1.cleared == length(&1.items)))
+      )
+
     ~H"""
     <div class="mx-auto max-w-5xl space-y-4 lg:space-y-6">
       <.header icon="hero-arrows-right-left">
@@ -451,7 +459,8 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
                 @listed != [] && "mt-3 border-t border-base-300 pt-3"
               ]}
             >
-              <.verdict_badge state="needs_review" />
+              <.status_badge :if={@summary_cleared?} kind="primary">Cleared</.status_badge>
+              <.verdict_badge :if={!@summary_cleared?} state="needs_review" />
               <%= for {group, i} <- Enum.with_index(@summary) do %>
                 <span :if={i > 0} aria-hidden="true" class="text-muted">·</span>
                 <.link
