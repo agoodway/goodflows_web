@@ -2,7 +2,7 @@
 format: qa-scenarios/2
 source: intent
 change: "ignore-goodflows-change-files"
-specs: uncommitted
+specs: 3e664ac
 review: null
 scenarios:
   - id: 1
