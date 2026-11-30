@@ -4,6 +4,7 @@ paths:
   - "app/lib/good_flows/projects.ex"
   - "app/lib/good_flows/projects/**"
   - "app/test/good_flows_web/live/project_live_test.exs"
+  - ".agents/skills/verify-goodflows/features/projects-page.md"
 ---
 
 # Projects page

@@ -16,6 +16,7 @@ paths:
   - "app/lib/good_flows_web/components/layouts.ex"
   - "app/test/good_flows_web/account_dashboard_routing_test.exs"
   - ".agents/skills/verify-goodflows/features/account-dashboard.md"
+  - ".agents/skills/verify-goodflows/SKILL.md"
   - "goodflows/specs/account-dashboard-routing/**"
   - "goodflows/changes/switch-dashboard-routing-to-account-slug/**"
   - "goodflows/changes/archive/*-switch-dashboard-routing-to-account-slug/**"
