@@ -2166,6 +2166,8 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
       assert %{"answer" => %{"answer" => "approve"}} = api_item(ctx, cr.number, "diff_only_set")
       assert has_element?(view, "##{id}-state", "Scenarios confirmed")
       refute has_element?(view, "##{id}-state", "Approved")
+      assert has_element?(view, "#summary-diff_only_set", "1 scenario set check")
+      refute text_of(view, "#review-summary") =~ "to confirm"
       assert has_element?(view, "##{id}-unapprove", "Withdraw confirmation")
       assert has_element?(view, "##{id}-unapprove[aria-label^='Withdraw confirmation']")
       refute has_element?(view, "#{group} button", "Unapprove")

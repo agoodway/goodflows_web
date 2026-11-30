@@ -2224,7 +2224,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
 
   @summary_nouns %{
     "scenario_set_approval" => {"set approval", "set approvals"},
-    "diff_only_set" => {"scenario set to confirm", "scenario sets to confirm"},
+    "diff_only_set" => {"scenario set check", "scenario set checks"},
     "diff_set_weakened" => {"weakened diff scenario", "weakened diff scenarios"},
     "failed_scenario" => {"failed scenario", "failed scenarios"},
     "not_run" => {"scenario not run", "scenarios not run"},
