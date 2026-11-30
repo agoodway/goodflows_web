@@ -58,7 +58,7 @@ Browser commands pass straight to `agent-browser` in this run's session:
 
 ```bash
 $C login                                   # password login; prints http://127.0.0.1:<port>/
-$C browser open "$GF_URL/dashboard"        # redirects to /dashboard/accounts/<account-id>
+$C browser open "$GF_URL/dashboard"        # redirects to /dashboard/accounts/<account-slug>
 $C browser wait --url '**/dashboard/accounts/*'
 $C browser snapshot -i                     # refs and accessible names
 $C browser click '#sidebar a[href$="/api-keys"]'

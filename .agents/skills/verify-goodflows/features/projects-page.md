@@ -22,7 +22,7 @@ A signed-in owner or admin lists, creates, edits, and deletes the current accoun
 ## How to get to it (user POV)
 
 - Choose `Projects` under `// Overview` in the dashboard sidebar.
-- Open `/dashboard/accounts/<account-id>/projects` directly. The breadcrumb reads `Dashboard / Projects`.
+- Open `/dashboard/accounts/<account-slug>/projects` directly. The breadcrumb reads `Dashboard / Projects`.
 
 ## Driving it with control-goodflows
 
