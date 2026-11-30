@@ -2,7 +2,7 @@
 format: qa-scenarios/2
 source: intent
 change: "reword-scenario-and-claim-review-items"
-specs: uncommitted
+specs: 97dbab3
 review: null
 scenarios:
   - id: 1
