@@ -2,7 +2,7 @@
 format: qa-scenarios/2
 source: intent
 change: "reword-scenario-and-claim-review-items"
-specs: 3a461e0
+specs: uncommitted
 review: null
 scenarios:
   - id: 1
@@ -21,6 +21,12 @@ scenarios:
     covers:
       - capability: "change-request-dashboard"
         requirement: "The diff-only item says what the reviewer decides"
+        implied: true
+      - capability: "change-request-dashboard"
+        requirement: "An approved item offers Unapprove"
+        implied: true
+      - capability: "change-request-dashboard"
+        requirement: "Approve is one click with a note in its menu"
         implied: true
       - capability: "change-request-dashboard"
         requirement: "Members answer review items in the dashboard"
@@ -108,8 +114,13 @@ Run against a seeded GoodFlows dashboard with a project whose review policy has 
 1. Look at the group for the diff set with 12 scenarios.
    - Expect: the group is titled "Confirm scenarios written with the change"; the item says no scenarios were approved before the change was built, that the 12 scenarios grading it were written with the change, and that a person decides whether they are enough; the words "diff-only" do not appear on the item.
    - Expect: its buttons say "Confirm these scenarios" and "Ask for more scenarios"; no button on the item says "Approve".
-2. Click "Confirm these scenarios" and confirm the dialog.
-   - Expect: the dialog uses the same words; `GET /api/v1/projects/<slug>/change-requests/<n>/review` returns the item with `answer.answer` `approve`, and the item's state badge is about the scenarios and does not say Approved.
+2. Click the main part of "Confirm these scenarios".
+   - Expect: no dialog opens; `GET /api/v1/projects/<slug>/change-requests/<n>/review` returns the item with `answer.answer` `approve`, and the item's state badge is about the scenarios and does not say Approved.
+   - Expect: the item now offers "Withdraw confirmation" and no button on it says Unapprove.
+3. Click "Withdraw confirmation".
+   - Expect: the API returns the item with `answer` null and the item shows "Needs an answer".
+4. Open the split button's menu and choose its with-note entry, enter a note and confirm.
+   - Expect: the menu entry and dialog name the confirm answer, not Approve with note, and the API returns `answer.answer` `approve` with the note.
 
 ### 3. Diff-only item shows the set version, counts, results and link (Must)
 

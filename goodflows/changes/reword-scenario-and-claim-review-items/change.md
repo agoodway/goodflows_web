@@ -101,6 +101,12 @@ decisions:
     by: user
     why: "Accepted recommendation: the item id is the same for every diff set version, so a confirmation given on v1 would show on v2 as if the reviewer had read v2, and showing the version on the card makes that look specific."
     rejected: ["keep answers across versions", "record and show the version an answer was given on", "also supersede unproven_claim answers when a claim's proof changes"]
+  - id: D15
+    question: What are the split Approve button, its with-note menu entry and Unapprove called on these two cards, now that withdraw-review-answers added them to every kind except the scenario-set kinds?
+    answer: "The split button's main part is named as the card's approve answer ('Confirm these scenarios', 'Confirm the claim' or its plural), its menu entry is that answer with a note ('Confirm with note'), and Unapprove is 'Withdraw confirmation'. Every other kind keeps Approve, Approve with note and Unapprove."
+    by: user
+    why: "Accepted recommendation: one verb, Confirm, across every action on these cards keeps the A2 reading out of the new controls."
+    rejected: ["keep Approve / Unapprove on these cards"]
   - id: D13
     question: What do re-apply actions and earlier-answer lines say for these two kinds, given add-review-answer-reapply adds 'Re-approve' and 'Approved by' to every kind?
     answer: "For diff_only_set and unproven_claim they use D2's verbs (re-confirming, confirmed by); only unproven_claim can be re-applied (D14)."
@@ -128,6 +134,8 @@ Every openspec capability spec now lives in goodflows/specs (openspec/specs was 
 The diff-only item's subject row reads `data.version`, but `GoodFlows.Review.Packet` gives `diff_only_set` data only `digest`, `revision` and `scenarios` (`id`, `priority`, `result`, `run_id`), so only the digest shows. The page lists the diff set's scenarios in its diff set section, with an Accepted / Not accepted badge that only `diff_set_weakened` answers set.
 
 The unproven-claim item's data is `min_proof_level` and `claims` (`fact`, `location`, `proof`, `evidence`, `covers`); the line "Proof pointed, needs ran · <location>" was added by the `summarize-verdict-reasons` build (3f9f241). Proof levels are `stated` < `pointed` < `walked` < `ran`. The server checks neither `location` nor `evidence`, knows no repository URL, and serves no diff content beyond the claims document's hunks. Any member may answer either item; the approver rule applies only to set approvals and weakened diff sets.
+
+The archived change `withdraw-review-answers` made Approve a split button (one click, with a note in its menu) and added Unapprove for every kind except `scenario_set_approval` and `diff_set_weakened`; D15 names them on these two cards.
 
 This change depends on `summarize-verdict-reasons`, now archived, which added the grouped review items and their subjects this change rewords. The unbuilt openspec change `add-review-answer-reapply`, to be rewritten as a goodflows change, re-applies answers by item id, which this change keeps unchanged, and labels its actions after the answer. It contradicts this change today: it makes diff_only_set answers re-applicable, names the action Re-approve for every kind, and MODIFIES 'The detail page shows the review packet' from older text. This change lands first; the rewritten goodflows change lists it in depends_on, excludes diff_only_set from re-apply, uses D2's verbs for these two kinds (D13, D14), and MODIFIES that requirement from this change's text.
 
