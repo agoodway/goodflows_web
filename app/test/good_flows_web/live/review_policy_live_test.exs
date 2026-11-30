@@ -19,7 +19,7 @@ defmodule GoodFlowsWeb.ReviewPolicyLiveTest do
   end
 
   defp policy_path(ctx, query \\ ""),
-    do: "/dashboard/accounts/#{ctx.account.id}/projects/web/review-policy#{query}"
+    do: "/dashboard/accounts/#{ctx.account.slug}/projects/web/review-policy#{query}"
 
   defp write!(ctx, previous, sections, note) do
     {:ok, :created, version} =
@@ -111,7 +111,7 @@ defmodule GoodFlowsWeb.ReviewPolicyLiveTest do
   end
 
   test "the project overview links to the policy", ctx do
-    {:ok, view, _html} = live(ctx.conn, "/dashboard/accounts/#{ctx.account.id}/projects/web")
+    {:ok, view, _html} = live(ctx.conn, "/dashboard/accounts/#{ctx.account.slug}/projects/web")
 
     assert {:ok, policy, _html} =
              view |> element("#review-policy-link") |> render_click() |> follow_redirect(ctx.conn)
@@ -125,7 +125,7 @@ defmodule GoodFlowsWeb.ReviewPolicyLiveTest do
     assert {:error, {:live_redirect, %{flash: %{"error" => "Project not found"}}}} =
              live(
                ctx.conn,
-               "/dashboard/accounts/#{ctx.account.id}/projects/#{other.slug}/review-policy"
+               "/dashboard/accounts/#{ctx.account.slug}/projects/#{other.slug}/review-policy"
              )
   end
 end

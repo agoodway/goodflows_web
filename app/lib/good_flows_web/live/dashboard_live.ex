@@ -24,7 +24,7 @@ defmodule GoodFlowsWeb.DashboardLive do
         <:subtitle><code>{@current_account.slug}</code></:subtitle>
         <:actions>
           <.button
-            href={~p"/dashboard/accounts/#{@current_account.id}/api-keys"}
+            href={~p"/dashboard/accounts/#{@current_account.slug}/api-keys"}
             variant="primary"
             size="sm"
             icon="hero-key"
@@ -48,7 +48,7 @@ defmodule GoodFlowsWeb.DashboardLive do
                 <p class="font-medium">Create an API key</p>
                 <p class="mt-1 text-muted">
                   A key authenticates requests as you, within this account.
-                  <.text_link href={~p"/dashboard/accounts/#{@current_account.id}/api-keys"}>
+                  <.text_link href={~p"/dashboard/accounts/#{@current_account.slug}/api-keys"}>
                     Go to API keys
                   </.text_link>
                 </p>

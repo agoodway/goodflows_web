@@ -20,7 +20,7 @@ defmodule GoodFlowsWeb.WorkflowRunLive.IndexTest do
   end
 
   defp list_path(ctx, query \\ ""),
-    do: "/dashboard/accounts/#{ctx.account.id}/projects/web/runs" <> query
+    do: "/dashboard/accounts/#{ctx.account.slug}/projects/web/runs" <> query
 
   defp result(name, status) do
     %{
@@ -88,21 +88,44 @@ defmodule GoodFlowsWeb.WorkflowRunLive.IndexTest do
 
       assert has_element?(
                view,
-               ~s(nav[aria-label="Breadcrumb"] a[href="/dashboard/accounts/#{ctx.account.id}/projects/web"]),
+               ~s(nav[aria-label="Breadcrumb"] a[href="/dashboard/accounts/#{ctx.account.slug}/projects/web"]),
                "web"
              )
 
       assert has_element?(view, ~s(nav[aria-label="Breadcrumb"] [aria-current="page"]), "Runs")
     end
 
+    test "the slug picks the account whose runs are listed; its id in the URL does not", ctx do
+      beta = account_fixture()
+      account_user_fixture(beta, ctx.user, :member)
+      beta_project = project_fixture(beta, %{slug: "web"})
+      ours = store!(ctx, %{})
+      beta_doc = Map.put(minimal(), "run_id", Ecto.UUID.generate())
+      {:ok, %{run_id: theirs}} = WorkflowRuns.ingest(beta, beta_project, nil, beta_doc)
+      beta_list = "/dashboard/accounts/#{beta.slug}/projects/web/runs"
+
+      {:ok, view, html} = live(ctx.conn, beta_list)
+      assert row_ids(view) == ["run-#{theirs}"]
+      assert has_element?(view, ~s(#run-#{theirs}-link[href="#{beta_list}/#{theirs}"]))
+      refute html =~ beta.id
+
+      {:ok, view, _html} = live(ctx.conn, list_path(ctx))
+      assert row_ids(view) == ["run-#{ours}"]
+
+      assert {:error, {:redirect, %{to: "/dashboard", flash: flash}}} =
+               live(ctx.conn, "/dashboard/accounts/#{beta.id}/projects/web/runs")
+
+      assert flash["error"] == "Unable to access this account."
+    end
+
     test "a project of another account redirects with Project not found", ctx do
       other = account_fixture()
       project_fixture(other, %{slug: "secret"})
-      projects = "/dashboard/accounts/#{ctx.account.id}/projects"
+      projects = "/dashboard/accounts/#{ctx.account.slug}/projects"
 
       assert {:error,
               {:live_redirect, %{to: ^projects, flash: %{"error" => "Project not found"}}}} =
-               live(ctx.conn, "/dashboard/accounts/#{ctx.account.id}/projects/secret/runs")
+               live(ctx.conn, "/dashboard/accounts/#{ctx.account.slug}/projects/secret/runs")
     end
 
     test "51 runs: Load more shows all and disappears", ctx do
@@ -127,7 +150,7 @@ defmodule GoodFlowsWeb.WorkflowRunLive.IndexTest do
 
       assert has_element?(
                view,
-               ~s(#empty-api-keys[href="/dashboard/accounts/#{ctx.account.id}/api-keys"])
+               ~s(#empty-api-keys[href="/dashboard/accounts/#{ctx.account.slug}/api-keys"])
              )
     end
 

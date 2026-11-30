@@ -8,6 +8,7 @@ defmodule GoodFlowsWeb.WorkflowRunLive.ShowTest do
   import GoodFlows.WorkflowRunFixtures
   import Phoenix.LiveViewTest
 
+  alias GoodFlows.AccountContext
   alias GoodFlows.ChangeRequests
   alias GoodFlows.Repo
   alias GoodFlows.TestReports.{Document, Report}
@@ -25,7 +26,7 @@ defmodule GoodFlowsWeb.WorkflowRunLive.ShowTest do
   end
 
   defp run_path(ctx, run_id, slug \\ "web"),
-    do: "/dashboard/accounts/#{ctx.account.id}/projects/#{slug}/runs/#{run_id}"
+    do: "/dashboard/accounts/#{ctx.account.slug}/projects/#{slug}/runs/#{run_id}"
 
   defp store!(ctx, document, project \\ nil) do
     {:ok, ack} = WorkflowRuns.ingest(ctx.account, project || ctx.project, nil, document)
@@ -63,16 +64,53 @@ defmodule GoodFlowsWeb.WorkflowRunLive.ShowTest do
       {:ok, view, _html} = live(ctx.conn, run_path(ctx, id))
 
       crumbs = ~s(nav[aria-label="Breadcrumb"])
-      overview = "/dashboard/accounts/#{ctx.account.id}/projects/web"
+      overview = "/dashboard/accounts/#{ctx.account.slug}/projects/web"
       assert has_element?(view, ~s(#{crumbs} a[href="#{overview}"]), "web")
       assert has_element?(view, ~s(#{crumbs} a[href="#{overview}/runs"]), "Runs")
       assert has_element?(view, ~s(#{crumbs} [aria-current="page"]), "0e54fb55")
     end
 
+    test "the slug picks the account whose run opens and every account link carries it", ctx do
+      beta = account_fixture()
+      account_user_fixture(beta, ctx.user, :member)
+      beta_project = project_fixture(beta, %{slug: "web"})
+      {:ok, %{run_id: id}} = WorkflowRuns.ingest(beta, beta_project, nil, minimal())
+      beta_run = "/dashboard/accounts/#{beta.slug}/projects/web/runs/#{id}"
+
+      {:ok, _view, html} = live(ctx.conn, beta_run)
+      assert html =~ id
+
+      links =
+        html
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query(~s([href^="/dashboard/accounts/"]))
+        |> LazyHTML.attribute("href")
+
+      assert "/dashboard/accounts/#{beta.slug}/projects/web/runs" in links
+      accounts = for {account, _role} <- AccountContext.list_user_accounts(ctx.user), do: account
+      switcher = for account <- accounts, do: "/dashboard/accounts/#{account.slug}"
+
+      for link <- links do
+        assert String.starts_with?(link, "/dashboard/accounts/#{beta.slug}/") or link in switcher
+      end
+
+      for account <- accounts, do: refute(html =~ account.id)
+
+      assert {:error, {:live_redirect, %{to: "/dashboard/accounts/" <> _ = list}}} =
+               live(ctx.conn, run_path(ctx, id))
+
+      assert list == "/dashboard/accounts/#{ctx.account.slug}/projects/web/runs"
+
+      assert {:error, {:redirect, %{to: "/dashboard", flash: flash}}} =
+               live(ctx.conn, "/dashboard/accounts/#{beta.id}/projects/web/runs/#{id}")
+
+      assert flash["error"] == "Unable to access this account."
+    end
+
     test "a run of another project redirects to this project's run list", ctx do
       other = project_fixture(ctx.account, %{slug: "b"})
       id = store!(ctx, minimal())
-      list = "/dashboard/accounts/#{ctx.account.id}/projects/b/runs"
+      list = "/dashboard/accounts/#{ctx.account.slug}/projects/b/runs"
 
       assert {:error, {:live_redirect, %{to: ^list, flash: %{"error" => "Run not found"}}}} =
                live(ctx.conn, run_path(ctx, id, other.slug))
@@ -80,7 +118,7 @@ defmodule GoodFlowsWeb.WorkflowRunLive.ShowTest do
 
     test "an uppercase run id redirects with Run not found", ctx do
       id = store!(ctx, goodflows("child"))
-      list = "/dashboard/accounts/#{ctx.account.id}/projects/web/runs"
+      list = "/dashboard/accounts/#{ctx.account.slug}/projects/web/runs"
       assert String.upcase(id) != id
 
       assert {:error, {:live_redirect, %{to: ^list, flash: %{"error" => "Run not found"}}}} =
@@ -353,7 +391,7 @@ defmodule GoodFlowsWeb.WorkflowRunLive.ShowTest do
 
       {:ok, view, _html} = live(ctx.conn, run_path(ctx, id))
 
-      path = "/dashboard/accounts/#{ctx.account.id}/projects/web/change-requests/#{cr.number}"
+      path = "/dashboard/accounts/#{ctx.account.slug}/projects/web/change-requests/#{cr.number}"
       assert has_element?(view, ~s(#change-request-#{cr.number} a[href="#{path}"]), "Add login")
     end
   end

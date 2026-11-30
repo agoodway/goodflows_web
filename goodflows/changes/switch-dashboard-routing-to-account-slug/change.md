@@ -46,6 +46,12 @@ decisions:
     by: user
     why: Accepted recommendation. Slugs are stored lowercase and every link the app builds uses the stored slug, so only a hand-typed URL differs in case
     rejected: [match case-insensitively, redirect to the lowercase URL]
+  - id: D6
+    question: Does the change request API's `url` field, which points at the dashboard's change request page, carry the slug too?
+    answer: Yes. The `url` in every change request response is built with the account's slug, like every dashboard link
+    by: agent
+    why: "Found while building: the API built that dashboard URL from the project's account id, so after the route change it pointed at a page that always answers with the failed-access redirect"
+    rejected: [leave the API url on the account id]
 left_to_builder:
   - How the slug lookup is shared between the plug and the LiveView on_mount, and how the existing links, breadcrumbs, account switcher and redirects are updated, as long as none of them still puts an account id in a URL, and a segment the database cannot take as text, such as one holding a NUL byte or invalid UTF-8, gets the same failed-access answer instead of an error
   - How the session remembers the last-used account, as long as a session that remembered an account before the deploy still lands on that account at /dashboard after it

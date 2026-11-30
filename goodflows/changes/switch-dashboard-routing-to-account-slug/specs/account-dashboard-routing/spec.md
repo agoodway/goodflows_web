@@ -5,8 +5,8 @@ Refs: D1, D2, D3, D5, G1
 Every account-scoped dashboard route, the LiveView pages and the verify-run artifact download alike, SHALL have the form `/dashboard/accounts/<slug>/...` and SHALL find the account whose stored slug equals the segment exactly, case included. The segment SHALL never be read as an account id.
 
 ### Requirement: Links to account pages carry the slug
-Refs: D2, D3, G1
-Every link, breadcrumb, account switcher entry and redirect the dashboard produces to an account-scoped page SHALL carry the account's slug and SHALL NOT carry the account's id.
+Refs: D2, D3, G1, D6
+Every link, breadcrumb, account switcher entry and redirect the dashboard produces to an account-scoped page, and the `url` of a change request in API responses, SHALL carry the account's slug and SHALL NOT carry the account's id.
 
 ### Requirement: An unusable account segment gets one answer
 Refs: D4, D1, D5, A1

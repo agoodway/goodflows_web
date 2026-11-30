@@ -24,7 +24,7 @@ defmodule GoodFlowsWeb.ProjectLive.ShowTest do
     %{account: account, project: project, api_key: api_key}
   end
 
-  defp path(ctx), do: "/dashboard/accounts/#{ctx.account.id}/projects/web"
+  defp path(ctx), do: "/dashboard/accounts/#{ctx.account.slug}/projects/web"
 
   defp run!(ctx, workflow, outcome, started_at, attrs \\ %{}) do
     run_id = Ecto.UUID.generate()
@@ -76,10 +76,10 @@ defmodule GoodFlowsWeb.ProjectLive.ShowTest do
 
     cards =
       document
-      |> LazyHTML.query("#runs-card, #change-requests-card")
+      |> LazyHTML.query("#runs-card, #changes-card, #change-requests-card")
       |> LazyHTML.attribute("id")
 
-    assert cards == ["change-requests-card", "runs-card"]
+    assert cards == ["change-requests-card", "changes-card", "runs-card"]
 
     crumbs =
       document
@@ -96,7 +96,7 @@ defmodule GoodFlowsWeb.ProjectLive.ShowTest do
     {:ok, view, _html} = live(ctx.conn, path(ctx) <> "/runs")
 
     menu = ~s(nav[aria-label="Breadcrumb"] .menu-panel)
-    projects = "/dashboard/accounts/#{ctx.account.id}/projects"
+    projects = "/dashboard/accounts/#{ctx.account.slug}/projects"
 
     assert has_element?(
              view,
@@ -115,10 +115,30 @@ defmodule GoodFlowsWeb.ProjectLive.ShowTest do
   test "a project of another account redirects with Project not found", ctx do
     other = account_fixture()
     project_fixture(other, %{slug: "secret"})
-    projects = "/dashboard/accounts/#{ctx.account.id}/projects"
+    projects = "/dashboard/accounts/#{ctx.account.slug}/projects"
 
     assert {:error, {:live_redirect, %{to: ^projects, flash: %{"error" => "Project not found"}}}} =
-             live(ctx.conn, "/dashboard/accounts/#{ctx.account.id}/projects/secret")
+             live(ctx.conn, "/dashboard/accounts/#{ctx.account.slug}/projects/secret")
+  end
+
+  test "the slug picks the account whose overview opens; its id in the URL does not", ctx do
+    beta = account_fixture()
+    account_user_fixture(beta, ctx.user, :member)
+    project_fixture(beta, %{slug: "web", default_branch: "trunk"})
+    beta_path = "/dashboard/accounts/#{beta.slug}/projects/web"
+
+    {:ok, view, html} = live(ctx.conn, beta_path)
+    assert has_element?(view, "#project-default-branch", "trunk")
+    assert has_element?(view, ~s(#changes-link[href="#{beta_path}/changes"]))
+    refute html =~ beta.id
+
+    {:ok, view, _html} = live(ctx.conn, path(ctx))
+    assert has_element?(view, "#project-default-branch", "main")
+
+    assert {:error, {:redirect, %{to: "/dashboard", flash: flash}}} =
+             live(ctx.conn, "/dashboard/accounts/#{beta.id}/projects/web")
+
+    assert flash["error"] == "Unable to access this account."
   end
 
   test "the latest run of each workflow on the default branch, dirty or not", ctx do
@@ -189,7 +209,7 @@ defmodule GoodFlowsWeb.ProjectLive.ShowTest do
 
     assert has_element?(
              view,
-             ~s(#runs-empty-api-keys[href="/dashboard/accounts/#{ctx.account.id}/api-keys"])
+             ~s(#runs-empty-api-keys[href="/dashboard/accounts/#{ctx.account.slug}/api-keys"])
            )
   end
 

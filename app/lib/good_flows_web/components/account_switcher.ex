@@ -41,7 +41,7 @@ defmodule GoodFlowsWeb.Components.AccountSwitcher do
           </div>
           <.link
             :if={account.id != @current_account.id}
-            href={~p"/dashboard/accounts/#{account.id}"}
+            href={~p"/dashboard/accounts/#{account.slug}"}
             class="menu-item"
           >
             <span class="min-w-0 flex-1 truncate">{account.name}</span>

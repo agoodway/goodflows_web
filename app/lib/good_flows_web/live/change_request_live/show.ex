@@ -141,7 +141,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   @impl true
   def mount(%{"slug" => slug, "number" => number}, _session, socket) do
     account = socket.assigns.current_account
-    projects = ~p"/dashboard/accounts/#{account.id}/projects"
+    projects = ~p"/dashboard/accounts/#{account.slug}/projects"
 
     with {:project, {:ok, project}} <- {:project, Projects.get_project(account, slug)},
          {:ok, number} <- parse_number(number),
@@ -157,12 +157,12 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
          project: project,
          number: number,
          breadcrumbs: [
-           %{label: "Dashboard", to: ~p"/dashboard/accounts/#{account.id}"},
+           %{label: "Dashboard", to: ~p"/dashboard/accounts/#{account.slug}"},
            %{label: "Projects", to: projects},
            Breadcrumbs.project(account, project),
            %{
              label: "Change requests",
-             to: ~p"/dashboard/accounts/#{account.id}/projects/#{project.slug}/change-requests"
+             to: ~p"/dashboard/accounts/#{account.slug}/projects/#{project.slug}/change-requests"
            },
            %{label: "##{number}"}
          ],
@@ -478,7 +478,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
               <.link
                 id="verdict-policy-link"
                 navigate={
-                  ~p"/dashboard/accounts/#{@current_account.id}/projects/#{@project.slug}/review-policy?#{%{version: @shown.policy_version}}"
+                  ~p"/dashboard/accounts/#{@current_account.slug}/projects/#{@project.slug}/review-policy?#{%{version: @shown.policy_version}}"
                 }
                 class="underline decoration-base-300 underline-offset-2 hover:decoration-current"
               >
@@ -882,7 +882,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
               :if={@change_request.change_id && @change_stored?}
               id="change-id-link"
               navigate={
-                ~p"/dashboard/accounts/#{@current_account.id}/projects/#{@project.slug}/changes/#{@change_request.change_id}"
+                ~p"/dashboard/accounts/#{@current_account.slug}/projects/#{@project.slug}/changes/#{@change_request.change_id}"
               }
             >
               <span class="font-mono">{@change_request.change_id}</span>
@@ -1866,7 +1866,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
 
   defp artifact_path(account, project, run_id, artifact_id),
     do:
-      ~p"/dashboard/accounts/#{account.id}/projects/#{project.slug}/verify-runs/#{run_id}/artifacts/#{artifact_id}"
+      ~p"/dashboard/accounts/#{account.slug}/projects/#{project.slug}/verify-runs/#{run_id}/artifacts/#{artifact_id}"
 
   attr :label, :string, required: true
   attr :rest, :global
@@ -1975,10 +1975,10 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   defp item_dom_id(item), do: "item-" <> String.replace(item.id, ":", "-")
 
   defp run_path(account, project, run),
-    do: ~p"/dashboard/accounts/#{account.id}/projects/#{project.slug}/runs/#{run.run_id}"
+    do: ~p"/dashboard/accounts/#{account.slug}/projects/#{project.slug}/runs/#{run.run_id}"
 
   defp show_path(account, project, number),
-    do: ~p"/dashboard/accounts/#{account.id}/projects/#{project.slug}/change-requests/#{number}"
+    do: ~p"/dashboard/accounts/#{account.slug}/projects/#{project.slug}/change-requests/#{number}"
 
   defp subject_context(assigns) do
     %{
