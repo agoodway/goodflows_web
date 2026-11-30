@@ -52,6 +52,12 @@ decisions:
     by: agent
     why: "Found while building: the API built that dashboard URL from the project's account id, so after the route change it pointed at a page that always answers with the failed-access redirect"
     rejected: [leave the API url on the account id]
+  - id: D7
+    question: Does the durable requirement "Unknown projects and change requests redirect", whose scenario "Project of another account" still opens the list "with their own account ID", join the change to name the account by slug?
+    answer: Yes. It is MODIFIED with its requirement text unchanged; only that scenario's WHEN now says the account's slug instead of its ID
+    by: user
+    why: Raised while building; the behavior already holds with the slug, and the durable spec should not keep describing an account-id URL that no longer exists
+    rejected: [leave the scenario wording as it is]
 left_to_builder:
   - How the slug lookup is shared between the plug and the LiveView on_mount, and how the existing links, breadcrumbs, account switcher and redirects are updated, as long as none of them still puts an account id in a URL, and a segment the database cannot take as text, such as one holding a NUL byte or invalid UTF-8, gets the same failed-access answer instead of an error
   - How the session remembers the last-used account, as long as a session that remembered an account before the deploy still lands on that account at /dashboard after it
