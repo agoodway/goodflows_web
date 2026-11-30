@@ -337,7 +337,8 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
             group <- listed_groups(assigns.shown, assigns.packet),
             do: Map.put(group, :entries, reason_entries(group, assigns.subject_context))
           ),
-        summary: Enum.reject(assigns.item_groups, &(&1.kind == "scenario_set_approval"))
+        summary: Enum.reject(assigns.item_groups, &(&1.kind == "scenario_set_approval")),
+        cleared_rules: cleared_rules(assigns.change_request, assigns.shown)
       )
 
     ~H"""
@@ -428,6 +429,20 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
                 </p>
               </li>
             </ol>
+            <div
+              :if={@cleared_rules != []}
+              id="cleared-at-merge"
+              class={[
+                "flex flex-wrap items-center gap-x-2 gap-y-1 text-sm",
+                @listed != [] && "mt-3 border-t border-base-300 pt-3"
+              ]}
+            >
+              <span>Review cleared before merge</span>
+              <.tag :for={rule <- @cleared_rules}>{rule}</.tag>
+              <span :if={@loaded.verdict} class="font-mono text-xs text-muted">
+                · {cleared(@loaded.verdict)}
+              </span>
+            </div>
             <div
               :if={@summary != []}
               id="review-summary"
@@ -1417,6 +1432,12 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
       computed_at: verdict.computed_at
     }
 
+  # The rules whose review a mergeable merge had cleared, in reason order.
+  defp cleared_rules(%{state: "merged"}, %{state: "mergeable", reasons: reasons}),
+    do: for(%{"outcome" => "needs_review", "rule" => rule} <- reasons, uniq: true, do: rule)
+
+  defp cleared_rules(_cr, _shown), do: []
+
   defp may_answer?(_item, _may_approve?, nil), do: false
 
   defp may_answer?(%{kind: kind}, may_approve?, _membership) when kind in @approval_kinds,
@@ -2133,9 +2154,10 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   defp summary_label(group),
     do: "#{length(group.items)} #{summary_noun(group.kind, length(group.items))}"
 
-  # The reasons the verdict panel lists one by one: all of them without a
-  # packet (merged), else those no review item holds. Reasons of one rule
-  # and outcome share an entry; each message keeps its subjects.
+  # The reasons the verdict panel lists one by one: those no review item
+  # holds, and at a mergeable merge none that needed review, since every
+  # item was cleared. Reasons of one rule and outcome share an entry; each
+  # message keeps its subjects.
   defp listed_groups(nil, _packet), do: []
 
   defp listed_groups(shown, packet) do
@@ -2143,8 +2165,11 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
 
     shown.reasons
     |> Enum.reject(
-      &(packet != nil and &1["outcome"] == "needs_review" and
-          MapSet.member?(item_rules, &1["rule"]))
+      &(&1["outcome"] == "needs_review" and
+          if(packet,
+            do: MapSet.member?(item_rules, &1["rule"]),
+            else: shown.state == "mergeable"
+          ))
     )
     |> Enum.with_index()
     |> Enum.group_by(fn {reason, _index} -> {reason["outcome"], reason["rule"]} end)

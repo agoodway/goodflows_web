@@ -531,10 +531,31 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
              )
 
       refute has_element?(view, "#review-summary")
+      refute has_element?(view, "#cleared-at-merge")
       assert has_element?(view, "#evidence-panel", "Last computed evidence")
       assert has_element?(view, "#evidence-frozen", "merged")
       assert has_element?(view, "#evidence-panel", "Review count")
       assert has_element?(view, "#evidence-review-count", "0 of 1 cleared")
+    end
+
+    test "a mergeable merge folds its cleared needs-review reasons into one line", ctx do
+      cr = create!(ctx)
+      one_way!(ctx, cr.number, sha(1))
+      door = item!(packet(ctx.sk_conn, ctx.slug, cr.number), "one_way_door")
+
+      _ =
+        ctx.sk_conn
+        |> answer(ctx.slug, cr.number, door["id"], %{"head" => sha(1), "answer" => "approve"})
+        |> json_response(201)
+
+      merge!(ctx, cr.number)
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+
+      refute has_element?(view, "#merged-unmergeable-notice")
+      refute has_element?(view, "#reasons li[data-outcome=needs_review]")
+      assert has_element?(view, "#cleared-at-merge", "Review cleared before merge")
+      assert has_element?(view, "#cleared-at-merge", "one_way_door")
+      assert has_element?(view, "#cleared-at-merge", "1 of 1 cleared")
     end
 
     test "a closed change request shows its last review count as evidence", ctx do
