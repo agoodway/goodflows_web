@@ -1,7 +1,7 @@
 ---
 format: goodflows-change/1
 id: reword-scenario-and-claim-review-items
-status: approved
+status: archived
 size: project
 door: two_way
 capabilities: [change-request-dashboard, change-request-review, change-requests]
@@ -107,6 +107,12 @@ decisions:
     by: user
     why: "Accepted recommendation: one verb, Confirm, across every action on these cards keeps the A2 reading out of the new controls."
     rejected: ["keep Approve / Unapprove on these cards"]
+  - id: D16
+    question: What happens to the open tasks of diff_only_set answers that a new diff set version supersedes?
+    answer: "They become stale, as the open tasks of superseded diff_set_weakened answers do, so an 'Ask for more scenarios' task leaves the open tasks once a new diff set version is stored."
+    by: agent
+    why: "Found while building: Review.supersede_diff_answers/1 marks the open tasks of every answer it supersedes stale, and the requirement 'A new diff set version clears diff-only answers' said nothing about tasks. A task asking for more scenarios on a version that is no longer graded would point at the old set. This fills that silence and changes nothing D14 answered."
+    rejected: ["keep the tasks open across diff set versions"]
   - id: D13
     question: What do re-apply actions and earlier-answer lines say for these two kinds, given add-review-answer-reapply adds 'Re-approve' and 'Approved by' to every kind?
     answer: "For diff_only_set and unproven_claim they use D2's verbs (re-confirming, confirmed by); only unproven_claim can be re-applied (D14)."

@@ -18,13 +18,13 @@ defmodule GoodFlowsWeb.ChangeRequestLive.ReasonText do
 
   @count_nouns %{
     "scenario_set_approval" => {"set approval", "set approvals"},
-    "diff_only_set" => {"diff-only set", "diff-only sets"},
+    "diff_only_set" => {"scenario set check", "scenario set checks"},
     "diff_set_weakened" => {"weakened diff scenario", "weakened diff scenarios"},
     "failed_scenario" => {"failed scenario", "failed scenarios"},
     "not_run" => {"scenario not run", "scenarios not run"},
     "spec_gap" => {"spec gap", "spec gaps"},
     "one_way_door" => {"one-way door", "one-way doors"},
-    "unproven_claim" => {"unproven claim", "unproven claims"},
+    "unproven_claim" => {"claim check", "claim checks"},
     "open_item" => {"open risk", "open risks"},
     "question" => {"question", "questions"},
     "sensitive_path" => {"sensitive path", "sensitive paths"},

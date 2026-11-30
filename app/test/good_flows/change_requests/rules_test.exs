@@ -168,6 +168,24 @@ defmodule GoodFlows.ChangeRequests.RulesTest do
            ).reasons == []
   end
 
+  test "proof_below_minimum says how many claims are below the minimum, singular or plural" do
+    entry = %{"fact" => "Cache keys are per project", "location" => "l", "proof" => "pointed"}
+    claims = claims_with(%{"safe_because" => [entry, %{entry | "fact" => "Walked"}]})
+
+    assert [%{"message" => two}] = evaluate(claims: claims).reasons
+
+    assert two ==
+             "2 claims about why the change is safe have less proof than the policy's minimum, ran"
+
+    assert [%{"message" => one}] =
+             evaluate(claims: claims_with(%{"safe_because" => [entry]})).reasons
+
+    assert one ==
+             "1 claim about why the change is safe has less proof than the policy's minimum, ran"
+
+    refute one =~ "safe-because"
+  end
+
   test "open_items lists risks and question ids and follows the setting" do
     question = %{"id" => "q1", "text" => "t", "options" => ["a"], "recommendation" => "a"}
     risk = %{"risk" => "Slow query", "location" => "l", "affected" => "a"}

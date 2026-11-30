@@ -105,7 +105,7 @@ Each item's `data` SHALL carry what a reviewer needs for its kind, from stored i
 
 #### Scenario: Diff-only set item
 - **WHEN** the item kind is `diff_only_set`
-- **THEN** `data` has the diff set `digest`, `revision`, and its scenario IDs with priorities and results from counted runs
+- **THEN** `data` has the diff set `digest`, `revision`, and its scenario IDs with priorities and results from counted runs, unchanged in value and shape, plus `version`, the diff set version the verdict's `scenarios.diff.version` holds, and `graded`, whether that version names the head
 
 #### Scenario: Weakened diff set item
 - **WHEN** the item kind is `diff_set_weakened`
@@ -394,3 +394,6 @@ A signed-in account member SHALL be able to withdraw the current `approve` answe
 #### Scenario: Withdrawing the last approval takes the verdict back to needs_review
 - **WHEN** a member withdraws the only approval of the only item of a `mergeable` verdict
 - **THEN** the item has no answer at the head and the verdict is `needs_review` with 0 of 1 cleared
+
+### Requirement: A new diff set version clears diff-only answers
+Storing a new diff set version SHALL supersede every `diff_only_set` answer of the change request, as it supersedes `diff_set_weakened` answers, and every `open` task those answers created SHALL become `stale`, so the item has no answer until someone answers it again. A `diff_only_set` answer MUST NOT be re-applied to a later head. `unproven_claim` answers SHALL keep today's behavior.
