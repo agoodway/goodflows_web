@@ -20,8 +20,7 @@ files:
   "app/test/good_flows_web/controllers/api/v1/review_policy_controller_test.exs": 1761765bc462b1431579ffb3c785ece78caf45f316b868c341defa7f0e775024
   "openspec/specs/feature-index/spec.md": bb2d3b9ccd3debeaf5c8d3fdad22d5972c7b2410197ebfc884e34812ab4b7055
   "openspec/specs/review-policy/spec.md": 4ca2da674294a7db844d20c68179e8428d6446051dba29d627269008a1904f63
-open:
-  - "scenario_set_approval | verdict | .goodflows/build/add-coverage-ignore-paths/ship-1.md | Intent set v1 is not approved | Recommend: approve after rewording scenario 5 step 2"
+open: []
 ---
 
 # Verification: add-coverage-ignore-paths

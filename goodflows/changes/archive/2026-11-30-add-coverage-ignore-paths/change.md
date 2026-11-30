@@ -1,7 +1,7 @@
 ---
 format: goodflows-change/1
 id: add-coverage-ignore-paths
-status: approved
+status: archived
 size: small
 door: one_way
 capabilities: [review-policy]
