@@ -238,6 +238,136 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
     end
   end
 
+  describe "header links" do
+    defp header_links(view) do
+      view
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("#header-links [data-header-link]")
+      |> Enum.map(fn node ->
+        case LazyHTML.attribute(node, "data-header-link") do
+          ["ticket"] -> {:ticket, node |> LazyHTML.attribute("data-copy-value") |> hd()}
+          ["thread"] -> {:thread, node |> LazyHTML.attribute("href") |> hd()}
+        end
+      end)
+    end
+
+    # The header subtitle holds two lines: the state, verdict and branches,
+    # then the links. Returns the subtitle's children as {id, text} pairs.
+    defp header_subtitle(view) do
+      view
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("header h1 + p > *")
+      |> Enum.map(fn node ->
+        {node |> LazyHTML.attribute("id") |> List.first(), LazyHTML.text(node)}
+      end)
+    end
+
+    test "tickets then threads show under the badges in stored order, in every state", ctx do
+      slack = "https://example.slack.com/archives/C01/p1"
+      github = "https://github.com/acme/web/issues/45"
+
+      cr =
+        create!(ctx, %{
+          "links" => %{"tickets" => ["LIN-123", "gh-45"], "threads" => [slack, github]}
+        })
+
+      expected = [ticket: "LIN-123", ticket: "gh-45", thread: slack, thread: github]
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+      assert header_links(view) == expected
+      assert [{nil, badges}, {"header-links", _}] = header_subtitle(view)
+      assert badges =~ cr.source_branch and badges =~ cr.target_branch
+      assert has_element?(view, "header #header-links", "LIN-123")
+      refute has_element?(view, "#details-panel", "LIN-123")
+      refute has_element?(view, "#details-panel", "example.slack.com")
+
+      ready!(ctx, cr.number)
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+      assert header_links(view) == expected
+      assert [{nil, _}, {"header-links", _}] = header_subtitle(view)
+      assert has_element?(view, "header h1 + p > :first-child #header-verdict")
+
+      close!(ctx, cr.number)
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+      assert header_links(view) == expected
+
+      merged =
+        create!(ctx, %{"source_branch" => "feat/merged", "links" => %{"tickets" => ["M-1"]}})
+
+      merge!(ctx, merged.number)
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, merged.number))
+      assert header_links(view) == [ticket: "M-1"]
+    end
+
+    test "an empty part is left out, and the whole line when both are empty", ctx do
+      none = create!(ctx)
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, none.number))
+      refute has_element?(view, "#header-links")
+      refute has_element?(view, "header", "None")
+
+      tickets = create!(ctx, %{"source_branch" => "b1", "links" => %{"tickets" => ["LIN-7"]}})
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, tickets.number))
+      assert header_links(view) == [ticket: "LIN-7"]
+      assert has_element?(view, "#header-tickets")
+      refute has_element?(view, "#header-threads")
+
+      thread = "https://example.slack.com/archives/C01/p2"
+      threads = create!(ctx, %{"source_branch" => "b2", "links" => %{"threads" => [thread]}})
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, threads.number))
+      assert header_links(view) == [thread: thread]
+      assert has_element?(view, "#header-threads")
+      refute has_element?(view, "#header-tickets")
+    end
+
+    test "the whole ticket tag is a copy control for its exact id", ctx do
+      cr = create!(ctx, %{"links" => %{"tickets" => ["Lin-42"]}})
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+
+      assert has_element?(
+               view,
+               ~s(#header-tickets button[phx-hook$="CopyButton"][data-copy-value="Lin-42"]),
+               "Lin-42"
+             )
+    end
+
+    test "a thread links to its URL in a new tab with no referrer and no opener", ctx do
+      thread = "https://example.com/thread/1"
+      cr = create!(ctx, %{"links" => %{"threads" => [thread]}})
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+
+      [link] =
+        view
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query("#header-threads a[data-header-link]")
+        |> Enum.to_list()
+
+      assert LazyHTML.attribute(link, "href") == [thread]
+      assert LazyHTML.attribute(link, "target") == ["_blank"]
+      [rel] = LazyHTML.attribute(link, "rel")
+      assert "noopener" in String.split(rel)
+      assert "noreferrer" in String.split(rel)
+      assert LazyHTML.text(link) =~ "example.com"
+    end
+
+    test "every ticket and thread shows, with no more link", ctx do
+      tickets = for i <- 1..32, do: "T-#{i}"
+      long = "https://example.com/" <> String.duplicate("a", 280)
+      threads = [long | for(i <- 2..32, do: "https://example.com/t/#{i}")]
+      cr = create!(ctx, %{"links" => %{"tickets" => tickets, "threads" => threads}})
+      merge!(ctx, cr.number)
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+
+      assert header_links(view) ==
+               Enum.map(tickets, &{:ticket, &1}) ++ Enum.map(threads, &{:thread, &1})
+
+      refute has_element?(view, "#header-links", "more")
+    end
+  end
+
   describe "detail" do
     test "the change id links to its stored change only when one is stored", ctx do
       change_md = "---\nformat: goodflows-change/1\nid: add-login\nstatus: proposed\n---\n"

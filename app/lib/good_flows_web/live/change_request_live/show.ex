@@ -219,6 +219,17 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
     end
   end
 
+  defp link_tickets(%{links: %{"tickets" => tickets}}) when is_list(tickets), do: tickets
+  defp link_tickets(_change_request), do: []
+
+  defp link_threads(%{links: %{"threads" => threads}}) when is_list(threads), do: threads
+  defp link_threads(_change_request), do: []
+
+  # Threads are stored as https:// URLs; the scheme says nothing about which
+  # site or thread it is.
+  defp thread_label("https://" <> rest), do: rest
+  defp thread_label(thread), do: thread
+
   defp parse_number(number) do
     case Integer.parse(number) do
       {n, ""} when n > 0 -> {:ok, n}
@@ -410,6 +421,49 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
               <span aria-hidden="true">→</span>
               <span class="sr-only">into</span>
               <.tag>{@change_request.target_branch}</.tag>
+            </span>
+          </span>
+          <span
+            :if={link_tickets(@change_request) != [] or link_threads(@change_request) != []}
+            id="header-links"
+            class="mt-2 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1"
+          >
+            <span
+              :if={link_tickets(@change_request) != []}
+              id="header-tickets"
+              class="inline-flex min-w-0 flex-wrap items-center gap-1"
+            >
+              <span class="sr-only">Tickets:</span>
+              <.copy_button
+                :for={{ticket, i} <- Enum.with_index(link_tickets(@change_request))}
+                id={"header-ticket-#{i}"}
+                value={ticket}
+                label={"Copy ticket #{ticket}"}
+                class="ticket-tag"
+                data-header-link="ticket"
+              >
+                {ticket}
+              </.copy_button>
+            </span>
+            <span
+              :if={link_threads(@change_request) != []}
+              id="header-threads"
+              class="flex min-w-0 max-w-full flex-wrap items-center gap-x-3 gap-y-1"
+            >
+              <span class="sr-only">Threads:</span>
+              <.text_link
+                :for={thread <- link_threads(@change_request)}
+                href={thread}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={thread}
+                class="thread-link"
+                data-header-link="thread"
+              >
+                <.icon name="hero-chat-bubble-left-right-micro" class="size-4 shrink-0" />
+                <span class="truncate">{thread_label(thread)}</span>
+                <span class="sr-only">(opens in a new tab)</span>
+              </.text_link>
             </span>
           </span>
         </:subtitle>

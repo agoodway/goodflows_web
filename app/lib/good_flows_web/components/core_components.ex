@@ -129,12 +129,13 @@ defmodule GoodFlowsWeb.CoreComponents do
 
       <.text_link navigate={~p"/users/register"}>Sign up</.text_link>
   """
+  attr :class, :any, default: nil
   attr :rest, :global, include: ~w(href navigate patch method download target rel title)
   slot :inner_block, required: true
 
   def text_link(assigns) do
     ~H"""
-    <.link class="ui-link" {@rest}>{render_slot(@inner_block)}</.link>
+    <.link class={["ui-link", @class]} {@rest}>{render_slot(@inner_block)}</.link>
     """
   end
 
@@ -1250,8 +1251,14 @@ defmodule GoodFlowsWeb.CoreComponents do
   Renders a button that copies `value` to the clipboard, such as a run id,
   a commit, a test file path or an API query. `label` is its accessible
   name ("Copy commit"); give a visible text as the inner block, or leave it
-  out for an icon-only button. After a click the icon turns into a check
-  and screen readers hear "Copied" for 2 seconds.
+  out for an icon-only button. After a click the button shows the result,
+  visibly and to screen readers: a check and "Copied" for 2 seconds, or,
+  when the browser refuses the clipboard or has none, a warning and a
+  message naming the cause. The failure message sits beside the button,
+  not in it, and shows the value as selectable text, because browsers do
+  not select text inside a button: the reader copies it by hand. It stays
+  until the next click on the button or until the reader dismisses it, so
+  a slow copy by hand is not cut off.
 
   ## Examples
 
@@ -1262,48 +1269,101 @@ defmodule GoodFlowsWeb.CoreComponents do
   attr :value, :string, required: true
   attr :label, :string, required: true
   attr :class, :any, default: nil
+  attr :rest, :global
   slot :inner_block
 
   def copy_button(assigns) do
     ~H"""
-    <button
-      id={@id}
-      type="button"
-      class={["copy-button group", @class]}
-      phx-hook=".CopyButton"
-      phx-update="ignore"
-      data-copy-value={@value}
-      aria-label={@label}
-      title={@label}
-    >
-      <.icon
-        name="hero-clipboard-document-micro"
-        class="size-4 shrink-0 group-data-[copied]:hidden"
-      />
-      <.icon
-        name="hero-check-micro"
-        class="hidden size-4 shrink-0 text-primary group-data-[copied]:inline-block"
-      />
-      <span :if={@inner_block != []}>{render_slot(@inner_block)}</span>
-      <span class="sr-only" aria-live="polite" data-copy-status></span>
-    </button>
+    <span class="inline-flex min-w-0 max-w-full flex-wrap items-center gap-1">
+      <button
+        id={@id}
+        type="button"
+        class={["copy-button group peer", @class]}
+        phx-hook=".CopyButton"
+        phx-update="ignore"
+        data-copy-value={@value}
+        aria-label={@label}
+        title={@label}
+        {@rest}
+      >
+        <.icon
+          name="hero-clipboard-document-micro"
+          class="size-4 shrink-0 group-data-[copy-result]:hidden"
+        />
+        <.icon
+          name="hero-check-micro"
+          class="hidden size-4 shrink-0 text-primary group-data-[copy-result=copied]:inline-block"
+        />
+        <.icon
+          name="hero-exclamation-triangle-micro"
+          class="copy-button-failed hidden size-4 shrink-0 group-data-[copy-result=failed]:inline-block"
+        />
+        <span :if={@inner_block != []}>{render_slot(@inner_block)}</span>
+        <span
+          aria-hidden="true"
+          data-copy-feedback="copied"
+          class="hidden text-primary group-data-[copy-result=copied]:inline"
+        >
+          Copied
+        </span>
+        <span class="sr-only" aria-live="polite" data-copy-status></span>
+      </button>
+      <span
+        id={"#{@id}-failed"}
+        data-copy-feedback="failed"
+        class="copy-button-failed hidden max-w-56 whitespace-normal text-left font-mono text-xs peer-data-[copy-result=failed]:inline"
+      >
+        <span data-copy-failed-message>
+          Copy failed: the browser gave no clipboard access. Select this and copy it by hand:
+        </span>
+        <code class="inline-block max-w-full select-all wrap-anywhere">{@value}</code>
+        <button
+          type="button"
+          class="ml-1 align-middle"
+          aria-label="Dismiss copy failure"
+          title="Dismiss"
+          data-copy-dismiss
+          phx-click={JS.dispatch("gf:copy-dismiss", to: "##{@id}")}
+        >
+          <.icon name="hero-x-mark-micro" class="size-3.5" />
+        </button>
+      </span>
+    </span>
     <script :type={Phoenix.LiveView.ColocatedHook} name=".CopyButton">
       export default {
         mounted() {
+          const status = this.el.querySelector("[data-copy-status]");
+          const reset = () => {
+            delete this.el.dataset.copyResult;
+            status.textContent = "";
+          };
+          this.el.addEventListener("gf:copy-dismiss", () => {
+            clearTimeout(this.timer);
+            reset();
+            this.el.focus();
+          });
           this.el.addEventListener("click", () => {
-            const status = this.el.querySelector("[data-copy-status]");
-            const show = (copied, text) => {
-              if (copied) this.el.dataset.copied = "true";
+            const show = (result, text) => {
+              this.el.dataset.copyResult = result;
               status.textContent = text;
               clearTimeout(this.timer);
-              this.timer = setTimeout(() => {
-                delete this.el.dataset.copied;
-                status.textContent = "";
-              }, 2000);
+              // A failure stays shown while the reader may still be copying
+              // the value by hand; only the announcement is cleared.
+              this.timer = result === "copied"
+                ? setTimeout(reset, 2000)
+                : setTimeout(() => { status.textContent = ""; }, 6000);
             };
-            navigator.clipboard.writeText(this.el.dataset.copyValue)
-              .then(() => show(true, "Copied"))
-              .catch(() => show(false, "Copy failed"));
+            // A browser without clipboard access has no navigator.clipboard;
+            // starting from a promise turns that into a failed copy too.
+            Promise.resolve()
+              .then(() => navigator.clipboard.writeText(this.el.dataset.copyValue))
+              .then(() => show("copied", "Copied"))
+              .catch(() => {
+                const failed = document
+                  .getElementById(`${this.el.id}-failed`)
+                  .querySelector("[data-copy-failed-message]");
+                show("failed", failed.textContent.trim());
+              });
           });
         },
         destroyed() { clearTimeout(this.timer); }

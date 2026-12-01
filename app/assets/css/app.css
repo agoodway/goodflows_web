@@ -950,8 +950,10 @@
     border-left: 2px solid var(--line);
   }
 
-  /* CoreComponents.copy_button/1. Its check icon replaces the clipboard
-     icon while `data-copied` is set (group-data variants in the template). */
+  /* CoreComponents.copy_button/1. While `data-copy-result` is set, a check
+     and "Copied" or a warning replace the clipboard icon, and on failure a
+     message with the value as selectable text shows beside the button
+     (group-data and peer-data variants in the template). */
   .copy-button {
     display: inline-flex;
     flex-shrink: 0;
@@ -969,6 +971,32 @@
   .copy-button:hover {
     background: color-mix(in oklch, var(--color-base-content) 8%, transparent);
     color: var(--color-base-content);
+  }
+
+  .copy-button-failed { color: var(--color-error); }
+
+  /* A ticket in the change request header: the whole tag copies its id. */
+  .ticket-tag {
+    min-width: 0;
+    max-width: 100%;
+    padding: 0.1875rem 0.5rem;
+    border: 1px solid var(--line);
+    background: color-mix(in oklch, var(--color-base-content) 6%, transparent);
+    color: color-mix(in oklch, var(--color-base-content) 80%, var(--color-base-100));
+    font-size: 0.6875rem;
+    text-align: left;
+  }
+
+  .ticket-tag > span { min-width: 0; overflow-wrap: anywhere; }
+
+  /* A thread in the change request header, cut to one line on narrow
+     screens; the start of the URL names its site. */
+  .thread-link {
+    display: inline-flex;
+    min-width: 0;
+    max-width: 100%;
+    align-items: center;
+    gap: 0.25rem;
   }
 
 
