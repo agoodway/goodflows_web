@@ -4,8 +4,16 @@ defmodule GoodFlows.Review.Answer do
   `kind` and `rule`, the `head` it was given at (nil before any
   `git-facts` report), `answer` (`approve`, `reject`, `request_change` or
   `choose`), `option` (for `choose`), `note`, the membership, key and
-  `channel` (`cli`), and `superseded_at`, set when a later answer to the
-  same item at the same head replaced it.
+  `channel` (`cli`, `dashboard` or `carried`), and `superseded_at`, set
+  when a later answer to the same item at the same head replaced it.
+
+  `content_digest` is the SHA-256 of the item's content when the answer
+  was given (`GoodFlows.Review.Packet.content_digests/3`; null for kinds
+  that never carry and for answers stored before it existed).
+  `carried_from` is null except on a `carried` answer, where it holds
+  `answer_id` and `head` of the answer it copied, `answered_at` (when a
+  person gave the original answer) and `push_key_id` (the key that
+  reported the head's Git facts).
   """
   use Ecto.Schema
 
@@ -27,6 +35,8 @@ defmodule GoodFlows.Review.Answer do
     field :note, :string
     field :channel, :string
     field :superseded_at, :utc_datetime_usec
+    field :content_digest, :binary
+    field :carried_from, :map
 
     belongs_to :change_request, ChangeRequest
     belongs_to :account_user, AccountUser

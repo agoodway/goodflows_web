@@ -851,8 +851,10 @@ defmodule GoodFlows.ChangeRequests do
   Stores a `git-facts/1` report from a normalized body for a `draft` or
   `open` change request and makes its head current. Returns `{:ok,
   :created, cr}` for a new head and target branch, `{:ok, :retry, cr}` for
-  an equal document, or `:git_facts_conflict`, `:not_active` or
-  `{:invalid_body, errors}`.
+  an equal document (one that differs from the stored report only by
+  having or lacking `diff.patch_id` is equal, and the stored report
+  stays), or `:git_facts_conflict`, `:not_active` or `{:invalid_body,
+  errors}`.
   """
   @spec report_git_facts(ChangeRequest.t(), ApiKey.t(), term()) ::
           {:ok, :created | :retry, ChangeRequest.t()}
@@ -964,12 +966,27 @@ defmodule GoodFlows.ChangeRequests do
               where:
                 f.change_request_id == ^row.change_request_id and f.head == ^row.head and
                   f.target_branch == ^row.target_branch,
-              select: f.digest
+              select: %{digest: f.digest, document: f.document}
           )
 
-        if stored == digest, do: :retry, else: Repo.rollback(:git_facts_conflict)
+        if equal_report?(stored, digest, document),
+          do: :retry,
+          else: Repo.rollback(:git_facts_conflict)
     end
   end
+
+  # A re-report equals the stored one when the documents are the same, or
+  # when they differ only by one having `diff.patch_id` and the other not;
+  # the stored document stays as it is.
+  defp equal_report?(%{digest: digest}, digest, _document), do: true
+
+  defp equal_report?(%{document: stored}, _digest, document) do
+    Map.has_key?(stored["diff"], "patch_id") != Map.has_key?(document["diff"], "patch_id") and
+      without_patch_id(stored) == without_patch_id(document)
+  end
+
+  defp without_patch_id(document),
+    do: Map.update!(document, "diff", &Map.delete(&1, "patch_id"))
 
   defp put_head(%ChangeRequest{head: head} = change_request, head), do: change_request
 
@@ -1117,6 +1134,10 @@ defmodule GoodFlows.ChangeRequests do
   change requests are skipped. Call it inside the transaction that changed
   an input.
 
+  Once the head has claims, it first carries answers from the previous
+  head when both have the same `diff.patch_id` (`GoodFlows.Review.carry/4`),
+  so the verdict counts them.
+
   Option `head_kind:` is the kind of the Git facts row the caller just
   stored for a new head; it is recorded on a transition and on spans
   closed with cause `head`.
@@ -1147,14 +1168,9 @@ defmodule GoodFlows.ChangeRequests do
 
     items = Items.build(verdict.reasons, claims && claims.front_matter)
 
-    {verdict_state, review} =
-      Items.resolve(verdict.state, items, Review.current_answers(change_request))
-
-    previous = Repo.get(Verdict, change_request.id)
-
-    stored = %Verdict{
+    computed = %Verdict{
       change_request_id: change_request.id,
-      state: verdict_state,
+      state: verdict.state,
       head: verdict.head,
       policy_version: verdict.policy_version,
       reasons: verdict.reasons,
@@ -1162,9 +1178,16 @@ defmodule GoodFlows.ChangeRequests do
       scenarios: verdict.scenarios,
       coverage: verdict.coverage,
       counted_runs: verdict.counted_runs,
-      review: review,
       computed_at: DateTime.utc_now()
     }
+
+    if claims, do: Review.carry(change_request, computed, items, facts)
+
+    {verdict_state, review} =
+      Items.resolve(verdict.state, items, Review.current_answers(change_request))
+
+    previous = Repo.get(Verdict, change_request.id)
+    stored = %{computed | state: verdict_state, review: review}
 
     Repo.insert!(stored,
       on_conflict: {:replace_all_except, [:change_request_id]},

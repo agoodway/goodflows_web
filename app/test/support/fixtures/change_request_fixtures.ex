@@ -24,18 +24,25 @@ defmodule GoodFlows.ChangeRequestFixtures do
   @doc """
   A valid `git-facts/1` document for `head`. Options: `:target`
   (default `main`), `:merge_base` (default `sha(0)`), `:files` (the diff
-  and the single commit's changed files).
+  and the single commit's changed files), `:patch_id` (`diff.patch_id`,
+  absent by default).
   """
   def git_facts(head, opts \\ []) do
     files = Keyword.get(opts, :files, [file("lib/a.ex")])
     merge_base = Keyword.get(opts, :merge_base, sha(0))
+
+    diff =
+      case Keyword.fetch(opts, :patch_id) do
+        {:ok, patch_id} -> %{"files" => files, "patch_id" => patch_id}
+        :error -> %{"files" => files}
+      end
 
     %{
       "format" => "git-facts/1",
       "head" => head,
       "target" => %{"branch" => Keyword.get(opts, :target, "main"), "merge_base" => merge_base},
       "commits" => [%{"sha" => head, "parents" => [merge_base], "changed_files" => files}],
-      "diff" => %{"files" => files}
+      "diff" => diff
     }
   end
 

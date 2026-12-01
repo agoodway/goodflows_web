@@ -35,6 +35,7 @@ defmodule GoodFlowsWeb.Api.V1.ReviewJSON do
       option: answer.option,
       note: answer.note,
       channel: answer.channel,
+      carried_from: answer.carried_from,
       answered_by: %{user_id: user_id(answer.account_user), key_id: answer.api_key_id},
       inserted_at: DateTime.to_iso8601(answer.inserted_at)
     }

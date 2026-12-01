@@ -199,7 +199,13 @@ defmodule GoodFlowsWeb.FallbackController do
   def call(conn, {:error, :git_facts_conflict}) do
     conn
     |> put_status(:conflict)
-    |> json(%{errors: %{detail: "Different Git facts are stored for this head and target"}})
+    |> json(%{
+      errors: %{
+        detail:
+          "Different Git facts are stored for this head and target, and a stored report " <>
+            "cannot change: report a new head, or send the stored document again"
+      }
+    })
   end
 
   def call(conn, {:error, :claims_conflict}) do

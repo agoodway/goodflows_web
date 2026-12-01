@@ -489,7 +489,8 @@ defmodule GoodFlowsWeb.Api.V1.EventControllerTest do
                "head" => sha(1),
                "answer" => "request_change",
                "option" => nil,
-               "note" => "fine for v1"
+               "note" => "fine for v1",
+               "carried_from_head" => nil
              }
 
       [task] = of_type(ctx.sk_conn, ctx, "task_created")

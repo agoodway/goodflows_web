@@ -22,6 +22,13 @@ defmodule GoodFlows.Review do
   the verdict. The answer's actor (`t:actor/0`) is a membership, the key
   it used (nil in the dashboard) and the channel (`cli` or `dashboard`);
   the answer, its decisions, its task and its events record that actor.
+  Each answer records the item's content digest
+  (`GoodFlows.Review.Packet.content_digests/3`).
+
+  `carry/4`, called from every verdict recompute once the head has claims,
+  copies the previous head's `approve` and `choose` answers to a head whose
+  `diff.patch_id` equals the previous head's, as answers with channel
+  `carried`.
 
   `approve_all/5` approves several `unmapped_area` or `undriven_feature`
   items from the dashboard in one transaction with the same checks and
@@ -47,7 +54,7 @@ defmodule GoodFlows.Review do
 
   alias GoodFlows.Accounts.{AccountUser, ApiKey}
   alias GoodFlows.ChangeRequests
-  alias GoodFlows.ChangeRequests.{ChangeRequest, Params, Verdict}
+  alias GoodFlows.ChangeRequests.{ChangeRequest, GitFacts, Params, Verdict}
   alias GoodFlows.DocumentErrors
   alias GoodFlows.ProjectEvents
   alias GoodFlows.Repo
@@ -235,7 +242,8 @@ defmodule GoodFlows.Review do
     answered = current_answers(change_request)
     if Enum.any?(ids, &Map.has_key?(answered, &1)), do: Repo.rollback(:answered)
 
-    answers = Enum.map(ids, &store_answer(change_request, actor, items[&1], attrs))
+    digests = Packet.content_digests(change_request, verdict, Enum.map(ids, &items[&1]))
+    answers = Enum.map(ids, &store_answer(change_request, actor, items[&1], attrs, digests[&1]))
     ChangeRequests.recompute(change_request)
     answers
   end
@@ -382,7 +390,8 @@ defmodule GoodFlows.Review do
       })
     end
 
-    answer = store_answer(change_request, actor, item, attrs)
+    digest = Packet.content_digests(change_request, verdict, [item])[item.id]
+    answer = store_answer(change_request, actor, item, attrs, digest)
 
     if item.kind == "diff_set_weakened",
       do: record_diff_decision(change_request, verdict, claims, actor, answer)
@@ -391,9 +400,10 @@ defmodule GoodFlows.Review do
     answer
   end
 
-  # Stores the answer, supersedes the item's earlier one at the head and
-  # records its events; the caller recomputes the verdict.
-  defp store_answer(change_request, actor, item, attrs) do
+  # Stores the answer with the item's content digest, supersedes the
+  # item's earlier one at the head and records its events; the caller
+  # recomputes the verdict.
+  defp store_answer(change_request, actor, item, attrs, content_digest) do
     now = DateTime.utc_now()
     supersede(change_request, item.id, attrs.head, now)
 
@@ -409,9 +419,19 @@ defmodule GoodFlows.Review do
         note: attrs.note,
         channel: actor.channel,
         account_user_id: actor.account_user.id,
-        api_key_id: actor.api_key && actor.api_key.id
+        api_key_id: actor.api_key && actor.api_key.id,
+        content_digest: content_digest
       })
 
+    record_answer(change_request, answer, nil, actor)
+
+    if answer.answer in ~w(reject request_change),
+      do: create_task(change_request, answer, actor)
+
+    answer
+  end
+
+  defp record_answer(change_request, answer, carried_from_head, actor) do
     ProjectEvents.record(
       change_request.project_id,
       change_request.number,
@@ -422,15 +442,138 @@ defmodule GoodFlows.Review do
         "head" => answer.head,
         "answer" => answer.answer,
         "option" => answer.option,
-        "note" => answer.note
+        "note" => answer.note,
+        "carried_from_head" => carried_from_head
       },
       actor
     )
+  end
 
-    if answer.answer in ~w(reject request_change),
-      do: create_task(change_request, answer, actor)
+  @carried_answers ~w(approve choose)
+  @uncarried_kinds ~w(scenario_set_approval diff_set_weakened diff_only_set)
 
-    answer
+  @doc """
+  Carries answers to the change request's head when its diff is identical
+  to the previous head's (`change-request-review`: "Answers carry to a
+  head with an identical diff"). `facts` is the head's Git facts row for
+  the current target branch and `verdict` the verdict being computed from
+  `items`; the caller calls it in its recompute, under the change
+  request's row lock, only once claims exist for the head, and before it
+  resolves the verdict with the current answers.
+
+  Nothing carries unless the row was not a `retarget`, its `previous_head`
+  has Git facts for the same target branch, and both documents have the
+  same `diff.patch_id`. Then each item of `items` gets a copy of the
+  previous head's current answer to the same item id when that answer is
+  `approve` or `choose`, its membership still exists, the item's kind is
+  none of `scenario_set_approval`, `diff_set_weakened` and
+  `diff_only_set`, its content digest equals the item's now
+  (`GoodFlows.Review.Packet.content_digests/3`; an answer without one
+  never carries), and no answer to the item was ever stored at the head.
+  The copy has channel `carried`, the original's answer, option, note,
+  membership, key and content digest, and `carried_from` (see
+  `GoodFlows.Review.Answer`); each records `answer_recorded` with
+  `carried_from_head`, its actor the key that reported `facts`.
+  """
+  @spec carry(ChangeRequest.t(), Verdict.t(), [Items.item()], GitFacts.t()) :: :ok
+  def carry(%ChangeRequest{} = change_request, %Verdict{} = verdict, items, %GitFacts{} = facts) do
+    with %{"patch_id" => patch_id} <- facts.document["diff"],
+         true <- carry_source?(change_request, facts),
+         {:ok, %GitFacts{document: %{"diff" => %{"patch_id" => ^patch_id}}}} <-
+           ChangeRequests.get_git_facts(change_request, facts.previous_head),
+         [_ | _] = candidates <- carry_candidates(change_request, facts.previous_head, items) do
+      digests =
+        Packet.content_digests(change_request, verdict, Enum.map(candidates, &elem(&1, 0)))
+
+      for {item, earlier} <- candidates,
+          digests[item.id] == earlier.content_digest,
+          do: store_carried(change_request, earlier, facts)
+    end
+
+    :ok
+  end
+
+  defp carry_source?(change_request, facts),
+    do:
+      facts.head == change_request.head and facts.head_kind != "retarget" and
+        facts.previous_head not in [nil, facts.head]
+
+  # The items that may carry, each with the previous head's current
+  # answer to it.
+  defp carry_candidates(change_request, previous_head, items) do
+    items = Enum.reject(items, &(&1.kind in @uncarried_kinds))
+    ids = Enum.map(items, & &1.id)
+    earlier = carriable_answers(change_request, previous_head, ids)
+    answered = ever_answered(change_request, ids)
+
+    for item <- items,
+        answer = earlier[item.id],
+        answer != nil and answer.kind == item.kind,
+        not MapSet.member?(answered, item.id),
+        do: {item, answer}
+  end
+
+  # The current `approve` and `choose` answers at `head` to `ids` whose
+  # membership still exists and whose item content was recorded.
+  defp carriable_answers(change_request, head, ids) do
+    Repo.all(
+      from a in Answer,
+        where:
+          a.change_request_id == ^change_request.id and a.head == ^head and
+            is_nil(a.superseded_at) and a.item_id in ^ids and a.answer in @carried_answers,
+        where: not is_nil(a.account_user_id) and not is_nil(a.content_digest)
+    )
+    |> Map.new(&{&1.item_id, &1})
+  end
+
+  # The items of `ids` with any answer ever stored at the current head,
+  # withdrawn and replaced ones included.
+  defp ever_answered(change_request, ids) do
+    Repo.all(
+      from a in Answer,
+        where:
+          a.change_request_id == ^change_request.id and a.head == ^change_request.head and
+            a.item_id in ^ids,
+        distinct: true,
+        select: a.item_id
+    )
+    |> MapSet.new()
+  end
+
+  defp store_carried(change_request, %Answer{} = earlier, facts) do
+    answered_at =
+      (earlier.carried_from && earlier.carried_from["answered_at"]) ||
+        DateTime.to_iso8601(earlier.inserted_at)
+
+    answer =
+      Repo.insert!(%Answer{
+        change_request_id: change_request.id,
+        item_id: earlier.item_id,
+        kind: earlier.kind,
+        rule: earlier.rule,
+        head: change_request.head,
+        answer: earlier.answer,
+        option: earlier.option,
+        note: earlier.note,
+        channel: "carried",
+        account_user_id: earlier.account_user_id,
+        api_key_id: earlier.api_key_id,
+        content_digest: earlier.content_digest,
+        carried_from: %{
+          "answer_id" => earlier.id,
+          "head" => earlier.head,
+          "answered_at" => answered_at,
+          "push_key_id" => facts.api_key_id
+        }
+      })
+
+    pusher = %{
+      account_user: %AccountUser{id: facts.account_user_id},
+      api_key: facts.api_key_id && %ApiKey{id: facts.api_key_id},
+      channel: "carried"
+    }
+
+    record_answer(change_request, answer, earlier.head, pusher)
   end
 
   defp record_diff_decision(change_request, verdict, claims, actor, answer) do

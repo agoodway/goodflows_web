@@ -7,7 +7,18 @@ defmodule GoodFlowsWeb.Schemas.ReviewAnswer do
   OpenApiSpex.schema(%{
     title: "ReviewAnswer",
     type: :object,
-    required: [:id, :item_id, :kind, :rule, :head, :answer, :option, :note, :channel],
+    required: [
+      :id,
+      :item_id,
+      :kind,
+      :rule,
+      :head,
+      :answer,
+      :option,
+      :note,
+      :channel,
+      :carried_from
+    ],
     properties: %{
       id: %Schema{type: :string},
       item_id: %Schema{type: :string},
@@ -17,7 +28,28 @@ defmodule GoodFlowsWeb.Schemas.ReviewAnswer do
       answer: %Schema{type: :string, enum: ~w(approve reject request_change choose)},
       option: %Schema{type: :string, nullable: true},
       note: %Schema{type: :string, nullable: true},
-      channel: %Schema{type: :string, enum: ["cli", "dashboard"]},
+      channel: %Schema{
+        type: :string,
+        enum: ["cli", "dashboard", "carried"],
+        description:
+          "`carried` for an answer copied from the previous head because both heads " <>
+            "reported the same `diff.patch_id`; its membership and key are the original's"
+      },
+      carried_from: %Schema{
+        type: :object,
+        nullable: true,
+        description:
+          "Null unless `channel` is `carried`: the answer it copied, that answer's head, " <>
+            "when a person gave the original answer (kept through repeated carries), and " <>
+            "the key that reported this head's Git facts",
+        required: [:answer_id, :head, :answered_at, :push_key_id],
+        properties: %{
+          answer_id: %Schema{type: :string},
+          head: %Schema{type: :string},
+          answered_at: %Schema{type: :string, format: :"date-time"},
+          push_key_id: %Schema{type: :string, nullable: true}
+        }
+      },
       answered_by: %Schema{
         type: :object,
         properties: %{

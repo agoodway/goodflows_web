@@ -32,8 +32,10 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   at the head offers Unapprove instead, which withdraws the approval at
   once (`GoodFlows.Review.withdraw/4`); set approval and weakened diff
   items offer none. A question chosen at the head offers Withdraw choice
-  in place of Choose the same way. An item with no answer at the head reads "Needs an
-  answer". The `diff_only_set` and `unproven_claim` items (`@confirm_kinds`)
+  in place of Choose the same way. A carried answer (channel `carried`)
+  shows the time the person gave the original answer and says it was
+  carried from the short head it came from. An item with no answer at the
+  head reads "Needs an answer". The `diff_only_set` and `unproven_claim` items (`@confirm_kinds`)
   explain what the reviewer decides in place of the reason message, on the
   card and in the answer dialog, and name their answers after it: Confirm
   for `approve`, Withdraw confirmation for Unapprove, and Ask for more
@@ -656,7 +658,10 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
                     {if item.answer.option, do: "Option #{item.answer.option} · "}by {email(
                       @emails,
                       item.answer.account_user_id
-                    )} · {format_time(item.answer.inserted_at)}
+                    )} · {format_time(answered_at(item.answer))}
+                    <span :if={item.answer.carried_from}>
+                      · carried from {short_sha(item.answer.carried_from["head"])}
+                    </span>
                     <span :if={item.answer.note} class="block break-words font-sans text-sm italic">
                       “{item.answer.note}”
                     </span>
@@ -1578,6 +1583,14 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
     do: for(%{"outcome" => "needs_review", "rule" => rule} <- reasons, uniq: true, do: rule)
 
   defp cleared_rules(_cr, _shown), do: []
+
+  # A carried answer shows when a person gave the original answer.
+  defp answered_at(%{carried_from: %{"answered_at" => at}}) do
+    {:ok, datetime, _offset} = DateTime.from_iso8601(at)
+    datetime
+  end
+
+  defp answered_at(answer), do: answer.inserted_at
 
   defp may_answer?(_item, _may_approve?, nil), do: false
 

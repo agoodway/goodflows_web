@@ -446,6 +446,42 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
       assert has_element?(view, "#review-cleared", "0 of 2 cleared")
     end
 
+    test "a carried answer names who gave it, when, and the head it came from", ctx do
+      patch_id = String.duplicate("a1", 20)
+      cr = create!(ctx)
+      facts!(ctx.sk_conn, ctx.slug, cr.number, sha(1), patch_id: patch_id)
+      claims!(ctx.sk_conn, ctx.slug, cr.number, sha(1), %{"cr" => cr.number, "door" => "one_way"})
+      door = item!(packet(ctx.sk_conn, ctx.slug, cr.number), "one_way_door")
+
+      _ =
+        ctx.member_sk_conn
+        |> answer(ctx.slug, cr.number, door["id"], %{"head" => sha(1), "answer" => "approve"})
+        |> json_response(201)
+
+      given_at = ~U[2026-03-04 05:06:07.000000Z]
+      Repo.update_all(Answer, set: [inserted_at: given_at])
+
+      %Answer{account_user: %{user: approver}} =
+        Repo.one!(from a in Answer, preload: [account_user: :user])
+
+      facts!(ctx.sk_conn, ctx.slug, cr.number, sha(2), patch_id: patch_id, merge_base: sha(9))
+      claims!(ctx.sk_conn, ctx.slug, cr.number, sha(2), %{"cr" => cr.number, "door" => "one_way"})
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+      door_id = item_id(ctx, cr.number, "one_way_door")
+      assert has_element?(view, "##{door_id}-state", "Approved")
+      assert has_element?(view, "##{door_id}-answer", "by #{approver.email}")
+      assert has_element?(view, "##{door_id}-answer", "2026-03-04 05:06 UTC")
+
+      assert has_element?(
+               view,
+               "##{door_id}-answer",
+               "carried from #{String.slice(sha(1), 0, 7)}"
+             )
+
+      assert has_element?(view, "#review-cleared", "1 of 1 cleared")
+    end
+
     test "each open item shows its own risk and location", ctx do
       cr = create!(ctx)
       facts!(ctx.sk_conn, ctx.slug, cr.number, sha(1), files: [file("lib/a.ex")])
