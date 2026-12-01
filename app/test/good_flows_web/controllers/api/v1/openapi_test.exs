@@ -843,7 +843,7 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
       assert "diff_set_weakened" in schemas["VerdictReason"]["properties"]["rule"]["enum"]
       assert "diff_set_weakened" in schemas["ReviewItem"]["properties"]["kind"]["enum"]
 
-      assert "accepted" in schemas["ScenarioSetVersion"]["required"]
+      assert Map.has_key?(schemas["ScenarioSetVersion"]["properties"], "accepted")
 
       assert Map.has_key?(
                schemas["ScenarioSetSummary"]["properties"]["versions"]["items"]["properties"],

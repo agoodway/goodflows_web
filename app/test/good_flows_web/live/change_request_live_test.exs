@@ -29,7 +29,7 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
   end
 
   defp list_path(ctx, query \\ ""),
-    do: "/dashboard/accounts/#{ctx.account.id}/projects/#{ctx.slug}/change-requests" <> query
+    do: "/dashboard/accounts/#{ctx.account.slug}/projects/#{ctx.slug}/change-requests" <> query
 
   defp show_path(ctx, number), do: list_path(ctx) <> "/#{number}"
 
@@ -169,12 +169,12 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
 
     test "a project of another account redirects with Project not found", ctx do
       other = project_fixture(ctx.other_account, %{slug: "elsewhere"})
-      path = "/dashboard/accounts/#{ctx.account.id}/projects/#{other.slug}/change-requests"
+      path = "/dashboard/accounts/#{ctx.account.slug}/projects/#{other.slug}/change-requests"
 
       assert {:error, {:live_redirect, %{to: to, flash: %{"error" => "Project not found"}}}} =
                live(ctx.conn, path)
 
-      assert to == "/dashboard/accounts/#{ctx.account.id}/projects"
+      assert to == "/dashboard/accounts/#{ctx.account.slug}/projects"
     end
 
     test "merged and closed rows ignore a later stored verdict but show its review count",
@@ -250,7 +250,7 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
 
       stored = create!(ctx, %{"change_id" => "add-login"})
       unstored = create!(ctx, %{"change_id" => "add-ghost", "source_branch" => "feat/ghost"})
-      changes = "/dashboard/accounts/#{ctx.account.id}/projects/#{ctx.slug}/changes"
+      changes = "/dashboard/accounts/#{ctx.account.slug}/projects/#{ctx.slug}/changes"
 
       {:ok, view, _html} = live(ctx.conn, show_path(ctx, stored.number))
 
@@ -1106,7 +1106,7 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
       assert [%Answer{answer: "approve", channel: "dashboard"}] = Repo.all(Answer)
     end
 
-    test "choose drop stores choose with option drop", ctx do
+    test "choose drop stores choose with option drop, then Withdraw choice clears it", ctx do
       cr = create!(ctx)
 
       one_way!(ctx, cr.number, sha(1), %{
@@ -1129,6 +1129,15 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
 
       assert [%Answer{answer: "choose", option: "drop", channel: "dashboard"}] = Repo.all(Answer)
       assert has_element?(view, "##{question_id}-answer", "Option drop")
+      refute has_element?(view, "##{question_id}-choose")
+      assert has_element?(view, "##{question_id}-request_change")
+      assert has_element?(view, "##{question_id}-unapprove[aria-label^='Withdraw choice']")
+
+      view |> element("##{question_id}-unapprove") |> render_click()
+
+      assert [%Answer{superseded_at: %DateTime{}}] = Repo.all(Answer)
+      refute has_element?(view, "##{question_id}-answer")
+      assert has_element?(view, "##{question_id}-choose")
     end
 
     test "request change with an empty note shows the field error and stores nothing", ctx do
@@ -1415,7 +1424,21 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
       assert has_element?(view, decisions, "Check Retry-After")
     end
 
+    test "without require_approved_intent, the intent set shows no approval state", ctx do
+      cr = head!(ctx, %{"change_id" => "add-export"})
+      _v1 = set!(ctx, cr.number, set_body(intent_fm("add-export", [scenario("S1")])))
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+
+      assert has_element?(view, "#qa-set-intent")
+      refute has_element?(view, "#qa-set-intent-status")
+      refute has_element?(view, "#qa-set-intent-not-graded")
+      refute has_element?(view, "#qa-set-intent-decide")
+      refute has_element?(view, "#qa-set-intent-who")
+      refute has_element?(view, "#scenario-set-intent", "approved")
+    end
+
     test "a member approves the intent set version shown, and a new version asks again", ctx do
+      policy!(ctx.sk_conn, ctx.slug, %{"scenarios" => %{"require_approved_intent" => true}})
       cr = head!(ctx, %{"change_id" => "add-export"})
       v1 = set!(ctx, cr.number, set_body(intent_fm("add-export", [scenario("S1")])))
       {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
@@ -1443,6 +1466,7 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
     end
 
     test "rejecting needs a note, and a set replaced while open is not decided", ctx do
+      policy!(ctx.sk_conn, ctx.slug, %{"scenarios" => %{"require_approved_intent" => true}})
       cr = head!(ctx, %{"change_id" => "add-export"})
       v1 = set!(ctx, cr.number, set_body(intent_fm("add-export", [scenario("S1")])))
       {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
@@ -1469,7 +1493,10 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
     end
 
     test "a member the approver rule excludes sees who may approve instead", ctx do
-      policy!(ctx.sk_conn, ctx.slug, %{"scenarios" => %{"approver" => "other_member"}})
+      policy!(ctx.sk_conn, ctx.slug, %{
+        "scenarios" => %{"require_approved_intent" => true, "approver" => "other_member"}
+      })
+
       {_key, token} = api_key_fixture(ctx.membership, %{type: :private})
       author = api_conn(token)
       number = create_cr(author, ctx.slug, %{"change_id" => "add-export"})["number"]
@@ -1585,13 +1612,13 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
       assert has_element?(view, "#workflow-run-nightly-perf", "No CI link")
       assert passed in (ChangeRequests.verdict(cr).inputs["required_workflows"] |> Map.values())
 
-      run_path = "/dashboard/accounts/#{ctx.account.id}/projects/#{ctx.slug}/runs/#{passed}"
+      run_path = "/dashboard/accounts/#{ctx.account.slug}/projects/#{ctx.slug}/runs/#{passed}"
       assert has_element?(view, ~s(#workflow-run-ci-link[href="#{run_path}"]))
     end
 
     test "the slug breadcrumb links to the project overview on both pages", ctx do
       cr = create!(ctx)
-      overview = "/dashboard/accounts/#{ctx.account.id}/projects/#{ctx.slug}"
+      overview = "/dashboard/accounts/#{ctx.account.slug}/projects/#{ctx.slug}"
 
       for path <- [list_path(ctx), show_path(ctx, cr.number)] do
         {:ok, view, _html} = live(ctx.conn, path)
@@ -1903,7 +1930,7 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
       assert has_element?(view, "#{dom}-reason", ~s(Banner read "Saved"))
 
       href =
-        "/dashboard/accounts/#{ctx.account.id}/projects/#{ctx.slug}/verify-runs/#{run.run_id}/artifacts/shot-3"
+        "/dashboard/accounts/#{ctx.account.slug}/projects/#{ctx.slug}/verify-runs/#{run.run_id}/artifacts/shot-3"
 
       shot_item = "#{dom}-gallery > li#{dom}-evidence-shot-3"
       assert has_element?(view, "#{shot_item} img[src='#{href}']")
@@ -1961,7 +1988,7 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
       dom = "#scenario-diff-retry-backoff"
 
       path =
-        &"/dashboard/accounts/#{ctx.account.id}/projects/#{ctx.slug}/verify-runs/#{run.run_id}/artifacts/#{&1}"
+        &"/dashboard/accounts/#{ctx.account.slug}/projects/#{ctx.slug}/verify-runs/#{run.run_id}/artifacts/#{&1}"
 
       assert has_element?(
                view,
@@ -2009,6 +2036,62 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
 
       assert has_element?(view, "#scenario-diff-retry-backoff-evidence-log-1")
       refute has_element?(view, "#scenario-diff-retry-backoff-gallery")
+    end
+
+    test "every account link on a detail page with evidence carries the slug, never the id",
+         ctx do
+      change_md = "---\nformat: goodflows-change/1\nid: add-login\nstatus: proposed\n---\n"
+
+      {:ok, :created, _version, _replaced} =
+        GoodFlows.StoredChanges.push(ctx.project, ctx.sk_key, %{
+          "files" => %{"change.md" => change_md},
+          "source" => %{"commit" => nil, "branch" => nil, "dirty" => false}
+        })
+
+      cr = head_cr!(ctx, %{"change_id" => "add-login"})
+      fm = diff_fm(sha(1), [scenario("retry-backoff")])
+      digest = upload_set!(ctx, cr.number, set_body_with_cli_digests(fm))
+      shot = :crypto.strong_rand_bytes(2_000)
+
+      run =
+        final_run!(ctx, digest, "diff", [result("retry-backoff", "failed", ["shot-3"])], [
+          {artifact("shot-3", shot), shot}
+        ])
+
+      ci_run = workflow!(ctx, "ci", "passed", "2026-11-05T11:00:00Z")
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+      html = toggle(view, "diff", "retry-backoff")
+
+      project = "/dashboard/accounts/#{ctx.account.slug}/projects/#{ctx.slug}"
+
+      links =
+        ~r/(?:href|src)="([^"]*)"/
+        |> Regex.scan(html, capture: :all_but_first)
+        |> List.flatten()
+        |> Enum.filter(&String.starts_with?(&1, "/dashboard/accounts/"))
+
+      for expected <- [
+            "#{project}/changes/add-login",
+            "#{project}/verify-runs/#{run.run_id}/artifacts/shot-3",
+            "#{project}/runs/#{ci_run}",
+            "#{project}/change-requests"
+          ],
+          do: assert(expected in links, "#{expected} is not linked")
+
+      accounts =
+        for {account, _role} <- GoodFlows.Accounts.list_user_accounts(ctx.user), do: account
+
+      switcher = Enum.map(accounts, &"/dashboard/accounts/#{&1.slug}")
+
+      for link <- links do
+        for account <- accounts,
+            do: refute(link =~ account.id, "#{link} carries an account id")
+
+        assert link in switcher or String.starts_with?(link, project) or
+                 String.starts_with?(link, "/dashboard/accounts/#{ctx.account.slug}/"),
+               "#{link} does not carry the slug"
+      end
     end
 
     test "a set with no counted run shows the text and says there is no result", ctx do

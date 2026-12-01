@@ -4,6 +4,7 @@ paths:
   - "app/lib/good_flows/projects.ex"
   - "app/lib/good_flows/projects/**"
   - "app/test/good_flows_web/live/project_live_test.exs"
+  - ".agents/skills/verify-goodflows/features/projects-page.md"
 ---
 
 # Projects page
@@ -22,7 +23,7 @@ A signed-in owner or admin lists, creates, edits, and deletes the current accoun
 ## How to get to it (user POV)
 
 - Choose `Projects` under `// Overview` in the dashboard sidebar.
-- Open `/dashboard/accounts/<account-id>/projects` directly. The breadcrumb reads `Dashboard / Projects`.
+- Open `/dashboard/accounts/<account-slug>/projects` directly. The breadcrumb reads `Dashboard / Projects`.
 
 ## Driving it with control-goodflows
 

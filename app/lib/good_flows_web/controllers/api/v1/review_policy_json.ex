@@ -1,7 +1,9 @@
 defmodule GoodFlowsWeb.Api.V1.ReviewPolicyJSON do
   @moduledoc """
   Renders review policy versions. Every version carries the policy as
-  written, the `effective` document, and `active_settings`. Public keys
+  written, the `effective` document, `active_settings`, and
+  `builtin_ignore_paths`, the globs ignored on top of
+  `effective.evidence.ignore_paths`. Public keys
   (`redact?: true`) see `note` and `written_by` as null. Version 0 has
   `written_by`, `note` and `inserted_at` null.
   """
@@ -26,7 +28,8 @@ defmodule GoodFlowsWeb.Api.V1.ReviewPolicyJSON do
       note: if(redact?, do: nil, else: version.note),
       written_by: written_by(version, redact?),
       inserted_at: version.inserted_at && DateTime.to_iso8601(version.inserted_at),
-      active_settings: Document.active_settings()
+      active_settings: Document.active_settings(),
+      builtin_ignore_paths: Document.builtin_ignore_paths()
     }
   end
 

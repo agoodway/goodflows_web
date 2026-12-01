@@ -31,7 +31,7 @@ defmodule GoodFlowsWeb.WorkflowRunLive.Show do
   @impl true
   def mount(%{"slug" => slug, "run_id" => run_id}, _session, socket) do
     account = socket.assigns.current_account
-    projects = ~p"/dashboard/accounts/#{account.id}/projects"
+    projects = ~p"/dashboard/accounts/#{account.slug}/projects"
 
     with {:project, {:ok, project}} <- {:project, Projects.get_project(account, slug)},
          true <- Validator.canonical_uuid?(run_id),
@@ -44,10 +44,10 @@ defmodule GoodFlowsWeb.WorkflowRunLive.Show do
          active_nav: :projects,
          project: project,
          breadcrumbs: [
-           %{label: "Dashboard", to: ~p"/dashboard/accounts/#{account.id}"},
+           %{label: "Dashboard", to: ~p"/dashboard/accounts/#{account.slug}"},
            %{label: "Projects", to: projects},
            Breadcrumbs.project(account, project),
-           %{label: "Runs", to: ~p"/dashboard/accounts/#{account.id}/projects/#{slug}/runs"},
+           %{label: "Runs", to: ~p"/dashboard/accounts/#{account.slug}/projects/#{slug}/runs"},
            %{label: String.slice(run_id, 0, 8)}
          ],
          run: run,
@@ -66,7 +66,7 @@ defmodule GoodFlowsWeb.WorkflowRunLive.Show do
         {:ok,
          socket
          |> put_flash(:error, "Run not found")
-         |> push_navigate(to: ~p"/dashboard/accounts/#{account.id}/projects/#{slug}/runs")}
+         |> push_navigate(to: ~p"/dashboard/accounts/#{account.slug}/projects/#{slug}/runs")}
     end
   end
 
@@ -464,7 +464,7 @@ defmodule GoodFlowsWeb.WorkflowRunLive.Show do
             class="flex flex-wrap items-center gap-2 text-sm"
           >
             <.text_link navigate={
-              ~p"/dashboard/accounts/#{@current_account.id}/projects/#{@project.slug}/change-requests/#{cr.number}"
+              ~p"/dashboard/accounts/#{@current_account.slug}/projects/#{@project.slug}/change-requests/#{cr.number}"
             }>
               #{cr.number} {cr.title}
             </.text_link>
@@ -549,8 +549,8 @@ defmodule GoodFlowsWeb.WorkflowRunLive.Show do
 
   defp report_path(account, project, run_id, id),
     do:
-      ~p"/dashboard/accounts/#{account.id}/projects/#{project.slug}/runs/#{run_id}/reports/#{id}"
+      ~p"/dashboard/accounts/#{account.slug}/projects/#{project.slug}/runs/#{run_id}/reports/#{id}"
 
   defp run_path(account, project, run_id),
-    do: ~p"/dashboard/accounts/#{account.id}/projects/#{project.slug}/runs/#{run_id}"
+    do: ~p"/dashboard/accounts/#{account.slug}/projects/#{project.slug}/runs/#{run_id}"
 end

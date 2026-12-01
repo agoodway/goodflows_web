@@ -7,7 +7,7 @@ This directory is the maintained source for verifying the user-facing behavior o
 - Launch with `eval "$(.agents/skills/verify-goodflows/scripts/control-goodflows launch)"` from the repository root. This exports `RUN_ID`, `GF_URL` (`http://127.0.0.1:44xx`), and `GF_RUN_DIR`.
 - `C=.agents/skills/verify-goodflows/scripts/control-goodflows` is set in the shell.
 - `$C doctor` prints only `ok` lines.
-- The run database is freshly seeded: `user@example.com` / `password1234password1234` is the owner of `Acme Corp` and a member of `Globex Industries`. Neither account has API keys. Acme Corp has no projects; Globex Industries has one, `globex-api` (default branch `main`), so the member views have a row.
+- The run database is freshly seeded: `user@example.com` / `password1234password1234` is the owner of `Acme Corp` (slug `acme-corp`) and of its own sign-up account (`user`, slug `user-<6 hex>`), and a member of `Globex Industries` (slug `globex-industries`). Dashboard URLs name the account by slug: `/dashboard/accounts/<account-slug>/…`. Neither account has API keys. Acme Corp has no projects; Globex Industries has one, `globex-api` (default branch `main`), so the member views have a row.
 - Never drive an instance this run did not launch, including the `web` portal service.
 
 ## Driving conventions
@@ -38,7 +38,7 @@ Keep implementation details out of the map. Name only user paths, stable handles
 ## Features
 
 - [Sign in and sign out](./sign-in.md) covers password login, the magic-link email, wrong passwords, and sign-out.
-- [Account dashboard](./account-dashboard.md) covers the `/dashboard` redirect, the sidebar, and switching between Acme Corp and Globex Industries.
+- [Account dashboard](./account-dashboard.md) covers the `/dashboard` redirect, the slug in every account URL (`/dashboard/accounts/<account-slug>`), the sidebar, switching between Acme Corp and Globex Industries, and the one refusal for any segment that names no usable account.
 - [API keys](./api-keys.md) covers creating public and private keys, the one-time token, revoking, and the API's response to each key.
 - [Projects API](./projects-api.md) covers creating, listing, reading, updating, and deleting projects with a dashboard-created key, including the owner-or-admin rule for writes.
 - [Projects page](./projects-page.md) covers listing, creating, editing, and deleting projects in the dashboard, and the read-only view for members.
@@ -47,5 +47,6 @@ Keep implementation details out of the map. Name only user paths, stable handles
 - [Verify runs API](./verify-runs-api.md) covers uploading a run folder, how it counts in the verdict, repeat uploads, an unknown scenario set, and the 503 for evidence without object storage.
 - [Stored changes API](./stored-changes-api.md) covers pushing a goodflows change's files as versions, identical and refused pushes, listing changes with their linked change requests, reading a change and its versions, what a public key may see, and deleting a change, plus artifacts: pushing with artifacts, the pending push and its commit, downloads, cleanup of unused objects, the storage cap, and the 503 without an object store (with the versitygw store recipe).
 - [Stored changes dashboard](./stored-changes-dashboard.md) covers a project's Changes list and its filters, a change's detail page at its latest version or `?version=N`, the History panel, line diffs against the version before, live updates, the overview Changes card, and the change id link on a change request page.
+- [Run history dashboard](./run-history-dashboard.md) covers a project's workflow run list, one run with its jobs and test reports, one test report, and the not-found redirects.
 - [Review policy](./review-policy.md) covers writing a project's review policy as versions through the API, retries, stale and invalid writes, reading versions and history with private and public keys, and the read-only Review policy page.
 - [Registration](./registration.md) covers creating an account and confirming it from the dev mailbox.

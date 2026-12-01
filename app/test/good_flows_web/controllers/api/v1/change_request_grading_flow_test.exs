@@ -406,6 +406,164 @@ defmodule GoodFlowsWeb.Api.V1.ChangeRequestGradingFlowTest do
     end
   end
 
+  describe "built-in goodflows ignore paths" do
+    setup ctx do
+      policy!(ctx, %{
+        "evidence" => %{"ignore_paths" => ["docs/**"]},
+        "scenarios" => %{"require_approved_intent" => true}
+      })
+
+      slug = ctx.project.slug
+      _ = create_cr(ctx.sk_conn, slug, %{"change_id" => "add-export"})
+
+      _ =
+        ctx.sk_conn
+        |> post_json(cr_path(slug, 1, "/git-facts"), git_facts(sha(1)))
+        |> json_response(201)
+
+      digest =
+        ctx.sk_conn
+        |> post_json(cr_path(slug, 1, "/scenario-sets"), set_body(intent_fm("add-export")))
+        |> json_response(201)
+        |> get_in(["data", "digest"])
+
+      _ =
+        ctx.sk_conn
+        |> post_json(cr_path(slug, 1, "/scenario-sets/intent/approvals"), %{"digest" => digest})
+        |> json_response(201)
+
+      doc = run_doc(digest, "intent", sha(1), [result("S1"), result("S2")])
+
+      _ =
+        ctx.sk_conn
+        |> post_json("/api/v1/projects/#{slug}/verify-runs", doc)
+        |> json_response(201)
+
+      %{run_id: doc["run_id"]}
+    end
+
+    # Reports a head whose commits after sha(1) are `later` ([{sha, files}]).
+    defp report_after_h1!(ctx, later) do
+      slug = ctx.project.slug
+      h1 = %{"sha" => sha(1), "parents" => [sha(0)], "changed_files" => [file("lib/a.ex")]}
+
+      {commits, _parent} =
+        Enum.map_reduce(later, sha(1), fn {commit, files}, parent ->
+          {%{"sha" => commit, "parents" => [parent], "changed_files" => files}, commit}
+        end)
+
+      {head, _files} = List.last(later)
+
+      facts = %{
+        "format" => "git-facts/1",
+        "head" => head,
+        "target" => %{"branch" => "main", "merge_base" => sha(0)},
+        "commits" => [h1 | commits],
+        "diff" => %{"files" => [file("lib/a.ex") | Enum.flat_map(later, &elem(&1, 1))]}
+      }
+
+      _ =
+        ctx.sk_conn |> post_json(cr_path(slug, 1, "/git-facts"), facts) |> json_response(201)
+
+      verdict(ctx.sk_conn, ctx)["data"]
+    end
+
+    defp missing_run?(verdict),
+      do: Enum.any?(verdict["reasons"], &(&1["rule"] == "scenario_results_missing"))
+
+    test "a change-files-only commit keeps the earlier verify run counting", ctx do
+      change = file("goodflows/changes/add-login/change.md")
+      spec = file("goodflows/specs/login/spec.md")
+
+      v = report_after_h1!(ctx, [{sha(2), [change, spec]}])
+      assert v["head"] == sha(2)
+      assert v["counted_runs"] == [ctx.run_id]
+      refute missing_run?(v)
+
+      archived =
+        file("goodflows/changes/archive/2026-11-29-add-login/change.md", %{
+          status: "renamed",
+          old_path: "goodflows/changes/add-login/change.md"
+        })
+
+      v = report_after_h1!(ctx, [{sha(2), [change, spec]}, {sha(3), [archived]}])
+      assert v["head"] == sha(3)
+      assert v["counted_runs"] == [ctx.run_id]
+
+      policy = ctx.sk_conn |> get("/api/v1/projects/#{ctx.project.slug}/review-policy")
+      data = json_response(policy, 200)["data"]
+      assert data["version"] == 1
+      assert data["policy"]["evidence"]["ignore_paths"] == ["docs/**"]
+    end
+
+    test "a code commit still makes the earlier verify run stale", ctx do
+      assert verdict(ctx.sk_conn, ctx)["data"]["counted_runs"] == [ctx.run_id]
+
+      v = report_after_h1!(ctx, [{sha(2), [file("goodflows/fixtures/data.json")]}])
+      assert v["counted_runs"] == []
+      assert missing_run?(v)
+
+      moved = file("goodflows/changes/x.md", %{status: "renamed", old_path: "app/lib/x.ex"})
+      v = report_after_h1!(ctx, [{sha(3), [moved]}])
+      assert v["head"] == sha(3)
+      assert v["counted_runs"] == []
+      assert missing_run?(v)
+    end
+
+    test "a diff set still names a head after change-files-only commits", ctx do
+      _ =
+        ctx.sk_conn
+        |> post_json(cr_path(ctx.project.slug, 1, "/scenario-sets"), set_body(diff_fm(sha(1))))
+        |> json_response(201)
+
+      v = report_after_h1!(ctx, [{sha(2), [file("goodflows/changes/add-login/change.md")]}])
+      assert v["head"] == sha(2)
+      refute Enum.any?(v["reasons"], &(&1["rule"] == "diff_set_revision"))
+
+      v = report_after_h1!(ctx, [{sha(3), [file("lib/b.ex")]}])
+      assert v["head"] == sha(3)
+
+      assert %{"subject" => [revision]} =
+               Enum.find(v["reasons"], &(&1["rule"] == "diff_set_revision"))
+
+      assert revision == sha(1)
+    end
+
+    test "a required workflow still counts only at the head", ctx do
+      slug = ctx.project.slug
+
+      _ =
+        ctx.sk_conn
+        |> put_json("/api/v1/projects/#{slug}/review-policy", %{
+          "previous_version" => 1,
+          "policy" => %{
+            "format" => "review-policy/1",
+            "evidence" => %{"ignore_paths" => ["docs/**"], "required_workflows" => ["ci"]},
+            "scenarios" => %{"require_approved_intent" => true}
+          }
+        })
+        |> json_response(201)
+
+      _ =
+        ctx.sk_conn
+        |> post_json("/api/v1/projects/#{slug}/workflow-runs", run_document(sha(1), "passed"))
+        |> json_response(201)
+
+      v = verdict(ctx.sk_conn, ctx)["data"]
+      refute Enum.any?(v["reasons"], &(&1["rule"] == "required_workflow_missing"))
+
+      v = report_after_h1!(ctx, [{sha(2), [file("goodflows/changes/add-login/change.md")]}])
+      assert v["head"] == sha(2)
+      assert v["counted_runs"] == [ctx.run_id]
+      refute missing_run?(v)
+
+      assert {"required_workflow_missing", ["ci"]} in Enum.map(
+               v["reasons"],
+               &{&1["rule"], &1["subject"]}
+             )
+    end
+  end
+
   describe "verdict response" do
     setup ctx do
       policy!(ctx, %{

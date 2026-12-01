@@ -72,7 +72,8 @@ defmodule GoodFlows.ChangeRequests.Rules do
 
   @typedoc """
   A compiled policy: its version, effective document, `paths` regexes,
-  `evidence.ignore_paths` regexes, and `coverage.ignore_paths` regexes.
+  `evidence.ignore_paths` regexes with `Document.builtin_ignore_paths/0`
+  added, and `coverage.ignore_paths` regexes.
   """
   @type policy :: %{
           required(:version) => non_neg_integer(),
@@ -484,7 +485,7 @@ defmodule GoodFlows.ChangeRequests.Rules do
         do: feature["id"]
   end
 
-  defp scenarios_view(%{grading: grading}) do
+  defp scenarios_view(%{grading: grading, policy: policy}) do
     Map.new([{"intent", grading.intent}, {"diff", grading.diff}], fn
       {source, nil} ->
         {source, nil}
@@ -496,7 +497,6 @@ defmodule GoodFlows.ChangeRequests.Rules do
          %{
            "version" => set.version,
            "digest" => set.digest,
-           "approved" => set.approved,
            "graded" => set.graded,
            "scenarios" =>
              Enum.map(set.scenarios, fn scenario ->
@@ -508,7 +508,8 @@ defmodule GoodFlows.ChangeRequests.Rules do
                }
              end)
          }
-         |> Map.merge(diff_view(source, set))}
+         |> Map.merge(diff_view(source, set))
+         |> Map.merge(if require?(policy), do: %{"approved" => set.approved}, else: %{})}
     end)
   end
 

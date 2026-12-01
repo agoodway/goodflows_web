@@ -13,13 +13,13 @@ defmodule GoodFlowsWeb.Breadcrumbs do
   """
   @spec project(Account.t(), Project.t(), keyword()) :: map()
   def project(%Account{} = account, %Project{} = project, opts \\ []) do
-    overview = ~p"/dashboard/accounts/#{account.id}/projects/#{project.slug}"
+    overview = ~p"/dashboard/accounts/#{account.slug}/projects/#{project.slug}"
 
     menu =
       for p <- Projects.list_projects(account) do
         %{
           label: p.slug,
-          to: ~p"/dashboard/accounts/#{account.id}/projects/#{p.slug}",
+          to: ~p"/dashboard/accounts/#{account.slug}/projects/#{p.slug}",
           current: p.id == project.id
         }
       end

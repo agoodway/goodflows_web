@@ -9,7 +9,7 @@ defmodule GoodFlowsWeb.Schemas.ScenarioSetVersion do
     description:
       "One version of an intent or diff set. Public keys see `content`, `front_matter` and `sections` as null; `scenarios` keeps IDs and priorities.",
     type: :object,
-    required: [:source, :version, :digest, :approved, :accepted, :inserted_at, :scenarios],
+    required: [:source, :version, :digest, :inserted_at, :scenarios],
     properties: %{
       source: %Schema{type: :string, enum: ~w(intent diff)},
       version: %Schema{type: :integer, minimum: 1},
@@ -17,13 +17,15 @@ defmodule GoodFlowsWeb.Schemas.ScenarioSetVersion do
       approved: %Schema{
         type: :boolean,
         description:
-          "An intent version whose digest's latest decision is `approve`; false for diff"
+          "An intent version whose digest's latest decision is `approve`; false for diff. " <>
+            "Absent when the policy's `scenarios.require_approved_intent` is false"
       },
       accepted: %Schema{
         type: :boolean,
         description:
           "The digest's latest decision is `approve`. Equals `approved` for intent; a diff " <>
-            "version is accepted only through `diff_set_weakened` review answers"
+            "version is accepted only through `diff_set_weakened` review answers. Absent on " <>
+            "intent versions when the policy's `scenarios.require_approved_intent` is false"
       },
       inserted_at: %Schema{type: :string, format: :"date-time"},
       scenarios: %Schema{

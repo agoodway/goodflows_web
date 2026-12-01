@@ -155,7 +155,7 @@ defmodule GoodFlowsWeb.Api.V1.ChangeRequestControllerTest do
 
       refute Map.has_key?(data, "account_id") or Map.has_key?(data, "project_id")
 
-      page = "/dashboard/accounts/#{ctx.account.id}/projects/#{project.slug}/change-requests/1"
+      page = "/dashboard/accounts/#{ctx.account.slug}/projects/#{project.slug}/change-requests/1"
       assert data["url"] == GoodFlowsWeb.Endpoint.url() <> page
 
       assert [%{"url" => listed}] =

@@ -31,7 +31,8 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   menu opens the answer dialog to approve with a note. An item approved
   at the head offers Unapprove instead, which withdraws the approval at
   once (`GoodFlows.Review.withdraw/4`); set approval and weakened diff
-  items offer none. An item with no answer at the head reads "Needs an
+  items offer none. A question chosen at the head offers Withdraw choice
+  in place of Choose the same way. An item with no answer at the head reads "Needs an
   answer". The `diff_only_set` and `unproven_claim` items (`@confirm_kinds`)
   explain what the reviewer decides in place of the reason message, on the
   card and in the answer dialog, and name their answers after it: Confirm
@@ -159,7 +160,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   @impl true
   def mount(%{"slug" => slug, "number" => number}, _session, socket) do
     account = socket.assigns.current_account
-    projects = ~p"/dashboard/accounts/#{account.id}/projects"
+    projects = ~p"/dashboard/accounts/#{account.slug}/projects"
 
     with {:project, {:ok, project}} <- {:project, Projects.get_project(account, slug)},
          {:ok, number} <- parse_number(number),
@@ -175,12 +176,12 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
          project: project,
          number: number,
          breadcrumbs: [
-           %{label: "Dashboard", to: ~p"/dashboard/accounts/#{account.id}"},
+           %{label: "Dashboard", to: ~p"/dashboard/accounts/#{account.slug}"},
            %{label: "Projects", to: projects},
            Breadcrumbs.project(account, project),
            %{
              label: "Change requests",
-             to: ~p"/dashboard/accounts/#{account.id}/projects/#{project.slug}/change-requests"
+             to: ~p"/dashboard/accounts/#{account.slug}/projects/#{project.slug}/change-requests"
            },
            %{label: "##{number}"}
          ],
@@ -530,7 +531,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
               <.link
                 id="verdict-policy-link"
                 navigate={
-                  ~p"/dashboard/accounts/#{@current_account.id}/projects/#{@project.slug}/review-policy?#{%{version: @shown.policy_version}}"
+                  ~p"/dashboard/accounts/#{@current_account.slug}/projects/#{@project.slug}/review-policy?#{%{version: @shown.policy_version}}"
                 }
                 class="underline decoration-base-300 underline-offset-2 hover:decoration-current"
               >
@@ -646,7 +647,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
                 <%= if may_answer?(item, @may_approve?, @membership) do %>
                   <div class="-ml-2 flex flex-wrap items-center gap-1 sm:ml-0 sm:justify-end">
                     <.split_button
-                      :if={approve_action(item) == :approve}
+                      :if={approvable?(item)}
                       id={"#{item_dom_id(item)}-approve"}
                       phx-click="approve"
                       phx-value-item={item.id}
@@ -680,7 +681,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
                       </:menu>
                     </.split_button>
                     <.button
-                      :if={approve_action(item) == :unapprove}
+                      :if={withdrawable?(item)}
                       id={"#{item_dom_id(item)}-unapprove"}
                       type="button"
                       variant="outline"
@@ -762,7 +763,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
             <span id={"scenario-set-#{source}"}>
               Version {set["version"]} ·
               <.tag>{short_sha(set["digest"])}</.tag>
-              · {set_status(source, set)}
+              <span :if={set_status(source, set)}>· {set_status(source, set)}</span>
             </span>
           </:item>
           <:item :if={!@active? and @loaded.verdict} title="Review count">
@@ -958,7 +959,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
               :if={@change_request.change_id && @change_stored?}
               id="change-id-link"
               navigate={
-                ~p"/dashboard/accounts/#{@current_account.id}/projects/#{@project.slug}/changes/#{@change_request.change_id}"
+                ~p"/dashboard/accounts/#{@current_account.slug}/projects/#{@project.slug}/changes/#{@change_request.change_id}"
               }
             >
               <span class="font-mono">{@change_request.change_id}</span>
@@ -1394,6 +1395,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
 
   defp decide_state(may_approve?, %{set: data}) do
     cond do
+      not Map.has_key?(data, "approved") -> nil
       data["approved"] -> nil
       may_approve? -> :may
       true -> :may_not
@@ -1424,7 +1426,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   defp error_message(:not_found), do: "This item no longer needs an answer at this head."
 
   defp error_message(:not_approved),
-    do: "This item's answer changed meanwhile. Nothing was unapproved; review it again."
+    do: "This item's answer changed meanwhile. Nothing was withdrawn; review it again."
 
   defp error_message(:forbidden), do: "You can't answer this item"
   defp error_message(:not_active), do: "This change request is no longer open"
@@ -1568,8 +1570,10 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
         do: {source, set}
   end
 
-  defp set_status("intent", set),
-    do: if(set["approved"], do: "approved", else: "not approved")
+  defp set_status("intent", %{"approved" => approved}),
+    do: if(approved, do: "approved", else: "not approved")
+
+  defp set_status("intent", _set), do: nil
 
   defp set_status("diff", set), do: if(set["accepted"], do: "accepted", else: "not accepted")
 
@@ -1596,7 +1600,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
     <section id={"qa-set-#{@source}"} class="space-y-4">
       <div class="flex flex-wrap items-center gap-2">
         <h3 class="text-sm font-semibold">{set_title(@source)}</h3>
-        <span id={"qa-set-#{@source}-status"}>
+        <span :if={set_status_label(@source, @data)} id={"qa-set-#{@source}-status"}>
           <.status_badge kind={if set_ok?(@source, @data), do: "primary", else: "neutral"}>
             {set_status_label(@source, @data)}
           </.status_badge>
@@ -1956,7 +1960,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
 
   defp artifact_path(account, project, run_id, artifact_id),
     do:
-      ~p"/dashboard/accounts/#{account.id}/projects/#{project.slug}/verify-runs/#{run_id}/artifacts/#{artifact_id}"
+      ~p"/dashboard/accounts/#{account.slug}/projects/#{project.slug}/verify-runs/#{run_id}/artifacts/#{artifact_id}"
 
   attr :label, :string, required: true
   attr :rest, :global
@@ -1981,8 +1985,10 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   defp set_ok?("intent", set), do: set["approved"] == true
   defp set_ok?("diff", set), do: set["accepted"] == true
 
-  defp set_status_label("intent", set),
-    do: if(set["approved"], do: "Approved", else: "Not approved")
+  defp set_status_label("intent", %{"approved" => approved}),
+    do: if(approved, do: "Approved", else: "Not approved")
+
+  defp set_status_label("intent", _set), do: nil
 
   defp set_status_label("diff", set),
     do: if(set["accepted"], do: "Accepted", else: "Not accepted")
@@ -2060,6 +2066,8 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
 
   defp answer_label(%{kind: "unproven_claim"}, "request_change"), do: "Ask for stronger proof"
   defp answer_label(_item, answer), do: Map.fetch!(@answer_labels, answer)
+
+  defp unapprove_label(%{kind: "question"}), do: "Withdraw choice"
 
   defp unapprove_label(item),
     do: if(confirm_kind?(item.kind), do: "Withdraw confirmation", else: "Unapprove")
@@ -2139,10 +2147,10 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   defp item_dom_id(item), do: "item-" <> String.replace(item.id, ":", "-")
 
   defp run_path(account, project, run),
-    do: ~p"/dashboard/accounts/#{account.id}/projects/#{project.slug}/runs/#{run.run_id}"
+    do: ~p"/dashboard/accounts/#{account.slug}/projects/#{project.slug}/runs/#{run.run_id}"
 
   defp show_path(account, project, number),
-    do: ~p"/dashboard/accounts/#{account.id}/projects/#{project.slug}/change-requests/#{number}"
+    do: ~p"/dashboard/accounts/#{account.slug}/projects/#{project.slug}/change-requests/#{number}"
 
   defp subject_context(assigns) do
     %{
@@ -2162,19 +2170,17 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   # Whether the item offers the Approve split button, Unapprove or neither.
   # Set approvals record a set decision on approve, which a withdrawal
   # could not undo, so they offer no Unapprove.
-  defp approve_action(item) do
-    cond do
-      "approve" not in item.answers -> nil
-      item.answer == nil or item.answer.answer != "approve" -> :approve
-      item.kind in @approval_kinds -> nil
-      true -> :unapprove
-    end
-  end
+  defp approvable?(item),
+    do: "approve" in item.answers and (item.answer == nil or item.answer.answer != "approve")
 
-  # A question can be chosen again with another option; any other answer
-  # is not offered again once given.
+  # A current approve or choose is withdrawn rather than given again; set
+  # approvals record a decision a withdrawal could not undo.
+  defp withdrawable?(%{answer: %{answer: answer}, kind: kind}),
+    do: answer in ~w(approve choose) and kind not in @approval_kinds
+
+  defp withdrawable?(_item), do: false
+
   defp other_answers(%{answer: nil} = item), do: item.answers
-  defp other_answers(%{kind: "question"} = item), do: item.answers
   defp other_answers(item), do: Enum.reject(item.answers, &(&1 == item.answer.answer))
 
   attr :path, :string, required: true

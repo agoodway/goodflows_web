@@ -872,6 +872,7 @@ defmodule GoodFlowsWeb.Api.V1.ReviewControllerTest do
     slug = ctx.project.slug
 
     policy!(ctx.sk_conn, slug, %{
+      "evidence" => %{"ignore_paths" => ["docs/**"]},
       "coverage" => %{"undriven_features" => "needs_review", "ignore_paths" => ["app/config/**"]}
     })
 
@@ -880,11 +881,16 @@ defmodule GoodFlowsWeb.Api.V1.ReviewControllerTest do
     _ =
       ctx.sk_conn
       |> post_json("/api/v1/projects/#{slug}/feature-index", %{
-        "features" => [feature("lib", ["lib/**", "app/config/**", "docs/**"])]
+        "features" => [feature("lib", ["lib/**", "app/config/**", "docs/**", "goodflows/**"])]
       })
       |> json_response(201)
 
-    ignored = [file("app/config/runtime.exs"), file("docs/usage.md")]
+    ignored = [
+      file("app/config/runtime.exs"),
+      file("docs/usage.md"),
+      file("goodflows/changes/add-login/change.md")
+    ]
+
     facts!(ctx.sk_conn, slug, 1, sha(1), files: ignored)
     claims!(ctx.sk_conn, slug, 1, sha(1), %{"cr" => 1})
     assert items(packet(ctx.sk_conn, slug, 1), "undriven_feature") == []
@@ -897,6 +903,53 @@ defmodule GoodFlowsWeb.Api.V1.ReviewControllerTest do
              "title" => "Feature lib",
              "paths" => ["lib/a.ex"]
            }
+  end
+
+  test "spec files raise no unmapped-file items and still match sensitive paths", ctx do
+    slug = ctx.project.slug
+    spec = "goodflows/specs/login/spec.md"
+
+    policy!(ctx.sk_conn, slug, %{
+      "evidence" => %{"ignore_paths" => ["docs/**"]},
+      "coverage" => %{"unmapped_areas" => "needs_review"}
+    })
+
+    _ = create_cr(ctx.sk_conn, slug)
+
+    _ =
+      ctx.sk_conn
+      |> post_json("/api/v1/projects/#{slug}/feature-index", %{
+        "features" => [feature("lib", ["lib/**"])]
+      })
+      |> json_response(201)
+
+    facts!(ctx.sk_conn, slug, 1, sha(1), files: [file(spec), file("priv/b.sql")])
+    claims!(ctx.sk_conn, slug, 1, sha(1), %{"cr" => 1})
+
+    assert [item] = items(packet(ctx.sk_conn, slug, 1), "unmapped_area")
+    assert item["data"]["paths"] == ["priv/b.sql"]
+
+    policy!(
+      ctx.sk_conn,
+      slug,
+      %{
+        "evidence" => %{"ignore_paths" => ["docs/**", "goodflows/specs/**/*.md"]},
+        "coverage" => %{"unmapped_areas" => "needs_review"},
+        "paths" => [%{"glob" => "goodflows/**", "outcome" => "needs_review"}]
+      },
+      1
+    )
+
+    reasons =
+      ctx.sk_conn
+      |> get(cr_path(slug, 1, "/verdict"))
+      |> json_response(200)
+      |> get_in(["data", "reasons"])
+      |> Enum.map(&{&1["rule"], &1["subject"]})
+
+    assert {"path_match", ["goodflows/**", spec]} in reasons
+    assert {"unmapped_area", ["priv/b.sql"]} in reasons
+    refute {"unmapped_area", [spec]} in reasons
   end
 
   test "weakened diff set item: data, and the author is 403 under other_member", ctx do

@@ -21,10 +21,10 @@ defmodule GoodFlowsWeb.Api.V1.ChangeRequestJSON do
   @public_front_matter ~w(format cr head door)
 
   @doc "Renders one change request with its description, verdict and history."
-  def show(%{loaded: loaded, project: project, redact?: redact?}) do
+  def show(%{loaded: loaded, current_account: account, project: project, redact?: redact?}) do
     data =
       loaded.change_request
-      |> record(project, redact?)
+      |> record(account, project, redact?)
       |> Map.merge(%{
         description: if(redact?, do: nil, else: loaded.description),
         verdict: verdict_data(loaded.verdict, redact?),
@@ -38,10 +38,14 @@ defmodule GoodFlowsWeb.Api.V1.ChangeRequestJSON do
   def index(%{
         change_requests: change_requests,
         next_cursor: next_cursor,
+        current_account: account,
         project: project,
         redact?: redact?
       }) do
-    %{data: Enum.map(change_requests, &record(&1, project, redact?)), next_cursor: next_cursor}
+    %{
+      data: Enum.map(change_requests, &record(&1, account, project, redact?)),
+      next_cursor: next_cursor
+    }
   end
 
   @doc "Renders a verdict read."
@@ -91,13 +95,13 @@ defmodule GoodFlowsWeb.Api.V1.ChangeRequestJSON do
     }
   end
 
-  defp record(%ChangeRequest{} = change_request, project, redact?) do
+  defp record(%ChangeRequest{} = change_request, account, project, redact?) do
     %{
       id: change_request.id,
       number: change_request.number,
       url:
         url(
-          ~p"/dashboard/accounts/#{project.account_id}/projects/#{project.slug}/change-requests/#{change_request.number}"
+          ~p"/dashboard/accounts/#{account.slug}/projects/#{project.slug}/change-requests/#{change_request.number}"
         ),
       title: change_request.title,
       state: change_request.state,

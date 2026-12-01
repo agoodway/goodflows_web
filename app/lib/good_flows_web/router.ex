@@ -253,7 +253,7 @@ defmodule GoodFlowsWeb.Router do
 
   ## Account-scoped dashboard
 
-  scope "/dashboard/accounts/:account_id", GoodFlowsWeb do
+  scope "/dashboard/accounts/:account_slug", GoodFlowsWeb do
     pipe_through [:browser, :require_authenticated_user, :load_account]
 
     live_session :account_scoped,

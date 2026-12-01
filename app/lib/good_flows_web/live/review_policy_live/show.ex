@@ -7,7 +7,9 @@ defmodule GoodFlowsWeb.ReviewPolicyLive.Show do
   The page shows one version: the current one, or `?version=N`. The
   header switches versions with a picker and Older and Newer buttons. Its
   Settings panel lists every setting of the effective document and marks
-  the ones the version leaves at the version 0 default; the Document
+  the ones the version leaves at the version 0 default. Its
+  `evidence.ignore_paths` row also lists the globs the server always
+  ignores (`Document.builtin_ignore_paths/0`), marked built in; the Document
   panel shows the policy as written. The History panel lists every stored
   version, newest first, and version 0.
 
@@ -83,8 +85,8 @@ defmodule GoodFlowsWeb.ReviewPolicyLive.Show do
            project: project,
            emails: Accounts.member_emails(account),
            breadcrumbs: [
-             %{label: "Dashboard", to: ~p"/dashboard/accounts/#{account.id}"},
-             %{label: "Projects", to: ~p"/dashboard/accounts/#{account.id}/projects"},
+             %{label: "Dashboard", to: ~p"/dashboard/accounts/#{account.slug}"},
+             %{label: "Projects", to: ~p"/dashboard/accounts/#{account.slug}/projects"},
              Breadcrumbs.project(account, project),
              %{label: "Review policy"}
            ],
@@ -95,7 +97,7 @@ defmodule GoodFlowsWeb.ReviewPolicyLive.Show do
         {:ok,
          socket
          |> put_flash(:error, "Project not found")
-         |> push_navigate(to: ~p"/dashboard/accounts/#{account.id}/projects")}
+         |> push_navigate(to: ~p"/dashboard/accounts/#{account.slug}/projects")}
     end
   end
 
@@ -250,6 +252,20 @@ defmodule GoodFlowsWeb.ReviewPolicyLive.Show do
                   >
                     default
                   </span>
+                  <span
+                    :if={builtin(key, setting) != []}
+                    class="flex w-full flex-wrap items-center justify-end gap-2"
+                  >
+                    <span
+                      :for={{glob, index} <- Enum.with_index(builtin(key, setting))}
+                      id={"builtin-ignore-path-#{index}"}
+                      data-builtin
+                      class="inline-flex items-center gap-2"
+                    >
+                      <.tag>{glob}</.tag>
+                      <span class="font-mono text-xs text-muted">built in</span>
+                    </span>
+                  </span>
                 </span>
               </li>
             </ul>
@@ -361,6 +377,9 @@ defmodule GoodFlowsWeb.ReviewPolicyLive.Show do
 
   defp sections, do: @sections
 
+  defp builtin("evidence", "ignore_paths"), do: Document.builtin_ignore_paths()
+  defp builtin(_section, _setting), do: []
+
   defp version_options(history, current) do
     Enum.map(history, &{version_label(&1.version, current), &1.version}) ++
       [{version_label(0, current), 0}]
@@ -385,9 +404,9 @@ defmodule GoodFlowsWeb.ReviewPolicyLive.Show do
     do: Map.get(emails, id, "a former member")
 
   defp policy_path(account, project),
-    do: ~p"/dashboard/accounts/#{account.id}/projects/#{project.slug}/review-policy"
+    do: ~p"/dashboard/accounts/#{account.slug}/projects/#{project.slug}/review-policy"
 
   defp policy_path(account, project, version),
     do:
-      ~p"/dashboard/accounts/#{account.id}/projects/#{project.slug}/review-policy?#{%{version: version}}"
+      ~p"/dashboard/accounts/#{account.slug}/projects/#{project.slug}/review-policy?#{%{version: version}}"
 end

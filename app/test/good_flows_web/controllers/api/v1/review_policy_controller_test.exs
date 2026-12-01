@@ -203,6 +203,76 @@ defmodule GoodFlowsWeb.Api.V1.ReviewPolicyControllerTest do
              |> json_response(201)
   end
 
+  describe "builtin_ignore_paths" do
+    @builtin ["goodflows/specs/**/*.md", "goodflows/changes/**/*.md"]
+
+    defp refute_builtin_in(document) do
+      for glob <- @builtin, do: refute(Jason.encode!(document) =~ glob)
+    end
+
+    test "every version object lists them, outside policy and effective", ctx do
+      slug = ctx.project.slug
+
+      v0 = ctx.sk_conn |> get(rp_path(slug)) |> json_response(200)
+      assert_schema(v0, "ReviewPolicyResponse", ApiSpec.spec())
+      assert v0["data"]["builtin_ignore_paths"] == @builtin
+      assert v0["data"]["effective"]["evidence"]["ignore_paths"] == ["docs/**", "**/*.md"]
+      refute_builtin_in(v0["data"]["policy"])
+      refute_builtin_in(v0["data"]["effective"])
+
+      shown_v0 = ctx.sk_conn |> get(rp_path(slug, "/versions/0")) |> json_response(200)
+      assert shown_v0["data"]["builtin_ignore_paths"] == @builtin
+
+      written = body(0, %{"evidence" => %{"ignore_paths" => ["docs/**"]}})
+      created = ctx.sk_conn |> put_json(rp_path(slug), written) |> json_response(201)
+      assert created["data"]["builtin_ignore_paths"] == @builtin
+
+      current = ctx.sk_conn |> get(rp_path(slug)) |> json_response(200)
+      assert_schema(current, "ReviewPolicyResponse", ApiSpec.spec())
+      assert current["data"]["version"] == 1
+      assert current["data"]["builtin_ignore_paths"] == @builtin
+      assert current["data"]["policy"]["evidence"]["ignore_paths"] == ["docs/**"]
+      assert current["data"]["effective"]["evidence"]["ignore_paths"] == ["docs/**"]
+      refute_builtin_in(current["data"]["policy"])
+      refute_builtin_in(current["data"]["effective"])
+
+      _ = ctx.sk_conn |> put_json(rp_path(slug), body(1)) |> json_response(201)
+
+      list = ctx.pk_conn |> get(rp_path(slug, "/versions")) |> json_response(200)
+      assert_schema(list, "ReviewPolicyVersionListResponse", ApiSpec.spec())
+      assert [_, _] = list["data"]
+      assert Enum.all?(list["data"], &(&1["builtin_ignore_paths"] == @builtin))
+    end
+
+    test "a policy may also list them, and they do not count toward the 100-glob limit", ctx do
+      slug = ctx.project.slug
+      globs = Enum.map(1..98, &"docs/#{&1}/**") ++ @builtin
+
+      created =
+        ctx.sk_conn
+        |> put_json(rp_path(slug), body(0, %{"evidence" => %{"ignore_paths" => globs}}))
+        |> json_response(201)
+
+      assert created["data"]["effective"]["evidence"]["ignore_paths"] == globs
+      assert created["data"]["builtin_ignore_paths"] == @builtin
+
+      hundred = Enum.map(1..100, &"docs/#{&1}/**")
+
+      _ =
+        ctx.sk_conn
+        |> put_json(rp_path(slug), body(1, %{"evidence" => %{"ignore_paths" => hundred}}))
+        |> json_response(201)
+
+      ignore = ReviewPolicies.compiled(ctx.project.id).ignore
+      assert length(ignore) == 102
+
+      assert GoodFlows.FeatureIndex.ignored?(
+               %{"path" => "goodflows/changes/add-login/change.md"},
+               ignore
+             )
+    end
+  end
+
   describe "coverage.ignore_paths" do
     test "is [] at version 0, stored when written and listed as active", ctx do
       slug = ctx.project.slug

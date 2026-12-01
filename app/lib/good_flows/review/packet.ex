@@ -335,7 +335,7 @@ defmodule GoodFlows.Review.Packet do
 
         ignore =
           Enum.map(
-            inputs.effective["evidence"]["ignore_paths"] ++
+            ReviewPolicies.ignore_paths(inputs.effective) ++
               inputs.effective["coverage"]["ignore_paths"],
             &Glob.compile/1
           )

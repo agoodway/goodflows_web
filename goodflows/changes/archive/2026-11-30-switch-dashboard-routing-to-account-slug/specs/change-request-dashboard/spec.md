@@ -27,3 +27,15 @@ On a change request's detail page, the change id SHALL link to the stored change
 #### Scenario: No stored change
 - **WHEN** a member opens a change request whose change id has no stored change in the project
 - **THEN** the change id is plain text with no link
+
+### Requirement: Unknown projects and change requests redirect
+Refs: D2, D7, G1
+A slug that names no project of the account, a number that names no change request of the project, or a number that is not a positive integer MUST redirect to the account's Projects page with the error flash `Change request not found` or `Project not found`, and MUST NOT show another account's data.
+
+#### Scenario: Project of another account
+- **WHEN** a signed-in user opens the change request list with their own account's slug and the slug of a project that belongs only to another account
+- **THEN** they are redirected to their account's Projects page with the flash `Project not found`
+
+#### Scenario: Unknown number
+- **WHEN** a member opens change request 999 of a project that has 3 change requests
+- **THEN** they are redirected to the account's Projects page with the flash `Change request not found`
