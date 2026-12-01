@@ -87,7 +87,8 @@ defmodule GoodFlowsWeb.Schemas.ReviewPolicyDocument do
             items: %Schema{type: :string},
             description:
               "Globs of files left out of the feature mapping only, in addition to " <>
-                "`evidence.ignore_paths`; they still need evidence"
+                "`evidence.ignore_paths`; they still need evidence. When omitted, version 0's " <>
+                "list: Markdown, text, TOML, YAML, INI, CFG and CONF files and `goodflows/changes/**`"
           }
         }
       },

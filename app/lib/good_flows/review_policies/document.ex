@@ -61,7 +61,8 @@ defmodule GoodFlows.ReviewPolicies.Document do
     "coverage" => %{
       "unmapped_areas" => "ignore",
       "undriven_features" => "ignore",
-      "ignore_paths" => []
+      "ignore_paths" =>
+        ~w(**/*.md **/*.txt **/*.toml **/*.yaml **/*.yml **/*.ini **/*.cfg **/*.conf goodflows/changes/**)
     },
     "merge" => %{"lease_ttl" => "10m", "regrade_merge_result" => true}
   }
