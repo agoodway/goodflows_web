@@ -527,11 +527,22 @@ defmodule GoodFlows.Accounts do
     end
   end
 
-  @doc "Revokes an API key. Revoked keys are kept for auditing, never deleted."
+  @doc """
+  Revokes an API key. Revoked keys are kept for auditing, never deleted.
+  Webhooks the key last registered are disabled in the same transaction
+  (`GoodFlows.Webhooks.disable_for_key/1`).
+  """
   @spec revoke_api_key(ApiKey.t()) :: {:ok, ApiKey.t()} | {:error, Ecto.Changeset.t()}
   def revoke_api_key(%ApiKey{} = api_key) do
-    api_key
-    |> Ecto.Changeset.change(status: :revoked)
-    |> Repo.update()
+    Repo.transaction(fn ->
+      case api_key |> Ecto.Changeset.change(status: :revoked) |> Repo.update() do
+        {:ok, revoked} ->
+          _disabled = GoodFlows.Webhooks.disable_for_key(revoked)
+          revoked
+
+        {:error, changeset} ->
+          Repo.rollback(changeset)
+      end
+    end)
   end
 end

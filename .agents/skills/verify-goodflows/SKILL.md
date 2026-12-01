@@ -136,4 +136,5 @@ It closes this run's browser session, sends TERM and then KILL to the server's p
 ## Helpers
 
 - `scripts/control-goodflows` runs as shown above. With no arguments it prints its usage.
+- `scripts/webhook-receiver <port> <log.jsonl>` is a loopback HTTP receiver for webhook deliveries that logs every request and answers from a script. Run it as an orb service; [Project event webhooks](features/project-webhooks.md) shows how to drive it.
 - `scripts/e2e-cli-smoke.sh` at the repository root is the separate CLI upload smoke. It starts its own server on port 4123.
