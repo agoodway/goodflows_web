@@ -752,7 +752,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
             <span id={"scenario-set-#{source}"}>
               Version {set["version"]} ·
               <.tag>{short_sha(set["digest"])}</.tag>
-              · {set_status(source, set)}
+              <span :if={set_status(source, set)}>· {set_status(source, set)}</span>
             </span>
           </:item>
           <:item :if={!@active? and @loaded.verdict} title="Review count">
@@ -1384,6 +1384,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
 
   defp decide_state(may_approve?, %{set: data}) do
     cond do
+      not Map.has_key?(data, "approved") -> nil
       data["approved"] -> nil
       may_approve? -> :may
       true -> :may_not
@@ -1563,8 +1564,10 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
         do: {source, set}
   end
 
-  defp set_status("intent", set),
-    do: if(set["approved"], do: "approved", else: "not approved")
+  defp set_status("intent", %{"approved" => approved}),
+    do: if(approved, do: "approved", else: "not approved")
+
+  defp set_status("intent", _set), do: nil
 
   defp set_status("diff", set), do: if(set["accepted"], do: "accepted", else: "not accepted")
 
@@ -1591,7 +1594,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
     <section id={"qa-set-#{@source}"} class="space-y-4">
       <div class="flex flex-wrap items-center gap-2">
         <h3 class="text-sm font-semibold">{set_title(@source)}</h3>
-        <span id={"qa-set-#{@source}-status"}>
+        <span :if={set_status_label(@source, @data)} id={"qa-set-#{@source}-status"}>
           <.status_badge kind={if set_ok?(@source, @data), do: "primary", else: "neutral"}>
             {set_status_label(@source, @data)}
           </.status_badge>
@@ -1976,8 +1979,10 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   defp set_ok?("intent", set), do: set["approved"] == true
   defp set_ok?("diff", set), do: set["accepted"] == true
 
-  defp set_status_label("intent", set),
-    do: if(set["approved"], do: "Approved", else: "Not approved")
+  defp set_status_label("intent", %{"approved" => approved}),
+    do: if(approved, do: "Approved", else: "Not approved")
+
+  defp set_status_label("intent", _set), do: nil
 
   defp set_status_label("diff", set),
     do: if(set["accepted"], do: "Accepted", else: "Not accepted")

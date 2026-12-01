@@ -22,7 +22,8 @@ defmodule GoodFlowsWeb.Schemas.Verdict do
           "Per set (`intent`, `diff`, null when absent): `version`, `digest`, `approved`, " <>
             "`graded`, and per scenario `id`, `priority`, `result` and the `run_id` it came " <>
             "from. The diff set also has `accepted` (its digest's latest decision is " <>
-            "`approve`) and `baseline_version` (the newest accepted diff version, else 1)",
+            "`approve`) and `baseline_version` (the newest accepted diff version, else 1). " <>
+            "`approved` is absent when the policy's `scenarios.require_approved_intent` is false",
         properties: %{
           intent: %Schema{type: :object, nullable: true},
           diff: %Schema{type: :object, nullable: true}

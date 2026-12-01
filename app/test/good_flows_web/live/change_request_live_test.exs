@@ -1405,7 +1405,21 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
       assert has_element?(view, decisions, "Check Retry-After")
     end
 
+    test "without require_approved_intent, the intent set shows no approval state", ctx do
+      cr = head!(ctx, %{"change_id" => "add-export"})
+      _v1 = set!(ctx, cr.number, set_body(intent_fm("add-export", [scenario("S1")])))
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+
+      assert has_element?(view, "#qa-set-intent")
+      refute has_element?(view, "#qa-set-intent-status")
+      refute has_element?(view, "#qa-set-intent-not-graded")
+      refute has_element?(view, "#qa-set-intent-decide")
+      refute has_element?(view, "#qa-set-intent-who")
+      refute has_element?(view, "#scenario-set-intent", "approved")
+    end
+
     test "a member approves the intent set version shown, and a new version asks again", ctx do
+      policy!(ctx.sk_conn, ctx.slug, %{"scenarios" => %{"require_approved_intent" => true}})
       cr = head!(ctx, %{"change_id" => "add-export"})
       v1 = set!(ctx, cr.number, set_body(intent_fm("add-export", [scenario("S1")])))
       {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
@@ -1433,6 +1447,7 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
     end
 
     test "rejecting needs a note, and a set replaced while open is not decided", ctx do
+      policy!(ctx.sk_conn, ctx.slug, %{"scenarios" => %{"require_approved_intent" => true}})
       cr = head!(ctx, %{"change_id" => "add-export"})
       v1 = set!(ctx, cr.number, set_body(intent_fm("add-export", [scenario("S1")])))
       {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
@@ -1459,7 +1474,10 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
     end
 
     test "a member the approver rule excludes sees who may approve instead", ctx do
-      policy!(ctx.sk_conn, ctx.slug, %{"scenarios" => %{"approver" => "other_member"}})
+      policy!(ctx.sk_conn, ctx.slug, %{
+        "scenarios" => %{"require_approved_intent" => true, "approver" => "other_member"}
+      })
+
       {_key, token} = api_key_fixture(ctx.membership, %{type: :private})
       author = api_conn(token)
       number = create_cr(author, ctx.slug, %{"change_id" => "add-export"})["number"]

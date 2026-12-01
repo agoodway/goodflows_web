@@ -6,6 +6,10 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetJSON do
   `sections` as null; `source`, `version`, `digest`, `inserted_at`,
   `approved`, `accepted` and each scenario's `id` and `priority`
   (`scenarios`) are as stored. Decisions show `note` and `decided_by.user_id` as null.
+
+  `approved`, and `accepted` on intent versions, are left out when the
+  project's policy has `scenarios.require_approved_intent` false
+  (`approval?: false`).
   """
 
   alias GoodFlows.Accounts.AccountUser
@@ -18,6 +22,7 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetJSON do
     data =
       version
       |> version(approved, accepted, redact?)
+      |> drop_approval(version.source, assigns.approval?)
       |> put_present(
         :decisions,
         assigns[:decisions] && Enum.map(assigns.decisions, &decision(&1, redact?))
@@ -28,13 +33,13 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetJSON do
   end
 
   @doc "Renders the intent and diff sets of a change request."
-  def index(%{sets: sets, redact?: redact?}) do
+  def index(%{sets: sets, approval?: approval?, redact?: redact?}) do
     data =
       Map.new(sets, fn {source, listed} ->
         current =
           case listed do
             [%{version: v, approved: a, accepted: accepted} | _rest] ->
-              version(v, a, accepted, redact?)
+              v |> version(a, accepted, redact?) |> drop_approval(source, approval?)
 
             [] ->
               nil
@@ -52,6 +57,7 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetJSON do
                  approved: a,
                  accepted: accepted
                }
+               |> drop_approval(source, approval?)
              end)
          }}
       end)
@@ -102,6 +108,10 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetJSON do
 
   defp user_id(%AccountUser{user_id: id}, false), do: id
   defp user_id(_account_user, _redact?), do: nil
+
+  defp drop_approval(map, _source, true), do: map
+  defp drop_approval(map, "intent", false), do: Map.drop(map, [:approved, :accepted])
+  defp drop_approval(map, _source, false), do: Map.delete(map, :approved)
 
   defp put_present(map, _key, nil), do: map
   defp put_present(map, key, value), do: Map.put(map, key, value)
