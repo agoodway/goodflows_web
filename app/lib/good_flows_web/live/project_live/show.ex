@@ -160,7 +160,10 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
               <.state_badge :if={cr.state == "draft"} state={cr.state} />
             </span>
             <span class="flex flex-col items-end gap-1">
-              <.verdict_badge state={(cr.verdict && cr.verdict.state) || "pending"} />
+              <.verdict_badge
+                state={(cr.verdict && cr.verdict.state) || "pending"}
+                draft={cr.state == "draft"}
+              />
               <span class="font-mono text-xs text-muted">{format_time(cr.updated_at)}</span>
             </span>
           </li>

@@ -5,9 +5,11 @@ defmodule GoodFlows.ChangeRequests.GitFactsValidator do
 
   The document has only `format`, `head`, `target` (`branch`,
   `merge_base`), `commits` (oldest first, each `sha`, `parents` and
-  `changed_files`) and `diff` (`files`). SHAs are 40 or 64 lowercase hex
-  characters. File entries have `path`, `status`, nonnegative `additions`
-  and `deletions`, and `old_path` exactly when `status` is `renamed` or
+  `changed_files`) and `diff` (`files` and an optional `patch_id`, the
+  client's fingerprint of the diff from `target.merge_base` to `head`).
+  SHAs and `diff.patch_id` are 40 or 64 lowercase hex characters. File
+  entries have `path`, `status`, nonnegative `additions` and
+  `deletions`, and `old_path` exactly when `status` is `renamed` or
   `copied`. Paths are 1 to 4,096 bytes, relative, without control
   characters, and unique within their list. There are at most 1,000
   commits, 10,000 `diff.files` and 10,000 `changed_files` per commit.
@@ -58,8 +60,16 @@ defmodule GoodFlows.ChangeRequests.GitFactsValidator do
        "head" => Params.sha_spec(),
        "target" => {:object, %{"branch" => Params.text(), "merge_base" => Params.sha_spec()}},
        "commits" => {:list, commit_spec(), max: @max_commits},
-       "diff" => {:object, %{"files" => files_spec()}}
+       "diff" => {:object, %{"files" => files_spec(), "patch_id" => {:optional, patch_id_spec()}}}
      }}
+  end
+
+  defp patch_id_spec, do: {:fun, &patch_id_errors/2, :patch_id}
+
+  defp patch_id_errors(value, path) do
+    if Params.sha?(value),
+      do: [],
+      else: [{path, "must be 40 or 64 lowercase hex characters (a git patch-id)"}]
   end
 
   defp commit_spec do

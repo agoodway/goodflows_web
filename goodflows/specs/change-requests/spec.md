@@ -226,7 +226,7 @@ A merge report for a `merged` change request whose `merged_commit` and `target_b
 - **THEN** the API responds `409` and the stored merge still names `C1`
 
 ### Requirement: Git facts are reported once per head and target branch
-`POST .../change-requests/:number/git-facts` SHALL accept one `git-facts/1` document per head and `target.branch` of a `draft` or `open` change request. A first report MUST respond `201` and make its head current. An equal report (canonical JSON digest) MUST respond `200`, store nothing, and make its head current again. A different report for a stored pair MUST respond `409`. The verdict MUST use only the report for the current head and `target_branch`.
+`POST .../change-requests/:number/git-facts` SHALL accept one `git-facts/1` document per head and `target.branch` of a `draft` or `open` change request. A first report MUST respond `201` and make its head current. An equal report (same canonical JSON digest, or differing from the stored report only by having or lacking `diff.patch_id`, whose stored value stays) MUST respond `200`, store nothing, and make its head current again. Any other different report for a stored pair MUST respond `409`. The verdict MUST use only the report for the current head and `target_branch`.
 
 #### Scenario: First report
 - **WHEN** a client reports Git facts for head `H1` on a `draft` change request
@@ -257,7 +257,7 @@ A merge report for a `merged` change request whose `merged_commit` and `target_b
 - **THEN** the API responds `409` and stores nothing
 
 ### Requirement: Git facts documents are validated
-A `git-facts/1` document MUST contain only `format` (`git-facts/1`), `head`, `target` (only `branch` and `merge_base`), `commits` and `diff` (only `files`). Every SHA MUST be 40 or 64 lowercase hex characters. `target.branch` MUST equal the change request's `target_branch`. `commits` MUST be oldest first and its last `sha` MUST equal `head`; it MAY be empty only when `head` equals `target.merge_base`. Violations MUST return `422` on the key.
+A `git-facts/1` document MUST contain only `format` (`git-facts/1`), `head`, `target` (only `branch` and `merge_base`), `commits` and `diff` (only `files` and an optional `patch_id`). Every SHA MUST be 40 or 64 lowercase hex characters. `diff.patch_id`, when present, MUST be 40 or 64 lowercase hex characters; it is the client's fingerprint of the diff from `target.merge_base` to `head`. A re-report that differs from the stored report for its head and target branch only by having or lacking `diff.patch_id` SHALL be treated as an equal report, and the stored value stays. `target.branch` MUST equal the change request's `target_branch`. `commits` MUST be oldest first and its last `sha` MUST equal `head`; it MAY be empty only when `head` equals `target.merge_base`. Violations MUST return `422` on the key.
 
 #### Scenario: Wrong format
 - **WHEN** a document has `format` `git-facts/2`
@@ -274,6 +274,14 @@ A `git-facts/1` document MUST contain only `format` (`git-facts/1`), `head`, `ta
 #### Scenario: Uppercase SHA
 - **WHEN** a document's `head` contains uppercase hex digits
 - **THEN** the API responds `422` with an error on `head`
+
+#### Scenario: Malformed patch id
+- **WHEN** a document has `diff.patch_id` `abc`
+- **THEN** the API responds `422` with an error on `diff.patch_id` and stores nothing
+
+#### Scenario: Fingerprint added on re-report
+- **WHEN** head `H2` was reported without `diff.patch_id` and the same report is sent again with one
+- **THEN** the API responds `200`, stores nothing, and `H2` still has no fingerprint
 
 ### Requirement: Git facts file entries are validated
 Each commit MUST contain only `sha`, `parents` (a nonempty array of SHAs) and `changed_files`. Each file entry in `changed_files` and `diff.files` MUST contain `path`, `status` (`added`, `modified`, `deleted`, `renamed`, `copied` or `type_changed`), and nonnegative integer `additions` and `deletions`. `old_path` MUST be present for `renamed` and `copied` and absent otherwise. Paths MUST be 1 to 4,096 bytes, relative, without control characters, and unique within a list.

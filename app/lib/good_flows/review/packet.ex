@@ -21,6 +21,7 @@ defmodule GoodFlows.Review.Packet do
   alias GoodFlows.ChangeRequests.{ChangeRequest, Verdict}
   alias GoodFlows.FeatureIndex
   alias GoodFlows.FeatureIndex.Version, as: IndexVersion
+  alias GoodFlows.JsonDocument
   alias GoodFlows.Projects.Project
   alias GoodFlows.Repo
   alias GoodFlows.Review.{Answer, Items}
@@ -52,21 +53,12 @@ defmodule GoodFlows.Review.Packet do
   """
   @spec build(ChangeRequest.t(), Verdict.t(), %{String.t() => Answer.t()}) :: t()
   def build(%ChangeRequest{} = change_request, %Verdict{} = verdict, answers) do
-    facts = facts(change_request)
-    claims = if facts, do: claims(change_request)
+    inputs = inputs(change_request, verdict)
+    facts = inputs.facts
     {pending, blocked} = Items.context(verdict.reasons)
 
-    inputs = %{
-      change_request: change_request,
-      verdict: verdict,
-      facts: facts,
-      claims: claims || %{},
-      effective: effective_policy(change_request, verdict),
-      now: DateTime.utc_now()
-    }
-
     items =
-      for item <- Items.build(verdict.reasons, claims) do
+      for item <- Items.build(verdict.reasons, inputs.claims) do
         Map.merge(item, %{data: data(item, inputs), answer: Map.get(answers, item.id)})
       end
 
@@ -81,6 +73,53 @@ defmodule GoodFlows.Review.Packet do
       pending: Enum.map(pending, &context_entry/1),
       blocked: Enum.map(blocked, &context_entry/1),
       items: items
+    }
+  end
+
+  @uncarried_kinds ~w(scenario_set_approval diff_set_weakened diff_only_set)
+
+  @doc """
+  The content digest of each of `items` (built from `verdict`'s reasons)
+  at the change request's head, as `%{item_id => digest}`: the SHA-256 of
+  the canonical JSON of the item's message and data, leaving out the data
+  that only records which run, scenario set version, feature index
+  version or policy produced it, and presigned URLs (`@provenance`). An
+  item whose message or remaining data changes gets another digest.
+  `scenario_set_approval`, `diff_set_weakened` and `diff_only_set` items
+  never carry an answer, so their digest is nil.
+  """
+  @spec content_digests(ChangeRequest.t(), Verdict.t(), [Items.item()]) ::
+          %{String.t() => binary() | nil}
+  def content_digests(%ChangeRequest{} = change_request, %Verdict{} = verdict, items) do
+    inputs = inputs(change_request, verdict)
+    Map.new(items, &{&1.id, content_digest(&1, inputs)})
+  end
+
+  @provenance %{
+    "failed_scenario" => [:digest, :run_id, :commit, :artifacts],
+    "not_run" => [:digest, :run_id],
+    "spec_gap" => [:digest, :version],
+    "unmapped_area" => [:feature_index_version]
+  }
+
+  defp content_digest(%{kind: kind}, _inputs) when kind in @uncarried_kinds, do: nil
+
+  defp content_digest(item, inputs) do
+    data = item |> data(inputs) |> Map.drop(Map.get(@provenance, item.kind, []))
+    JsonDocument.digest(%{"message" => item.message, "data" => data})
+  end
+
+  defp inputs(change_request, verdict) do
+    facts = facts(change_request)
+    claims = if facts, do: claims(change_request)
+
+    %{
+      change_request: change_request,
+      verdict: verdict,
+      facts: facts,
+      claims: claims || %{},
+      effective: effective_policy(change_request, verdict),
+      now: DateTime.utc_now()
     }
   end
 

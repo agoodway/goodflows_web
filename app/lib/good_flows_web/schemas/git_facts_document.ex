@@ -69,7 +69,16 @@ defmodule GoodFlowsWeb.Schemas.GitFactsDocument do
         additionalProperties: false,
         required: [:files],
         properties: %{
-          files: %Schema{type: :array, maxItems: 10_000, items: @file_entry, nullable: true}
+          files: %Schema{type: :array, maxItems: 10_000, items: @file_entry, nullable: true},
+          patch_id: %Schema{
+            type: :string,
+            pattern: "^([0-9a-f]{40}|[0-9a-f]{64})$",
+            description:
+              "Optional fingerprint of the diff from `target.merge_base` to `head` " <>
+                "(`git diff --binary <merge_base> <head> | git patch-id --verbatim`). " <>
+                "When it equals the previous head's, review answers carry to this head. " <>
+                "A re-report that only adds or drops it is an equal report and stores nothing"
+          }
         }
       }
     }

@@ -817,6 +817,19 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
                ~w(approve reject request_change choose)
 
       assert Map.has_key?(schemas["Verdict"]["properties"], "review")
+
+      answer = schemas["ReviewAnswer"]
+      assert "carried" in answer["properties"]["channel"]["enum"]
+      assert "carried_from" in answer["required"]
+      carried_from = answer["properties"]["carried_from"]
+      assert carried_from["nullable"]
+
+      assert Enum.sort(Map.keys(carried_from["properties"])) ==
+               ~w(answer_id answered_at head push_key_id)
+
+      patch_id = schemas["GitFactsDocument"]["properties"]["diff"]["properties"]["patch_id"]
+      assert patch_id["pattern"] == "^([0-9a-f]{40}|[0-9a-f]{64})$"
+      refute "patch_id" in schemas["GitFactsDocument"]["properties"]["diff"]["required"]
     end
 
     test "merge coordination and calibration schemas", %{conn: conn} do

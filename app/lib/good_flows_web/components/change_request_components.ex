@@ -6,6 +6,8 @@ defmodule GoodFlowsWeb.ChangeRequestComponents do
   - `verdict_badge/1`: a verdict state in words on a `status_badge/1`.
     `mergeable` is `primary`, `blocked` is `error`, and `pending` and
     `needs_review` are `neutral` with a dot, told apart by their words.
+    With `draft`, `mergeable` reads `Mergeable once ready`, since a merge
+    lease needs the change request `open`.
   - `state_badge/1`: a change request state (`draft`, `open`, `merged`,
     `closed`).
   - `verdict_label/1`: the readable name of a verdict state, for text
@@ -31,13 +33,19 @@ defmodule GoodFlowsWeb.ChangeRequestComponents do
 
   @doc "Renders a verdict state with `status_badge/1`."
   attr :state, :string, required: true
+  attr :draft, :boolean, default: false, doc: "the change request is a draft"
 
   def verdict_badge(assigns) do
+    label =
+      if assigns.draft and assigns.state == "mergeable",
+        do: "Mergeable once ready",
+        else: verdict_label(assigns.state)
+
     assigns =
       assign(assigns,
         kind: verdict_kind(assigns.state),
         dot: assigns.state in ~w(pending needs_review),
-        label: verdict_label(assigns.state)
+        label: label
       )
 
     ~H"""

@@ -15,6 +15,8 @@ paths:
   - "goodflows/changes/archive/*-block-verdict-on-requested-changes/**"
   - "goodflows/changes/reword-scenario-and-claim-review-items/**"
   - "goodflows/changes/archive/*-reword-scenario-and-claim-review-items/**"
+  - "goodflows/changes/carry-review-answers-on-identical-diff/**"
+  - "goodflows/changes/archive/*-carry-review-answers-on-identical-diff/**"
   - "goodflows/specs/change-request-dashboard/**"
   - "goodflows/specs/change-request-review/**"
 ---
@@ -25,7 +27,7 @@ A signed-in member opens a project's change requests from the Projects page and 
 
 ## Sub-features
 
-- `crp-detail` shows the change request's number, title, state and verdict in the header (`#header-verdict`), the verdict reasons, and the review items panel (`#review-panel`) with its cleared count (`#review-cleared`). While a reviewer's `Request change` or reject answer is current at the head, the verdict panel shows `#requested-changes`: `Blocked`, `A reviewer asked for changes on <n> item(s)`, and a link to each such item (`#item-<rule>-<digest>`); a change request blocked only by a rule shows no such block.
+- `crp-detail` shows the change request's number, title, state and verdict in the header (`#header-verdict`), the verdict reasons, and the review items panel (`#review-panel`) with its cleared count (`#review-cleared`). While a reviewer's `Request change` or reject answer is current at the head, the verdict panel shows `#requested-changes`: `Blocked`, `A reviewer asked for changes on <n> item(s)`, and a link to each such item (`#item-<rule>-<digest>`); a change request blocked only by a rule shows no such block. An answer carried from an earlier head shows the time the person gave the original answer and `carried from <short head>`.
 - `crp-verdict-summary` shows the verdict reasons as one line per outcome (`#verdict-line-blocked`, `#verdict-line-pending`, `#verdict-line-needs_review`) in plain words, each phrase linking to where a person acts, and a list closed by default (`#reason-details`) with one sentence per reason that stays open across live refreshes. A merged change request shows the same lines under `Verdict at merge`.
 - `crp-approve` approves an item from the main part of its Approve split button (`#<item>-approve`) with no dialog; the item shows `Approved` and the cleared count rises. On the two reworded kinds the button reads `Confirm these scenarios` or `Confirm the claim(s)` and the item shows `Scenarios confirmed` or `Claim(s) confirmed`.
 - `crp-approve-note` opens the Approve menu (`#<item>-approve-menu-trigger`), chooses `Approve with note…` (`Confirm with note…` on the two reworded kinds) (`#<item>-approve-note`), and confirms the answer dialog (`#answer-dialog`) with a note.
