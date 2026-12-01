@@ -79,3 +79,7 @@ The server listens on plain HTTP. It redirects every request to `https://PHX_HOS
 * Docs: https://phoenix.hexdocs.pm
 * Forum: https://elixirforum.com/c/phoenix-forum
 * Source: https://github.com/phoenixframework/phoenix
+
+## License
+
+GoodFlows is licensed under the [PolyForm Internal Use License 1.0.0](../LICENSE). Any business may use and modify it for free, including for commercial work, as part of its internal operations. The license does not permit distributing GoodFlows or modified versions of it.
