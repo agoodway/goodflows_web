@@ -87,15 +87,19 @@ The detail page SHALL explain every reason of the stored verdict as "The verdict
 - **THEN** the page shows `Mergeable` and says that nothing blocks merging at the head
 
 ### Requirement: The detail page shows the review packet
-For a change request in state `draft` or `open`, the detail page SHALL show the review packet at the current head, grouped by kind as "Review items are grouped by kind and show their subject" requires: each item's kind as a readable name, its message (for `diff_only_set` and `unproven_claim`, the explanation their own requirements give instead), its subject, and its current answer at the head with who gave it, when, and the option and note. An item with no answer at the head MUST say so, as "An unanswered review item reads as needing an answer" requires. The page MUST NOT show answers given at other heads. A merged or closed change request SHALL show no review items.
+For a change request in state `draft` or `open`, the detail page SHALL show the review packet at the current head, grouped by kind as "Review items are grouped by kind and show their subject" requires: each item's kind as a readable name, its message (for `diff_only_set` and `unproven_claim`, the explanation their own requirements give instead), its subject, and its current answer at the head with who gave it, when, and the option and note. A carried answer SHALL also say that it was carried and from which short head. An item with no answer at the head MUST say so, as "An unanswered review item reads as needing an answer" requires. The page MUST NOT show answers given at other heads as the item's answer. A merged or closed change request SHALL show no review items.
 
 #### Scenario: Answered and unanswered items
 - **WHEN** change request 46 has a `one_way_door` item approved by member T at the current head and a `sensitive_path` item with no answer at the head
 - **THEN** the page shows `1 of 2 cleared`, the one-way door item as approved by T with the time, and the sensitive path item as having no answer at this head
 
 #### Scenario: Answer at an earlier head
-- **WHEN** an item was approved at head `a1b2c3d…` and head `d4e5f6a…` is now current
+- **WHEN** an item was approved at head `a1b2c3d…`, head `d4e5f6a…` is now current, and its diff differs
 - **THEN** the item shows no answer at this head
+
+#### Scenario: Carried answer
+- **WHEN** T's approval at `a1b2c3d…` carried to `d4e5f6a…`
+- **THEN** the item shows it as approved by T and carried from `a1b2c3d`
 
 ### Requirement: The verdict panel summarizes an active verdict
 For a change request in state `draft` or `open` with a stored verdict, the verdict panel SHALL list every `blocked` and `pending` reason with its outcome, message and subject, blocked before pending, grouping reasons of the same rule and outcome into one entry that lists every subject. A `pending` `scenario_set_approval` reason that is a review item SHALL be listed with the pending reasons and link to its item. The `needs_review` reasons SHALL be summarized as one count of review items per item kind, each count linking to that kind's group in the review items, together with the change request's review count (items cleared of the total). The panel MUST NOT list a `needs_review` reason row by row. With no reasons it SHALL say that nothing blocks merging at the head.

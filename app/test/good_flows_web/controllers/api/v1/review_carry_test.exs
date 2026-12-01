@@ -169,6 +169,37 @@ defmodule GoodFlowsWeb.Api.V1.ReviewCarryTest do
       assert answer["carried_from"]["head"] == sha(2)
       assert answer["carried_from"]["answered_at"] == first["inserted_at"]
     end
+
+    test "a carry after the pushing key was deleted names no push key", ctx do
+      {[item | _], [first | _]} = approved_at_h1!(ctx)
+      cursor = events(ctx.sk_conn, ctx.slug)["next_cursor"]
+
+      pusher_au = Repo.get!(GoodFlows.Accounts.AccountUser, ctx.sk_key.account_user_id)
+
+      {push_key, push_sk} =
+        GoodFlows.AccountsFixtures.api_key_fixture(pusher_au, %{type: :private})
+
+      push_sk
+      |> api_conn()
+      |> post_json(cr_path(ctx.slug, 1, "/git-facts"), merged_facts(patch_id: @p))
+      |> json_response(201)
+
+      Repo.delete!(push_key)
+      claims!(ctx.sk_conn, ctx.slug, 1, sha(2), open_claims())
+
+      answer = by_id(packet(ctx.sk_conn, ctx.slug, 1))[item["id"]]["answer"]
+      assert answer["channel"] == "carried"
+      assert answer["answered_by"]["user_id"] == first["answered_by"]["user_id"]
+      assert answer["carried_from"]["head"] == sha(1)
+      assert answer["carried_from"]["push_key_id"] == nil
+
+      [event | _] =
+        events(ctx.sk_conn, ctx.slug, %{"after" => cursor})["data"]
+        |> Enum.filter(&(&1["type"] == "answer_recorded"))
+
+      assert event["data"]["carried_from_head"] == sha(1)
+      assert event["actor"]["key_id"] == nil
+    end
   end
 
   describe "scenario 2: a changed diff resets every item" do

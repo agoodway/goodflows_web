@@ -55,8 +55,8 @@ When the git facts of a change request's current head, for its current target br
 - **THEN** the item still has no answer at `H2`
 
 ### Requirement: Carried answers name their source
-Refs: D5, G2, A2
-Every answer SHALL have `carried_from`, null for an answer not carried. A carried answer's `carried_from` SHALL be `{"answer_id", "head", "answered_at", "push_key_id"}`: the answer it copied, that answer's head, the time the original answer was given by a person (the same through repeated carries), and the key that reported the current head's git facts. A carried answer SHALL otherwise behave as an answer at its head: it counts, a later answer replaces it, a member may withdraw it, and it carries again only under "Answers carry to a head with an identical diff". The OpenAPI document SHALL describe `carried_from`, `channel` `carried` and `diff.patch_id`.
+Refs: D5, D10, G2, A2
+Every answer SHALL have `carried_from`, null for an answer not carried. A carried answer's `carried_from` SHALL be `{"answer_id", "head", "answered_at", "push_key_id"}`: the answer it copied, that answer's head, the time the original answer was given by a person (the same through repeated carries), and the key that reported the current head's git facts. `push_key_id` is null when that key no longer exists; the `answer_recorded` event's `actor` is then built from what remains of the reporting membership and key. A carried answer SHALL otherwise behave as an answer at its head: it counts, a later answer replaces it, a member may withdraw it, and it carries again only under "Answers carry to a head with an identical diff". The OpenAPI document SHALL describe `carried_from`, `channel` `carried` and `diff.patch_id`.
 
 #### Scenario: Carried twice
 - **WHEN** T approved an item at `H1` at time `t`, it carried to `H2`, and `H3` is reported with the same fingerprint as `H2`

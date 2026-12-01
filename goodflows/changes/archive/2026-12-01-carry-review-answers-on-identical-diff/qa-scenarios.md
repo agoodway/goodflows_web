@@ -62,6 +62,9 @@ scenarios:
       - capability: "change-requests"
         requirement: "Git facts documents are validated"
         implied: true
+      - capability: "change-requests"
+        requirement: "Git facts are reported once per head and target branch"
+        implied: true
   - id: 6
     name: "The page shows a carried answer"
     priority: must

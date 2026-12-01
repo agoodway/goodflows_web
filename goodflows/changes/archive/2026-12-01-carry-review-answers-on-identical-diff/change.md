@@ -1,7 +1,7 @@
 ---
 format: goodflows-change/1
 id: carry-review-answers-on-identical-diff
-status: approved
+status: archived
 size: small
 door: one_way
 capabilities: [change-requests, change-request-review, change-request-dashboard, project-events]
@@ -65,6 +65,18 @@ decisions:
     by: agent
     why: "Items and their content arrive in steps: a sensitive path item exists from the git facts but gets its claims decisions only with the claims, and run-based items appear with later runs. Waiting for claims means a carry never sees content the claims later change (claims are fixed per head), and costs nothing because the verdict is pending without claims."
     rejected: [carry once at the first recompute where the item exists, carry before the claims arrive]
+  - id: D9
+    question: Does the durable rule that git facts are reported once per head say that a re-report only adding or dropping diff.patch_id is equal?
+    answer: "Yes. The change MODIFIES \"Git facts are reported once per head and target branch\": an equal report is one with the same canonical JSON digest, or one that differs from the stored report only by having or lacking `diff.patch_id`, whose stored value stays; any other different report for a stored pair gets `409`."
+    by: user
+    why: "Found while building, answered by tbrewer on change request 18: D6 made such a re-report equal, but the durable requirement still said any different report gets 409."
+    rejected: [leave the durable requirement as it is]
+  - id: D10
+    question: What does a carried answer name when the key that reported the new head was since deleted?
+    answer: "`carried_from.push_key_id` is null when that key no longer exists, and the `answer_recorded` event's `actor` is built from what remains of the reporting membership and key."
+    by: user
+    why: "Found while building, answered by tbrewer on change request 18: the git-facts row nulls its key and membership on delete, so this is what the code does, and it is a wire field under a one-way door."
+    rejected: [leave the requirement silent]
 left_to_builder:
   - "How item content is recorded on an answer (for example a digest) and exactly which data fields each kind leaves out as provenance, as long as any change a reviewer could judge in the item's message or data stops the carry and a new run, index version, set version or policy version alone does not."
   - "The dashboard's wording for a carried answer, as long as it says it was carried, names the person who gave it, the time they gave the original answer, and the short head it came from."
