@@ -54,6 +54,18 @@ if config_env() in [:dev, :test] do
   config :good_flows, GoodFlows.Repo, database: database
 end
 
+# MCP endpoint DNS-rebinding and browser-origin checks. Comma-separated;
+# unset MCP_ALLOWED_HOSTS accepts any Host header.
+mcp_list = fn name -> name |> System.get_env("") |> String.split(",", trim: true) end
+
+config :good_flows, GoodFlows.MCP,
+  allowed_hosts:
+    (case mcp_list.("MCP_ALLOWED_HOSTS") do
+       [] -> :any
+       hosts -> hosts
+     end),
+  allowed_origins: mcp_list.("MCP_ALLOWED_ORIGINS")
+
 # Sentry error tracking
 if sentry_dsn = System.get_env("SENTRY_DSN") do
   config :sentry,
@@ -274,6 +286,7 @@ if config_env() == :dev do
     end
 
   config :good_flows, :oauth, issuer: issuer
+  config :boruta, Boruta.Oauth, issuer: issuer
 
   # Reload browser tabs when matching files change.
   config :good_flows, GoodFlowsWeb.Endpoint,
@@ -342,6 +355,18 @@ if config_env() == :prod do
       """
 
   host = System.get_env("PHX_HOST") || "example.com"
+
+  # The OAuth issuer is this app's public URL. MCP tokens are bound to
+  # <issuer>/accounts/<slug>/mcp, so it must be the URL clients connect to.
+  issuer = System.get_env("OAUTH_ISSUER") || "https://#{host}"
+
+  config :boruta, Boruta.Oauth, issuer: issuer
+
+  config :good_flows, :oauth,
+    issuer: issuer,
+    provision_local_client: System.get_env("OAUTH_PROVISION_LOCAL_CLIENT") == "true",
+    dcr_initial_access_token: System.get_env("OAUTH_DCR_INITIAL_ACCESS_TOKEN"),
+    rate_limit_pepper: System.get_env("OAUTH_RATE_LIMIT_PEPPER") || secret_key_base
 
   config :good_flows, :dns_cluster_query, System.get_env("DNS_CLUSTER_QUERY")
 

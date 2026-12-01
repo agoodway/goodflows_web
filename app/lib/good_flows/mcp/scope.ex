@@ -1,0 +1,26 @@
+defmodule GoodFlows.MCP.Scope do
+  @moduledoc """
+  Who an MCP request acts for: the user behind the token, the account in the
+  URL, and the OAuth scopes the token was granted.
+
+  `GoodFlowsWeb.MCP.AuthPlug` builds one for every request and Arbor hands it
+  to tool handlers as the application context; `current/0` reads it there.
+  """
+
+  alias Arbor.MCP.Server.Context
+  alias GoodFlows.Accounts.{Account, User}
+
+  @enforce_keys [:user, :account]
+  defstruct [:user, :account, scopes: []]
+
+  @type t :: %__MODULE__{user: User.t(), account: Account.t(), scopes: [String.t()]}
+
+  @doc "The scope of the request being handled, or `nil` outside one."
+  @spec current() :: t() | nil
+  def current do
+    case Context.current() do
+      %{application_context: %__MODULE__{} = scope} -> scope
+      _other -> nil
+    end
+  end
+end

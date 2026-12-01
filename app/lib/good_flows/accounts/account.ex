@@ -37,6 +37,11 @@ defmodule GoodFlows.Accounts.Account do
     |> unique_constraint(:slug)
   end
 
+  @doc "Whether `slug` has the shape the changeset accepts."
+  @spec valid_slug?(term()) :: boolean()
+  def valid_slug?(slug) when is_binary(slug), do: slug =~ ~r/\A[a-z0-9]+(?:-[a-z0-9]+)*\z/
+  def valid_slug?(_slug), do: false
+
   defp maybe_generate_slug(changeset) do
     name = get_field(changeset, :name)
 

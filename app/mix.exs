@@ -88,9 +88,18 @@ defmodule GoodFlows.MixProject do
       # Required by the PgFlow dashboard modules, which compile whenever LiveView is present
       {:livefilter, "~> 0.2.0"},
 
+      # MCP server
+      {:arbor_mcp, "~> 2.0.0-rc.7"},
+      # sprites pins cowlib ~> 2.19.0 while arbor_mcp needs a newer one; gun,
+      # the only cowlib user under sprites, accepts any 2.x from 2.15.
+      {:cowlib, "~> 2.22", override: true},
+
       # Security
       {:bcrypt_elixir, "~> 3.0"},
       {:cloak_ecto, "~> 1.3"},
+
+      # OAuth 2.1 authorization server for MCP clients
+      {:boruta, "~> 2.3"},
 
       # Environment & Config
       {:dotenvy, "~> 1.1"},
