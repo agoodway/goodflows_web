@@ -11,6 +11,7 @@ paths:
   - "app/test/good_flows_web/live/dashboard_live_test.exs"
   - "app/test/good_flows/account_context_test.exs"
   - "app/lib/good_flows_web/components/core_components.ex"
+  - "app/test/good_flows_web/components/core_components_test.exs"
   - "app/assets/css/app.css"
   - "app/lib/good_flows_web/breadcrumbs.ex"
   - "app/lib/good_flows_web/components/layouts.ex"
