@@ -274,11 +274,15 @@ defmodule GoodFlowsWeb.Api.V1.ReviewPolicyControllerTest do
   end
 
   describe "coverage.ignore_paths" do
-    test "is [] at version 0, stored when written and listed as active", ctx do
+    test "is the default list at version 0, stored when written and listed as active", ctx do
       slug = ctx.project.slug
 
       v0 = ctx.sk_conn |> get(rp_path(slug)) |> json_response(200)
-      assert v0["data"]["effective"]["coverage"]["ignore_paths"] == []
+      assert v0["data"]["version"] == 0
+      assert v0["data"]["effective"]["coverage"]["unmapped_areas"] == "ignore"
+
+      assert v0["data"]["effective"]["coverage"]["ignore_paths"] ==
+               ~w(**/*.md **/*.txt **/*.toml **/*.yaml **/*.yml **/*.ini **/*.cfg **/*.conf goodflows/changes/**)
 
       setup = %{
         "evidence" => %{"required_workflows" => ["ci"]},

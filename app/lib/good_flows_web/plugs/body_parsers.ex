@@ -59,7 +59,8 @@ defmodule GoodFlowsWeb.Plugs.BodyParsers do
   syncing a feature index, pushing a stored change or committing its
   pending push, answering a review
   item, setting a parent or dependencies, retargeting, acquiring a merge
-  lease and recording a defect. The state
+  lease, recording a defect and registering a webhook (whose URL is a
+  credential, so it never becomes request params). The state
   changes (`ready`, `draft`, `close`, `reopen`), marking a review task
   done and a merge lease heartbeat take no body and are left unparsed
   too, so no body is read before authentication; whatever is sent is
@@ -133,7 +134,7 @@ defmodule GoodFlowsWeb.Plugs.BodyParsers do
         method: "POST",
         path_info: ["api", "v1", "projects", _project, resource]
       })
-      when resource in ["verify-runs", "feature-index", "defects", "changes"],
+      when resource in ["verify-runs", "feature-index", "defects", "changes", "webhooks"],
       do: true
 
   def strict_json_route?(%Plug.Conn{

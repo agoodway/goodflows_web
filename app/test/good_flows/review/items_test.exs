@@ -102,15 +102,43 @@ defmodule GoodFlows.Review.ItemsTest do
     [door, size] = Enum.map(items, & &1.id)
 
     assert Items.resolve("needs_review", items, %{door => "approve", size => "approve"}) ==
-             {"mergeable", %{"items" => 2, "cleared" => 2}}
+             {"mergeable", %{"items" => 2, "cleared" => 2, "requested_changes" => 0}}
+
+    assert Items.resolve("needs_review", items, %{door => "approve"}) ==
+             {"needs_review", %{"items" => 2, "cleared" => 1, "requested_changes" => 0}}
 
     assert Items.resolve("needs_review", items, %{door => "approve", size => "request_change"}) ==
-             {"needs_review", %{"items" => 2, "cleared" => 1}}
+             {"blocked", %{"items" => 2, "cleared" => 1, "requested_changes" => 1}}
+
+    assert Items.resolve("needs_review", items, %{door => "reject", size => "request_change"}) ==
+             {"blocked", %{"items" => 2, "cleared" => 0, "requested_changes" => 2}}
+
+    assert {"pending", %{"requested_changes" => 1}} =
+             Items.resolve("pending", items, %{door => "request_change"})
 
     assert {"blocked", _review} =
              Items.resolve("blocked", items, %{door => "approve", size => "approve"})
 
     assert {"pending", _review} =
              Items.resolve("pending", items, %{door => "approve", size => "approve"})
+  end
+
+  test "resolve does not count a rejected scenario_set_approval as a requested change" do
+    items =
+      Items.build(
+        [
+          reason("scenario_set_approval", "pending", ["5e1c"]),
+          reason("one_way_door", "needs_review", [])
+        ],
+        nil
+      )
+
+    [approval, door] = Enum.map(items, & &1.id)
+
+    assert Items.resolve("pending", items, %{approval => "reject"}) ==
+             {"pending", %{"items" => 2, "cleared" => 0, "requested_changes" => 0}}
+
+    assert Items.resolve("needs_review", items, %{approval => "reject", door => "request_change"}) ==
+             {"blocked", %{"items" => 2, "cleared" => 0, "requested_changes" => 1}}
   end
 end

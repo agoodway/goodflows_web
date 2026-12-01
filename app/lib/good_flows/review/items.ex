@@ -2,7 +2,8 @@ defmodule GoodFlows.Review.Items do
   @moduledoc """
   Turns a stored verdict's reasons into review packet items (design D1),
   and resolves a `needs_review` verdict with the answers at the head
-  (design D2). Pure: it reads only its arguments.
+  (design D2), blocking it while an item has a current `request_change` or
+  `reject` answer. Pure: it reads only its arguments.
 
   Every `needs_review` reason gives one item, of the kind fixed by its
   rule (`@kinds`), except `open_items`, which is split into one `question`
@@ -40,6 +41,7 @@ defmodule GoodFlows.Review.Items do
                  unmapped_area undriven_feature)
 
   @clearing ~w(approve choose)
+  @requesting ~w(request_change reject)
 
   @typedoc "One packet item, before its data and answer are attached."
   @type item :: %{
@@ -122,20 +124,26 @@ defmodule GoodFlows.Review.Items do
   @doc """
   Resolves the computed verdict `state` with the current answers at the
   head (`%{item_id => answer}`): a `needs_review` verdict whose every item
-  has `approve` or `choose` is `mergeable`; any other state is kept.
-  Returns the state and `%{"items" => n, "cleared" => n}`. A
-  `scenario_set_approval` answer clears no item itself.
+  has `approve` or `choose` is `mergeable`, and one with any item answered
+  `request_change` or `reject` is `blocked`; any other state is kept.
+  Returns the state and `%{"items" => n, "cleared" => n,
+  "requested_changes" => n}`. A `scenario_set_approval` answer clears and
+  requests nothing itself.
   """
   @spec resolve(String.t(), [item()], %{String.t() => String.t()}) :: {String.t(), map()}
   def resolve(state, items, answers) do
     reviewable = Enum.reject(items, &(&1.kind == "scenario_set_approval"))
     cleared = Enum.count(reviewable, &(Map.get(answers, &1.id) in @clearing))
+    requested = Enum.count(reviewable, &(Map.get(answers, &1.id) in @requesting))
 
     state =
-      if state == "needs_review" and cleared == length(reviewable),
-        do: "mergeable",
-        else: state
+      cond do
+        state != "needs_review" -> state
+        cleared == length(reviewable) -> "mergeable"
+        requested > 0 -> "blocked"
+        true -> state
+      end
 
-    {state, %{"items" => length(items), "cleared" => cleared}}
+    {state, %{"items" => length(items), "cleared" => cleared, "requested_changes" => requested}}
   end
 end

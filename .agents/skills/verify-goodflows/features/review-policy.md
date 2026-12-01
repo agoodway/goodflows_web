@@ -14,6 +14,8 @@ paths:
   - "goodflows/changes/archive/*-add-coverage-ignore-paths/**"
   - "goodflows/changes/ignore-goodflows-change-files/**"
   - "goodflows/changes/archive/*-ignore-goodflows-change-files/**"
+  - "goodflows/changes/widen-default-coverage-ignore-paths/**"
+  - "goodflows/changes/archive/*-widen-default-coverage-ignore-paths/**"
   - "goodflows/specs/review-policy/**"
 ---
 
@@ -45,7 +47,7 @@ Preconditions:
 - Baseline state, `$C login` succeeded, and a private key created in the dashboard while it showed Acme Corp, as in [API keys](./api-keys.md), exported as `GF_API_KEY`.
 - A project: `$C api project POST /api/v1/projects '{"slug":"verify-policy"}'` returns 201.
 
-- **Default.** Run `$C api policy-v0 GET /api/v1/projects/verify-policy/review-policy`. It returns 200 with `version` `0`, `written_by` null, and `effective.coverage.ignore_paths` `[]`. `$C api policy-list-empty GET /api/v1/projects/verify-policy/review-policy/versions` returns `{"data":[],"next_cursor":null}`.
+- **Default.** Run `$C api policy-v0 GET /api/v1/projects/verify-policy/review-policy`. It returns 200 with `version` `0`, `written_by` null, `effective.coverage.unmapped_areas` `ignore`, and `effective.coverage.ignore_paths` exactly `["**/*.md", "**/*.txt", "**/*.toml", "**/*.yaml", "**/*.yml", "**/*.ini", "**/*.cfg", "**/*.conf", "goodflows/changes/**"]`. `$C api policy-list-empty GET /api/v1/projects/verify-policy/review-policy/versions` returns `{"data":[],"next_cursor":null}`.
 - **Page, default.** Run `$C browser open "$GF_URL/dashboard"`, choose `Projects`, open `verify-policy`, then `$C browser click '#review-policy-link'` and `$C browser wait '#policy-settings'`. `#policy-version` reads `Version 0`, `#default-policy-notice` is shown, and `#policy-history-0` reads `The default`.
 - **Write.** Run `$C api policy-v1 PUT /api/v1/projects/verify-policy/review-policy '{"previous_version":0,"policy":{"format":"review-policy/1","evidence":{"required_workflows":["ci"]},"coverage":{"ignore_paths":["app/config/**"]}},"note":"Require ci"}'`. It returns 201 with `version` `1`, `previous_version` `0`, `note` `Require ci`, and `active_settings` including `coverage.ignore_paths`. The same request again returns 200 with `version` `1`.
 - **Stale write.** Send the same body with `"note":"other"`. It returns 409 and no version is stored.

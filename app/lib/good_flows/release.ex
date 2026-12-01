@@ -5,6 +5,7 @@ defmodule GoodFlows.Release do
   """
   @app :good_flows
 
+  alias GoodFlows.ChangeRequests
   alias GoodFlows.WorkflowRuns.Backfill
 
   @doc "Runs every pending migration for each repo (rel/overlays/bin/migrate)."
@@ -43,6 +44,43 @@ defmodule GoodFlows.Release do
 
     for repo <- repos() do
       {:ok, :ok, _} = Ecto.Migrator.with_repo(repo, &Backfill.run/1)
+    end
+
+    :ok
+  end
+
+  @doc """
+  Recomputes the verdict of every `draft` and `open` change request
+  (`GoodFlows.ChangeRequests.recompute_active/0`) for each repo
+  (rel/overlays/bin/recompute_verdicts).
+
+  Run it once after the code that blocks a `needs_review` verdict on a
+  current `request_change` or `reject` answer is serving, so a change
+  request that already holds such an answer reads `blocked` without
+  waiting for another event. Each change request is recomputed in its own
+  transaction under its row lock, so answers and uploads continue. It is
+  safe to run again. A change request whose recompute fails is logged and
+  skipped, and the run goes on; at the end it raises naming each failed
+  change request, so the command exits non-zero and the operator fixes
+  them and runs it again.
+  """
+  @spec recompute_active_verdicts() :: :ok
+  def recompute_active_verdicts do
+    load_app()
+
+    failed =
+      Enum.flat_map(repos(), fn repo ->
+        {:ok, {_count, failed}, _} =
+          Ecto.Migrator.with_repo(repo, fn _repo -> ChangeRequests.recompute_active() end)
+
+        failed
+      end)
+
+    if failed != [] do
+      raise "Could not recompute the verdict of #{length(failed)} change request(s): " <>
+              Enum.join(failed, ", ") <>
+              ". Every other active change request was recomputed. The error for each is " <>
+              "logged above; fix them and run bin/recompute_verdicts again."
     end
 
     :ok

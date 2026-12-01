@@ -43,6 +43,16 @@ defmodule GoodFlowsWeb.Api.V1.EventControllerTest do
     end
   end
 
+  defp record_on!(ctx, number),
+    do:
+      ProjectEvents.record(
+        ctx.project.id,
+        number,
+        "task_completed",
+        %{"task_id" => Ecto.UUID.generate(), "item_id" => "x"},
+        nil
+      )
+
   describe "access and parameters" do
     test "sk_ and pk_ read, ck_ is 403, no key 401, other account 404, bad Accept 406", ctx do
       record!(ctx, 3)
@@ -122,6 +132,114 @@ defmodule GoodFlowsWeb.Api.V1.EventControllerTest do
 
       # Without `after`, the feed starts at the oldest kept event.
       assert length(events(ctx.sk_conn, ctx.project.slug)["data"]) == 2
+    end
+
+    test "change_request returns only that change request's events and moves the cursor past the rest",
+         ctx do
+      slug = ctx.project.slug
+      _ = create_cr(ctx.sk_conn, slug)
+      _ = create_cr(ctx.sk_conn, slug)
+      [before] = record!(ctx, 1)
+      on_first = record_on!(ctx, 1)
+      _ = record_on!(ctx, 2)
+      last_on_second = record_on!(ctx, 2)
+
+      params = %{"change_request" => "1", "after" => before.id, "wait" => "0"}
+      body = events(ctx.sk_conn, slug, params)
+      assert_schema(body, "ProjectEventListResponse", ApiSpec.spec())
+      assert Enum.map(body["data"], & &1["id"]) == [on_first.id]
+      assert Enum.all?(body["data"], &(&1["number"] == 1))
+      assert body["next_cursor"] == last_on_second.id
+
+      # Only other change requests' events after the cursor.
+      assert %{"data" => [], "next_cursor" => next} =
+               events(ctx.sk_conn, slug, %{params | "after" => on_first.id})
+
+      assert next == last_on_second.id
+
+      # The same for a public key.
+      assert %{"data" => [%{"number" => 1, "actor" => nil}], "next_cursor" => ^next} =
+               events(ctx.pk_conn, slug, params)
+
+      # Nothing after the cursor at all: next_cursor stays at `after`.
+      assert %{"data" => [], "next_cursor" => ^next} =
+               events(ctx.sk_conn, slug, %{params | "after" => next})
+
+      # No cursor and no events in the project: next_cursor stays null.
+      other = project_fixture(ctx.account)
+      _ = create_cr(ctx.sk_conn, other.slug)
+      Repo.delete_all(from e in Event, where: e.project_id == ^other.id)
+
+      assert %{"data" => [], "next_cursor" => nil} =
+               events(ctx.sk_conn, other.slug, %{"change_request" => "1"})
+    end
+
+    test "a full filtered page ends its cursor at its last event, so paging misses nothing",
+         ctx do
+      slug = ctx.project.slug
+      _ = create_cr(ctx.sk_conn, slug)
+      _ = create_cr(ctx.sk_conn, slug)
+      [start] = record!(ctx, 1)
+      a = record_on!(ctx, 1)
+      b = record_on!(ctx, 1)
+      _ = record_on!(ctx, 2)
+      c = record_on!(ctx, 1)
+      newest = record_on!(ctx, 2)
+
+      first =
+        events(ctx.sk_conn, slug, %{"change_request" => "1", "limit" => "2", "after" => start.id})
+
+      assert Enum.map(first["data"], & &1["id"]) == [a.id, b.id]
+      assert first["next_cursor"] == b.id
+
+      second =
+        events(ctx.sk_conn, slug, %{
+          "change_request" => "1",
+          "limit" => "2",
+          "after" => first["next_cursor"]
+        })
+
+      assert Enum.map(second["data"], & &1["id"]) == [c.id]
+      assert second["next_cursor"] == newest.id
+    end
+
+    test "a change_request that is not a positive integer or names no change request is 422",
+         ctx do
+      _ = create_cr(ctx.sk_conn, ctx.project.slug)
+      other = project_fixture(ctx.account)
+      _ = create_cr(ctx.sk_conn, other.slug)
+      _ = create_cr(ctx.sk_conn, other.slug)
+
+      for value <- ~w(abc 0 -1 1.5 2 999) do
+        assert %{"errors" => errors} =
+                 ctx.sk_conn
+                 |> get(path(ctx), %{"change_request" => value})
+                 |> json_response(422)
+
+        assert Map.keys(errors) == ["change_request"], "change_request=#{value}"
+      end
+
+      assert %{"errors" => %{"change_request" => [message]}} =
+               ctx.sk_conn |> get(path(ctx), %{"change_request" => "999"}) |> json_response(422)
+
+      assert message =~ "names no change request of this project; send the number of one of"
+
+      assert %{"data" => [%{"number" => 1}]} =
+               events(ctx.sk_conn, ctx.project.slug, %{"change_request" => "1"})
+    end
+
+    test "a filtered cursor before swept events is 410", ctx do
+      _ = create_cr(ctx.sk_conn, ctx.project.slug)
+      old = record_on!(ctx, 1)
+      _kept = record_on!(ctx, 1)
+      long_ago = DateTime.add(DateTime.utc_now(), -91, :day)
+      Repo.update_all(from(e in Event, where: e.id == ^old.id), set: [inserted_at: long_ago])
+      assert ProjectEvents.sweep() >= 1
+
+      assert %{"latest_cursor" => _latest} =
+               ctx.sk_conn
+               |> get(path(ctx), %{"after" => "0", "change_request" => "1"})
+               |> json_response(410)
     end
 
     test "deleting a project with events deletes them", ctx do

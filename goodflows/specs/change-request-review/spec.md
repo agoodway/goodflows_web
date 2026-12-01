@@ -356,7 +356,7 @@ When an `approve` answer leaves every `diff_set_weakened` item answered `approve
 
 #### Scenario: One of two weakenings accepted
 - **WHEN** `diff_set_weakened` items exist for `S3` and `S5` on digest `d2` and only `S3` is answered `approve`
-- **THEN** no decision is recorded on `d2`, the verdict stays `needs_review`, and its `review` is `{"items": 2, "cleared": 1}`
+- **THEN** no decision is recorded on `d2`, the verdict stays `needs_review`, and its `review` is `{"items": 2, "cleared": 1, "requested_changes": 0}`
 
 #### Scenario: Decision records the completing answer
 - **WHEN** member M approves the item for `S3` and member N then approves the item for `S5` on digest `d2`
@@ -401,3 +401,15 @@ A signed-in account member SHALL be able to withdraw the current `approve` or `c
 
 ### Requirement: A new diff set version clears diff-only answers
 Storing a new diff set version SHALL supersede every `diff_only_set` answer of the change request, as it supersedes `diff_set_weakened` answers, and every `open` task those answers created SHALL become `stale`, so the item has no answer until someone answers it again. A `diff_only_set` answer MUST NOT be re-applied to a later head. `unproven_claim` answers SHALL keep today's behavior.
+
+### Requirement: A requested change blocks a needs_review verdict
+When the verdict rules give `needs_review` and at least one packet item other than `scenario_set_approval` has a current `request_change` or `reject` answer at the head, the stored verdict state SHALL be `blocked`. The verdict's `reasons` SHALL stay exactly as the rules give them. A verdict the rules give as `pending` or `blocked` SHALL keep that state, and the `mergeable` resolution for fully cleared items SHALL keep today's behavior.
+
+### Requirement: The verdict's review object counts requested changes
+Every verdict the API returns SHALL carry `review.requested_changes`, the number of packet items other than `scenario_set_approval` whose current answer at the head is `request_change` or `reject`. It SHALL be `0` when there are none, when the stored `review` predates this change, and when the stored `review` is missing. A change request with no stored verdict SHALL keep returning a null verdict, and `GET` verdict SHALL keep its `404`. `items` and `cleared` SHALL keep their meaning and values.
+
+### Requirement: The block follows the current answers at the head
+A block from requested changes SHALL last while a packet item other than `scenario_set_approval` has a current `request_change` or `reject` answer at the head, and SHALL lift when none does: after a new head, an `approve` or `choose` answer replacing it, a new diff set version superseding it, or the item leaving the packet. Reporting an earlier head again SHALL bring back that head's block. Marking a task done MUST NOT change the verdict.
+
+### Requirement: Active verdicts are recomputed once after deploy
+After this change is deployed, every `draft` or `open` change request SHALL be recomputed once, so one that already holds a `request_change` or `reject` answer at its head reads `blocked` without waiting for another event. A second run with no input change in between MUST change no field that `verdict_changed` compares and MUST record no `verdict_changed` event.

@@ -56,6 +56,13 @@ config :good_flows, GoodFlows.Caches.ObjectStore,
   adapter: GoodFlows.Caches.ObjectStore.Fake,
   bucket: "test-caches"
 
+# Webhooks: loopback receivers, quick retries, and no dispatcher started by
+# the application (tests start their own).
+config :good_flows,
+  webhooks_allow_loopback: true,
+  webhook_backoff_base_ms: 100,
+  webhook_dispatcher: false
+
 # Lets tests collect Sentry events (none are sent: there is no DSN).
 config :sentry, test_mode: true
 

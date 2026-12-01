@@ -5,10 +5,12 @@ defmodule GoodFlows.ChangeRequests.Verdict do
   (a JSON array of `rule`, `outcome`, `subject` and `message`), the
   `inputs` digests, the grading `scenarios`, `coverage` and
   `counted_runs` (verify run IDs), `review` (the number of review packet
-  `items` at the head and how many are `cleared` by answers there), and
-  `computed_at`. `state` is `mergeable` when the rules gave
-  `needs_review` and every packet item is cleared. It is replaced by
-  every recompute.
+  `items` at the head, how many are `cleared` by answers there and how
+  many have `requested_changes`), and `computed_at`. `state` is
+  `mergeable` when the rules gave `needs_review` and every packet item is
+  cleared, and `blocked` when they gave `needs_review` and an item has a
+  current `request_change` or `reject` answer. It is replaced by every
+  recompute.
   """
   use Ecto.Schema
   import Ecto.Changeset

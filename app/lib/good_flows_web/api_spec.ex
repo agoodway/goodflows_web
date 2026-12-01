@@ -8,6 +8,7 @@ defmodule GoodFlowsWeb.ApiSpec do
 
   alias GoodFlows.TestReports.Validator
   alias GoodFlowsWeb.{Endpoint, Router}
+  alias GoodFlowsWeb.Schemas.WebhookDelivery
   alias OpenApiSpex.{Components, Info, OpenApi, Paths, SecurityScheme, Server}
 
   @impl OpenApi
@@ -340,8 +341,10 @@ defmodule GoodFlowsWeb.ApiSpec do
         context. `POST …/review/items/{item_id}/answers` answers an item at
         a `head` (`approve`, `reject`, `request_change` or `choose`). A
         `needs_review` verdict becomes `mergeable` once every item has a
-        current `approve` or `choose` at the head; `blocked` and `pending`
-        are never overridden. A new head starts a full review, and makes
+        current `approve` or `choose` at the head, and `blocked` while any
+        item has a current `request_change` or `reject` there (the verdict's
+        `review.requested_changes` counts them; its reasons stay those of the
+        rules); `blocked` and `pending` are never overridden. A new head starts a full review, and makes
         open tasks `stale`. `request_change` and `reject` create tasks the
         author agent lists at `…/tasks` and closes with
         `…/tasks/{task_id}/done`. These routes take private keys only.
@@ -350,7 +353,15 @@ defmodule GoodFlowsWeb.ApiSpec do
         change request activity, oldest first, with an `after` cursor and
         an optional `wait` of up to 30 seconds (long-poll). Events are kept
         90 days; an older cursor is `410` with `latest_cursor`. Public keys
-        read it with notes and actors redacted to null.
+        read it with notes and actors redacted to null. With `change_request`
+        it returns one change request's events.
+
+        `/api/v1/projects/{project}/webhooks` registers (`POST`, private
+        keys), lists (`GET`, any read key) and deletes (`DELETE …/{id}`,
+        private keys) webhooks that receive the project's events after they
+        commit, as `WebhookDelivery` bodies. A webhook URL is a credential:
+        it is stored encrypted and only `url_host` and `url_sha256` come
+        back. Delivery reaches only public `https` hosts.
 
         ## Merge coordination and calibration
 
@@ -447,6 +458,7 @@ defmodule GoodFlowsWeb.ApiSpec do
       },
       paths: Router |> Paths.from_router() |> glob_params(),
       components: %Components{
+        schemas: %{"WebhookDelivery" => WebhookDelivery.schema()},
         securitySchemes: %{
           "bearerAuth" => %SecurityScheme{
             type: "http",

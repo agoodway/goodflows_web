@@ -399,6 +399,9 @@ On a change request's detail page, the change id SHALL link to the stored change
 - **WHEN** a member opens a change request whose change id has no stored change in the project
 - **THEN** the change id is plain text with no link
 
+### Requirement: The verdict panel says when a reviewer's request blocks merging
+For a `draft` or `open` change request whose stored verdict is `blocked` with `review.requested_changes` above 0, the verdict panel SHALL say that a reviewer asked for changes, give the number of items, and lead to those items, which stay listed after their tasks are marked done, in addition to what the panel shows today.
+
 ### Requirement: An unanswered review item reads as needing an answer
 For every item kind, an item with no answer at the head SHALL show the state "Needs an answer", styled as a neutral state and not as a failure. Answered states of other kinds are unchanged; an answered `diff_only_set` or `unproven_claim` item SHALL read as being about the scenarios or the claim, not the change request.
 

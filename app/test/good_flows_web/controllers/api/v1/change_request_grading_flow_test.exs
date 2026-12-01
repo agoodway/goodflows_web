@@ -263,7 +263,7 @@ defmodule GoodFlowsWeb.Api.V1.ChangeRequestGradingFlowTest do
                v3["data"]["scenarios"]["diff"]
 
       assert v3["data"]["reasons"] == []
-      assert v3["data"]["review"] == %{"items" => 0, "cleared" => 0}
+      assert v3["data"]["review"] == %{"items" => 0, "cleared" => 0, "requested_changes" => 0}
     end
   end
 
@@ -622,6 +622,67 @@ defmodule GoodFlowsWeb.Api.V1.ChangeRequestGradingFlowTest do
 
       assert pk["data"]["counted_runs"] == []
       assert Enum.all?(pk["data"]["reasons"], &(&1["subject"] == nil and &1["message"] == nil))
+    end
+  end
+
+  describe "default coverage.ignore_paths" do
+    @default_coverage_ignore ~w(**/*.md **/*.txt **/*.toml **/*.yaml **/*.yml **/*.ini **/*.cfg **/*.conf goodflows/changes/**)
+
+    defp unmapped_verdict!(ctx, paths) do
+      slug = ctx.project.slug
+      _ = create_cr(ctx.sk_conn, slug)
+
+      _ =
+        ctx.sk_conn
+        |> post_json(
+          cr_path(slug, 1, "/git-facts"),
+          git_facts(sha(1), files: Enum.map(paths, &file/1))
+        )
+        |> json_response(201)
+
+      _ =
+        ctx.sk_conn
+        |> post_json("/api/v1/projects/#{slug}/feature-index", %{
+          "features" => [feature("lib", ["lib/**"])]
+        })
+        |> json_response(201)
+
+      v = verdict(ctx.sk_conn, ctx)["data"]
+      unmapped = for %{"rule" => "unmapped_area", "subject" => s} <- v["reasons"], do: s
+      {v, unmapped}
+    end
+
+    test "a policy that omits coverage.ignore_paths gets version 0's list and skips those files",
+         ctx do
+      written = policy!(ctx, %{"coverage" => %{"unmapped_areas" => "needs_review"}})
+      refute Map.has_key?(written["data"]["policy"]["coverage"], "ignore_paths")
+      assert written["data"]["effective"]["coverage"]["ignore_paths"] == @default_coverage_ignore
+
+      {v, unmapped} =
+        unmapped_verdict!(ctx, [
+          "README.md",
+          "config/app.yaml",
+          "setup.cfg",
+          "goodflows/changes/x/verification.json",
+          "data/fixture.json",
+          "src/new.ex"
+        ])
+
+      assert Enum.sort(unmapped) == [["data/fixture.json"], ["src/new.ex"]]
+      assert Enum.sort(v["coverage"]["unmapped_areas"]) == ["data/fixture.json", "src/new.ex"]
+    end
+
+    test "an explicit coverage.ignore_paths replaces the default", ctx do
+      written =
+        policy!(ctx, %{
+          "coverage" => %{"unmapped_areas" => "needs_review", "ignore_paths" => ["config/**"]}
+        })
+
+      assert written["data"]["effective"]["coverage"]["ignore_paths"] == ["config/**"]
+
+      {v, unmapped} = unmapped_verdict!(ctx, ["notes.txt", "config/app.yaml"])
+      assert unmapped == [["notes.txt"]]
+      assert v["coverage"]["unmapped_areas"] == ["notes.txt"]
     end
   end
 end
