@@ -17,7 +17,7 @@ defmodule GoodFlowsWeb.ProjectLiveTest do
     %{
       account: account,
       account_user: account_user,
-      path: ~p"/dashboard/accounts/#{account.id}/projects"
+      path: ~p"/dashboard/accounts/#{account.slug}/projects"
     }
   end
 
@@ -121,7 +121,7 @@ defmodule GoodFlowsWeb.ProjectLiveTest do
     account = account_fixture()
     account_user_fixture(account, user, :member)
     project = SpryFixtures.project_fixture(account, slug: "shared")
-    {:ok, view, _html} = live(conn, ~p"/dashboard/accounts/#{account.id}/projects")
+    {:ok, view, _html} = live(conn, ~p"/dashboard/accounts/#{account.slug}/projects")
 
     assert has_element?(view, "#projects-#{project.id}", "shared")
     assert has_element?(view, "#projects-read-only")
@@ -201,7 +201,7 @@ defmodule GoodFlowsWeb.ProjectLiveTest do
     project = SpryFixtures.project_fixture(account, slug: "web")
     {:ok, view, _html} = live(conn, path)
 
-    target = ~p"/dashboard/accounts/#{account.id}/projects/web"
+    target = ~p"/dashboard/accounts/#{account.slug}/projects/web"
     assert has_element?(view, ~s(#project-#{project.id}[href="#{target}"]), "web")
 
     assert {:error, {:live_redirect, %{to: ^target}}} =

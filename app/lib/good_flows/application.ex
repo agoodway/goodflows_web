@@ -27,6 +27,7 @@ defmodule GoodFlows.Application do
         {Registry, keys: :duplicate, name: GoodFlows.ProjectEvents.waiters()},
         GoodFlows.ProjectEvents.Listener
       ] ++
+        webhook_children() ++
         pgflow_children() ++
         [
           {DNSCluster, query: Application.get_env(:good_flows, :dns_cluster_query) || :ignore},
@@ -38,6 +39,12 @@ defmodule GoodFlows.Application do
     # for other strategies and supported options
     opts = [strategy: :one_for_one, name: GoodFlows.Supervisor]
     Supervisor.start_link(children, opts)
+  end
+
+  defp webhook_children do
+    if Application.get_env(:good_flows, :webhook_dispatcher, true),
+      do: [GoodFlows.Webhooks.Dispatcher],
+      else: []
   end
 
   defp pgflow_children do

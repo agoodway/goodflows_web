@@ -112,7 +112,16 @@ config :phoenix, :json_library, Jason
 # param on PUT /api/v1/sprites-credential. Matches any param containing a term.
 # (Test report bodies never become params: the endpoint does not parse that
 # route, see GoodFlowsWeb.Plugs.BodyParsers.)
-config :phoenix, :filter_parameters, ["password", "token"]
+# A webhook URL is a credential too ("url").
+config :phoenix, :filter_parameters, ["password", "token", "url"]
+
+# Project event webhooks (GoodFlows.Webhooks). The loopback-webhooks setting
+# lets an http URL to a loopback host register and be delivered to; it is on
+# only in config/dev.exs and config/test.exs.
+config :good_flows,
+  webhooks_allow_loopback: false,
+  webhook_max_concurrency: 20,
+  webhook_backoff_base_ms: 10_000
 
 # Test report upload limits (POST /api/v1/projects/:project/test-reports) are
 # runtime settings: see config/runtime.exs and .env.sample.

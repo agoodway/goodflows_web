@@ -666,9 +666,15 @@ defmodule GoodFlowsWeb.Api.V1.ReviewControllerTest do
 
     packet = packet(ctx.sk_conn, slug, 1)
 
-    assert %{"digest" => ^digest, "revision" => ^head, "scenarios" => [scenario]} =
-             item!(packet, "diff_only_set")["data"]
+    assert %{
+             "digest" => ^digest,
+             "revision" => ^head,
+             "version" => 1,
+             "graded" => true,
+             "scenarios" => [scenario]
+           } = item!(packet, "diff_only_set")["data"]
 
+    assert Map.keys(scenario) == ~w(id priority result run_id)
     assert %{"id" => "D1", "priority" => "must", "result" => "passed"} = scenario
 
     assert item!(packet, "unmapped_area")["data"] == %{
@@ -683,10 +689,190 @@ defmodule GoodFlowsWeb.Api.V1.ReviewControllerTest do
            }
   end
 
+  describe "diff-only set item across diff versions and heads" do
+    setup ctx do
+      slug = ctx.project.slug
+      policy!(ctx.sk_conn, slug, %{"scenarios" => %{"require_approved_intent" => true}})
+      _ = create_cr(ctx.sk_conn, slug)
+      facts!(ctx.sk_conn, slug, 1, sha(1))
+
+      claims!(ctx.sk_conn, slug, 1, sha(1), %{
+        "cr" => 1,
+        "safe_because" => [%{"fact" => "A", "location" => "lib/a.ex:1", "proof" => "pointed"}]
+      })
+
+      :ok
+    end
+
+    defp diff_set!(ctx, fm) do
+      ctx.sk_conn
+      |> post_json(cr_path(ctx.project.slug, 1, "/scenario-sets"), set_body(fm))
+      |> json_response(201)
+      |> get_in(["data", "digest"])
+    end
+
+    defp approve!(ctx, item) do
+      ctx.sk_conn
+      |> answer(ctx.project.slug, 1, item["id"], %{"head" => sha(1), "answer" => "approve"})
+      |> json_response(201)
+    end
+
+    test "data carries the graded version; a set that does not name the head is ungraded",
+         ctx do
+      slug = ctx.project.slug
+      _ = diff_set!(ctx, diff_fm(sha(1)))
+      digest = diff_set!(ctx, diff_fm(sha(1), [scenario("D1"), scenario("D2", "should")]))
+
+      assert %{"version" => 2, "graded" => true, "digest" => ^digest} =
+               item!(packet(ctx.sk_conn, slug, 1), "diff_only_set")["data"]
+
+      facts!(ctx.sk_conn, slug, 1, sha(2))
+
+      assert %{"version" => 2, "graded" => false, "digest" => ^digest} =
+               item!(packet(ctx.sk_conn, slug, 1), "diff_only_set")["data"]
+    end
+
+    test "a new diff version clears the diff-only answer and keeps the claim answer", ctx do
+      slug = ctx.project.slug
+      _ = diff_set!(ctx, diff_fm(sha(1)))
+      packet = packet(ctx.sk_conn, slug, 1)
+      diff_only = approve!(ctx, item!(packet, "diff_only_set"))
+      claim = approve!(ctx, item!(packet, "unproven_claim"))
+
+      packet = packet(ctx.sk_conn, slug, 1)
+      assert item!(packet, "diff_only_set")["answer"]["id"] == diff_only["data"]["id"]
+
+      _ = diff_set!(ctx, diff_fm(sha(1), [scenario("D1"), scenario("D2")]))
+      packet = packet(ctx.sk_conn, slug, 1)
+
+      assert %{"answer" => nil, "data" => %{"version" => 2}} = item!(packet, "diff_only_set")
+      assert item!(packet, "unproven_claim")["answer"]["id"] == claim["data"]["id"]
+      assert Repo.get!(Answer, diff_only["data"]["id"]).superseded_at
+      refute Repo.get!(Answer, claim["data"]["id"]).superseded_at
+
+      assert %{"review" => %{"items" => 2, "cleared" => 1}} = verdict(ctx.sk_conn, slug, 1)
+    end
+
+    test "a new diff version stales the diff-only answer's task and keeps the claim's task open",
+         ctx do
+      slug = ctx.project.slug
+      _ = diff_set!(ctx, diff_fm(sha(1)))
+      packet = packet(ctx.sk_conn, slug, 1)
+      item = item!(packet, "diff_only_set")
+      claim_item = item!(packet, "unproven_claim")
+
+      for {i, note} <- [{item, "add a scenario for the export"}, {claim_item, "prove claim A"}] do
+        ctx.sk_conn
+        |> answer(slug, 1, i["id"], %{
+          "head" => sha(1),
+          "answer" => "request_change",
+          "note" => note
+        })
+        |> json_response(201)
+      end
+
+      [task, claim_task] =
+        ctx.sk_conn |> get(cr_path(slug, 1, "/tasks")) |> json_response(200) |> Map.fetch!("data")
+
+      assert %{"state" => "open", "kind" => "diff_only_set", "item_id" => item_id} = task
+      assert item_id == item["id"]
+
+      assert %{"state" => "open", "kind" => "unproven_claim", "item_id" => claim_item_id} =
+               claim_task
+
+      assert claim_item_id == claim_item["id"]
+
+      _ = diff_set!(ctx, diff_fm(sha(1), [scenario("D1"), scenario("D2")]))
+
+      assert Repo.get!(Task, task["id"]).state == "stale"
+      assert Repo.get!(Task, claim_task["id"]).state == "open"
+
+      assert [%{"id" => stale_id, "state" => "stale"}, %{"id" => open_id, "state" => "open"}] =
+               ctx.sk_conn
+               |> get(cr_path(slug, 1, "/tasks"))
+               |> json_response(200)
+               |> Map.fetch!("data")
+
+      assert stale_id == task["id"]
+      assert open_id == claim_task["id"]
+
+      assert [%{"id" => ^open_id}] =
+               ctx.sk_conn
+               |> get(cr_path(slug, 1, "/tasks"), %{"state" => "open"})
+               |> json_response(200)
+               |> Map.fetch!("data")
+    end
+
+    test "reworded messages keep item ids and answers given before a recompute", ctx do
+      slug = ctx.project.slug
+      _ = diff_set!(ctx, diff_fm(sha(1)))
+      packet = packet(ctx.sk_conn, slug, 1)
+      diff_only = approve!(ctx, item!(packet, "diff_only_set"))
+      claim = approve!(ctx, item!(packet, "unproven_claim"))
+      ids = Enum.map(~w(diff_only_set unproven_claim), &item!(packet, &1)["id"])
+
+      old = %{
+        "diff_only_set" => "Only a diff scenario set grades this",
+        "proof_below_minimum" => "1 safe-because claims are proven below ran"
+      }
+
+      cr = Repo.get_by!(GoodFlows.ChangeRequests.ChangeRequest, number: 1)
+      stored = Repo.get!(GoodFlows.ChangeRequests.Verdict, cr.id)
+
+      before =
+        Enum.map(stored.reasons, &Map.update!(&1, "message", fn m -> old[&1["rule"]] || m end))
+
+      stored |> Ecto.Changeset.change(reasons: before) |> Repo.update!()
+
+      packet = packet(ctx.sk_conn, slug, 1)
+      assert item!(packet, "diff_only_set")["message"] == old["diff_only_set"]
+      assert item!(packet, "unproven_claim")["message"] == old["proof_below_minimum"]
+
+      policy!(ctx.sk_conn, slug, %{"scenarios" => %{"require_approved_intent" => true}}, 1)
+      packet = packet(ctx.sk_conn, slug, 1)
+      diff_item = item!(packet, "diff_only_set")
+      claim_item = item!(packet, "unproven_claim")
+
+      assert packet["policy_version"] == 2
+      assert [diff_item["id"], claim_item["id"]] == ids
+
+      assert %{"rule" => "diff_only_set", "subject" => [], "message" => diff_message} = diff_item
+      assert diff_message =~ "scenarios written with it"
+
+      assert %{"rule" => "proof_below_minimum", "subject" => ["A"], "message" => claim_message} =
+               claim_item
+
+      assert claim_message ==
+               "1 claim about why the change is safe has less proof than the policy's minimum, ran"
+
+      assert diff_item["answer"]["id"] == diff_only["data"]["id"]
+      assert claim_item["answer"]["id"] == claim["data"]["id"]
+
+      assert %{"review" => %{"items" => 2, "cleared" => 2}} =
+               verdict(ctx.sk_conn, slug, 1)
+
+      outcomes =
+        for r <- verdict(ctx.sk_conn, slug, 1)["reasons"], do: {r["rule"], r["outcome"]}
+
+      assert {"diff_only_set", "needs_review"} in outcomes
+      assert {"proof_below_minimum", "needs_review"} in outcomes
+    end
+
+    test "a diff-only answer does not carry over to a later head", ctx do
+      slug = ctx.project.slug
+      _ = diff_set!(ctx, diff_fm(sha(1)))
+      _ = approve!(ctx, item!(packet(ctx.sk_conn, slug, 1), "diff_only_set"))
+
+      facts!(ctx.sk_conn, slug, 1, sha(2))
+      assert item!(packet(ctx.sk_conn, slug, 1), "diff_only_set")["answer"] == nil
+    end
+  end
+
   test "an undriven feature item leaves out files the mapping leaves out", ctx do
     slug = ctx.project.slug
 
     policy!(ctx.sk_conn, slug, %{
+      "evidence" => %{"ignore_paths" => ["docs/**"]},
       "coverage" => %{"undriven_features" => "needs_review", "ignore_paths" => ["app/config/**"]}
     })
 
@@ -695,11 +881,16 @@ defmodule GoodFlowsWeb.Api.V1.ReviewControllerTest do
     _ =
       ctx.sk_conn
       |> post_json("/api/v1/projects/#{slug}/feature-index", %{
-        "features" => [feature("lib", ["lib/**", "app/config/**", "docs/**"])]
+        "features" => [feature("lib", ["lib/**", "app/config/**", "docs/**", "goodflows/**"])]
       })
       |> json_response(201)
 
-    ignored = [file("app/config/runtime.exs"), file("docs/usage.md")]
+    ignored = [
+      file("app/config/runtime.exs"),
+      file("docs/usage.md"),
+      file("goodflows/changes/add-login/change.md")
+    ]
+
     facts!(ctx.sk_conn, slug, 1, sha(1), files: ignored)
     claims!(ctx.sk_conn, slug, 1, sha(1), %{"cr" => 1})
     assert items(packet(ctx.sk_conn, slug, 1), "undriven_feature") == []
@@ -712,6 +903,53 @@ defmodule GoodFlowsWeb.Api.V1.ReviewControllerTest do
              "title" => "Feature lib",
              "paths" => ["lib/a.ex"]
            }
+  end
+
+  test "spec files raise no unmapped-file items and still match sensitive paths", ctx do
+    slug = ctx.project.slug
+    spec = "goodflows/specs/login/spec.md"
+
+    policy!(ctx.sk_conn, slug, %{
+      "evidence" => %{"ignore_paths" => ["docs/**"]},
+      "coverage" => %{"unmapped_areas" => "needs_review"}
+    })
+
+    _ = create_cr(ctx.sk_conn, slug)
+
+    _ =
+      ctx.sk_conn
+      |> post_json("/api/v1/projects/#{slug}/feature-index", %{
+        "features" => [feature("lib", ["lib/**"])]
+      })
+      |> json_response(201)
+
+    facts!(ctx.sk_conn, slug, 1, sha(1), files: [file(spec), file("priv/b.sql")])
+    claims!(ctx.sk_conn, slug, 1, sha(1), %{"cr" => 1})
+
+    assert [item] = items(packet(ctx.sk_conn, slug, 1), "unmapped_area")
+    assert item["data"]["paths"] == ["priv/b.sql"]
+
+    policy!(
+      ctx.sk_conn,
+      slug,
+      %{
+        "evidence" => %{"ignore_paths" => ["docs/**", "goodflows/specs/**/*.md"]},
+        "coverage" => %{"unmapped_areas" => "needs_review"},
+        "paths" => [%{"glob" => "goodflows/**", "outcome" => "needs_review"}]
+      },
+      1
+    )
+
+    reasons =
+      ctx.sk_conn
+      |> get(cr_path(slug, 1, "/verdict"))
+      |> json_response(200)
+      |> get_in(["data", "reasons"])
+      |> Enum.map(&{&1["rule"], &1["subject"]})
+
+    assert {"path_match", ["goodflows/**", spec]} in reasons
+    assert {"unmapped_area", ["priv/b.sql"]} in reasons
+    refute {"unmapped_area", [spec]} in reasons
   end
 
   test "weakened diff set item: data, and the author is 403 under other_member", ctx do

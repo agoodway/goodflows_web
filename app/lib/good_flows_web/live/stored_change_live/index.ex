@@ -43,8 +43,8 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
            active_nav: :projects,
            project: project,
            breadcrumbs: [
-             %{label: "Dashboard", to: ~p"/dashboard/accounts/#{account.id}"},
-             %{label: "Projects", to: ~p"/dashboard/accounts/#{account.id}/projects"},
+             %{label: "Dashboard", to: ~p"/dashboard/accounts/#{account.slug}"},
+             %{label: "Projects", to: ~p"/dashboard/accounts/#{account.slug}/projects"},
              Breadcrumbs.project(account, project),
              %{label: "Changes"}
            ],
@@ -56,7 +56,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
         {:ok,
          socket
          |> put_flash(:error, "Project #{slug} not found. Pick a project of this account.")
-         |> push_navigate(to: ~p"/dashboard/accounts/#{account.id}/projects")}
+         |> push_navigate(to: ~p"/dashboard/accounts/#{account.slug}/projects")}
     end
   end
 
@@ -282,11 +282,11 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
   defp filter_label("all"), do: "All"
 
   defp list_path(account, project, filter),
-    do: ~p"/dashboard/accounts/#{account.id}/projects/#{project.slug}/changes?status=#{filter}"
+    do: ~p"/dashboard/accounts/#{account.slug}/projects/#{project.slug}/changes?status=#{filter}"
 
   defp show_path(account, project, change_id),
-    do: ~p"/dashboard/accounts/#{account.id}/projects/#{project.slug}/changes/#{change_id}"
+    do: ~p"/dashboard/accounts/#{account.slug}/projects/#{project.slug}/changes/#{change_id}"
 
   defp cr_path(account, project, number),
-    do: ~p"/dashboard/accounts/#{account.id}/projects/#{project.slug}/change-requests/#{number}"
+    do: ~p"/dashboard/accounts/#{account.slug}/projects/#{project.slug}/change-requests/#{number}"
 end

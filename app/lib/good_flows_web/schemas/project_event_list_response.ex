@@ -13,7 +13,10 @@ defmodule GoodFlowsWeb.Schemas.ProjectEventListResponse do
       next_cursor: %Schema{
         type: :integer,
         nullable: true,
-        description: "The last returned event's `id`, or the given `after` when none is returned"
+        description:
+          "The last returned event's `id`, or the given `after` when none is returned. With " <>
+            "`change_request` and fewer than `limit` events, the highest of `after`, the last " <>
+            "returned `id` and the project's newest event `id`"
       }
     }
   })

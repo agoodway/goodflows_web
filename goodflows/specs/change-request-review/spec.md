@@ -105,7 +105,7 @@ Each item's `data` SHALL carry what a reviewer needs for its kind, from stored i
 
 #### Scenario: Diff-only set item
 - **WHEN** the item kind is `diff_only_set`
-- **THEN** `data` has the diff set `digest`, `revision`, and its scenario IDs with priorities and results from counted runs
+- **THEN** `data` has the diff set `digest`, `revision`, and its scenario IDs with priorities and results from counted runs, unchanged in value and shape, plus `version`, the diff set version the verdict's `scenarios.diff.version` holds, and `graded`, whether that version names the head
 
 #### Scenario: Weakened diff set item
 - **WHEN** the item kind is `diff_set_weakened`
@@ -388,12 +388,19 @@ In the dashboard, the signed-in member's membership SHALL be held to the same ru
 - **WHEN** `scenarios.approver` is `admin` and a member with role `member` tries to approve a `scenario_set_approval` item in the dashboard
 - **THEN** nothing is stored
 
-### Requirement: Members withdraw an approval in the dashboard
-A signed-in account member SHALL be able to withdraw the current `approve` answer of an item at the change request's head, through the dashboard only, for any item kind except `scenario_set_approval` and `diff_set_weakened`, whoever gave the approval. The withdrawal SHALL end that answer without storing a new one, so the item has no answer at the head; make the answer's `open` task `stale` if it has one; record an `answer_withdrawn` project event with `data` `item_id`, `kind`, `head` and `answer` and the member as actor; and recompute the verdict, in one transaction under the change request's lock. It MUST store and record nothing when the change request is not `draft` or `open`, the head is not the one the member was shown, the item is not an item at the head or is of an excluded kind, or the item's current answer at the head is not `approve`.
+### Requirement: Members withdraw an approval or a choice in the dashboard
+A signed-in account member SHALL be able to withdraw the current `approve` or `choose` answer of an item at the change request's head, through the dashboard only, for any item kind except `scenario_set_approval` and `diff_set_weakened`, whoever gave the approval. The withdrawal SHALL end that answer without storing a new one, so the item has no answer at the head; make the answer's `open` task `stale` if it has one; record an `answer_withdrawn` project event with `data` `item_id`, `kind`, `head` and `answer` and the member as actor; and recompute the verdict, in one transaction under the change request's lock. It MUST store and record nothing when the change request is not `draft` or `open`, the head is not the one the member was shown, the item is not an item at the head or is of an excluded kind, or the item's current answer at the head is neither `approve` nor `choose`.
 
 #### Scenario: Withdrawing the last approval takes the verdict back to needs_review
 - **WHEN** a member withdraws the only approval of the only item of a `mergeable` verdict
 - **THEN** the item has no answer at the head and the verdict is `needs_review` with 0 of 1 cleared
+
+#### Scenario: Withdrawing a choice leaves the question unanswered
+- **WHEN** a member withdraws the current `choose` answer of a question item
+- **THEN** the item has no answer at the head and offers Choose again
+
+### Requirement: A new diff set version clears diff-only answers
+Storing a new diff set version SHALL supersede every `diff_only_set` answer of the change request, as it supersedes `diff_set_weakened` answers, and every `open` task those answers created SHALL become `stale`, so the item has no answer until someone answers it again. A `diff_only_set` answer MUST NOT be re-applied to a later head. `unproven_claim` answers SHALL keep today's behavior.
 
 ### Requirement: A requested change blocks a needs_review verdict
 When the verdict rules give `needs_review` and at least one packet item other than `scenario_set_approval` has a current `request_change` or `reject` answer at the head, the stored verdict state SHALL be `blocked`. The verdict's `reasons` SHALL stay exactly as the rules give them. A verdict the rules give as `pending` or `blocked` SHALL keep that state, and the `mergeable` resolution for fully cleared items SHALL keep today's behavior.

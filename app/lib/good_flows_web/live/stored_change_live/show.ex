@@ -47,14 +47,14 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
   @impl true
   def mount(%{"slug" => slug, "change_id" => change_id}, _session, socket) do
     account = socket.assigns.current_account
-    projects = ~p"/dashboard/accounts/#{account.id}/projects"
+    projects = ~p"/dashboard/accounts/#{account.slug}/projects"
 
     with {:project, {:ok, project}} <- {:project, Projects.get_project(account, slug)},
          {:ok, %{version: latest}} <- StoredChanges.get(project, change_id) do
       if connected?(socket),
         do: Phoenix.PubSub.subscribe(GoodFlows.PubSub, ProjectEvents.topic(project.id))
 
-      list = ~p"/dashboard/accounts/#{account.id}/projects/#{project.slug}/changes"
+      list = ~p"/dashboard/accounts/#{account.slug}/projects/#{project.slug}/changes"
 
       {:ok,
        assign(socket,
@@ -64,7 +64,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
          change_id: change_id,
          change_uuid: latest.stored_change.id,
          breadcrumbs: [
-           %{label: "Dashboard", to: ~p"/dashboard/accounts/#{account.id}"},
+           %{label: "Dashboard", to: ~p"/dashboard/accounts/#{account.slug}"},
            %{label: "Projects", to: projects},
            Breadcrumbs.project(account, project),
            %{label: "Changes", to: list},
@@ -89,7 +89,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
            :error,
            "Change #{change_id} not found in project #{slug}. Pick a change from the list."
          )
-         |> push_navigate(to: ~p"/dashboard/accounts/#{account.id}/projects/#{slug}/changes")}
+         |> push_navigate(to: ~p"/dashboard/accounts/#{account.slug}/projects/#{slug}/changes")}
     end
   end
 
@@ -642,18 +642,18 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
   defp pusher(%{account_user_id: id}, emails), do: Map.get(emails, id, "a former member")
 
   defp list_path(account, project),
-    do: ~p"/dashboard/accounts/#{account.id}/projects/#{project.slug}/changes"
+    do: ~p"/dashboard/accounts/#{account.slug}/projects/#{project.slug}/changes"
 
   defp show_path(account, project, change_id),
-    do: ~p"/dashboard/accounts/#{account.id}/projects/#{project.slug}/changes/#{change_id}"
+    do: ~p"/dashboard/accounts/#{account.slug}/projects/#{project.slug}/changes/#{change_id}"
 
   defp version_path(account, project, change_id, %{version: n}, %{version: n}),
     do: show_path(account, project, change_id)
 
   defp version_path(account, project, change_id, version, _latest),
     do:
-      ~p"/dashboard/accounts/#{account.id}/projects/#{project.slug}/changes/#{change_id}?#{%{version: version.version}}"
+      ~p"/dashboard/accounts/#{account.slug}/projects/#{project.slug}/changes/#{change_id}?#{%{version: version.version}}"
 
   defp cr_path(account, project, number),
-    do: ~p"/dashboard/accounts/#{account.id}/projects/#{project.slug}/change-requests/#{number}"
+    do: ~p"/dashboard/accounts/#{account.slug}/projects/#{project.slug}/change-requests/#{number}"
 end

@@ -57,7 +57,8 @@ defmodule GoodFlows.ReviewPolicies do
   @doc """
   The current version compiled for verdicts: its number, the effective
   document, each `paths` glob with its outcome and regex, the
-  `evidence.ignore_paths` regexes, and the `coverage.ignore_paths` regexes.
+  `evidence.ignore_paths` regexes with `Document.builtin_ignore_paths/0`
+  added, and the `coverage.ignore_paths` regexes.
   """
   @spec compiled(Ecto.UUID.t()) :: GoodFlows.ChangeRequests.Rules.policy()
   def compiled(project_id) do
@@ -74,10 +75,18 @@ defmodule GoodFlows.ReviewPolicies do
       version: number,
       effective: effective,
       globs: Enum.map(effective["paths"], &{&1["glob"], &1["outcome"], Glob.compile(&1["glob"])}),
-      ignore: Enum.map(effective["evidence"]["ignore_paths"], &Glob.compile/1),
+      ignore: Enum.map(ignore_paths(effective), &Glob.compile/1),
       coverage_ignore: Enum.map(effective["coverage"]["ignore_paths"], &Glob.compile/1)
     }
   end
+
+  @doc """
+  The globs left out of evidence and coverage under `effective`: its
+  `evidence.ignore_paths` and `Document.builtin_ignore_paths/0`.
+  """
+  @spec ignore_paths(map()) :: [String.t()]
+  def ignore_paths(effective),
+    do: Enum.uniq(effective["evidence"]["ignore_paths"] ++ Document.builtin_ignore_paths())
 
   @doc "Version `number` of the project (0 is the default), or `:not_found`."
   @spec get_version(Project.t(), non_neg_integer()) :: {:ok, Version.t()} | {:error, :not_found}

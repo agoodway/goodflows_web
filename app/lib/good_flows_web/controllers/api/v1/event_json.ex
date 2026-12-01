@@ -17,6 +17,14 @@ defmodule GoodFlowsWeb.Api.V1.EventJSON do
     %{data: Enum.map(events, &event(&1, redact?)), next_cursor: next_cursor}
   end
 
+  @doc """
+  One event exactly as the feed renders it to a private (`sk_`) key, with
+  `actor_membership` preloaded. Webhook deliveries carry it
+  (`GoodFlows.Webhooks`).
+  """
+  @spec sk_event(Event.t()) :: map()
+  def sk_event(%Event{} = event), do: event(event, false)
+
   defp event(%Event{} = event, redact?) do
     %{
       id: event.id,

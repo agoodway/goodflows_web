@@ -33,8 +33,8 @@ Any member of an account reads the goodflows changes stored under one of its pro
 
 ## How to get to it (user POV)
 
-- On a project's overview (`/dashboard/accounts/<account-id>/projects/<slug>`), the `Changes` card and its `All changes` link.
-- Open `/dashboard/accounts/<account-id>/projects/<slug>/changes` directly, with `?status=archived` or `?status=all`. The breadcrumb reads `Dashboard / Projects / <slug> / Changes`.
+- On a project's overview (`/dashboard/accounts/<account-slug>/projects/<slug>`), the `Changes` card and its `All changes` link.
+- Open `/dashboard/accounts/<account-slug>/projects/<slug>/changes` directly, with `?status=archived` or `?status=all`. The breadcrumb reads `Dashboard / Projects / <slug> / Changes`.
 - Choose a change id in the list or the card, or open `…/changes/<change-id>` and `…/changes/<change-id>?version=<n>`.
 - On a change request page, the change id under `Change`.
 

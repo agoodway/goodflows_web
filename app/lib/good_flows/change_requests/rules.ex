@@ -72,7 +72,8 @@ defmodule GoodFlows.ChangeRequests.Rules do
 
   @typedoc """
   A compiled policy: its version, effective document, `paths` regexes,
-  `evidence.ignore_paths` regexes, and `coverage.ignore_paths` regexes.
+  `evidence.ignore_paths` regexes with `Document.builtin_ignore_paths/0`
+  added, and `coverage.ignore_paths` regexes.
   """
   @type policy :: %{
           required(:version) => non_neg_integer(),
@@ -271,7 +272,15 @@ defmodule GoodFlows.ChangeRequests.Rules do
   defp diff_only_reasons(%{diff: diff, intent: nil} = grading, policy) when diff != nil do
     case {require?(policy), policy.effective["scenarios"]["diff_only"]} do
       {true, "needs_review"} ->
-        [reason("diff_only_set", "needs_review", [], "Only a diff scenario set grades this")]
+        [
+          reason(
+            "diff_only_set",
+            "needs_review",
+            [],
+            "No approved scenarios came before this change; a person must confirm " <>
+              "the scenarios written with it are enough"
+          )
+        ]
 
       {true, "weakening"} when diff.graded and not grading.linked? ->
         Enum.map(Map.get(diff, :weakened, []), &weakened_reason(&1, diff))
@@ -476,7 +485,7 @@ defmodule GoodFlows.ChangeRequests.Rules do
         do: feature["id"]
   end
 
-  defp scenarios_view(%{grading: grading}) do
+  defp scenarios_view(%{grading: grading, policy: policy}) do
     Map.new([{"intent", grading.intent}, {"diff", grading.diff}], fn
       {source, nil} ->
         {source, nil}
@@ -488,7 +497,6 @@ defmodule GoodFlows.ChangeRequests.Rules do
          %{
            "version" => set.version,
            "digest" => set.digest,
-           "approved" => set.approved,
            "graded" => set.graded,
            "scenarios" =>
              Enum.map(set.scenarios, fn scenario ->
@@ -500,7 +508,8 @@ defmodule GoodFlows.ChangeRequests.Rules do
                }
              end)
          }
-         |> Map.merge(diff_view(source, set))}
+         |> Map.merge(diff_view(source, set))
+         |> Map.merge(if require?(policy), do: %{"approved" => set.approved}, else: %{})}
     end)
   end
 
@@ -679,11 +688,19 @@ defmodule GoodFlows.ChangeRequests.Rules do
             "proof_below_minimum",
             "needs_review",
             Enum.sort(facts),
-            "#{length(facts)} safe-because claims are proven below #{minimum}"
+            proof_message(length(facts), minimum)
           )
         ]
     end
   end
+
+  defp proof_message(1, minimum),
+    do:
+      "1 claim about why the change is safe has less proof than the policy's minimum, #{minimum}"
+
+  defp proof_message(count, minimum),
+    do:
+      "#{count} claims about why the change is safe have less proof than the policy's minimum, #{minimum}"
 
   defp rank(level), do: Enum.find_index(Document.proof_levels(), &(&1 == level))
 

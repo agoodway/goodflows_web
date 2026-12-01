@@ -17,7 +17,7 @@ defmodule GoodFlowsWeb.ApiKeyLiveTest do
     %{
       account: account,
       account_user: account_user,
-      path: ~p"/dashboard/accounts/#{account.id}/api-keys"
+      path: ~p"/dashboard/accounts/#{account.slug}/api-keys"
     }
   end
 

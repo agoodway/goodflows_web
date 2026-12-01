@@ -42,8 +42,8 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Index do
            active_nav: :projects,
            project: project,
            breadcrumbs: [
-             %{label: "Dashboard", to: ~p"/dashboard/accounts/#{account.id}"},
-             %{label: "Projects", to: ~p"/dashboard/accounts/#{account.id}/projects"},
+             %{label: "Dashboard", to: ~p"/dashboard/accounts/#{account.slug}"},
+             %{label: "Projects", to: ~p"/dashboard/accounts/#{account.slug}/projects"},
              Breadcrumbs.project(account, project),
              %{label: "Change requests"}
            ],
@@ -54,7 +54,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Index do
         {:ok,
          socket
          |> put_flash(:error, "Project not found")
-         |> push_navigate(to: ~p"/dashboard/accounts/#{account.id}/projects")}
+         |> push_navigate(to: ~p"/dashboard/accounts/#{account.slug}/projects")}
     end
   end
 
@@ -276,9 +276,9 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Index do
 
   defp list_path(account, project, filter),
     do:
-      ~p"/dashboard/accounts/#{account.id}/projects/#{project.slug}/change-requests?state=#{filter}"
+      ~p"/dashboard/accounts/#{account.slug}/projects/#{project.slug}/change-requests?state=#{filter}"
 
   defp show_path(account, project, cr),
     do:
-      ~p"/dashboard/accounts/#{account.id}/projects/#{project.slug}/change-requests/#{cr.number}"
+      ~p"/dashboard/accounts/#{account.slug}/projects/#{project.slug}/change-requests/#{cr.number}"
 end

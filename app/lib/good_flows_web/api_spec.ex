@@ -8,6 +8,7 @@ defmodule GoodFlowsWeb.ApiSpec do
 
   alias GoodFlows.TestReports.Validator
   alias GoodFlowsWeb.{Endpoint, Router}
+  alias GoodFlowsWeb.Schemas.WebhookDelivery
   alias OpenApiSpex.{Components, Info, OpenApi, Paths, SecurityScheme, Server}
 
   @impl OpenApi
@@ -321,8 +322,8 @@ defmodule GoodFlowsWeb.ApiSpec do
         documents: one agent grading one commit against one stored set.
         Artifacts are uploaded like cache entries: presigned PUTs, then
         `…/verify-runs/{run_id}/commit`. Only final, clean runs count, on the
-        head or on an earlier commit followed only by `evidence.ignore_paths`
-        changes.
+        head or on an earlier commit followed only by changes to files that
+        match `evidence.ignore_paths` or the policy's `builtin_ignore_paths`.
 
         `/api/v1/projects/{project}/feature-index` holds the synced features
         and their path globs; the verdict maps changed files to features and
@@ -352,7 +353,15 @@ defmodule GoodFlowsWeb.ApiSpec do
         change request activity, oldest first, with an `after` cursor and
         an optional `wait` of up to 30 seconds (long-poll). Events are kept
         90 days; an older cursor is `410` with `latest_cursor`. Public keys
-        read it with notes and actors redacted to null.
+        read it with notes and actors redacted to null. With `change_request`
+        it returns one change request's events.
+
+        `/api/v1/projects/{project}/webhooks` registers (`POST`, private
+        keys), lists (`GET`, any read key) and deletes (`DELETE …/{id}`,
+        private keys) webhooks that receive the project's events after they
+        commit, as `WebhookDelivery` bodies. A webhook URL is a credential:
+        it is stored encrypted and only `url_host` and `url_sha256` come
+        back. Delivery reaches only public `https` hosts.
 
         ## Merge coordination and calibration
 
@@ -449,6 +458,7 @@ defmodule GoodFlowsWeb.ApiSpec do
       },
       paths: Router |> Paths.from_router() |> glob_params(),
       components: %Components{
+        schemas: %{"WebhookDelivery" => WebhookDelivery.schema()},
         securitySchemes: %{
           "bearerAuth" => %SecurityScheme{
             type: "http",

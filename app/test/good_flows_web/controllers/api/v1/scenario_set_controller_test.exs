@@ -3,6 +3,7 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetControllerTest do
 
   import GoodFlows.ChangeRequestFixtures
   import GoodFlows.GradingFixtures
+  import GoodFlows.ReviewFixtures
   import GoodFlows.SpryFixtures
   import OpenApiSpex.TestAssertions
 
@@ -15,6 +16,7 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetControllerTest do
 
   setup ctx do
     project = project_fixture(ctx.account)
+    policy!(ctx.sk_conn, project.slug, %{"scenarios" => %{"require_approved_intent" => true}})
     cr = create_cr(ctx.sk_conn, project.slug, %{"change_id" => "add-export"})
     %{project: project, number: cr["number"]}
   end
@@ -110,6 +112,38 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetControllerTest do
     assert ctx.sk_conn |> get(sets_path(ctx, "/intent/versions/1")) |> json_response(200)
   end
 
+  test "approved is left out while the policy does not require an approved intent set", ctx do
+    policy!(
+      ctx.sk_conn,
+      ctx.project.slug,
+      %{"scenarios" => %{"require_approved_intent" => false}},
+      1
+    )
+
+    created = ctx.sk_conn |> upload(ctx, set_body(intent_fm("add-export"))) |> json_response(201)
+    assert_schema(created, "ScenarioSetVersionResponse", ApiSpec.spec())
+    refute Map.has_key?(created["data"], "approved")
+    refute Map.has_key?(created["data"], "accepted")
+
+    shown = ctx.sk_conn |> get(sets_path(ctx, "/intent/versions/1")) |> json_response(200)
+    refute Map.has_key?(shown["data"], "approved")
+    refute Map.has_key?(shown["data"], "accepted")
+
+    listed = ctx.sk_conn |> get(sets_path(ctx)) |> json_response(200)
+    assert_schema(listed, "ScenarioSetListResponse", ApiSpec.spec())
+    refute Map.has_key?(listed["data"]["intent"]["current"], "approved")
+    refute Map.has_key?(listed["data"]["intent"]["current"], "accepted")
+    assert [version] = listed["data"]["intent"]["versions"]
+    refute Map.has_key?(version, "approved")
+    refute Map.has_key?(version, "accepted")
+
+    diff = create_cr(ctx.sk_conn, ctx.project.slug)
+    dctx = %{ctx | number: diff["number"]}
+    diff_set = dctx.sk_conn |> upload(dctx, set_body(diff_fm(sha(1)))) |> json_response(201)
+    refute Map.has_key?(diff_set["data"], "approved")
+    assert diff_set["data"]["accepted"] == false
+  end
+
   test "accepted: intent equals approved; a diff version is accepted through answers", ctx do
     intent = ctx.sk_conn |> upload(ctx, set_body(intent_fm("add-export"))) |> json_response(201)
     assert %{"approved" => false, "accepted" => false} = intent["data"]
@@ -131,7 +165,7 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetControllerTest do
     _ =
       ctx.sk_conn
       |> put_json("/api/v1/projects/#{slug}/review-policy", %{
-        "previous_version" => 0,
+        "previous_version" => 1,
         "policy" => %{
           "format" => "review-policy/1",
           "scenarios" => %{"require_approved_intent" => true, "diff_only" => "weakening"}
@@ -351,7 +385,7 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetControllerTest do
 
     {:ok, :created, _} =
       GoodFlows.ReviewPolicies.write(ctx.project, owner, admin_key, %{
-        "previous_version" => 0,
+        "previous_version" => 1,
         "policy" => %{
           "format" => "review-policy/1",
           "scenarios" => %{"approver" => "other_member"}

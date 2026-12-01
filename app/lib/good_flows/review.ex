@@ -28,7 +28,7 @@ defmodule GoodFlows.Review do
   effects per item, refusing all of them if any is answered at the head
   already, and recomputes the verdict once.
 
-  `withdraw/4` ends an item's current `approve` at the head from the
+  `withdraw/4` ends an item's current `approve` or `choose` at the head from the
   dashboard (`answer_withdrawn`), leaving the item unanswered there, and
   recomputes the verdict. Set approval and weakened diff items have no
   withdrawal: their approval records a set decision it could not undo.
@@ -39,8 +39,8 @@ defmodule GoodFlows.Review do
   actor, once every `diff_set_weakened` item of the stored
   verdict has a current `approve`. The accepted digest becomes the diff
   baseline, so the recompute drops those reasons. Storing a diff version
-  supersedes every `diff_set_weakened` answer
-  (`supersede_diff_answers/1`), so they count only while the diff digest
+  supersedes every `diff_set_weakened` and `diff_only_set` answer
+  (`supersede_diff_answers/1`), so they count only while the diff version
   they were given on is current.
   """
   import Ecto.Query
@@ -243,14 +243,14 @@ defmodule GoodFlows.Review do
   @no_withdraw_kinds ~w(scenario_set_approval diff_set_weakened)
 
   @doc """
-  Withdraws the current `approve` answer to item `item_id` at `head`, from
+  Withdraws the current `approve` or `choose` answer to item `item_id` at `head`, from
   the dashboard, whoever gave it: it supersedes the answer with no
   successor (making any `open` task of it `stale`), records
   `answer_withdrawn` and recomputes the verdict. It stores nothing when
   the change request is not active (`:not_active`), `head` is not current
   (`{:stale_head, head}`), the item is not at the head or is a
   `scenario_set_approval` or `diff_set_weakened` item (`:not_found`), or
-  its current answer at the head is not `approve` (`:not_approved`).
+  its current answer at the head is not `approve` or `choose` (`:not_approved`).
   """
   @spec withdraw(ChangeRequest.t(), actor(), String.t(), String.t() | nil) ::
           {:ok, Answer.t()}
@@ -286,7 +286,7 @@ defmodule GoodFlows.Review do
       |> where([a], a.item_id == ^item_id)
       |> Repo.one()
 
-    unless answer && answer.answer == "approve", do: Repo.rollback(:not_approved)
+    unless answer && answer.answer in ~w(approve choose), do: Repo.rollback(:not_approved)
 
     supersede(change_request, item_id, head, DateTime.utc_now())
 
@@ -532,10 +532,11 @@ defmodule GoodFlows.Review do
   end
 
   @doc """
-  Supersedes every current `diff_set_weakened` answer of the change
-  request, at every head, and makes their `open` tasks `stale`. Called in
-  the transaction that stores a diff version, before its recompute, so an
-  answer given on one diff digest never counts for another.
+  Supersedes every current `diff_set_weakened` and `diff_only_set` answer
+  of the change request, at every head, and makes their `open` tasks
+  `stale`. Called in the transaction that stores a diff version, before
+  its recompute, so an answer given on one diff version never counts for
+  another.
   """
   @spec supersede_diff_answers(ChangeRequest.t()) :: :ok
   def supersede_diff_answers(%ChangeRequest{id: id}) do
@@ -545,7 +546,7 @@ defmodule GoodFlows.Review do
       Repo.update_all(
         from(a in Answer,
           where:
-            a.change_request_id == ^id and a.kind == "diff_set_weakened" and
+            a.change_request_id == ^id and a.kind in ~w(diff_set_weakened diff_only_set) and
               is_nil(a.superseded_at),
           select: a.id
         ),

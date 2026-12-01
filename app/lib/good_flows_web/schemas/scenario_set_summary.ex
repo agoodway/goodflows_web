@@ -19,8 +19,15 @@ defmodule GoodFlowsWeb.Schemas.ScenarioSetSummary do
             version: %Schema{type: :integer},
             digest: %Schema{type: :string},
             inserted_at: %Schema{type: :string, format: :"date-time"},
-            approved: %Schema{type: :boolean},
-            accepted: %Schema{type: :boolean}
+            approved: %Schema{
+              type: :boolean,
+              description: "Absent when `scenarios.require_approved_intent` is false"
+            },
+            accepted: %Schema{
+              type: :boolean,
+              description:
+                "Absent on intent versions when `scenarios.require_approved_intent` is false"
+            }
           }
         }
       }

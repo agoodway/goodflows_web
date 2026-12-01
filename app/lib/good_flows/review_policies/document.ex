@@ -61,7 +61,8 @@ defmodule GoodFlows.ReviewPolicies.Document do
     "coverage" => %{
       "unmapped_areas" => "ignore",
       "undriven_features" => "ignore",
-      "ignore_paths" => []
+      "ignore_paths" =>
+        ~w(**/*.md **/*.txt **/*.toml **/*.yaml **/*.yml **/*.ini **/*.cfg **/*.conf goodflows/changes/**)
     },
     "merge" => %{"lease_ttl" => "10m", "regrade_merge_result" => true}
   }
@@ -87,6 +88,8 @@ defmodule GoodFlows.ReviewPolicies.Document do
     merge.regrade_merge_result
   )
 
+  @builtin_ignore_paths ["goodflows/specs/**/*.md", "goodflows/changes/**/*.md"]
+
   @typedoc "A validated write body."
   @type write :: %{previous_version: non_neg_integer(), policy: map(), note: String.t() | nil}
 
@@ -101,6 +104,15 @@ defmodule GoodFlows.ReviewPolicies.Document do
   @doc "The dotted setting names that take effect in this server version."
   @spec active_settings() :: [String.t()]
   def active_settings, do: @active_settings
+
+  @doc """
+  The globs every project's verdict ignores on top of
+  `evidence.ignore_paths`: the Markdown files of goodflows changes and
+  durable specs. They are not part of any policy or effective document, a
+  policy cannot remove them, and they do not count toward its glob limit.
+  """
+  @spec builtin_ignore_paths() :: [String.t()]
+  def builtin_ignore_paths, do: @builtin_ignore_paths
 
   @doc "Proof levels, lowest first."
   @spec proof_levels() :: [String.t()]

@@ -20,7 +20,7 @@ defmodule GoodFlowsWeb.ApiKeyLive.Index do
        page_title: "API keys",
        active_nav: :api_keys,
        breadcrumbs: [
-         %{label: "Dashboard", to: ~p"/dashboard/accounts/#{account.id}"},
+         %{label: "Dashboard", to: ~p"/dashboard/accounts/#{account.slug}"},
          %{label: "API keys"}
        ],
        account_user: account_user,

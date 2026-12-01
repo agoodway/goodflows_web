@@ -126,6 +126,7 @@ defmodule GoodFlowsWeb.Router do
     get "/changes/:change_id/versions/:n", StoredChangeController, :show_version
     get "/changes/:change_id/versions/:n/artifacts/*path", StoredChangeController, :artifact
     get "/events", EventController, :index
+    get "/webhooks", WebhookController, :index
     get "/defects", DefectController, :index
     get "/calibration", CalibrationController, :show
   end
@@ -208,6 +209,8 @@ defmodule GoodFlowsWeb.Router do
     post "/merge-leases/:lease_id/heartbeat", MergeLeaseController, :heartbeat
     delete "/merge-leases/:lease_id", MergeLeaseController, :release
     post "/defects", DefectController, :create
+    post "/webhooks", WebhookController, :create
+    delete "/webhooks/:id", WebhookController, :delete
   end
 
   # Cache listing and purging: private (sk_) keys only, and `503` while no
@@ -253,7 +256,7 @@ defmodule GoodFlowsWeb.Router do
 
   ## Account-scoped dashboard
 
-  scope "/dashboard/accounts/:account_id", GoodFlowsWeb do
+  scope "/dashboard/accounts/:account_slug", GoodFlowsWeb do
     pipe_through [:browser, :require_authenticated_user, :load_account]
 
     live_session :account_scoped,

@@ -14,6 +14,7 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetController do
   use OpenApiSpex.ControllerSpecs
 
   alias GoodFlows.Accounts.ApiKey
+  alias GoodFlows.ReviewPolicies
   alias GoodFlows.ScenarioSets
   alias GoodFlowsWeb.ApiParams
   alias GoodFlowsWeb.Plugs.{JsonBody, LoadChangeRequest}
@@ -117,6 +118,7 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetController do
         version: version,
         approved: ScenarioSets.approved?(version, approved_digests),
         accepted: ScenarioSets.accepted?(version, approved_digests),
+        approval?: approval?(change_request),
         duplicate: status == :duplicate,
         redact?: false
       )
@@ -141,8 +143,11 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetController do
 
   @doc "Lists the intent and diff sets."
   def index(conn, _params) do
+    change_request = conn.assigns.change_request
+
     render(conn, :index,
-      sets: ScenarioSets.list(conn.assigns.change_request),
+      sets: ScenarioSets.list(change_request),
+      approval?: approval?(change_request),
       redact?: redact?(conn)
     )
   end
@@ -180,10 +185,18 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetController do
         approved: ScenarioSets.approved?(found, approved_digests),
         accepted: ScenarioSets.accepted?(found, approved_digests),
         decisions: ScenarioSets.decisions(change_request, found.digest),
+        approval?: approval?(change_request),
         redact?: redact?(conn)
       )
     end
   end
+
+  # `approved` is shown only while the policy holds verdicts for an approved intent set.
+  defp approval?(change_request),
+    do:
+      ReviewPolicies.compiled(change_request.project_id).effective["scenarios"][
+        "require_approved_intent"
+      ]
 
   defp parse_version(value) do
     case LoadChangeRequest.parse(value) do

@@ -47,9 +47,9 @@ defmodule GoodFlowsWeb.VerifyRunArtifactControllerTest do
     %{project: project, run: run, declared: declared, doc: doc}
   end
 
-  defp artifact_url(ctx, run_id, artifact_id, account_id \\ nil),
+  defp artifact_url(ctx, run_id, artifact_id, account_slug \\ nil),
     do:
-      "/dashboard/accounts/#{account_id || ctx.account.id}/projects/#{ctx.project.slug}" <>
+      "/dashboard/accounts/#{account_slug || ctx.account.slug}/projects/#{ctx.project.slug}" <>
         "/verify-runs/#{run_id}/artifacts/#{artifact_id}"
 
   test "a member is redirected to a presigned URL of the artifact's object", ctx do
@@ -89,7 +89,7 @@ defmodule GoodFlowsWeb.VerifyRunArtifactControllerTest do
 
   test "a project of another account redirects to /dashboard", ctx do
     other = account_fixture()
-    conn = get(ctx.conn, artifact_url(ctx, ctx.run.run_id, "shot-3", other.id))
+    conn = get(ctx.conn, artifact_url(ctx, ctx.run.run_id, "shot-3", other.slug))
     assert redirected_to(conn) == "/dashboard"
 
     refute Enum.any?(get_resp_header(conn, "location"), &(&1 =~ "X-Amz-Signature"))

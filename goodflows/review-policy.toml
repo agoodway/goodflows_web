@@ -12,14 +12,21 @@
 #   dependency lockfile, CI config and this policy go through a person.
 # - coverage.unmapped_areas: the verify-goodflows feature files are synced as
 #   feature index version 1, so changed files no feature maps need review.
-# - coverage.ignore_paths: app config belongs to no feature, so it is left out of
-#   coverage only; it still needs a fresh ci run and runtime.exs still needs review.
+# - coverage.ignore_paths: Markdown, TOML, YAML and app config files have no feature
+#   to verify them, so they skip the unmapped-area check. Unlike
+#   evidence.ignore_paths, this leaves them counted as evidence and still
+#   matched by [[paths]].
 format = "review-policy/1"
 
 [coverage]
 unmapped_areas = "needs_review"
 undriven_features = "ignore"
-ignore_paths = ["app/config/config.exs", "app/config/runtime.exs"]
+ignore_paths = [
+  "**/*.md",
+  "**/*.toml",
+  "**/*.yaml",
+  "app/config/**",
+]
 
 [evidence]
 required_workflows = ["ci"]

@@ -29,7 +29,7 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
   end
 
   defp list_path(ctx, query \\ ""),
-    do: "/dashboard/accounts/#{ctx.account.id}/projects/#{ctx.slug}/change-requests" <> query
+    do: "/dashboard/accounts/#{ctx.account.slug}/projects/#{ctx.slug}/change-requests" <> query
 
   defp show_path(ctx, number), do: list_path(ctx) <> "/#{number}"
 
@@ -169,12 +169,12 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
 
     test "a project of another account redirects with Project not found", ctx do
       other = project_fixture(ctx.other_account, %{slug: "elsewhere"})
-      path = "/dashboard/accounts/#{ctx.account.id}/projects/#{other.slug}/change-requests"
+      path = "/dashboard/accounts/#{ctx.account.slug}/projects/#{other.slug}/change-requests"
 
       assert {:error, {:live_redirect, %{to: to, flash: %{"error" => "Project not found"}}}} =
                live(ctx.conn, path)
 
-      assert to == "/dashboard/accounts/#{ctx.account.id}/projects"
+      assert to == "/dashboard/accounts/#{ctx.account.slug}/projects"
     end
 
     test "merged and closed rows ignore a later stored verdict but show its review count",
@@ -250,7 +250,7 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
 
       stored = create!(ctx, %{"change_id" => "add-login"})
       unstored = create!(ctx, %{"change_id" => "add-ghost", "source_branch" => "feat/ghost"})
-      changes = "/dashboard/accounts/#{ctx.account.id}/projects/#{ctx.slug}/changes"
+      changes = "/dashboard/accounts/#{ctx.account.slug}/projects/#{ctx.slug}/changes"
 
       {:ok, view, _html} = live(ctx.conn, show_path(ctx, stored.number))
 
@@ -415,7 +415,13 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
       path_id = item_id(ctx, cr.number, "sensitive_path")
       assert has_element?(view, "#review-cleared", "1 of 2 cleared")
       assert has_element?(view, "##{door_id}-answer", "by ")
-      assert has_element?(view, "##{path_id}[data-state=open] ##{path_id}-state", "No answer")
+
+      assert has_element?(
+               view,
+               "##{path_id}[data-state=open] ##{path_id}-state",
+               "Needs an answer"
+             )
+
       assert has_element?(view, "##{door_id}[data-state=cleared] ##{door_id}-state", "Approved")
       assert has_element?(view, "#review-summary", "Needs review")
       refute has_element?(view, "#review-summary", "Cleared")
@@ -436,7 +442,7 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
       facts!(ctx.sk_conn, ctx.slug, cr.number, sha(2), files: [file("priv/a.sql")])
       claims!(ctx.sk_conn, ctx.slug, cr.number, sha(2), %{"cr" => cr.number, "door" => "one_way"})
       {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
-      assert has_element?(view, "##{door_id}-state", "No answer")
+      assert has_element?(view, "##{door_id}-state", "Needs an answer")
       assert has_element?(view, "#review-cleared", "0 of 2 cleared")
     end
 
@@ -982,7 +988,7 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
       view |> element("##{door_id}-unapprove") |> render_click()
 
       refute has_element?(view, "#answer-dialog")
-      assert has_element?(view, "##{door_id}-state", "No answer")
+      assert has_element?(view, "##{door_id}-state", "Needs an answer")
       assert has_element?(view, "##{door_id}-approve")
       assert has_element?(view, "#review-cleared", "0 of 1 cleared")
       assert has_element?(view, "#header-verdict", "Needs review")
@@ -1081,7 +1087,7 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
       assert [%Answer{answer: "approve", channel: "dashboard"}] = Repo.all(Answer)
     end
 
-    test "choose drop stores choose with option drop", ctx do
+    test "choose drop stores choose with option drop, then Withdraw choice clears it", ctx do
       cr = create!(ctx)
 
       one_way!(ctx, cr.number, sha(1), %{
@@ -1104,6 +1110,15 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
 
       assert [%Answer{answer: "choose", option: "drop", channel: "dashboard"}] = Repo.all(Answer)
       assert has_element?(view, "##{question_id}-answer", "Option drop")
+      refute has_element?(view, "##{question_id}-choose")
+      assert has_element?(view, "##{question_id}-request_change")
+      assert has_element?(view, "##{question_id}-unapprove[aria-label^='Withdraw choice']")
+
+      view |> element("##{question_id}-unapprove") |> render_click()
+
+      assert [%Answer{superseded_at: %DateTime{}}] = Repo.all(Answer)
+      refute has_element?(view, "##{question_id}-answer")
+      assert has_element?(view, "##{question_id}-choose")
     end
 
     test "request change with an empty note shows the field error and stores nothing", ctx do
@@ -1134,7 +1149,7 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
       assert render(view) =~ "A new head was reported. Review the items at the new head."
       refute has_element?(view, "#answer-dialog")
       assert has_element?(view, "#details-panel", String.slice(sha(2), 0, 7))
-      assert has_element?(view, "##{door_id}-state", "No answer")
+      assert has_element?(view, "##{door_id}-state", "Needs an answer")
     end
 
     test "the author under other_member sees no actions on the set approval", ctx do
@@ -1390,7 +1405,21 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
       assert has_element?(view, decisions, "Check Retry-After")
     end
 
+    test "without require_approved_intent, the intent set shows no approval state", ctx do
+      cr = head!(ctx, %{"change_id" => "add-export"})
+      _v1 = set!(ctx, cr.number, set_body(intent_fm("add-export", [scenario("S1")])))
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+
+      assert has_element?(view, "#qa-set-intent")
+      refute has_element?(view, "#qa-set-intent-status")
+      refute has_element?(view, "#qa-set-intent-not-graded")
+      refute has_element?(view, "#qa-set-intent-decide")
+      refute has_element?(view, "#qa-set-intent-who")
+      refute has_element?(view, "#scenario-set-intent", "approved")
+    end
+
     test "a member approves the intent set version shown, and a new version asks again", ctx do
+      policy!(ctx.sk_conn, ctx.slug, %{"scenarios" => %{"require_approved_intent" => true}})
       cr = head!(ctx, %{"change_id" => "add-export"})
       v1 = set!(ctx, cr.number, set_body(intent_fm("add-export", [scenario("S1")])))
       {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
@@ -1418,6 +1447,7 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
     end
 
     test "rejecting needs a note, and a set replaced while open is not decided", ctx do
+      policy!(ctx.sk_conn, ctx.slug, %{"scenarios" => %{"require_approved_intent" => true}})
       cr = head!(ctx, %{"change_id" => "add-export"})
       v1 = set!(ctx, cr.number, set_body(intent_fm("add-export", [scenario("S1")])))
       {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
@@ -1444,7 +1474,10 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
     end
 
     test "a member the approver rule excludes sees who may approve instead", ctx do
-      policy!(ctx.sk_conn, ctx.slug, %{"scenarios" => %{"approver" => "other_member"}})
+      policy!(ctx.sk_conn, ctx.slug, %{
+        "scenarios" => %{"require_approved_intent" => true, "approver" => "other_member"}
+      })
+
       {_key, token} = api_key_fixture(ctx.membership, %{type: :private})
       author = api_conn(token)
       number = create_cr(author, ctx.slug, %{"change_id" => "add-export"})["number"]
@@ -1560,13 +1593,13 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
       assert has_element?(view, "#workflow-run-nightly-perf", "No CI link")
       assert passed in (ChangeRequests.verdict(cr).inputs["required_workflows"] |> Map.values())
 
-      run_path = "/dashboard/accounts/#{ctx.account.id}/projects/#{ctx.slug}/runs/#{passed}"
+      run_path = "/dashboard/accounts/#{ctx.account.slug}/projects/#{ctx.slug}/runs/#{passed}"
       assert has_element?(view, ~s(#workflow-run-ci-link[href="#{run_path}"]))
     end
 
     test "the slug breadcrumb links to the project overview on both pages", ctx do
       cr = create!(ctx)
-      overview = "/dashboard/accounts/#{ctx.account.id}/projects/#{ctx.slug}"
+      overview = "/dashboard/accounts/#{ctx.account.slug}/projects/#{ctx.slug}"
 
       for path <- [list_path(ctx), show_path(ctx, cr.number)] do
         {:ok, view, _html} = live(ctx.conn, path)
@@ -1871,7 +1904,7 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
       assert has_element?(view, "#{dom}-reason", ~s(Banner read "Saved"))
 
       href =
-        "/dashboard/accounts/#{ctx.account.id}/projects/#{ctx.slug}/verify-runs/#{run.run_id}/artifacts/shot-3"
+        "/dashboard/accounts/#{ctx.account.slug}/projects/#{ctx.slug}/verify-runs/#{run.run_id}/artifacts/shot-3"
 
       shot_item = "#{dom}-gallery > li#{dom}-evidence-shot-3"
       assert has_element?(view, "#{shot_item} img[src='#{href}']")
@@ -1929,7 +1962,7 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
       dom = "#scenario-diff-retry-backoff"
 
       path =
-        &"/dashboard/accounts/#{ctx.account.id}/projects/#{ctx.slug}/verify-runs/#{run.run_id}/artifacts/#{&1}"
+        &"/dashboard/accounts/#{ctx.account.slug}/projects/#{ctx.slug}/verify-runs/#{run.run_id}/artifacts/#{&1}"
 
       assert has_element?(
                view,
@@ -1977,6 +2010,62 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
 
       assert has_element?(view, "#scenario-diff-retry-backoff-evidence-log-1")
       refute has_element?(view, "#scenario-diff-retry-backoff-gallery")
+    end
+
+    test "every account link on a detail page with evidence carries the slug, never the id",
+         ctx do
+      change_md = "---\nformat: goodflows-change/1\nid: add-login\nstatus: proposed\n---\n"
+
+      {:ok, :created, _version, _replaced} =
+        GoodFlows.StoredChanges.push(ctx.project, ctx.sk_key, %{
+          "files" => %{"change.md" => change_md},
+          "source" => %{"commit" => nil, "branch" => nil, "dirty" => false}
+        })
+
+      cr = head_cr!(ctx, %{"change_id" => "add-login"})
+      fm = diff_fm(sha(1), [scenario("retry-backoff")])
+      digest = upload_set!(ctx, cr.number, set_body_with_cli_digests(fm))
+      shot = :crypto.strong_rand_bytes(2_000)
+
+      run =
+        final_run!(ctx, digest, "diff", [result("retry-backoff", "failed", ["shot-3"])], [
+          {artifact("shot-3", shot), shot}
+        ])
+
+      ci_run = workflow!(ctx, "ci", "passed", "2026-11-05T11:00:00Z")
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+      html = toggle(view, "diff", "retry-backoff")
+
+      project = "/dashboard/accounts/#{ctx.account.slug}/projects/#{ctx.slug}"
+
+      links =
+        ~r/(?:href|src)="([^"]*)"/
+        |> Regex.scan(html, capture: :all_but_first)
+        |> List.flatten()
+        |> Enum.filter(&String.starts_with?(&1, "/dashboard/accounts/"))
+
+      for expected <- [
+            "#{project}/changes/add-login",
+            "#{project}/verify-runs/#{run.run_id}/artifacts/shot-3",
+            "#{project}/runs/#{ci_run}",
+            "#{project}/change-requests"
+          ],
+          do: assert(expected in links, "#{expected} is not linked")
+
+      accounts =
+        for {account, _role} <- GoodFlows.Accounts.list_user_accounts(ctx.user), do: account
+
+      switcher = Enum.map(accounts, &"/dashboard/accounts/#{&1.slug}")
+
+      for link <- links do
+        for account <- accounts,
+            do: refute(link =~ account.id, "#{link} carries an account id")
+
+        assert link in switcher or String.starts_with?(link, project) or
+                 String.starts_with?(link, "/dashboard/accounts/#{ctx.account.slug}/"),
+               "#{link} does not carry the slug"
+      end
     end
 
     test "a set with no counted run shows the text and says there is no result", ctx do
@@ -2117,6 +2206,346 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
       {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
       assert has_element?(view, "#header-verdict", "Blocked")
       refute has_element?(view, "#requested-changes")
+    end
+  end
+
+  describe "diff-only and claim items" do
+    @pointed %{
+      "fact" => "Control keeps the old flags",
+      "location" => "scripts/control:216",
+      "proof" => "pointed"
+    }
+    @walked %{
+      "fact" => "Retries stop after three tries",
+      "location" => "lib/retry.ex:40",
+      "proof" => "walked",
+      "evidence" => ["docs/retry.md", "test/retry_test.exs:12"]
+    }
+
+    defp rework_files,
+      do: [
+        file("lib/a.ex"),
+        file("scripts/run", %{status: "renamed", old_path: "scripts/run.sh"}),
+        file("tools/x.sh"),
+        file("tools/y.sh", %{status: "copied", old_path: "tools/x.sh"})
+      ]
+
+    defp rework_policy!(ctx, min, previous \\ 0) do
+      policy!(
+        ctx.sk_conn,
+        ctx.slug,
+        %{
+          "scenarios" => %{"require_approved_intent" => true, "diff_only" => "needs_review"},
+          "claims" => %{"min_proof_level" => min},
+          "coverage" => %{"unmapped_areas" => "needs_review"}
+        },
+        previous
+      )
+    end
+
+    # A change request at sha(1) with a diff set and no intent set, two
+    # claims below `ran` and two changed files outside every feature.
+    defp rework_cr!(ctx, scenarios \\ [scenario("D1"), scenario("D2", "should")]) do
+      rework_policy!(ctx, "ran")
+
+      _ =
+        ctx.sk_conn
+        |> post_json("/api/v1/projects/#{ctx.slug}/feature-index", %{
+          "features" => [feature("lib", ["lib/**"])]
+        })
+        |> json_response(201)
+
+      cr = create!(ctx)
+      facts!(ctx.sk_conn, ctx.slug, cr.number, sha(1), files: rework_files())
+
+      claims!(ctx.sk_conn, ctx.slug, cr.number, sha(1), %{
+        "cr" => cr.number,
+        "safe_because" => [@pointed, @walked]
+      })
+
+      digest = rework_set!(ctx, cr.number, scenarios)
+      {cr, digest}
+    end
+
+    defp rework_set!(ctx, number, scenarios) do
+      ctx.sk_conn
+      |> post_json(
+        cr_path(ctx.slug, number, "/scenario-sets"),
+        set_body(diff_fm(sha(1), scenarios))
+      )
+      |> json_response(201)
+      |> get_in(["data", "digest"])
+    end
+
+    defp dom(ctx, number, kind), do: item_id(ctx, number, kind)
+
+    defp api_item(ctx, number, kind), do: item!(packet(ctx.sk_conn, ctx.slug, number), kind)
+
+    defp html_of(view, selector),
+      do: view |> element(selector) |> render()
+
+    defp text_of(view, selector),
+      do: view |> html_of(selector) |> LazyHTML.from_fragment() |> LazyHTML.text()
+
+    test "unanswered items of every kind need an answer, in the neutral style", ctx do
+      {cr, _digest} = rework_cr!(ctx)
+      items = packet(ctx.sk_conn, ctx.slug, cr.number)["items"]
+      kinds = items |> Enum.map(& &1["kind"]) |> Enum.uniq()
+      assert "diff_only_set" in kinds and "unproven_claim" in kinds and "unmapped_area" in kinds
+
+      {:ok, view, html} = live(ctx.conn, show_path(ctx, cr.number))
+      refute html =~ "No answer"
+
+      for item <- items do
+        id = "item-" <> String.replace(item["id"], ":", "-")
+        assert has_element?(view, "##{id}[data-state=open]")
+        assert has_element?(view, "##{id}-state .status-badge-neutral", "Needs an answer")
+      end
+
+      [first | rest] = items(packet(ctx.sk_conn, ctx.slug, cr.number), "unmapped_area")
+      first_id = "item-" <> String.replace(first["id"], ":", "-")
+      view |> element("##{first_id}-approve") |> render_click()
+
+      assert has_element?(view, "##{first_id}-state", "Approved")
+
+      for item <- rest ++ [api_item(ctx, cr.number, "diff_only_set")] do
+        id = "item-" <> String.replace(item["id"], ":", "-")
+        assert has_element?(view, "##{id}-state .status-badge-neutral", "Needs an answer")
+      end
+    end
+
+    test "the diff-only item explains the decision and confirms without accepting the set",
+         ctx do
+      scenarios = for n <- 1..12, do: scenario("D#{n}", if(n <= 9, do: "must", else: "should"))
+      {cr, _digest} = rework_cr!(ctx, scenarios)
+      id = dom(ctx, cr.number, "diff_only_set")
+      group = "#review-group-diff_only_set"
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+
+      assert has_element?(view, "#{group} h3", "Confirm scenarios written with the change")
+      explanation = html_of(view, "##{id}-explanation")
+      assert explanation =~ "No scenarios were approved before this change was built"
+      assert explanation =~ "12 scenarios"
+      assert explanation =~ "written with the change"
+      assert explanation =~ "grade it"
+      assert explanation =~ "enough"
+      refute text_of(view, group) =~ ~r/diff-only/i
+      refute html_of(view, group) =~ api_item(ctx, cr.number, "diff_only_set")["message"]
+
+      assert has_element?(view, "##{id}-approve", "Confirm these scenarios")
+      assert has_element?(view, "##{id}-approve[aria-label^='Confirm these scenarios']")
+      assert has_element?(view, "##{id}-request_change", "Ask for more scenarios")
+      assert has_element?(view, "##{id}-request_change[aria-label^='Ask for more scenarios']")
+      refute has_element?(view, "#{group} button", "Approve")
+
+      view |> element("##{id}-approve") |> render_click()
+
+      refute has_element?(view, "#answer-dialog")
+      assert %{"answer" => %{"answer" => "approve"}} = api_item(ctx, cr.number, "diff_only_set")
+      assert has_element?(view, "##{id}-state", "Scenarios confirmed")
+      refute has_element?(view, "##{id}-state", "Approved")
+      assert has_element?(view, "#summary-diff_only_set", "1 scenario set check")
+      refute text_of(view, "#review-summary") =~ "to confirm"
+      assert has_element?(view, "##{id}-unapprove", "Withdraw confirmation")
+      assert has_element?(view, "##{id}-unapprove[aria-label^='Withdraw confirmation']")
+      refute has_element?(view, "#{group} button", "Unapprove")
+
+      assert has_element?(view, "#qa-set-diff-status", "Not accepted")
+      refute verdict(ctx.sk_conn, ctx.slug, cr.number)["scenarios"]["diff"]["accepted"]
+
+      view |> element("##{id}-unapprove") |> render_click()
+
+      assert %{"answer" => nil} = api_item(ctx, cr.number, "diff_only_set")
+      assert has_element?(view, "##{id}-state", "Needs an answer")
+
+      assert has_element?(view, "##{id}-approve-note", "Confirm with note")
+      refute has_element?(view, "##{id}-approve-note", "Approve")
+      view |> element("##{id}-approve-note") |> render_click()
+
+      assert has_element?(view, "#answer-dialog", "Confirm these scenarios")
+      assert has_element?(view, "#answer-confirm", "Confirm these scenarios")
+      refute has_element?(view, "#answer-dialog", "Approve")
+      assert has_element?(view, "#answer-form", "No scenarios were approved before")
+      refute has_element?(view, "#answer-form", "No approved scenarios came before")
+
+      view |> form("#answer-form", answer: %{note: "Read all twelve"}) |> render_submit()
+
+      assert %{"answer" => %{"answer" => "approve", "note" => "Read all twelve"}} =
+               api_item(ctx, cr.number, "diff_only_set")
+
+      assert has_element?(view, "#qa-set-diff-status", "Not accepted")
+      refute verdict(ctx.sk_conn, ctx.slug, cr.number)["scenarios"]["diff"]["accepted"]
+    end
+
+    test "the diff-only item shows the set version, counts, results and link", ctx do
+      scenarios = for n <- 1..12, do: scenario("D#{n}", if(n <= 9, do: "must", else: "should"))
+      {cr, _v1} = rework_cr!(ctx, Enum.take(scenarios, 2))
+      digest = rework_set!(ctx, cr.number, scenarios)
+      id = dom(ctx, cr.number, "diff_only_set")
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+      assert has_element?(view, "##{id}-subject", "Diff set v2")
+      assert has_element?(view, "##{id}-subject", String.slice(digest, 0, 7))
+      assert has_element?(view, "##{id}-set-counts", "12 scenarios, 9 Must")
+      assert has_element?(view, "##{id}-set-results", "0 passed · 0 failed · 12 not run")
+      assert has_element?(view, "##{id}-set-link[href='#qa-set-diff']")
+      assert has_element?(view, "#qa-set-diff")
+
+      results =
+        for(n <- 1..10, do: result("D#{n}")) ++
+          [result("D11", "failed"), result("D12", "not_run")]
+
+      doc = run_doc(digest, "diff", sha(1), results)
+
+      _ =
+        ctx.sk_conn
+        |> post_json("/api/v1/projects/#{ctx.slug}/verify-runs", doc)
+        |> json_response(201)
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+      assert has_element?(view, "##{id}-set-counts", "12 scenarios, 9 Must")
+      assert has_element?(view, "##{id}-set-results", "10 passed · 1 failed · 1 not run")
+    end
+
+    test "a diff-only set that does not name the head shows no results", ctx do
+      {cr, digest} = rework_cr!(ctx)
+      facts!(ctx.sk_conn, ctx.slug, cr.number, sha(2), files: rework_files())
+      assert %{"graded" => false} = api_item(ctx, cr.number, "diff_only_set")["data"]
+      id = dom(ctx, cr.number, "diff_only_set")
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+      assert has_element?(view, "##{id}-subject", "Diff set v1")
+      assert has_element?(view, "##{id}-subject", String.slice(digest, 0, 7))
+      assert has_element?(view, "##{id}-set-counts", "2 scenarios, 1 Must")
+      assert has_element?(view, "##{id}-set-link[href='#qa-set-diff']")
+      assert has_element?(view, "##{id}-not-graded", "does not name the head")
+      refute has_element?(view, "##{id}-set-results")
+      refute text_of(view, "##{id}") =~ ~r/passed|not run|grade it|grades it/
+    end
+
+    test "the claim item explains the decision with the policy's level", ctx do
+      {cr, _digest} = rework_cr!(ctx)
+      id = dom(ctx, cr.number, "unproven_claim")
+      group = "#review-group-unproven_claim"
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+      assert has_element?(view, "#{group} h3", "Check a claim yourself")
+      explanation = html_of(view, "##{id}-explanation")
+
+      assert explanation =~
+               "2 claims about why the change is safe have less proof than the policy asks for"
+
+      assert explanation =~ "a command or test"
+      assert explanation =~ "one answer covers"
+      refute text_of(view, group) =~ ~r/safe-because|unproven|false/i
+      assert has_element?(view, "##{id}-approve", "Confirm the claims")
+      assert has_element?(view, "##{id}-approve[aria-label^='Confirm the claims']")
+      assert has_element?(view, "##{id}-request_change", "Ask for stronger proof")
+      refute has_element?(view, "#{group} button", "Approve")
+
+      view |> element("##{id}-request_change") |> render_click()
+      assert has_element?(view, "#answer-confirm", "Ask for stronger proof")
+      assert has_element?(view, "#answer-form", "2 claims about why the change is safe")
+      view |> form("#answer-form", answer: %{note: "Run it"}) |> render_submit()
+
+      assert %{"answer" => %{"answer" => "request_change", "note" => "Run it"}} =
+               api_item(ctx, cr.number, "unproven_claim")
+
+      assert has_element?(view, "##{id}-state", "Asked for proof")
+      refute has_element?(view, "##{id}-state", "Change requested")
+      refute has_element?(view, "##{id}-state", "Rejected")
+      assert has_element?(view, "#open-tasks", "Check a claim yourself")
+      assert has_element?(view, "#open-tasks", "Stronger proof requested")
+
+      rework_policy!(ctx, "walked", 1)
+      id = dom(ctx, cr.number, "unproven_claim")
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+      explanation = html_of(view, "##{id}-explanation")
+
+      assert explanation =~
+               "1 claim about why the change is safe has less proof than the policy asks for"
+
+      assert explanation =~ "why the failure cannot happen"
+      refute explanation =~ "command or test"
+      assert has_element?(view, "##{id}-approve", "Confirm the claim")
+      refute has_element?(view, "##{id}-approve", "claims")
+    end
+
+    test "each claim shows its proof, the wanted proof, what it points at and one legend", ctx do
+      {cr, _digest} = rework_cr!(ctx)
+      id = dom(ctx, cr.number, "unproven_claim")
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+
+      assert has_element?(view, "##{id}-claim-0", "Control keeps the old flags")
+      assert has_element?(view, "##{id}-claim-0-has", "cites a line to read")
+      assert has_element?(view, "##{id}-claim-0-wants", "a command or test showed it")
+      assert has_element?(view, "##{id}-claim-0-location", "Points at")
+      assert has_element?(view, "##{id}-claim-0-location code", "scripts/control:216")
+      refute has_element?(view, "##{id}-claim-0-evidence")
+
+      assert has_element?(
+               view,
+               "##{id}-claim-1-has",
+               "steps through why the failure cannot happen"
+             )
+
+      assert has_element?(view, "##{id}-claim-1-evidence", "docs/retry.md")
+      assert has_element?(view, "##{id}-claim-1-evidence", "test/retry_test.exs:12")
+
+      legend =
+        view
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query("##{id} [data-role=proof-levels]")
+
+      assert Enum.count(legend) == 1
+
+      assert LazyHTML.text(legend) =~
+               ~r/stated \(only said\).*pointed \(cites a line to read\).*walked \(steps through why the failure cannot happen\).*ran \(a command or test showed it\)/s
+    end
+
+    test "the claim item's changed files list is closed, opens and stays open", ctx do
+      {cr, _digest} = rework_cr!(ctx)
+      id = dom(ctx, cr.number, "unproven_claim")
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+
+      assert has_element?(view, "##{id}-files-toggle[aria-expanded=false]")
+      refute has_element?(view, "##{id}-files")
+      item_html = html_of(view, "##{id}")
+      refute item_html =~ "lib/a.ex"
+      refute item_html =~ "scripts/run"
+      refute item_html =~ "tools/x.sh"
+
+      view |> element("##{id}-files-toggle") |> render_click()
+      assert has_element?(view, "##{id}-files-toggle[aria-expanded=true]")
+
+      paths =
+        view
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query("##{id}-files li")
+
+      assert Enum.count(paths) == 4
+      assert has_element?(view, "##{id}-files li", "lib/a.ex")
+      assert has_element?(view, "##{id}-files li", "tools/x.sh")
+      assert has_element?(view, "##{id}-files li[data-old-path='scripts/run.sh']", "scripts/run")
+      assert has_element?(view, "##{id}-files li", "scripts/run.sh")
+      assert has_element?(view, "##{id}-files li[data-old-path='tools/x.sh']", "tools/y.sh")
+
+      assert has_element?(
+               view,
+               "##{id}-files li[data-old-path='tools/x.sh']",
+               "(from tools/x.sh)"
+             )
+
+      _ = project_event(view, ctx)
+      assert has_element?(view, "##{id}-files")
+      assert has_element?(view, "##{id}-files-toggle[aria-expanded=true]")
+
+      view |> element("##{id}-files-toggle") |> render_click()
+      refute has_element?(view, "##{id}-files")
     end
   end
 end

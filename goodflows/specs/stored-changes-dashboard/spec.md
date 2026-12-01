@@ -3,7 +3,7 @@
 ## Requirements
 
 ### Requirement: Changes pages are scoped to the account's projects
-The dashboard SHALL serve a Changes list at `/dashboard/accounts/:account_id/projects/:slug/changes` and a change detail page at `/dashboard/accounts/:account_id/projects/:slug/changes/:change_id`, which shows the latest version, or version `N` with `?version=N`. Both MUST require a signed-in user who is a member of the account; every member, whatever their role, SHALL see them.
+The dashboard SHALL serve a Changes list at `/dashboard/accounts/:account_slug/projects/:slug/changes` and a change detail page at `/dashboard/accounts/:account_slug/projects/:slug/changes/:change_id`, which shows the latest version, or version `N` with `?version=N`. Both MUST require a signed-in user who is a member of the account; every member, whatever their role, SHALL see them.
 
 ### Requirement: Unknown projects, changes and versions redirect
 A slug that names no project of the account MUST redirect to the account's Projects page with a not-found flash. A change id with no stored change in the project, or a `version` that is not a positive integer or names no stored version of the change, MUST redirect to the project's Changes list with a not-found flash. No Changes page SHALL show another account's data.

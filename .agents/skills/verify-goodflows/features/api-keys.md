@@ -31,7 +31,7 @@ A signed-in user creates an API key for the current account on the API keys page
 ## How to get to it (user POV)
 
 - Choose `API keys` under `// Developers` in the dashboard sidebar.
-- Open `/dashboard/accounts/<account-id>/api-keys` directly.
+- Open `/dashboard/accounts/<account-slug>/api-keys` directly.
 - In the empty state, choose `Create key` in the dashed card. Once keys exist, choose `Create key` in the page header.
 
 ## Driving it with control-goodflows

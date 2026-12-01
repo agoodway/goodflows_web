@@ -55,7 +55,7 @@ A project with no written version SHALL have current version `0`: a default that
 - `claims`: `one_way_door` `needs_review`, `min_proof_level` `ran`, `open_items` `needs_review`.
 - `paths` `[]`, because sensitive paths depend on the project's language and layout.
 - `size`: `max_changed_files` `40`, `max_changed_lines` `1500`.
-- `coverage`: `unmapped_areas` and `undriven_features` `ignore`, `ignore_paths` `[]`.
+- `coverage`: `unmapped_areas` and `undriven_features` `ignore`, `ignore_paths` `["**/*.md", "**/*.txt", "**/*.toml", "**/*.yaml", "**/*.yml", "**/*.ini", "**/*.cfg", "**/*.conf", "goodflows/changes/**"]`.
 - `merge`: `lease_ttl` `10m`, `regrade_merge_result` true. The merge-result check applies only to a change request whose verdict grades a scenario set, so version 0 needs no merge-result run either.
 
 #### Scenario: New project
@@ -210,11 +210,11 @@ A glob MUST be 1 to 1,024 bytes, relative, without control characters. `**` matc
 - **THEN** the API responds `422` with an error on `policy.paths[<index>].glob`
 
 ### Requirement: Policy responses show the effective settings
-A policy version response MUST include under `data` the `version`, `previous_version`, the `policy` as written, the `effective` document with every default filled in, `note`, `written_by` (`user_id`, or null for version 0), `inserted_at`, and `active_settings`: the dotted setting names that take effect in this server version.
+A policy version response MUST include under `data` the `version`, `previous_version`, the `policy` as written, the `effective` document with every default filled in, `note`, `written_by` (`user_id`, or null for version 0), `inserted_at`, `active_settings`: the dotted setting names that take effect in this server version, and `builtin_ignore_paths`: the globs the server ignores on top of `effective.evidence.ignore_paths`.
 
 #### Scenario: Version response fields
 - **WHEN** an `sk_` client reads version `1`
-- **THEN** `data` has `version`, `previous_version`, `policy`, `effective`, `note`, `written_by`, `inserted_at` and `active_settings`
+- **THEN** `data` has `version`, `previous_version`, `policy`, `effective`, `note`, `written_by`, `inserted_at`, `active_settings` and `builtin_ignore_paths`
 
 ### Requirement: Active settings grow by phase
 With `add-change-request-core`, `active_settings` SHALL hold every setting except `scenarios.*`, `evidence.ignore_paths`, `coverage.*` and `merge.*`. `add-change-request-grading` MUST add `scenarios.*`, `evidence.ignore_paths` and `coverage.*`, and `add-change-request-merge` MUST add `merge.*`, so a server that implements all four phases lists every setting. A setting missing from `active_settings` MUST NOT change any verdict.
@@ -275,10 +275,24 @@ When a policy omits `scenarios.diff_only`, including policy version 0, its `effe
 - **THEN** `effective.scenarios.diff_only` is `needs_review` and `active_settings` contains `scenarios.diff_only`
 
 ### Requirement: The policy accepts coverage.ignore_paths
-A `review-policy/1` document SHALL accept the optional key `coverage.ignore_paths`: a list of at most 100 globs under the same glob rules as `evidence.ignore_paths`. When it is omitted the effective value SHALL be `[]`, and version 0 SHALL have `[]`. A value that is not such a list MUST be refused with `422` on that key. `active_settings` SHALL list `coverage.ignore_paths`.
+A `review-policy/1` document SHALL accept the optional key `coverage.ignore_paths`: a list of at most 100 globs under the same glob rules as `evidence.ignore_paths`. When it is omitted the effective value SHALL be version 0's value, also for a version stored before that value changed, and no stored version is rewritten. A value that is not such a list MUST be refused with `422` on that key. `active_settings` SHALL list `coverage.ignore_paths`.
 
 ### Requirement: coverage.ignore_paths leaves files out of the feature mapping
 When the server maps a head's changed files to features, a file SHALL be left out of the mapping when its `path` and, for a rename or copy, its `old_path` each match a glob in `evidence.ignore_paths` or `coverage.ignore_paths`. A file left out of the mapping MUST NOT add an `unmapped_area` reason, MUST NOT map to a feature, MUST NOT appear in the verdict's coverage `unmapped_areas`, and MUST NOT be listed among the changed paths of an `undriven_feature` review item.
 
 ### Requirement: coverage.ignore_paths does not change evidence
 `coverage.ignore_paths` MUST NOT change which runs count at a head, whether a diff set revision names the head, which `paths` entries match, or the changed file and line counts that `size` reads.
+
+### Requirement: Goodflows change files are always ignored for evidence and coverage
+The verdict SHALL treat `goodflows/specs/**/*.md` and `goodflows/changes/**/*.md` as part of every project's `evidence.ignore_paths`, whatever the current policy version lists, wherever `evidence.ignore_paths` applies: whether a verify run on an earlier commit counts for the head, whether a diff set names the head, and which changed files the coverage settings consider. A renamed or copied file SHALL be ignored only when its path and its old path each match an ignored glob. A policy MUST NOT be able to remove these globs; they MUST NOT count toward the limit of 100 globs; a policy that also lists them SHALL be accepted. `paths` entries SHALL still match these files. No stored policy version, verdict or merge report SHALL be rewritten. A review packet built after the deploy SHALL leave these files out of an `undriven_feature` item's paths, including for a verdict stored before. Required workflows SHALL still count only runs at the head commit.
+
+#### Scenario: Own list without Markdown
+- **WHEN** a project's policy sets `ignore_paths` to `["docs/**"]`, a final clean verify run graded the approved intent digest on `H1`, and the only commit after `H1` at head `H2` changes `goodflows/changes/add-login/change.md`
+- **THEN** the run counts for the verdict at `H2`
+
+### Requirement: Policy responses list the built-in ignored paths
+Every policy version object SHALL carry `builtin_ignore_paths`, the globs the server always ignores, including version 0: in `data` of a single-version response and of a write's response, and in each element of `data` when versions are listed. `data.policy` and `data.effective` MUST NOT include them unless the policy itself lists them. The dashboard's review policy page SHALL list the built-in globs with the ignored paths, each marked as built in rather than set by the project.
+
+#### Scenario: Version 0 lists the built-in paths
+- **WHEN** a client reads version 0 of a project with no written policy
+- **THEN** `data.builtin_ignore_paths` is `["goodflows/specs/**/*.md", "goodflows/changes/**/*.md"]` and `data.effective.evidence.ignore_paths` is `["docs/**", "**/*.md"]`

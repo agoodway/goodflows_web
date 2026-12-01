@@ -19,7 +19,7 @@ defmodule GoodFlowsWeb.ReviewPolicyLiveTest do
   end
 
   defp policy_path(ctx, query \\ ""),
-    do: "/dashboard/accounts/#{ctx.account.id}/projects/web/review-policy#{query}"
+    do: "/dashboard/accounts/#{ctx.account.slug}/projects/web/review-policy#{query}"
 
   defp write!(ctx, previous, sections, note) do
     {:ok, :created, version} =
@@ -76,6 +76,25 @@ defmodule GoodFlowsWeb.ReviewPolicyLiveTest do
     refute has_element?(view, "#setting-size-max_changed_files", "default")
   end
 
+  test "the ignored paths list the built-in globs, marked as built in", ctx do
+    write!(ctx, 0, %{"evidence" => %{"ignore_paths" => ["docs/**"]}}, "Own list")
+
+    {:ok, view, _html} = live(ctx.conn, policy_path(ctx))
+
+    row = "#setting-evidence-ignore_paths"
+    assert has_element?(view, row, "docs/**")
+    refute has_element?(view, "#{row} [data-builtin]", "docs/**")
+
+    for {glob, index} <- Enum.with_index(["goodflows/specs/**/*.md", "goodflows/changes/**/*.md"]) do
+      assert has_element?(view, "#builtin-ignore-path-#{index}[data-builtin]", glob)
+      assert has_element?(view, "#{row} #builtin-ignore-path-#{index}", "built in")
+    end
+
+    view |> form("#version-form", %{"version" => "0"}) |> render_change()
+    assert has_element?(view, "#{row} #builtin-ignore-path-0", "goodflows/specs/**/*.md")
+    assert has_element?(view, "#{row} #builtin-ignore-path-1", "goodflows/changes/**/*.md")
+  end
+
   test "the header switches between versions", ctx do
     write!(ctx, 0, %{"size" => %{"max_changed_files" => 10}}, "Tighter size")
     write!(ctx, 1, %{"size" => %{"max_changed_files" => 20}}, "Looser size")
@@ -111,7 +130,7 @@ defmodule GoodFlowsWeb.ReviewPolicyLiveTest do
   end
 
   test "the project overview links to the policy", ctx do
-    {:ok, view, _html} = live(ctx.conn, "/dashboard/accounts/#{ctx.account.id}/projects/web")
+    {:ok, view, _html} = live(ctx.conn, "/dashboard/accounts/#{ctx.account.slug}/projects/web")
 
     assert {:ok, policy, _html} =
              view |> element("#review-policy-link") |> render_click() |> follow_redirect(ctx.conn)
@@ -125,7 +144,7 @@ defmodule GoodFlowsWeb.ReviewPolicyLiveTest do
     assert {:error, {:live_redirect, %{flash: %{"error" => "Project not found"}}}} =
              live(
                ctx.conn,
-               "/dashboard/accounts/#{ctx.account.id}/projects/#{other.slug}/review-policy"
+               "/dashboard/accounts/#{ctx.account.slug}/projects/#{other.slug}/review-policy"
              )
   end
 end

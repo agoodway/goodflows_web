@@ -16,7 +16,8 @@ defmodule GoodFlows.ChangeRequests.Grading do
   A run counts at head H (`counts?/4`) when it is `final`, clean, has no
   `merge_result`, grades a graded set's digest with that set's source, and
   its commit is H or appears in H's `git-facts.commits` with every later
-  commit changing only files that match `evidence.ignore_paths`.
+  commit changing only files that match `evidence.ignore_paths` or
+  `GoodFlows.ReviewPolicies.Document.builtin_ignore_paths/0`.
   Merge-result runs (`merge_result_runs/3`) never count at the head; they
   decide only the merge-result check of a leased change request.
   """
