@@ -115,6 +115,7 @@ On a `draft` or `open` change request, an item whose answers include `approve` a
 
 ### Requirement: An approved item offers Unapprove
 On a `draft` or `open` change request, an item with a current `approve` at the head, of a kind other than `scenario_set_approval` and `diff_set_weakened`, SHALL offer Unapprove in place of Approve to a member who may answer it. Unapprove MUST withdraw the approval at the head the page showed without asking for confirmation. When the withdrawal is refused the page SHALL say why and show the item as it is at the current head. The item's other answers SHALL stay offered.
+
 ### Requirement: The detail page shows the review count and open tasks
 For a change request in state `draft` or `open`, the detail page SHALL show the number of items cleared of the total, and every `open` task of the change request with its item, answer, note and creator.
 
@@ -397,3 +398,6 @@ On a change request's detail page, the change id SHALL link to the stored change
 #### Scenario: No stored change
 - **WHEN** a member opens a change request whose change id has no stored change in the project
 - **THEN** the change id is plain text with no link
+
+### Requirement: The verdict panel says when a reviewer's request blocks merging
+For a `draft` or `open` change request whose stored verdict is `blocked` with `review.requested_changes` above 0, the verdict panel SHALL say that a reviewer asked for changes, give the number of items, and lead to those items, which stay listed after their tasks are marked done, in addition to what the panel shows today.

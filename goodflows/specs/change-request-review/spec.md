@@ -394,3 +394,15 @@ A signed-in account member SHALL be able to withdraw the current `approve` answe
 #### Scenario: Withdrawing the last approval takes the verdict back to needs_review
 - **WHEN** a member withdraws the only approval of the only item of a `mergeable` verdict
 - **THEN** the item has no answer at the head and the verdict is `needs_review` with 0 of 1 cleared
+
+### Requirement: A requested change blocks a needs_review verdict
+When the verdict rules give `needs_review` and at least one packet item other than `scenario_set_approval` has a current `request_change` or `reject` answer at the head, the stored verdict state SHALL be `blocked`. The verdict's `reasons` SHALL stay exactly as the rules give them. A verdict the rules give as `pending` or `blocked` SHALL keep that state, and the `mergeable` resolution for fully cleared items SHALL keep today's behavior.
+
+### Requirement: The verdict's review object counts requested changes
+Every verdict the API returns SHALL carry `review.requested_changes`, the number of packet items other than `scenario_set_approval` whose current answer at the head is `request_change` or `reject`. It SHALL be `0` when there are none, when the stored `review` predates this change, and when the stored `review` is missing. A change request with no stored verdict SHALL keep returning a null verdict, and `GET` verdict SHALL keep its `404`. `items` and `cleared` SHALL keep their meaning and values.
+
+### Requirement: The block follows the current answers at the head
+A block from requested changes SHALL last while a packet item other than `scenario_set_approval` has a current `request_change` or `reject` answer at the head, and SHALL lift when none does: after a new head, an `approve` or `choose` answer replacing it, a new diff set version superseding it, or the item leaving the packet. Reporting an earlier head again SHALL bring back that head's block. Marking a task done MUST NOT change the verdict.
+
+### Requirement: Active verdicts are recomputed once after deploy
+After this change is deployed, every `draft` or `open` change request SHALL be recomputed once, so one that already holds a `request_change` or `reject` answer at its head reads `blocked` without waiting for another event. A second run with no input change in between MUST change no field that `verdict_changed` compares and MUST record no `verdict_changed` event.
