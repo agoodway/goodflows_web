@@ -1087,7 +1087,7 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
       assert [%Answer{answer: "approve", channel: "dashboard"}] = Repo.all(Answer)
     end
 
-    test "choose drop stores choose with option drop", ctx do
+    test "choose drop stores choose with option drop, then Withdraw choice clears it", ctx do
       cr = create!(ctx)
 
       one_way!(ctx, cr.number, sha(1), %{
@@ -1110,6 +1110,15 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
 
       assert [%Answer{answer: "choose", option: "drop", channel: "dashboard"}] = Repo.all(Answer)
       assert has_element?(view, "##{question_id}-answer", "Option drop")
+      refute has_element?(view, "##{question_id}-choose")
+      assert has_element?(view, "##{question_id}-request_change")
+      assert has_element?(view, "##{question_id}-unapprove[aria-label^='Withdraw choice']")
+
+      view |> element("##{question_id}-unapprove") |> render_click()
+
+      assert [%Answer{superseded_at: %DateTime{}}] = Repo.all(Answer)
+      refute has_element?(view, "##{question_id}-answer")
+      assert has_element?(view, "##{question_id}-choose")
     end
 
     test "request change with an empty note shows the field error and stores nothing", ctx do
