@@ -5,6 +5,8 @@ base: 180c7842ba7a896c6af35ca557df53d999b0050a
 deltas:
   "review-policy": 910cd7053800d4decbe459e3df517812d6ed476a00d358176d1ee34e59c29ec4
 files:
+  ".agents/skills/verify-goodflows/features/change-requests-api.md": 13b779564c0d00e075c20590ed5db214b80786c9c5608381dc0f4fc38b2a4fac
+  ".agents/skills/verify-goodflows/features/review-policy.md": 5257159290dd3a69e9ec842e00bc685aaa155f6f6ad6d7cad255b31f8911675a
   "app/lib/good_flows/change_requests/grading.ex": 7fd42641f7c7b7350f6202d6f6a967f45cd32d0da09e7026351db8dbad5f0800
   "app/lib/good_flows/change_requests/rules.ex": d8afeed67d13beb2804e35ef91f829bd35e827a9ef6a285ad6221401defe8535
   "app/lib/good_flows/feature_index.ex": 51f4ab878b85aec787fb3fb95f55295b8480772905b7ba9726a5795ab39c90b0
@@ -19,8 +21,7 @@ files:
   "app/test/good_flows_web/controllers/api/v1/review_controller_test.exs": 0f8886fa6cba4ecbb6af58d33400c39ad262d4826bf29c114bb10cd70372844b
   "app/test/good_flows_web/controllers/api/v1/review_policy_controller_test.exs": f9c37bfbae2e2229fdc83bc97f6aacfd007cac8c58a73d9f76bf00c73d493d53
   "app/test/good_flows_web/live/review_policy_live_test.exs": 588027fb18656e6e59056b8bb52e3d372526f6793ef8780d8cce37e9755af914
-open:
-  - "other capability specs name only evidence.ignore_paths | question | .goodflows/build/ignore-goodflows-change-files/verify-bars-1.md | verify-runs:239, change-requests:773 and feature-index:69 describe ignoring as matching evidence.ignore_paths only; MODIFY them to say 'evidence.ignore_paths or the built-in ignored paths'? | Recommend: no; the review-policy requirement says the built-ins are treated as part of evidence.ignore_paths, which keeps them consistent"
+open: []
 ---
 
 # Verification: ignore-goodflows-change-files

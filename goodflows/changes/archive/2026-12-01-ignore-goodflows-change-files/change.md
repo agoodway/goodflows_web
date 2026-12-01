@@ -1,7 +1,7 @@
 ---
 format: goodflows-change/1
 id: ignore-goodflows-change-files
-status: approved
+status: archived
 size: small
 door: two_way
 capabilities: [review-policy]
