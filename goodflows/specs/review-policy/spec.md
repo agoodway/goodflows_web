@@ -55,7 +55,7 @@ A project with no written version SHALL have current version `0`: a default that
 - `claims`: `one_way_door` `needs_review`, `min_proof_level` `ran`, `open_items` `needs_review`.
 - `paths` `[]`, because sensitive paths depend on the project's language and layout.
 - `size`: `max_changed_files` `40`, `max_changed_lines` `1500`.
-- `coverage`: `unmapped_areas` and `undriven_features` `ignore`, `ignore_paths` `[]`.
+- `coverage`: `unmapped_areas` and `undriven_features` `ignore`, `ignore_paths` `["**/*.md", "**/*.txt", "**/*.toml", "**/*.yaml", "**/*.yml", "**/*.ini", "**/*.cfg", "**/*.conf", "goodflows/changes/**"]`.
 - `merge`: `lease_ttl` `10m`, `regrade_merge_result` true. The merge-result check applies only to a change request whose verdict grades a scenario set, so version 0 needs no merge-result run either.
 
 #### Scenario: New project
@@ -275,7 +275,7 @@ When a policy omits `scenarios.diff_only`, including policy version 0, its `effe
 - **THEN** `effective.scenarios.diff_only` is `needs_review` and `active_settings` contains `scenarios.diff_only`
 
 ### Requirement: The policy accepts coverage.ignore_paths
-A `review-policy/1` document SHALL accept the optional key `coverage.ignore_paths`: a list of at most 100 globs under the same glob rules as `evidence.ignore_paths`. When it is omitted the effective value SHALL be `[]`, and version 0 SHALL have `[]`. A value that is not such a list MUST be refused with `422` on that key. `active_settings` SHALL list `coverage.ignore_paths`.
+A `review-policy/1` document SHALL accept the optional key `coverage.ignore_paths`: a list of at most 100 globs under the same glob rules as `evidence.ignore_paths`. When it is omitted the effective value SHALL be version 0's value, also for a version stored before that value changed, and no stored version is rewritten. A value that is not such a list MUST be refused with `422` on that key. `active_settings` SHALL list `coverage.ignore_paths`.
 
 ### Requirement: coverage.ignore_paths leaves files out of the feature mapping
 When the server maps a head's changed files to features, a file SHALL be left out of the mapping when its `path` and, for a rename or copy, its `old_path` each match a glob in `evidence.ignore_paths` or `coverage.ignore_paths`. A file left out of the mapping MUST NOT add an `unmapped_area` reason, MUST NOT map to a feature, MUST NOT appear in the verdict's coverage `unmapped_areas`, and MUST NOT be listed among the changed paths of an `undriven_feature` review item.
