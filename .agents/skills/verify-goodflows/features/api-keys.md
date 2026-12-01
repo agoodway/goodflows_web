@@ -41,7 +41,7 @@ Preconditions:
 - Baseline state, and `$C login` succeeded.
 - Acme Corp has no API keys (true for a fresh launch).
 
-- **Open the page.** Run `$C browser open "$GF_URL/dashboard"`, `$C browser wait --url '**/dashboard/accounts/*'`, `$C browser click '#sidebar a[href$="/api-keys"]'`, and `$C browser wait '#api-keys-empty'`. The heading reads `API keys` and the card reads `No API keys yet`.
+- **Open the page.** Run `$C browser open "$GF_URL/dashboard"`, `$C browser wait --url '**/dashboard/accounts/*'`, `$C browser click '#sidebar a[href$="/api-keys"]'`, `$C browser wait '#api-keys-empty'`, and `$C browser wait --fn "document.querySelector('[data-phx-main]')?.classList.contains('phx-connected')"` (see Gotchas). The heading reads `API keys` and the card reads `No API keys yet`.
 - **Open the create modal.** Run `$C browser click '#empty-new-key-btn'` and `$C browser wait '#create-key-form'`. A dialog titled `Create API key` shows `Name` (`#api_key_name`), `Access` (`#api_key_type`, options `Read only (public key)` and `Read and write (private key)`), and `Expires at (UTC, optional)` (`#api_key_expires_at`). `$C browser press Escape` closes it with nothing stored.
 - **Validation.** Reopen the dialog and submit it with an empty name: `can't be blank` appears and the dialog stays open. Fill a name, set a past expiry (see Gotchas), and submit: `must be in the future` appears and no row is stored.
 - **Fill and submit.** Run `$C browser fill '#api_key_name' "verify-private"`, `$C browser select '#api_key_type' private`, then `$C browser click '#create-key-form button[type=submit]'` and `$C browser wait '#token-display-modal'`. The `Your new API key` dialog shows a token starting with `sk_`, with the warning `Copy the key now. It is not shown again.`
@@ -54,8 +54,9 @@ Preconditions:
 
 ## Gotchas
 
+- The sidebar's `API keys` link is a plain `href`, so it loads the page from scratch. `#api-keys-empty` is in the static render, before LiveView connects, and a click on `#empty-new-key-btn` in that window is dropped: in a proof run the first click was lost 4 times of 4, and the dialog never opened. Wait for `phx-connected` on `[data-phx-main]` as the first step does; with that wait it opened 3 times of 3. The same holds for any `phx-click` right after a full page load.
 - `find role button --name "Create key"` matches both the page button and the modal's submit, and the open modal covers the page button. Submit with `#create-key-form button[type=submit]`.
-- The empty state's button is `#empty-new-key-btn`, and once a key exists the header's button is `#new-key-btn`. Use the one for the current state. A combined selector such as `'#empty-new-key-btn, #new-key-btn'` did not open the modal in a proof run.
+- The empty state's button is `#empty-new-key-btn`, and once a key exists the header's button is `#new-key-btn`. The combined selector `'#empty-new-key-btn, #new-key-btn'` opens the modal in either state once the page is connected (6 times of 6 in a proof run). An earlier run where it failed had clicked before LiveView connected, the race described above.
 - The token is only readable while `#token-display-modal` is open. Export it before choosing `Done`; it cannot be recovered afterwards.
 - Revoking a row updates the stream in place: the `Last used` cell shows a time when the key was used before it was revoked. Assert the `Status` cell, not the column positions.
 - `Revoke` buttons are `revoke-<uuid>` with the accessible name `Revoke <key name>`. New keys go to the top of the table, so the first `revoke-` button is the newest key. Pick the button by name. `button[id^="revoke-"]` also matches `#revoke-confirm-modal` while it is open.
