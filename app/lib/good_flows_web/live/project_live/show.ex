@@ -55,8 +55,8 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
            active_nav: :projects,
            project: project,
            breadcrumbs: [
-             %{label: "Dashboard", to: ~p"/dashboard/accounts/#{account.id}"},
-             %{label: "Projects", to: ~p"/dashboard/accounts/#{account.id}/projects"},
+             %{label: "Dashboard", to: ~p"/dashboard/accounts/#{account.slug}"},
+             %{label: "Projects", to: ~p"/dashboard/accounts/#{account.slug}/projects"},
              Breadcrumbs.project(account, project, current_page?: true)
            ],
            refresh_scheduled: false
@@ -67,7 +67,7 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
         {:ok,
          socket
          |> put_flash(:error, "Project not found")
-         |> push_navigate(to: ~p"/dashboard/accounts/#{account.id}/projects")}
+         |> push_navigate(to: ~p"/dashboard/accounts/#{account.slug}/projects")}
     end
   end
 
@@ -109,7 +109,7 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
             size="sm"
             icon="hero-scale"
             navigate={
-              ~p"/dashboard/accounts/#{@current_account.id}/projects/#{@project.slug}/review-policy"
+              ~p"/dashboard/accounts/#{@current_account.slug}/projects/#{@project.slug}/review-policy"
             }
           >
             Review policy
@@ -122,7 +122,7 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
           <.text_link
             id="change-requests-link"
             navigate={
-              ~p"/dashboard/accounts/#{@current_account.id}/projects/#{@project.slug}/change-requests"
+              ~p"/dashboard/accounts/#{@current_account.slug}/projects/#{@project.slug}/change-requests"
             }
           >
             <span class="normal-case tracking-normal">All change requests</span>
@@ -151,7 +151,7 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
               <span class="font-mono text-xs text-muted">#{cr.number}</span>
               <.link
                 navigate={
-                  ~p"/dashboard/accounts/#{@current_account.id}/projects/#{@project.slug}/change-requests/#{cr.number}"
+                  ~p"/dashboard/accounts/#{@current_account.slug}/projects/#{@project.slug}/change-requests/#{cr.number}"
                 }
                 class="min-w-0 break-words font-medium hover:underline"
               >
@@ -199,7 +199,7 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
               <span class="flex min-w-0 flex-wrap items-center gap-2">
                 <.link
                   navigate={
-                    ~p"/dashboard/accounts/#{@current_account.id}/projects/#{@project.slug}/changes/#{change.change_id}"
+                    ~p"/dashboard/accounts/#{@current_account.slug}/projects/#{@project.slug}/changes/#{change.change_id}"
                   }
                   class="min-w-0 break-all font-mono text-sm font-medium hover:underline"
                 >
@@ -232,7 +232,7 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
               <.button
                 id="runs-empty-api-keys"
                 variant="outline"
-                navigate={~p"/dashboard/accounts/#{@current_account.id}/api-keys"}
+                navigate={~p"/dashboard/accounts/#{@current_account.slug}/api-keys"}
               >
                 API keys
               </.button>
@@ -316,11 +316,11 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
   end
 
   defp changes_path(account, project),
-    do: ~p"/dashboard/accounts/#{account.id}/projects/#{project.slug}/changes"
+    do: ~p"/dashboard/accounts/#{account.slug}/projects/#{project.slug}/changes"
 
   defp runs_path(account, project, filters \\ %{}),
-    do: ~p"/dashboard/accounts/#{account.id}/projects/#{project.slug}/runs?#{filters}"
+    do: ~p"/dashboard/accounts/#{account.slug}/projects/#{project.slug}/runs?#{filters}"
 
   defp run_path(account, project, run),
-    do: ~p"/dashboard/accounts/#{account.id}/projects/#{project.slug}/runs/#{run.run_id}"
+    do: ~p"/dashboard/accounts/#{account.slug}/projects/#{project.slug}/runs/#{run.run_id}"
 end

@@ -37,7 +37,7 @@ defmodule GoodFlowsWeb.Schemas.ChangeRequest do
         format: :uri,
         description:
           "The absolute URL of this change request's page in the web app " <>
-            "(`/dashboard/accounts/{account_id}/projects/{project}/change-requests/{number}`), " <>
+            "(`/dashboard/accounts/{account_slug}/projects/{project}/change-requests/{number}`), " <>
             "built from the server's public endpoint. Opening it needs a signed-in member of the account"
       },
       title: %Schema{type: :string},

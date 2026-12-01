@@ -20,7 +20,7 @@ defmodule GoodFlowsWeb.TestReportLive.ShowTest do
     %{account: account, project: project}
   end
 
-  defp run_path(ctx), do: "/dashboard/accounts/#{ctx.account.id}/projects/web/runs/#{@run_id}"
+  defp run_path(ctx), do: "/dashboard/accounts/#{ctx.account.slug}/projects/web/runs/#{@run_id}"
   defp report_path(ctx, id, query \\ ""), do: "#{run_path(ctx)}/reports/#{id}#{query}"
 
   defp selected(outcome),

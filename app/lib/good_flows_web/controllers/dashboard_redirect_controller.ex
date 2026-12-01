@@ -12,7 +12,7 @@ defmodule GoodFlowsWeb.DashboardRedirectController do
 
     case AccountContext.get_default_account(user, get_session(conn)) do
       {:ok, account} ->
-        redirect(conn, to: ~p"/dashboard/accounts/#{account.id}")
+        redirect(conn, to: ~p"/dashboard/accounts/#{account.slug}")
 
       {:error, :no_accounts} ->
         conn

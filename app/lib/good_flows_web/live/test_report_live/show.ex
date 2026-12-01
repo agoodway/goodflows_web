@@ -38,8 +38,8 @@ defmodule GoodFlowsWeb.TestReportLive.Show do
   @impl true
   def mount(%{"slug" => slug, "run_id" => run_id, "id" => id}, _session, socket) do
     account = socket.assigns.current_account
-    projects = ~p"/dashboard/accounts/#{account.id}/projects"
-    run_path = ~p"/dashboard/accounts/#{account.id}/projects/#{slug}/runs/#{run_id}"
+    projects = ~p"/dashboard/accounts/#{account.slug}/projects"
+    run_path = ~p"/dashboard/accounts/#{account.slug}/projects/#{slug}/runs/#{run_id}"
 
     with {:project, {:ok, project}} <- {:project, Projects.get_project(account, slug)},
          {:ok, details} <- TestReports.get_report(account, project, run_id, id) do
@@ -53,10 +53,10 @@ defmodule GoodFlowsWeb.TestReportLive.Show do
          run_id: run_id,
          run_path: run_path,
          breadcrumbs: [
-           %{label: "Dashboard", to: ~p"/dashboard/accounts/#{account.id}"},
+           %{label: "Dashboard", to: ~p"/dashboard/accounts/#{account.slug}"},
            %{label: "Projects", to: projects},
            Breadcrumbs.project(account, project),
-           %{label: "Runs", to: ~p"/dashboard/accounts/#{account.id}/projects/#{slug}/runs"},
+           %{label: "Runs", to: ~p"/dashboard/accounts/#{account.slug}/projects/#{slug}/runs"},
            %{label: String.slice(run_id, 0, 8), to: run_path},
            %{label: "Report #{report.job}"}
          ],
@@ -426,7 +426,7 @@ defmodule GoodFlowsWeb.TestReportLive.Show do
         v in ["", nil] or {k, v} in [{"sort", "order"}, {"page", 1}]
       end)
 
-    ~p"/dashboard/accounts/#{assigns.current_account.id}/projects/#{assigns.project.slug}/runs/#{assigns.run_id}/reports/#{assigns.report.id}?#{params}"
+    ~p"/dashboard/accounts/#{assigns.current_account.slug}/projects/#{assigns.project.slug}/runs/#{assigns.run_id}/reports/#{assigns.report.id}?#{params}"
   end
 
   defp warnings(details, report) do

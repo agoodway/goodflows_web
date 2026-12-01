@@ -221,7 +221,7 @@ defmodule GoodFlowsWeb.Layouts do
   end
 
   defp account_dashboard_path(nil), do: ~p"/dashboard"
-  defp account_dashboard_path(account), do: ~p"/dashboard/accounts/#{account.id}"
+  defp account_dashboard_path(account), do: ~p"/dashboard/accounts/#{account.slug}"
 
   @doc """
   Provides dark vs light theme toggle based on themes defined in app.css.

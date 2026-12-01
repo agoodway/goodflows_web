@@ -21,7 +21,7 @@ defmodule GoodFlowsWeb.ProjectLive.Index do
        page_title: "Projects",
        active_nav: :projects,
        breadcrumbs: [
-         %{label: "Dashboard", to: ~p"/dashboard/accounts/#{account.id}"},
+         %{label: "Dashboard", to: ~p"/dashboard/accounts/#{account.slug}"},
          %{label: "Projects"}
        ],
        can_manage?: manager?(socket),
@@ -60,7 +60,7 @@ defmodule GoodFlowsWeb.ProjectLive.Index do
         <:col :let={{_id, project}} label="Slug" class="font-mono font-medium">
           <.text_link
             id={"project-#{project.id}"}
-            navigate={~p"/dashboard/accounts/#{@current_account.id}/projects/#{project.slug}"}
+            navigate={~p"/dashboard/accounts/#{@current_account.slug}/projects/#{project.slug}"}
           >
             {project.slug}
           </.text_link>

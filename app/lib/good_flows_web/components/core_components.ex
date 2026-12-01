@@ -1382,7 +1382,7 @@ defmodule GoodFlowsWeb.CoreComponents do
   ## Examples
 
       <.breadcrumbs items={[
-        %{label: "Dashboard", to: ~p"/dashboard/accounts/\#{@account.id}"},
+        %{label: "Dashboard", to: ~p"/dashboard/accounts/\#{@account.slug}"},
         %{label: "API keys"}
       ]} />
   """

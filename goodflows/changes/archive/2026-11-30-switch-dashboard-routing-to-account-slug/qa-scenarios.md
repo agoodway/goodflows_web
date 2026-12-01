@@ -2,7 +2,7 @@
 format: qa-scenarios/2
 source: intent
 change: "switch-dashboard-routing-to-account-slug"
-specs: 465c39f
+specs: "4720623"
 review: null
 scenarios:
   - id: 1
@@ -75,6 +75,13 @@ scenarios:
       - capability: "account-dashboard-routing"
         requirement: "Account dashboard URLs name the account by slug"
         implied: true
+  - id: 8
+    name: "Another account's project is not found under your slug"
+    priority: must
+    covers:
+      - capability: "change-request-dashboard"
+        requirement: "Unknown projects and change requests redirect"
+        scenario: "Project of another account"
 ---
 
 # QA: switch-dashboard-routing-to-account-slug
@@ -129,3 +136,8 @@ Run against a local server with these accounts created on top of the seeds (susp
 
 1. Give U membership in an active account whose slug is `3f2a9c10-1d3a-4c55-9f0e-6a1b2c3d4e5f`, then open `/dashboard/accounts/3f2a9c10-1d3a-4c55-9f0e-6a1b2c3d4e5f`.
    - Expect: that account's dashboard is shown.
+
+### 8. Another account's project is not found under your slug (Must)
+
+1. Give Other a project with slug `elsewhere`, which Acme does not have. Signed in as U, open `/dashboard/accounts/acme/projects/elsewhere/change-requests`.
+   - Expect: redirect to `/dashboard/accounts/acme/projects` with the flash `Project not found`; none of Other's change requests are shown.

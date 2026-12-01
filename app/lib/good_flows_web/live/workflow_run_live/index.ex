@@ -76,8 +76,8 @@ defmodule GoodFlowsWeb.WorkflowRunLive.Index do
            active_nav: :projects,
            project: project,
            breadcrumbs: [
-             %{label: "Dashboard", to: ~p"/dashboard/accounts/#{account.id}"},
-             %{label: "Projects", to: ~p"/dashboard/accounts/#{account.id}/projects"},
+             %{label: "Dashboard", to: ~p"/dashboard/accounts/#{account.slug}"},
+             %{label: "Projects", to: ~p"/dashboard/accounts/#{account.slug}/projects"},
              Breadcrumbs.project(account, project),
              %{label: "Runs"}
            ],
@@ -91,7 +91,7 @@ defmodule GoodFlowsWeb.WorkflowRunLive.Index do
         {:ok,
          socket
          |> put_flash(:error, "Project not found")
-         |> push_navigate(to: ~p"/dashboard/accounts/#{account.id}/projects")}
+         |> push_navigate(to: ~p"/dashboard/accounts/#{account.slug}/projects")}
     end
   end
 
@@ -182,7 +182,7 @@ defmodule GoodFlowsWeb.WorkflowRunLive.Index do
             <.button
               id="empty-api-keys"
               variant="outline"
-              navigate={~p"/dashboard/accounts/#{@current_account.id}/api-keys"}
+              navigate={~p"/dashboard/accounts/#{@current_account.slug}/api-keys"}
             >
               API keys
             </.button>
@@ -481,9 +481,9 @@ defmodule GoodFlowsWeb.WorkflowRunLive.Index do
     query =
       for name <- @filters_in_api_order, value = filters[name], value != nil, do: {name, value}
 
-    ~p"/dashboard/accounts/#{account.id}/projects/#{project.slug}/runs?#{query}"
+    ~p"/dashboard/accounts/#{account.slug}/projects/#{project.slug}/runs?#{query}"
   end
 
   defp run_path(account, project, run),
-    do: ~p"/dashboard/accounts/#{account.id}/projects/#{project.slug}/runs/#{run.run_id}"
+    do: ~p"/dashboard/accounts/#{account.slug}/projects/#{project.slug}/runs/#{run.run_id}"
 end

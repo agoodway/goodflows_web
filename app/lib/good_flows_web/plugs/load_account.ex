@@ -1,7 +1,7 @@
 defmodule GoodFlowsWeb.Plugs.LoadAccount do
   @moduledoc """
-  Loads the account named by the `account_id` path param, verifying the
-  current user is a member, and remembers it as the session's
+  Loads the account named by the `account_slug` path param, verifying the
+  current user is a member, and remembers its ID as the session's
   `last_account_id`. Must run after `:require_authenticated_user`.
   """
   @behaviour Plug
@@ -17,7 +17,7 @@ defmodule GoodFlowsWeb.Plugs.LoadAccount do
   def call(conn, _opts) do
     user = conn.assigns.current_scope.user
 
-    case AccountContext.get_account_for_user(user, conn.params["account_id"]) do
+    case AccountContext.get_account_for_user_by_slug(user, conn.path_params["account_slug"]) do
       {:ok, account} ->
         conn
         |> assign(:current_account, account)

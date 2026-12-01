@@ -48,7 +48,7 @@ defmodule GoodFlowsWeb.StoredChangeComponents do
         <.button
           id={"#{@id}-api-keys"}
           variant="outline"
-          navigate={~p"/dashboard/accounts/#{@account.id}/api-keys"}
+          navigate={~p"/dashboard/accounts/#{@account.slug}/api-keys"}
         >
           API keys
         </.button>

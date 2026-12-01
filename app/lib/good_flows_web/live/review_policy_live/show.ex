@@ -85,8 +85,8 @@ defmodule GoodFlowsWeb.ReviewPolicyLive.Show do
            project: project,
            emails: Accounts.member_emails(account),
            breadcrumbs: [
-             %{label: "Dashboard", to: ~p"/dashboard/accounts/#{account.id}"},
-             %{label: "Projects", to: ~p"/dashboard/accounts/#{account.id}/projects"},
+             %{label: "Dashboard", to: ~p"/dashboard/accounts/#{account.slug}"},
+             %{label: "Projects", to: ~p"/dashboard/accounts/#{account.slug}/projects"},
              Breadcrumbs.project(account, project),
              %{label: "Review policy"}
            ],
@@ -97,7 +97,7 @@ defmodule GoodFlowsWeb.ReviewPolicyLive.Show do
         {:ok,
          socket
          |> put_flash(:error, "Project not found")
-         |> push_navigate(to: ~p"/dashboard/accounts/#{account.id}/projects")}
+         |> push_navigate(to: ~p"/dashboard/accounts/#{account.slug}/projects")}
     end
   end
 
@@ -404,9 +404,9 @@ defmodule GoodFlowsWeb.ReviewPolicyLive.Show do
     do: Map.get(emails, id, "a former member")
 
   defp policy_path(account, project),
-    do: ~p"/dashboard/accounts/#{account.id}/projects/#{project.slug}/review-policy"
+    do: ~p"/dashboard/accounts/#{account.slug}/projects/#{project.slug}/review-policy"
 
   defp policy_path(account, project, version),
     do:
-      ~p"/dashboard/accounts/#{account.id}/projects/#{project.slug}/review-policy?#{%{version: version}}"
+      ~p"/dashboard/accounts/#{account.slug}/projects/#{project.slug}/review-policy?#{%{version: version}}"
 end
