@@ -403,7 +403,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
           <span class="inline-flex flex-wrap items-center gap-2">
             <.state_badge state={@change_request.state} />
             <span :if={@shown && @active?} id="header-verdict">
-              <.verdict_badge state={@shown.state} />
+              <.verdict_badge state={@shown.state} draft={@change_request.state == "draft"} />
             </span>
             <span class="inline-flex flex-wrap items-center gap-1">
               <.tag>{@change_request.source_branch}</.tag>

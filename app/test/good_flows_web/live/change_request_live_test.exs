@@ -365,7 +365,7 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
       facts!(ctx.sk_conn, ctx.slug, cr.number, sha(1))
       claims!(ctx.sk_conn, ctx.slug, cr.number, sha(1), %{"cr" => cr.number})
       {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
-      assert has_element?(view, "#header-verdict", "Mergeable")
+      assert has_element?(view, "#header-verdict", "Mergeable once ready")
 
       assert has_element?(
                view,
@@ -375,6 +375,11 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
 
       assert has_element?(view, "#no-items")
       refute has_element?(view, "#review-summary")
+
+      ready!(ctx, cr.number)
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+      assert has_element?(view, "#header-verdict", "Mergeable")
+      refute has_element?(view, "#header-verdict", "once ready")
 
       merge!(ctx, cr.number)
       {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))

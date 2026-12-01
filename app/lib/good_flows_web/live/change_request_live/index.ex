@@ -121,7 +121,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Index do
             id={"verdict-#{cr.number}"}
             class="flex flex-col items-start gap-1"
           >
-            <.verdict_badge state={row_verdict(cr)} />
+            <.verdict_badge state={row_verdict(cr)} draft={cr.state == "draft"} />
             <span
               :if={cr.state == "merged" and cr.merged_without_mergeable_verdict}
               id={"merged-unmergeable-#{cr.number}"}
