@@ -56,6 +56,11 @@ paths:
   - "app/lib/good_flows/release.ex"
   - "app/rel/overlays/bin/recompute_verdicts"
   - "app/test/good_flows_web/controllers/api/v1/requested_changes_test.exs"
+  - "app/test/good_flows_web/controllers/api/v1/review_carry_test.exs"
+  - "app/test/support/fixtures/change_request_fixtures.ex"
+  - "app/priv/repo/migrations/*_add_carry_fields_to_review_answers.exs"
+  - "goodflows/changes/carry-review-answers-on-identical-diff/**"
+  - "goodflows/changes/archive/*-carry-review-answers-on-identical-diff/**"
 ---
 
 # Change requests API
@@ -69,7 +74,7 @@ An agent takes a branch through a change request, the record that replaces a pul
 - `cr-scenarios` uploads a `qa-scenarios/2` diff set as version 1 of the change request's diff set.
 - `cr-claims` uploads the `change-claims/2` claims file for the head and turns its questions and weak proofs into review items.
 - `cr-ready` moves the draft to `open`.
-- `cr-review` lists the items that need a person, each with the answer commands it allows, and records answers bound to the head. A current `request_change` or `reject` answer at the head turns a `needs_review` verdict `blocked` (a `pending` one stays `pending`) without adding a reason, and the verdict's `review` counts them as `requested_changes`; approving the item again, or a new head, lifts the block.
+- `cr-review` lists the items that need a person, each with the answer commands it allows, and records answers bound to the head. A current `request_change` or `reject` answer at the head turns a `needs_review` verdict `blocked` (a `pending` one stays `pending`) without adding a reason, and the verdict's `review` counts them as `requested_changes`; approving the item again, or a new head, lifts the block. When a new head's Git facts carry the same `diff.patch_id` as the head they replaced, each current `approve` or `choose` answer on an unchanged item carries to the new head, credited to the same person, with channel `carried` and a `carried_from` naming the earlier head; a different or missing `diff.patch_id` carries nothing, and a malformed one gets 422.
 - `cr-lease` takes the target branch's merge slot for a mergeable head and prints a lease id.
 - `cr-merged` records the merge with the verdict at merge and frees the lease.
 - `cr-claims-invalid` refuses a claims file the server cannot accept, such as one with an integer question `id`, with 422 and stores nothing.
