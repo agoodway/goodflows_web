@@ -40,9 +40,9 @@ defmodule GoodFlowsWeb.Api.V1.EventController do
 
     With `change_request`, only that change request's events are returned.
     When the page holds fewer than `limit` events, `next_cursor` moves past
-    the other events it examined: it is the higher of the last returned
-    `id` and the project's newest event `id` read no later than the page,
-    or `after` when there is neither. It never passes a matching event the
+    the other events it examined: it is the highest of `after`, the last
+    returned `id` and the project's newest event `id` read no later than
+    the page, so it never falls below `after`. It never passes a matching event the
     page did not return. A filtered read with `wait` keeps waiting past
     other change requests' events and returns as soon as a matching event
     commits, or with an empty page when `wait` passes.

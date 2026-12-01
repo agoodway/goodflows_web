@@ -129,6 +129,9 @@ defmodule GoodFlowsWeb.Api.V1.WebhookControllerTest do
             {%{"url" => "ftp://hooks.example.com/hook"}, "url"},
             {%{"url" => "not a url"}, "url"},
             {%{"url" => "https:///path"}, "url"},
+            {%{"url" => "https://user:pass@hooks.example.com/hook"}, "url"},
+            {%{"url" => "https://user@hooks.example.com/hook"}, "url"},
+            {%{"url" => "https://@hooks.example.com/hook"}, "url"},
             {%{"url" => "https://hooks.example.com/" <> String.duplicate("a", 2030)}, "url"},
             {%{"url" => 5}, "url"},
             {%{}, "url"}
@@ -153,6 +156,47 @@ defmodule GoodFlowsWeb.Api.V1.WebhookControllerTest do
              |> json_response(201)
     end
 
+    test "the body follows the strict-JSON rules", ctx do
+      url = hook_url()
+
+      for {body, content_type, status} <- [
+            {~s({"url":"#{url}","pad":"#{String.duplicate("a", 65_536)}"}), "application/json",
+             413},
+            {~s({"url":"#{url}"}), "text/plain", 415},
+            {{~s({"url":"#{url}"}), "gzip"}, "application/json", 415},
+            {~s({"url":"#{url}"), "application/json", 400},
+            {~s({"url":"#{url}","url":"#{url}"}), "application/json", 422},
+            {~s({"url":"#{url}","types":["\\u0000"]}), "application/json", 422},
+            {~s({"url":"#{url}","change_request":9007199254740992}), "application/json", 422},
+            {~s({"url":"#{url}","x":[[[[[[[[1]]]]]]]]}), "application/json", 422}
+          ] do
+        {body, encoding} = if is_tuple(body), do: body, else: {body, "identity"}
+
+        conn =
+          ctx.sk_conn
+          |> put_req_header("content-type", content_type)
+          |> put_req_header("content-encoding", encoding)
+          |> post(path(ctx), body)
+
+        assert conn.status == status, "#{content_type} #{status}: got #{conn.status}"
+
+        if status == 422,
+          do: assert(Map.keys(json_response(conn, 422)["errors"]) == ["body"])
+      end
+
+      assert count() == 0
+
+      # Just under the 64 KiB limit is read, not refused: the pad key then fails as unknown.
+      pad = String.duplicate("a", 65_536 - 100 - byte_size(url))
+      body = ~s({"url":"#{url}","pad":"#{pad}"})
+      assert byte_size(body) < 65_536
+
+      conn =
+        ctx.sk_conn |> put_req_header("content-type", "application/json") |> post(path(ctx), body)
+
+      refute conn.status == 413
+    end
+
     test "a URL of exactly 2048 bytes is accepted", ctx do
       prefix = "https://hooks.example.com/"
       url = prefix <> String.duplicate("a", 2048 - byte_size(prefix))
@@ -169,7 +213,7 @@ defmodule GoodFlowsWeb.Api.V1.WebhookControllerTest do
   end
 
   describe "limit" do
-    test "the 101st webhook is 422 under a key other than the fields; re-registering works",
+    test "the 101st webhook is 422 on detail; re-registering works",
          ctx do
       key = ctx.sk_key
 
@@ -184,8 +228,7 @@ defmodule GoodFlowsWeb.Api.V1.WebhookControllerTest do
         |> json_response(422)
         |> Map.get("errors")
 
-      assert [field] = Map.keys(errors)
-      refute field in ~w(url types change_request)
+      assert Map.keys(errors) == ["detail"]
       assert count() == 100
 
       Repo.update_all(Webhook, set: [state: "disabled", disabled_at: DateTime.utc_now()])

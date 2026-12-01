@@ -246,6 +246,15 @@ defmodule GoodFlows.ProjectEventsTest do
       assert next == other.id
     end
 
+    test "a filtered read whose after is above the newest event keeps its cursor at after",
+         ctx do
+      {:ok, other} = commit(fn -> record_on(ctx.project, 43) end)
+      after_id = other.id + 5
+
+      assert {:ok, %{events: [], next_cursor: ^after_id}} =
+               read(ctx, %{"change_request" => "42", "after" => after_id})
+    end
+
     test "the cursor never passes a matching event that has not committed yet", ctx do
       parent = self()
       seen = unboxed(fn -> record_on(ctx.project, 43) end)

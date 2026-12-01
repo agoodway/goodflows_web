@@ -14,7 +14,7 @@ defmodule GoodFlowsWeb.Schemas.WebhookRequest do
         maxLength: 2048,
         description:
           "An https URL (http only to a loopback host while the server's loopback-webhooks " <>
-            "setting is on). Compared byte for byte"
+            "setting is on), with no userinfo (`user@` or `user:pass@`). Compared byte for byte"
       },
       change_request: %Schema{
         type: :integer,

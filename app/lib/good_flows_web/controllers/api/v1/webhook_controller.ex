@@ -43,8 +43,8 @@ defmodule GoodFlowsWeb.Api.V1.WebhookController do
     replaces its `types`, makes it `active` and returns `200`; any other
     creates a webhook and returns `201`. A new webhook, or a disabled one
     registered again, receives only events recorded after the
-    registration. `url` must be `https` and at most 2048 bytes; its host
-    may not be an IP literal in a refused range. The URL is stored
+    registration. `url` must be `https`, at most 2048 bytes and without userinfo
+    (`user@` or `user:pass@`); its host may not be an IP literal in a refused range. The URL is stored
     encrypted and never returned. A project holds at most 100 webhooks,
     active or disabled; one more is `422` on `detail`.
 

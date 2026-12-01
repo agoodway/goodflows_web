@@ -1,7 +1,7 @@
 ---
 format: goodflows-change/1
 id: add-project-event-webhooks
-status: approved
+status: archived
 size: project
 door: one_way
 capabilities: [project-events, project-event-webhooks]
@@ -172,6 +172,30 @@ decisions:
     by: agent
     why: "Found while building: D7 does not define an invalid Retry-After, and retries stop 24 hours after the event, so a longer pause can never be honored; honoring one, such as an HTTP date in year 9999, would leave an active webhook never claimed while deliveries pile up toward nothing"
     rejected: ["honor any future time", "clamp the pause to 24 hours"]
+  - id: D26
+    question: "With change_request and an after above the project's newest event, where does next_cursor stay?"
+    answer: "At after: next_cursor is the highest of after, the last returned id and the newest id read before the page"
+    by: user
+    why: "Answered on change request #15 (question 1): a reader must never see its cursor move backwards"
+    rejected: ["fall back to the newest id"]
+  - id: D27
+    question: Which field carries the 422 for the 101st webhook?
+    answer: "detail, not url, types or change_request; the requirement pins it"
+    by: user
+    why: "Answered on change request #15 (question 2): the goodflows CLI and the Amp plugin retry this 422 and stop for good on 422s keyed url, types or change_request"
+    rejected: ["leave the error key unspecified"]
+  - id: D28
+    question: Does the requirement state POST /webhooks's body rules?
+    answer: "Yes: the strict-JSON rules of change request routes, with a 64 KiB limit (413, 415, 400, 422 on body)"
+    by: user
+    why: "Answered on change request #15 (question 3): the other strict-JSON routes state them"
+    rejected: ["leave them implied"]
+  - id: D29
+    question: What happens to a URL with userinfo?
+    answer: "Registration refuses it with 422 on url"
+    by: user
+    why: "Answered on change request #15 (question 4): delivery would drop the userinfo silently, so the receiver would see unauthenticated requests the registrant did not expect"
+    rejected: ["accept it and drop the userinfo at delivery"]
 left_to_builder:
   - "The storage of webhooks and pending deliveries, the job queue and its concurrency, as long as D12 holds (A3), the 100 limit holds under concurrent registrations without locking the project row that event inserts share, and a slow or failing receiver never delays delivery to another (A4): at least 10 deliveries to different webhooks run at once per node, and one receiver that never answers delays no other webhook's delivery"
   - "The exact backoff schedule within D7, as long as retries back off exponentially and stop 24 hours after the event"

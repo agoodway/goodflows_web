@@ -47,6 +47,10 @@ defmodule GoodFlows.Webhooks.Address do
 
   defp parse(url) do
     case URI.new(url) do
+      {:ok, %URI{userinfo: userinfo}} when is_binary(userinfo) ->
+        {:error,
+         "must not carry a user name or password; send the URL without the part before @ in its host"}
+
       {:ok, %URI{scheme: scheme, host: host} = uri}
       when scheme in ["http", "https"] and is_binary(host) and host != "" ->
         {:ok, %{uri | host: String.downcase(host)}}

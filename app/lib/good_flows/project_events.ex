@@ -143,8 +143,8 @@ defmodule GoodFlows.ProjectEvents do
 
   `next_cursor` is the last returned event's `id`, or `after` when none
   is returned. With `change_request` and fewer than `limit` events, it is
-  instead the higher of the last returned `id` and the project's newest
-  event `id` read before the page, or `after` when there is neither, so a
+  instead the highest of `after`, the last returned `id` and the project's
+  newest event `id` read before the page, so it never falls below `after`; a
   filtered reader moves past other change requests' events without
   passing a matching one it was not given.
   """
@@ -253,7 +253,7 @@ defmodule GoodFlows.ProjectEvents do
       case {events, newest} do
         {events, _newest} when length(events) == params.limit -> List.last(events).id
         {[], nil} -> params.cursor
-        {[], newest} -> newest
+        {[], newest} -> max(params.cursor || 0, newest)
         {events, nil} -> List.last(events).id
         {events, newest} -> max(List.last(events).id, newest)
       end
