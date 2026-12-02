@@ -30,7 +30,7 @@ Jobs in workflow `ci`, in `depends_on` order:
 
 The map comes from the config and the commands its header comments name; nobody assigned other scenarios.
 
-The binary is `goodflows` on `PATH`. `.agents/setup` installs the pinned release (0.10.0) into `/usr/local/bin`; outside an orb, install it as the [goodflows README](https://github.com/agoodway/goodflows#install) says.
+The binary is `goodflows` on `PATH`. `.agents/setup` installs the latest goodflows release into `/usr/local/bin`; outside an orb, install it as the [goodflows README](https://github.com/agoodway/goodflows#install) says.
 
 | For | Run |
 |---|---|
