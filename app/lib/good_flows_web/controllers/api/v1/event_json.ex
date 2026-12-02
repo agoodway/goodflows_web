@@ -1,6 +1,9 @@
 defmodule GoodFlowsWeb.Api.V1.EventJSON do
   @moduledoc """
-  Renders project events. Public keys (`redact?: true`) see `actor` null,
+  Renders project events. `actor` is `user_id`, `key_id` and `channel`
+  (null for an event recorded before channels were stored); it is null
+  for server-made events and for an event without a channel whose member
+  and key are both deleted. Public keys (`redact?: true`) see `actor` null,
   `note` null in `scenario_set_rejected`, `answer_recorded`,
   `task_created` and `policy_version_created` events, and `ticket` null in
   `defect_recorded` events; a field absent from an event is never added,
@@ -45,7 +48,9 @@ defmodule GoodFlowsWeb.Api.V1.EventJSON do
   defp data(%Event{data: data}, _redact?), do: data
 
   defp actor(_event, true), do: nil
-  defp actor(%Event{actor_membership_id: nil, actor_key_id: nil}, false), do: nil
+
+  defp actor(%Event{actor_membership_id: nil, actor_key_id: nil, actor_channel: nil}, false),
+    do: nil
 
   defp actor(%Event{} = event, false) do
     user_id =
@@ -54,6 +59,6 @@ defmodule GoodFlowsWeb.Api.V1.EventJSON do
         _other -> nil
       end
 
-    %{user_id: user_id, key_id: event.actor_key_id}
+    %{user_id: user_id, key_id: event.actor_key_id, channel: event.actor_channel}
   end
 end

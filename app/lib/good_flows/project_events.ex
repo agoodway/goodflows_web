@@ -73,7 +73,8 @@ defmodule GoodFlows.ProjectEvents do
   Inserts an event of `type` for the project inside the caller's
   transaction. `number` is the change request number or nil; `actor`
   (`t:GoodFlows.Review.actor/0`) is who caused it, or nil for a
-  server-made event. The event records the actor's membership and key.
+  server-made event. The event records the actor's membership, key and
+  channel.
 
   Lock order: call it after the transaction's change request row locks.
   It takes the per-project event advisory lock, held until commit, so a
@@ -85,7 +86,7 @@ defmodule GoodFlows.ProjectEvents do
   @spec record(Ecto.UUID.t(), pos_integer() | nil, String.t(), map(), Review.actor() | nil) ::
           Event.t()
   def record(project_id, number, type, data, actor) when type in @types do
-    {membership_id, key_id} = actor_ids(actor)
+    {membership_id, key_id, channel} = actor_ids(actor)
 
     lock_feed(project_id)
 
@@ -98,6 +99,7 @@ defmodule GoodFlows.ProjectEvents do
           data: data,
           actor_membership_id: membership_id,
           actor_key_id: key_id,
+          actor_channel: channel,
           inserted_at: DateTime.utc_now()
         },
         log: false
@@ -125,10 +127,14 @@ defmodule GoodFlows.ProjectEvents do
     :ok
   end
 
-  defp actor_ids(nil), do: {nil, nil}
+  defp actor_ids(nil), do: {nil, nil, nil}
 
-  defp actor_ids(%{account_user: %AccountUser{id: membership_id}, api_key: api_key}),
-    do: {membership_id, api_key && api_key.id}
+  defp actor_ids(%{
+         account_user: %AccountUser{id: membership_id},
+         api_key: api_key,
+         channel: channel
+       }),
+       do: {membership_id, api_key && api_key.id, channel}
 
   @doc """
   Reads one page of the project's events, oldest first. Params: `"after"`

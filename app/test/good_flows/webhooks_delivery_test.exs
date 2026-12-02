@@ -150,6 +150,7 @@ defmodule GoodFlows.WebhooksDeliveryTest do
       answer = Enum.find(received, &(&1["type"] == "answer_recorded"))
       assert answer["data"]["note"] == "split it"
       assert answer["actor"]["user_id"] == membership.user_id
+      assert answer["actor"]["channel"] == "dashboard"
       refute Enum.any?(received, &(&1["id"] == before.id))
 
       # An answer on another change request sends nothing.

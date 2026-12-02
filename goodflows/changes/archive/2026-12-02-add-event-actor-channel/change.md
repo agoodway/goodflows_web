@@ -1,7 +1,7 @@
 ---
 format: goodflows-change/1
 id: add-event-actor-channel
-status: approved
+status: archived
 size: small
 door: one_way
 capabilities: [project-events]

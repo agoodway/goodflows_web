@@ -1465,7 +1465,12 @@ defmodule GoodFlowsWeb.Api.V1.ReviewControllerTest do
         events(ctx.sk_conn, slug)["data"] |> Enum.filter(&(&1["type"] == "answer_recorded"))
 
       assert event["number"] == 1
-      assert event["actor"] == %{"user_id" => member.user_id, "key_id" => nil}
+
+      assert event["actor"] == %{
+               "user_id" => member.user_id,
+               "key_id" => nil,
+               "channel" => "dashboard"
+             }
     end
   end
 end

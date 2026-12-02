@@ -42,7 +42,14 @@ defmodule GoodFlowsWeb.Schemas.ProjectEvent do
       change; `number` is null)
     - `change_deleted`: `change_id` (a stored change and every version deleted; `number` is null)
 
-    `actor` has `key_id` null for an event caused by a signed-in member in the dashboard.
+    `actor` is null for server-made events. Otherwise it has `user_id`, `key_id` and
+    `channel`, the channel of the action that recorded the event: `cli` with the API key's
+    `key_id`; `dashboard` (a signed-in member in the dashboard) or `mcp` (a member through an
+    MCP client) with `key_id` null; `carried` for the `answer_recorded` event of an answer
+    carried to a new head, with the key that reported that head. `channel` is null for events
+    recorded before it was stored; treat a missing `channel` like null. After the member or key
+    is deleted, `user_id` or `key_id` is null; an event without a `channel` whose member and key
+    are both deleted has `actor` null.
     Public keys see every `note`, the `ticket` of `defect_recorded` and `actor` as null.
     Later phases may add types.
     """,
@@ -65,10 +72,18 @@ defmodule GoodFlowsWeb.Schemas.ProjectEvent do
       actor: %Schema{
         type: :object,
         nullable: true,
-        description: "Null for server-made events and for public keys",
+        description:
+          "Null for server-made events, for public keys, and for an event without a channel " <>
+            "whose member and key were deleted; user_id or key_id is null once deleted",
         properties: %{
           user_id: %Schema{type: :string, nullable: true},
-          key_id: %Schema{type: :string, nullable: true}
+          key_id: %Schema{type: :string, nullable: true},
+          channel: %Schema{
+            type: :string,
+            nullable: true,
+            enum: ["cli", "dashboard", "mcp", "carried", nil],
+            description: "How the member acted; null for events recorded before it was stored"
+          }
         }
       },
       inserted_at: %Schema{type: :string, format: :"date-time"}
