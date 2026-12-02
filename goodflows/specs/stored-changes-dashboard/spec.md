@@ -53,3 +53,6 @@ While a member has a Changes page or the project overview open, a committed proj
 
 ### Requirement: A change deleted while open redirects
 When the change a member has open on its detail page is deleted, the page SHALL redirect to the project's Changes list with a flash saying the change was deleted. A change deleted and pushed again before the page refreshes SHALL count as deleted when its version 1 is not the version 1 the page loaded.
+
+### Requirement: The detail page shows a version's links
+The detail page SHALL show the opened version's `links`: each ticket as a tag and each thread as a link that opens its URL. A version whose `links` is null, or has no tickets or no threads, SHALL show no row for what it lacks, unlike the null fields of *The detail page shows the version it opens*, which show as not given.

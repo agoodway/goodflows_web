@@ -45,7 +45,7 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
         {"capabilities", Keyword.get(opts, :capabilities, ["auth"])},
         {"depends_on", Keyword.get(opts, :depends_on, [])},
         {"goals", Keyword.get(opts, :goals, "[]")}
-      ]
+      ] ++ if(links = opts[:links], do: [{"links", links}], else: [])
 
     yaml =
       Enum.map_join(fields, "\n", fn
@@ -524,6 +524,51 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
       refute has_element?(view, "#change-capabilities", "Not given")
       assert has_element?(view, "#change-depends-on", "Not given")
       refute has_element?(view, "#change-depends-on", "None")
+    end
+  end
+
+  describe "links" do
+    @thread "https://ampcode.com/threads/T-1"
+    @links ~s({tickets: [GOO-291], threads: ["#{@thread}"]})
+
+    test "the page shows the ticket as a tag and links to the thread (QA 5)", ctx do
+      store!(ctx, "try-links", links: @links)
+      store!(ctx, "try-links", status: "approved")
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, "try-links", "?version=1"))
+
+      assert view |> element("#change-tickets .tag-badge", "GOO-291") |> has_element?()
+      assert has_element?(view, ~s(#change-threads a[href="#{@thread}"]), @thread)
+    end
+
+    test "a version whose links are null or missing a list shows no row for it (QA 5)", ctx do
+      bad = ~s({tickets: [GOO-1, "GOO,2"], threads: ["#{@thread}"]})
+      store!(ctx, "bad-links", links: bad)
+
+      {:ok, view, html} = live(ctx.conn, show_path(ctx, "bad-links"))
+      refute has_element?(view, "#change-tickets")
+      refute has_element?(view, "#change-threads")
+      refute has_element?(view, ~s(a[href="#{@thread}"]))
+      refute html =~ ~s(>Tickets<)
+      refute html =~ ~s(>Threads<)
+
+      store!(ctx, "threads-only", links: ~s({threads: ["#{@thread}"]}))
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, "threads-only"))
+      refute has_element?(view, "#change-tickets")
+      assert has_element?(view, ~s(#change-threads a[href="#{@thread}"]))
+    end
+
+    test "each version shows its own links (QA 6)", ctx do
+      store!(ctx, "try-links", links: @links)
+      store!(ctx, "try-links", status: "approved")
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, "try-links"))
+      refute has_element?(view, "#change-tickets")
+      refute has_element?(view, "#change-threads")
+
+      view |> element("#history-1 a") |> render_click()
+      assert has_element?(view, "#change-tickets .tag-badge", "GOO-291")
+      assert has_element?(view, ~s(#change-threads a[href="#{@thread}"]))
     end
   end
 

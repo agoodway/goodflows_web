@@ -596,6 +596,131 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeControllerTest do
     end
   end
 
+  describe "links" do
+    @thread "https://ampcode.com/threads/T-1"
+    @links ~s({tickets: [GOO-291], threads: ["#{@thread}"]})
+
+    defp links_files(id, links), do: files(id, %{"links" => links})
+
+    defp read(ctx, conn \\ nil, suffix),
+      do: (conn || ctx.sk_conn) |> get(changes_path(ctx, suffix)) |> json_response(200)
+
+    test "a pushed change's links are stored and returned by both reads (QA 1)", ctx do
+      created =
+        ctx.sk_conn |> push_change(ctx, links_files("try-links", @links)) |> json_response(201)
+
+      assert created["data"]["version"] == 1
+      refute Map.has_key?(created["data"], "links")
+
+      expected = %{"tickets" => ["GOO-291"], "threads" => [@thread]}
+
+      shown = read(ctx, "/try-links")
+      assert_schema(shown, "StoredChangeResponse", ApiSpec.spec())
+      assert shown["data"]["links"] == expected
+
+      one = read(ctx, "/try-links/versions/1")
+      assert_schema(one, "StoredChangeVersionResponse", ApiSpec.spec())
+      assert one["data"]["links"] == expected
+
+      duplicate =
+        ctx.sk_conn |> push_change(ctx, links_files("try-links", @links)) |> json_response(200)
+
+      assert duplicate["data"]["duplicate"]
+      refute Map.has_key?(duplicate["data"], "links")
+
+      ctx.sk_conn |> push_change(ctx, files("try-links")) |> json_response(201)
+
+      latest = read(ctx, "/try-links")
+      assert latest["data"]["version"] == 2
+      assert Map.has_key?(latest["data"], "links")
+      assert latest["data"]["links"] == nil
+      assert read(ctx, "/try-links/versions/2")["data"]["links"] == nil
+      assert read(ctx, "/try-links/versions/1")["data"]["links"] == expected
+    end
+
+    test "a key not given in change.md is absent from links, not null", ctx do
+      ctx.sk_conn
+      |> push_change(ctx, links_files("tickets-only", "{tickets: [GOO-7, goo-8]}"))
+      |> json_response(201)
+
+      assert read(ctx, "/tickets-only")["data"]["links"] == %{"tickets" => ["GOO-7", "goo-8"]}
+    end
+
+    test "one bad entry stores null links without refusing the push (QA 2)", ctx do
+      good =
+        ctx.sk_conn |> push_change(ctx, links_files("try-links", @links)) |> json_response(201)
+
+      bad_links = ~s({tickets: [GOO-1, "GOO,2"], threads: ["#{@thread}"]})
+
+      bad =
+        ctx.sk_conn |> push_change(ctx, links_files("bad-links", bad_links)) |> json_response(201)
+
+      refute Map.has_key?(bad["data"], "links")
+      assert bad["data"] |> Map.keys() |> Enum.sort() == good["data"] |> Map.keys() |> Enum.sort()
+
+      shown = read(ctx, "/bad-links")
+      assert Map.has_key?(shown["data"], "links")
+      assert shown["data"]["links"] == nil
+      assert read(ctx, "/bad-links/versions/1")["data"]["links"] == nil
+
+      malformed = [
+        {"bad-url", ~s({threads: ["http://ampcode.com/threads/T-1"]})},
+        {"empty-links", "{}"},
+        {"pages-key", ~s({tickets: [GOO-1], pages: ["#{@thread}"]})},
+        {"not-normalized", ~s({threads: ["https://AmpCode.com/threads/T-1"]})},
+        {"repeated-ticket", "{tickets: [GOO-1, goo-1]}"},
+        {"repeated-thread", ~s({threads: ["#{@thread}", "#{@thread}"]})},
+        {"empty-tickets", "{tickets: []}"},
+        {"long-ticket", "{tickets: [#{String.duplicate("a", 65)}]}"},
+        {"too-many", "{tickets: [#{Enum.map_join(1..33, ", ", &"T-#{&1}")}]}"},
+        {"null-threads", "{threads: null}"},
+        {"a-string", "GOO-1"},
+        {"a-list", "[GOO-1]"},
+        {"null-links", "null"}
+      ]
+
+      for {id, links} <- malformed do
+        pushed = ctx.sk_conn |> push_change(ctx, links_files(id, links)) |> json_response(201)
+        refute Map.has_key?(pushed["data"], "links"), id
+        assert read(ctx, "/#{id}")["data"]["links"] == nil, id
+      end
+
+      ctx.sk_conn
+      |> push_change(
+        ctx,
+        links_files("max-links", "{tickets: [#{Enum.map_join(1..32, ", ", &"T-#{&1}")}]}")
+      )
+      |> json_response(201)
+
+      assert length(read(ctx, "/max-links")["data"]["links"]["tickets"]) == 32
+    end
+
+    test "lists leave links out (QA 3)", ctx do
+      ctx.sk_conn |> push_change(ctx, links_files("try-links", @links)) |> json_response(201)
+      ctx.sk_conn |> push_change(ctx, files("try-links")) |> json_response(201)
+
+      for conn <- [ctx.sk_conn, ctx.pk_conn] do
+        rows = read(ctx, conn, "")["data"] ++ read(ctx, conn, "/try-links/versions")["data"]
+        assert length(rows) == 3
+        for row <- rows, do: refute(Map.has_key?(row, "links"))
+      end
+    end
+
+    test "a version stored before links were read has none (QA 4)", ctx do
+      ctx.sk_conn |> push_change(ctx, links_files("old-links", @links)) |> json_response(201)
+
+      # A version stored before the links column existed reads it as NULL.
+      Repo.update_all(Version, set: [links: nil])
+
+      shown = read(ctx, "/old-links")
+      assert shown["data"]["links"] == nil
+      assert read(ctx, "/old-links/versions/1")["data"]["links"] == nil
+
+      change_md = Enum.find(shown["data"]["files"], &(&1["path"] == "change.md"))["text"]
+      assert change_md =~ "links: #{@links}"
+    end
+  end
+
   describe "delete" do
     test "is refused while a change request links the change", ctx do
       ctx.sk_conn |> push_change(ctx, files()) |> json_response(201)

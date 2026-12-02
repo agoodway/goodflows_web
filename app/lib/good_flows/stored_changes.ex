@@ -179,6 +179,7 @@ defmodule GoodFlows.StoredChanges do
           door: push.door,
           capabilities: push.capabilities,
           depends_on: push.depends_on,
+          links: push.links,
           files: push.files,
           digest: push.digest,
           commit: push.source.commit,

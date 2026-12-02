@@ -1,6 +1,8 @@
 defmodule GoodFlowsWeb.Api.V1.StoredChangeJSON do
   @moduledoc """
-  Renders stored changes and their versions. Public keys (`redact?:
+  Renders stored changes and their versions. Only the change read and
+  the version read carry `links`; push results and both lists do not.
+  Public keys (`redact?:
   true`) see `pushed_by` null and, in the versions list, only the
   version number, status, `pushed_at`, `source` and `latest`; they never
   reach a render with files.
@@ -50,6 +52,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeJSON do
         version
         |> data(false)
         |> Map.merge(%{
+          links: version.links,
           files: files(version),
           artifacts: artifacts(version),
           change_requests: change_requests
@@ -78,6 +81,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeJSON do
         version
         |> data(false)
         |> Map.merge(%{
+          links: version.links,
           files: files(version),
           artifacts: artifacts(version),
           latest_status: version.stored_change.status

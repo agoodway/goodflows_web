@@ -55,3 +55,16 @@ When pushes of one change are accepted concurrently, each that is not identical 
 
 ### Requirement: The stored-change routes are in the OpenAPI document
 Every stored-change route SHALL be described in the OpenAPI document with its parameters, request body, and every response status it returns.
+
+### Requirement: Links are read when well formed
+The server SHALL store `links` from `change.md`'s front matter with each version when it passes the rules a workflow run's `links` must pass, and null when it is missing or breaks any of them in a front matter that parses (a front matter that does not parse is refused as today), without refusing the push and with the same push response as when it is well formed.
+
+#### Scenario: One bad ticket
+- **WHEN** a pushed `change.md` has `links` with tickets `GOO-1` and `GOO,2` and a valid thread URL
+- **THEN** the push answers `201` and the version's `links` is null
+
+### Requirement: Change and version reads return links
+`GET /api/v1/projects/:project/changes/:change_id` and `GET /api/v1/projects/:project/changes/:change_id/versions/:n` SHALL return the version's `links`, as stored, with `tickets` and `threads` as given, or null. The change list, the versions list and every push response, including a duplicate push and a committed pending push, SHALL NOT include `links`.
+
+### Requirement: Versions stored before links were read have none
+Every version stored before the server read `links` SHALL return `links` null, whatever its `change.md` holds.

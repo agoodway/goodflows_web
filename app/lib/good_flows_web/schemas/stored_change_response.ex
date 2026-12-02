@@ -19,9 +19,11 @@ defmodule GoodFlowsWeb.Schemas.StoredChangeResponse do
     properties: %{
       data: %Schema{
         type: :object,
-        required: StoredChangeVersion.required() ++ [:files, :artifacts, :change_requests],
+        required:
+          StoredChangeVersion.required() ++ [:links, :files, :artifacts, :change_requests],
         properties:
           Map.merge(StoredChangeVersion.properties(), %{
+            links: StoredChangeVersion.links(),
             files: %Schema{type: :array, items: StoredChangeFile},
             artifacts: %Schema{type: :array, items: StoredChangeArtifact},
             change_requests: %Schema{type: :array, items: StoredChangeLink}

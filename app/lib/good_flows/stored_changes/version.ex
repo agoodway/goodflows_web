@@ -1,7 +1,8 @@
 defmodule GoodFlows.StoredChanges.Version do
   @moduledoc """
   One immutable pushed version of a stored change: `files` (path to text)
-  as sent, their `digest`, the fields read from `change.md`, the push
+  as sent, their `digest`, the fields read from `change.md` (`links`
+  null for versions stored before it was read), the push
   `source` (`commit`, `branch`, `dirty`), its `artifacts` and the
   membership and key that pushed it. `inserted_at` is the push time.
   """
@@ -22,6 +23,7 @@ defmodule GoodFlows.StoredChanges.Version do
     field :door, :string
     field :capabilities, {:array, :string}
     field :depends_on, {:array, :string}
+    field :links, :map
     field :files, :map
     field :digest, :binary
     field :commit, :string
