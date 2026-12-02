@@ -209,7 +209,7 @@ defmodule GoodFlows.MergeLeases do
       |> Lease.acquire_changeset(attrs)
       |> Repo.insert!()
 
-    record(lease, "lease_acquired", api_key)
+    record(lease, "lease_acquired", Review.cli_actor(api_key))
     ChangeRequests.recompute(change_request)
     {:created, lease}
   end
@@ -260,7 +260,7 @@ defmodule GoodFlows.MergeLeases do
 
     case Repo.update_all(query, []) do
       {1, [lease]} ->
-        record(lease, "lease_renewed", api_key)
+        record(lease, "lease_renewed", Review.cli_actor(api_key))
         lease
 
       {0, _} ->
@@ -290,7 +290,7 @@ defmodule GoodFlows.MergeLeases do
 
     case end_lease(lease.id, :released, "released", DateTime.utc_now()) do
       {1, [lease]} ->
-        record(lease, "lease_released", api_key)
+        record(lease, "lease_released", Review.cli_actor(api_key))
         ChangeRequests.recompute(Map.fetch!(locked, lease.change_request_id))
 
       {0, _} ->
@@ -328,13 +328,13 @@ defmodule GoodFlows.MergeLeases do
   end
 
   @doc """
-  Records the `lease_released` (actor `api_key`) and `lease_expired`
+  Records the `lease_released` (by `actor`) and `lease_expired`
   (actor nil) events of leases returned by `release_held/3`.
   """
-  @spec record_ended([ended()], ApiKey.t()) :: :ok
-  def record_ended(ended, %ApiKey{} = api_key) do
+  @spec record_ended([ended()], Review.actor()) :: :ok
+  def record_ended(ended, actor) do
     Enum.each(ended, fn
-      {:released, lease} -> record(lease, "lease_released", api_key)
+      {:released, lease} -> record(lease, "lease_released", actor)
       {:expired, lease} -> record(lease, "lease_expired", nil)
     end)
   end
@@ -456,7 +456,7 @@ defmodule GoodFlows.MergeLeases do
   def number(%Lease{change_request_id: id}),
     do: Repo.one!(from c in ChangeRequest, where: c.id == ^id, select: c.number)
 
-  defp record(%Lease{} = lease, type, api_key) do
+  defp record(%Lease{} = lease, type, actor) do
     number = number(lease)
 
     data = %{
@@ -475,7 +475,7 @@ defmodule GoodFlows.MergeLeases do
       number,
       type,
       data,
-      api_key && Review.cli_actor(api_key)
+      actor
     )
   end
 

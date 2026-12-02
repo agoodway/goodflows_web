@@ -63,7 +63,7 @@ defmodule GoodFlows.ChangeRequests do
 
   require Logger
 
-  alias GoodFlows.Accounts.{Account, ApiKey}
+  alias GoodFlows.Accounts.{Account, AccountUser, ApiKey}
   alias GoodFlows.ChangeRequests.{ChangeRequest, Claims, ClaimsDocument, Event}
 
   alias GoodFlows.ChangeRequests.{
@@ -335,11 +335,19 @@ defmodule GoodFlows.ChangeRequests do
   Applies a state change. Asking for the current state is `{:ok, cr}`
   with nothing recorded; any other move the lifecycle does not allow is
   `{:error, :invalid_transition}`. Reopen restores the state from before
-  the close.
+  the close. The move is recorded with the actor (`t:GoodFlows.Review.actor/0`);
+  an API key stands for its own membership on the `cli` channel.
   """
-  @spec transition(ChangeRequest.t(), ApiKey.t(), action()) ::
+  @spec transition(ChangeRequest.t(), ApiKey.t() | Review.actor(), action()) ::
           {:ok, ChangeRequest.t()} | {:error, :invalid_transition}
-  def transition(%ChangeRequest{} = change_request, %ApiKey{} = api_key, action) do
+  def transition(%ChangeRequest{} = change_request, %ApiKey{} = api_key, action),
+    do: transition(change_request, Review.cli_actor(api_key), action)
+
+  def transition(
+        %ChangeRequest{} = change_request,
+        %{account_user: %AccountUser{}} = actor,
+        action
+      ) do
     Repo.transaction(fn ->
       lock_change_id(change_request.project_id, change_request.change_id)
       change_request = lock(change_request)
@@ -349,7 +357,7 @@ defmodule GoodFlows.ChangeRequests do
           change_request
 
         {:ok, to} ->
-          move(change_request, api_key, to)
+          move(change_request, actor, to)
 
         :conflict ->
           Repo.rollback(:invalid_transition)
@@ -357,7 +365,7 @@ defmodule GoodFlows.ChangeRequests do
     end)
   end
 
-  defp move(change_request, api_key, to) do
+  defp move(change_request, actor, to) do
     children = lock_children(change_request)
 
     ended =
@@ -366,11 +374,11 @@ defmodule GoodFlows.ChangeRequests do
         else: []
 
     updated = change_request |> ChangeRequest.state_changeset(to) |> Repo.update!()
-    record_event(change_request.state, to, change_request, api_key)
+    record_event(change_request.state, to, change_request, actor)
     if to == "closed", do: close_open_spans(change_request, "closed", DateTime.utc_now())
     recompute(updated)
-    record_state_changed(change_request, to, api_key)
-    MergeLeases.record_ended(ended, api_key)
+    record_state_changed(change_request, to, actor)
+    MergeLeases.record_ended(ended, actor)
     recompute_children(children)
     enqueue_dependents(updated)
     updated
@@ -392,25 +400,25 @@ defmodule GoodFlows.ChangeRequests do
   defp next_state(%ChangeRequest{state: state}, :reopen) when state in @active_states, do: :same
   defp next_state(%ChangeRequest{}, _action), do: :conflict
 
-  defp record_event(from, to, change_request, api_key) do
+  defp record_event(from, to, change_request, actor) do
     %Event{}
     |> Event.changeset(%{
       change_request_id: change_request.id,
       from_state: from,
       to_state: to,
-      account_user_id: api_key.account_user_id,
-      api_key_id: api_key.id
+      account_user_id: actor.account_user.id,
+      api_key_id: actor.api_key && actor.api_key.id
     })
     |> Repo.insert!()
   end
 
-  defp record_state_changed(change_request, to, api_key) do
+  defp record_state_changed(change_request, to, actor) do
     ProjectEvents.record(
       change_request.project_id,
       change_request.number,
       "cr_state_changed",
       %{"from" => change_request.state, "to" => to},
-      Review.cli_actor(api_key)
+      actor
     )
   end
 
@@ -499,9 +507,10 @@ defmodule GoodFlows.ChangeRequests do
 
     updated = change_request |> ChangeRequest.merge_changeset(merge) |> Repo.update!()
     close_open_spans(change_request, "merged", now)
-    record_event(state, "merged", change_request, api_key)
-    record_state_changed(change_request, "merged", api_key)
-    MergeLeases.record_ended(ended, api_key)
+    actor = Review.cli_actor(api_key)
+    record_event(state, "merged", change_request, actor)
+    record_state_changed(change_request, "merged", actor)
+    MergeLeases.record_ended(ended, actor)
     recompute_children(children)
     enqueue_dependents(updated)
     updated

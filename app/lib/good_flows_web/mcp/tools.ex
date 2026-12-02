@@ -6,12 +6,16 @@ defmodule GoodFlowsWeb.MCP.Tools do
   Results reuse the `/api/v1` JSON views unredacted (the caller is a member
   signed in through OAuth, not a public key), so a tool returns the same
   `data` the matching API route does.
+
+  Write tools act as the signed-in member on the `mcp` channel
+  (`GoodFlows.Review.mcp_actor/1`): answers, completed tasks and state
+  changes record that membership and no API key.
   """
 
   use Arbor.MCP.Server.Handler
   use Arbor.MCP.Server.DSL
 
-  alias GoodFlows.{ChangeRequests, Projects, Review, WorkflowRuns}
+  alias GoodFlows.{Accounts, ChangeRequests, Projects, Review, WorkflowRuns}
   alias GoodFlows.MCP.{Result, Scope}
   alias GoodFlowsWeb.Api.V1.{ChangeRequestJSON, ProjectJSON, ReviewJSON, WorkflowRunJSON}
   alias GoodFlowsWeb.ChangesetJSON
@@ -130,6 +134,137 @@ defmodule GoodFlowsWeb.MCP.Tools do
     end)
   end
 
+  tool "list_review_tasks",
+       "List a change request's review tasks, oldest first: open and stale ones unless state is given" do
+    annotations(readOnlyHint: true)
+    param(:project, :string, required: true, description: "Project slug from list_projects")
+    param(:number, :integer, required: true, minimum: 1)
+    param(:state, :string, enum: ["open", "stale", "done"])
+
+    run(fn args, state ->
+      result =
+        with_change_request(args, fn _account, _project, change_request ->
+          params = if args[:state], do: %{"state" => args[:state]}, else: %{}
+
+          with {:ok, tasks} <- Review.list_tasks(change_request, params) do
+            {:ok, ReviewJSON.tasks(%{tasks: tasks, number: change_request.number})}
+          end
+        end)
+
+      {:ok, result, state}
+    end)
+  end
+
+  tool "answer_review_item",
+       "Answer a review packet item at the change request's current head, as get_review lists it" do
+    annotations(readOnlyHint: false, destructiveHint: false)
+    param(:project, :string, required: true, description: "Project slug from list_projects")
+    param(:number, :integer, required: true, minimum: 1)
+    param(:item_id, :string, required: true, description: "Item id from get_review")
+
+    param(:answer, :string,
+      required: true,
+      enum: ["approve", "reject", "request_change", "choose"],
+      description: "One of the item's answers from get_review"
+    )
+
+    param(:head, :string,
+      description: "The packet's head from get_review; omit only when the head is null"
+    )
+
+    param(:option, :string, description: "The chosen option; only for choose")
+    param(:note, :string, description: "Required for reject and request_change")
+
+    run(fn args, state ->
+      result =
+        with_change_request(args, fn _account, _project, change_request ->
+          body =
+            for {key, value} <- [answer: args[:answer], option: args[:option], note: args[:note]],
+                value != nil,
+                into: %{"head" => args[:head]},
+                do: {Atom.to_string(key), value}
+
+          with {:ok, actor} <- actor(),
+               {:ok, answer} <- Review.answer(change_request, actor, args[:item_id], body) do
+            {:ok, ReviewJSON.answer(%{answer: answer})}
+          end
+        end)
+
+      {:ok, result, state}
+    end)
+  end
+
+  tool "complete_review_task", "Mark a review task done; a done task is returned unchanged" do
+    annotations(readOnlyHint: false, destructiveHint: false, idempotentHint: true)
+    param(:project, :string, required: true, description: "Project slug from list_projects")
+    param(:number, :integer, required: true, minimum: 1)
+    param(:task_id, :string, required: true, description: "Task id from list_review_tasks")
+
+    run(fn args, state ->
+      result =
+        with_change_request(args, fn _account, _project, change_request ->
+          with {:ok, actor} <- actor(),
+               {:ok, task} <- Review.complete_task(change_request, actor, args[:task_id]) do
+            {:ok, ReviewJSON.task(%{task: task, number: change_request.number})}
+          end
+        end)
+
+      {:ok, result, state}
+    end)
+  end
+
+  tool "ready_change_request", "Move a draft change request to open; an open one is unchanged" do
+    annotations(readOnlyHint: false, destructiveHint: false, idempotentHint: true)
+    param(:project, :string, required: true, description: "Project slug from list_projects")
+    param(:number, :integer, required: true, minimum: 1)
+
+    run(fn args, state -> {:ok, transition(args, :ready), state} end)
+  end
+
+  tool "close_change_request",
+       "Close a draft or open change request and release its merge lease; a closed one is unchanged" do
+    annotations(readOnlyHint: false, destructiveHint: true, idempotentHint: true)
+    param(:project, :string, required: true, description: "Project slug from list_projects")
+    param(:number, :integer, required: true, minimum: 1)
+
+    run(fn args, state -> {:ok, transition(args, :close), state} end)
+  end
+
+  tool "reopen_change_request",
+       "Reopen a closed change request in the state it had when closed; a draft or open one is unchanged" do
+    annotations(readOnlyHint: false, destructiveHint: false, idempotentHint: true)
+    param(:project, :string, required: true, description: "Project slug from list_projects")
+    param(:number, :integer, required: true, minimum: 1)
+
+    run(fn args, state -> {:ok, transition(args, :reopen), state} end)
+  end
+
+  defp transition(args, action) do
+    with_change_request(args, fn account, project, change_request ->
+      with {:ok, actor} <- actor(),
+           {:ok, change_request} <- ChangeRequests.transition(change_request, actor, action) do
+        {:ok,
+         ChangeRequestJSON.show(%{
+           loaded: ChangeRequests.load(change_request),
+           current_account: account,
+           project: project,
+           redact?: false
+         })}
+      end
+    end)
+  end
+
+  # The auth plug already checked the membership; a member removed since
+  # then finds nothing.
+  defp actor do
+    %Scope{user: user, account: account} = Scope.current()
+
+    case Accounts.get_account_user(user, account) do
+      nil -> {:error, :not_found}
+      account_user -> {:ok, Review.mcp_actor(account_user)}
+    end
+  end
+
   defp with_account(fun) do
     case Scope.current() do
       %Scope{account: account} -> Result.ok(fun.(account))
@@ -176,6 +311,30 @@ defmodule GoodFlowsWeb.MCP.Tools do
       "Invalid arguments: " <> Jason.encode!(ChangesetJSON.error(%{changeset: changeset}))
     )
   end
+
+  defp error(:not_active, _args),
+    do: Result.error("The change request is not draft or open, so it takes no answers.")
+
+  defp error(:invalid_transition, _args),
+    do: Result.error("The change request's state does not allow this move.")
+
+  defp error({:stale_head, head}, _args) do
+    Result.error(
+      "head is not the current head #{inspect(head)}. Call get_review again and answer at that head."
+    )
+  end
+
+  defp error(:stale_digest, _args),
+    do: Result.error("The item changed since it was read. Call get_review again.")
+
+  defp error(:forbidden, _args) do
+    Result.error(
+      "Your membership may not answer this item: the project's scenarios.approver decides who can."
+    )
+  end
+
+  defp error({:invalid_body, errors}, _args),
+    do: Result.error("Invalid arguments: " <> Jason.encode!(%{errors: errors}))
 
   defp error(reason, _args), do: Result.error(inspect(reason))
 end

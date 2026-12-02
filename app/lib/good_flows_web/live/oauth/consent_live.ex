@@ -287,7 +287,8 @@ defmodule GoodFlowsWeb.Oauth.ConsentLive do
     do: "Read this account's projects, change requests, reviews and workflow runs."
 
   defp scope_description("mcp:write"),
-    do: "Answer reviews and change the state of this account's change requests."
+    do:
+      "Answer review items, mark review tasks done, and mark ready, close or reopen this account's change requests."
 
   defp scope_description(_), do: "Requested OAuth scope"
 

@@ -318,7 +318,7 @@ defmodule GoodFlows.ChangeRequestsConcurrencyTest do
           %{rows: [[backend_pid]]} = Repo.query!("SELECT pg_backend_pid()")
           send(parent, {:backend_pid, backend_pid})
 
-          Review.complete_task(cr, ctx.account_user, ctx.api_key, task.id)
+          Review.complete_task(cr, Review.cli_actor(ctx.account_user, ctx.api_key), task.id)
         end)
       end)
 

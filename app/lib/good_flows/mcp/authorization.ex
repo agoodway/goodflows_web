@@ -9,15 +9,19 @@ defmodule GoodFlows.MCP.Authorization do
   @read "mcp:read"
   @write "mcp:write"
 
-  # No tool needs mcp:write yet; it is advertised so tokens granted now keep
-  # working once write tools exist.
   @tool_scopes %{
     "list_projects" => @read,
     "list_change_requests" => @read,
     "get_change_request" => @read,
     "get_review" => @read,
+    "list_review_tasks" => @read,
     "list_workflow_runs" => @read,
-    "get_workflow_run" => @read
+    "get_workflow_run" => @read,
+    "answer_review_item" => @write,
+    "complete_review_task" => @write,
+    "ready_change_request" => @write,
+    "close_change_request" => @write,
+    "reopen_change_request" => @write
   }
 
   @doc "Every MCP scope."
