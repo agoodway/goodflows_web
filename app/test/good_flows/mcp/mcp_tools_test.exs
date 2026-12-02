@@ -2,7 +2,9 @@ defmodule GoodFlows.MCPToolsTest do
   use GoodFlows.MCPCase, async: false
 
   import GoodFlows.ChangeRequestFixtures,
-    only: [create_cr: 2, create_cr: 3, cr_path: 2, crs_path: 1]
+    only: [create_cr: 2, create_cr: 3, cr_path: 2, crs_path: 1, sha: 1]
+
+  import GoodFlows.ReviewFixtures, only: [facts!: 4, claims!: 5, item!: 2, packet: 3]
 
   import GoodFlows.SpryFixtures, only: [project_fixture: 1]
   import GoodFlows.WorkflowRunFixtures, only: [stored_run: 3]
@@ -20,12 +22,127 @@ defmodule GoodFlows.MCPToolsTest do
 
   defp api_data(api, path), do: api |> get(path) |> json_response(200)
 
-  test "tools/list advertises the read tools", %{mcp: mcp} do
+  test "tools/list advertises the read and write tools", %{mcp: mcp} do
     tools = json_response(mcp_post(mcp, "tools/list", %{}), 200)["result"]["tools"]
 
     assert tools |> Enum.map(& &1["name"]) |> Enum.sort() ==
-             ~w(get_change_request get_review get_workflow_run list_change_requests
-                list_projects list_workflow_runs)
+             ~w(answer_review_item close_change_request complete_review_task
+                get_change_request get_review get_workflow_run list_change_requests
+                list_projects list_review_tasks list_workflow_runs ready_change_request
+                reopen_change_request)
+  end
+
+  describe "write tools" do
+    setup %{project: project, api: api} do
+      %{"number" => number} = create_cr(api, project.slug)
+      head = sha(7)
+      facts!(api, project.slug, number, head)
+
+      question = %{
+        "id" => "1",
+        "text" => "Per IP or per key?",
+        "options" => ["Per IP", "Per key"],
+        "recommendation" => "Per key"
+      }
+
+      claims!(api, project.slug, number, head, %{"questions" => [question]})
+      %{number: number, head: head}
+    end
+
+    test "an answer is the signed-in member's, on the mcp channel, and its task can be done", %{
+      mcp: mcp,
+      user: user,
+      project: project,
+      api: api,
+      number: number,
+      head: head
+    } do
+      item = api |> packet(project.slug, number) |> item!("question")
+      cr = %{"project" => project.slug, "number" => number}
+
+      assert {:ok, %{"data" => answer}} =
+               call_tool(
+                 mcp,
+                 "answer_review_item",
+                 Map.merge(cr, %{
+                   "item_id" => item["id"],
+                   "answer" => "request_change",
+                   "head" => head,
+                   "note" => "Limit per key"
+                 })
+               )
+
+      assert %{"channel" => "mcp", "answered_by" => %{"user_id" => user_id, "key_id" => nil}} =
+               answer
+
+      assert user_id == user.id
+      assert item!(packet(api, project.slug, number), "question")["answer"]["id"] == answer["id"]
+
+      assert {:ok, %{"data" => [%{"id" => task_id, "state" => "open"}]}} =
+               call_tool(mcp, "list_review_tasks", cr)
+
+      assert {:ok, %{"data" => %{"state" => "done", "done_by" => %{"user_id" => done_by}}}} =
+               call_tool(mcp, "complete_review_task", Map.put(cr, "task_id", task_id))
+
+      assert done_by == user.id
+      assert {:ok, %{"data" => []}} = call_tool(mcp, "list_review_tasks", cr)
+    end
+
+    test "an answer at a stale head is refused and names the current head", %{
+      mcp: mcp,
+      project: project,
+      api: api,
+      number: number,
+      head: head
+    } do
+      item = api |> packet(project.slug, number) |> item!("question")
+
+      assert {:error, message} =
+               call_tool(mcp, "answer_review_item", %{
+                 "project" => project.slug,
+                 "number" => number,
+                 "item_id" => item["id"],
+                 "answer" => "choose",
+                 "option" => "Per key",
+                 "head" => sha(8)
+               })
+
+      assert message =~ head
+      assert item!(packet(api, project.slug, number), "question")["answer"] == nil
+    end
+
+    test "ready, close and reopen move the change request as the signed-in member", %{
+      mcp: mcp,
+      user: user,
+      project: project,
+      api: api,
+      number: number
+    } do
+      cr = %{"project" => project.slug, "number" => number}
+
+      assert {:ok, %{"data" => %{"state" => "open"}}} = call_tool(mcp, "ready_change_request", cr)
+      assert {:ok, %{"data" => closed}} = call_tool(mcp, "close_change_request", cr)
+
+      assert closed["state"] == "closed"
+      assert closed == api_data(api, cr_path(project.slug, number))["data"]
+
+      assert [
+               %{"to_state" => "open", "user_id" => id},
+               %{"to_state" => "closed", "user_id" => id}
+             ] =
+               Enum.take(closed["history"], -2)
+
+      assert id == user.id
+
+      assert {:error, "The change request's state does not allow this move."} =
+               call_tool(mcp, "ready_change_request", cr)
+
+      assert {:ok, %{"data" => %{"state" => "open", "history" => history}}} =
+               call_tool(mcp, "reopen_change_request", cr)
+
+      assert %{"from_state" => "closed", "to_state" => "open", "user_id" => ^id} =
+               List.last(history)
+    end
   end
 
   test "change request tools return what the API returns to a private key", %{

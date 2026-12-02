@@ -4,7 +4,7 @@ defmodule GoodFlows.Review.Answer do
   `kind` and `rule`, the `head` it was given at (nil before any
   `git-facts` report), `answer` (`approve`, `reject`, `request_change` or
   `choose`), `option` (for `choose`), `note`, the membership, key and
-  `channel` (`cli`, `dashboard` or `carried`), and `superseded_at`, set
+  `channel` (`cli`, `dashboard`, `mcp` or `carried`), and `superseded_at`, set
   when a later answer to the same item at the same head replaced it.
 
   `content_digest` is the SHA-256 of the item's content when the answer

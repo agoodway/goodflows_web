@@ -95,6 +95,19 @@ defmodule GoodFlows.MCPOAuthTest do
       assert {:ok, %{"data" => _}} = call_tool(mcp, "list_projects")
     end
 
+    test "a read token cannot call a write tool", %{user: user, account: account} do
+      mcp = %{account: account, token: access_token(user, account, scope: "mcp:read")}
+
+      conn =
+        mcp_post(mcp, "tools/call", %{
+          "name" => "close_change_request",
+          "arguments" => %{"project" => "any", "number" => 1}
+        })
+
+      assert error_body(conn, 403) == "insufficient_scope"
+      assert challenge(conn) =~ ~s(scope="mcp:write")
+    end
+
     test "a write token cannot read", %{user: user, account: account} do
       mcp = %{account: account, token: access_token(user, account, scope: "mcp:write")}
 

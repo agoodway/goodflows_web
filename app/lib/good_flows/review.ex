@@ -20,7 +20,8 @@ defmodule GoodFlows.Review do
   `scenario_set_approval` item, creates a task for `request_change` and
   `reject`, records `answer_recorded` (and `task_created`) and recomputes
   the verdict. The answer's actor (`t:actor/0`) is a membership, the key
-  it used (nil in the dashboard) and the channel (`cli` or `dashboard`);
+  it used (nil in the dashboard and over MCP) and the channel (`cli`,
+  `dashboard` or `mcp`);
   the answer, its decisions, its task and its events record that actor.
   Each answer records the item's content digest
   (`GoodFlows.Review.Packet.content_digests/3`).
@@ -99,6 +100,11 @@ defmodule GoodFlows.Review do
   def dashboard_actor(%AccountUser{} = account_user),
     do: %{account_user: account_user, api_key: nil, channel: "dashboard"}
 
+  @doc "The actor of a member signed in to an MCP client through OAuth."
+  @spec mcp_actor(AccountUser.t()) :: actor()
+  def mcp_actor(%AccountUser{} = account_user),
+    do: %{account_user: account_user, api_key: nil, channel: "mcp"}
+
   @doc """
   The review packet at the change request's current head. It reloads the
   change request `FOR SHARE` and builds the packet under that lock: every
@@ -172,7 +178,7 @@ defmodule GoodFlows.Review do
         item_id,
         body
       )
-      when channel in ~w(cli dashboard) do
+      when channel in ~w(cli dashboard mcp) do
     with :ok <- ChangeRequests.require_active(change_request),
          {:ok, attrs} <- answer_body(body) do
       Repo.transaction(fn ->
@@ -740,21 +746,20 @@ defmodule GoodFlows.Review do
   end
 
   @doc """
-  Marks task `task_id` of the change request `done` by `account_user`
-  with `api_key`, recording `task_completed` with them as the actor. A
+  Marks task `task_id` of the change request `done` by the actor's
+  membership, recording `task_completed` with the actor. A
   `done` task is returned unchanged and records nothing; an unknown one is
   `:not_found`.
   """
-  @spec complete_task(ChangeRequest.t(), AccountUser.t(), ApiKey.t(), String.t()) ::
+  @spec complete_task(ChangeRequest.t(), actor(), String.t()) ::
           {:ok, Task.t()} | {:error, :not_found}
   def complete_task(
         %ChangeRequest{} = change_request,
-        %AccountUser{} = account_user,
-        %ApiKey{} = api_key,
+        %{account_user: %AccountUser{}} = actor,
         task_id
       ) do
     if is_binary(task_id) and Regex.match?(@uuid, task_id) do
-      Repo.transaction(fn -> complete_locked(change_request, account_user, api_key, task_id) end)
+      Repo.transaction(fn -> complete_locked(change_request, actor, task_id) end)
       |> case do
         {:ok, task} ->
           {:ok,
@@ -768,7 +773,7 @@ defmodule GoodFlows.Review do
     end
   end
 
-  defp complete_locked(change_request, account_user, api_key, task_id) do
+  defp complete_locked(change_request, actor, task_id) do
     Repo.one!(from c in ChangeRequest, where: c.id == ^change_request.id, lock: "FOR UPDATE")
 
     task =
@@ -785,7 +790,7 @@ defmodule GoodFlows.Review do
         task
         |> Ecto.Changeset.change(
           state: "done",
-          done_by_account_user_id: account_user.id,
+          done_by_account_user_id: actor.account_user.id,
           done_at: DateTime.utc_now()
         )
         |> Repo.update!()
@@ -795,7 +800,7 @@ defmodule GoodFlows.Review do
         change_request.number,
         "task_completed",
         %{"task_id" => task.id, "item_id" => task.item_id},
-        cli_actor(account_user, api_key)
+        actor
       )
 
       task

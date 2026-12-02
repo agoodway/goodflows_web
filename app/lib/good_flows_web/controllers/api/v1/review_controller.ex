@@ -201,8 +201,7 @@ defmodule GoodFlowsWeb.Api.V1.ReviewController do
     with {:ok, task} <-
            Review.complete_task(
              change_request,
-             conn.assigns.current_account_user,
-             conn.assigns.current_api_key,
+             Review.cli_actor(conn.assigns.current_account_user, conn.assigns.current_api_key),
              task_id
            ) do
       render(conn, :task, task: task, number: change_request.number)
