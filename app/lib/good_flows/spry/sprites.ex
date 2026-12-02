@@ -86,9 +86,9 @@ defmodule GoodFlows.Spry.Sprites do
     bounded(client, opts, fn ->
       sprite = Sprites.sprite(client, name)
 
-      case Sprites.spawn(sprite, "bash", ["-c", line], stderr_to_stdout: true) do
+      case spawn_command(sprite, line) do
         {:ok, command} ->
-          announce_command(caller, command.pid)
+          send(caller, {:spry_command, self(), command.pid})
           monitor = Process.monitor(command.pid)
           collect(command.ref, monitor, "", false, limit, client)
 
@@ -171,12 +171,17 @@ defmodule GoodFlows.Spry.Sprites do
     end
   end
 
-  defp announce_command(caller, command_pid) do
-    send(caller, {:spry_command, self(), command_pid})
+  # The guard starts the command for the task. The SDK's command process is
+  # neither linked to nor monitoring its starter, so if the task started it,
+  # a kill landing between the SDK returning and the guard learning the pid
+  # would leave the command running with nobody to stop it.
+  defp spawn_command(sprite, line) do
+    reply = make_ref()
+    send(Process.get(:spry_guard), {:spry_spawn, reply, sprite, line})
 
-    case Process.get(:spry_guard) do
-      guard when is_pid(guard) -> send(guard, {:spry_command, command_pid})
-      _ -> :ok
+    case receive(do: ({^reply, result} -> result)) do
+      {:raised, kind, reason, stacktrace} -> :erlang.raise(kind, reason, stacktrace)
+      result -> result
     end
   end
 
@@ -192,8 +197,22 @@ defmodule GoodFlows.Spry.Sprites do
 
   defp guard_loop(caller_ref, task_ref, task, commands) do
     receive do
-      {:spry_command, command_pid} ->
-        guard_loop(caller_ref, task_ref, task, [command_pid | commands])
+      {:spry_spawn, reply, sprite, line} ->
+        result =
+          try do
+            Sprites.spawn(sprite, "bash", ["-c", line], stderr_to_stdout: true, owner: task)
+          catch
+            kind, reason -> {:raised, kind, reason, __STACKTRACE__}
+          end
+
+        commands =
+          case result do
+            {:ok, %{pid: command_pid}} -> [command_pid | commands]
+            _ -> commands
+          end
+
+        send(task, {reply, result})
+        guard_loop(caller_ref, task_ref, task, commands)
 
       {:DOWN, ^caller_ref, :process, _pid, _reason} ->
         Executions.kill_and_confirm([task | commands], @kill_confirm_ms)

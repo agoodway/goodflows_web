@@ -22,7 +22,7 @@ defmodule GoodFlows.Spry.SpritesTest do
   defp stub_spawn(test_pid, script) do
     stub(Sprites, :spawn, fn _sprite, "bash", ["-c", line], opts ->
       assert opts[:stderr_to_stdout]
-      {:ok, command} = fake_command(self(), fn owner, ref -> script.(owner, ref, line) end)
+      {:ok, command} = fake_command(opts[:owner], fn owner, ref -> script.(owner, ref, line) end)
       send(test_pid, {:command_pid, command.pid})
       {:ok, command}
     end)
@@ -166,6 +166,14 @@ defmodule GoodFlows.Spry.SpritesTest do
       end)
 
       assert Wrapper.exec(client, "s1", "x") == {:error, %{status: 401, message: "unauthorized"}}
+
+      # A raise or exit in the SDK is an error, not a timeout from a dead guard.
+      stub(Sprites, :spawn, fn _, _, _, _ -> raise "boom" end)
+      assert {:error, %{message: "boom"}} = Wrapper.exec(client, "s1", "x", timeout: 1_000)
+
+      stub(Sprites, :spawn, fn _, _, _, _ -> exit(:gone) end)
+      assert {:error, %{message: message}} = Wrapper.exec(client, "s1", "x", timeout: 1_000)
+      assert message =~ ":gone"
     end
 
     test "a dead caller takes its task and command with it", %{client: client} do
