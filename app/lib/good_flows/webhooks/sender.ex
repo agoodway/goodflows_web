@@ -24,19 +24,23 @@ defmodule GoodFlows.Webhooks.Sender do
           | {:error, String.t()}
           | {:refused, String.t()}
 
-  @doc "Sends `body` for event `event_id` to the webhook's URL."
-  @spec send(Webhook.t(), pos_integer(), iodata()) :: result()
-  def send(%Webhook{} = webhook, event_id, body) do
+  @doc """
+  Sends `body` to the webhook's URL with `headers` (the idempotency key,
+  signature and authorization headers of this attempt) besides
+  `Content-Type`, `User-Agent` and `Host`.
+  """
+  @spec send(Webhook.t(), iodata(), [{String.t(), String.t()}]) :: result()
+  def send(%Webhook{} = webhook, body, headers) do
     uri = URI.parse(webhook.url)
     host = String.downcase(uri.host)
 
     case Address.resolve(host) do
-      {:ok, ips} -> check_and_send(uri, host, ips, event_id, body)
+      {:ok, ips} -> check_and_send(uri, host, ips, body, headers)
       {:error, reason} -> {:error, "could not resolve #{host} (#{inspect(reason)}); retrying"}
     end
   end
 
-  defp check_and_send(uri, host, ips, event_id, body) do
+  defp check_and_send(uri, host, ips, body, headers) do
     loopback_ok? =
       uri.scheme == "http" and Address.allow_loopback?() and Address.loopback_host?(host)
 
@@ -62,23 +66,23 @@ defmodule GoodFlows.Webhooks.Sender do
            "is on; register an https URL"}
 
       true ->
-        request(uri, host, hd(ips), event_id, body)
+        request(uri, host, hd(ips), body, headers)
     end
   end
 
-  defp request(uri, host, ip, event_id, body) do
+  defp request(uri, host, ip, body, headers) do
     port = uri.port || URI.default_port(uri.scheme)
     target = %{uri | host: ip |> :inet.ntoa() |> to_string(), port: port, userinfo: nil}
 
     options = [
       url: URI.to_string(target),
       body: body,
-      headers: [
-        {"host", host_header(uri.scheme, host, port)},
-        {"content-type", "application/json"},
-        {"idempotency-key", Integer.to_string(event_id)},
-        {"user-agent", "GoodFlows-Webhooks/1"}
-      ],
+      headers:
+        [
+          {"host", host_header(uri.scheme, host, port)},
+          {"content-type", "application/json"},
+          {"user-agent", "GoodFlows-Webhooks/1"}
+        ] ++ headers,
       inet6: tuple_size(ip) == 8,
       receive_timeout: @timeout_ms,
       # One pool per host name (the TLS server name), closed when idle.

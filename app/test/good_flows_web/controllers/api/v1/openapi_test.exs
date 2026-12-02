@@ -134,7 +134,8 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
     {"/api/v1/projects/{project}/changes/pushes/{push_id}/commit", "post"},
     {"/api/v1/projects/{project}/webhooks", "get"},
     {"/api/v1/projects/{project}/webhooks", "post"},
-    {"/api/v1/projects/{project}/webhooks/{id}", "delete"}
+    {"/api/v1/projects/{project}/webhooks/{id}", "delete"},
+    {"/api/v1/projects/{project}/webhooks/{id}/rotate_secret", "post"}
   ]
 
   test "documents the project slug rule on every project path parameter", %{conn: conn} do
@@ -681,7 +682,9 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
       {"/api/v1/projects/{project}/webhooks", "post",
        ~w(200 201 400 401 403 404 406 413 415 422)},
       {"/api/v1/projects/{project}/webhooks", "get", ~w(200 401 403 404 406 422)},
-      {"/api/v1/projects/{project}/webhooks/{id}", "delete", ~w(204 401 403 404 406 422)}
+      {"/api/v1/projects/{project}/webhooks/{id}", "delete", ~w(204 401 403 404 406 422)},
+      {"/api/v1/projects/{project}/webhooks/{id}/rotate_secret", "post",
+       ~w(200 401 403 404 406 422)}
     ]
 
     test "every operation lists its statuses", %{paths: paths} do
@@ -762,10 +765,11 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
                "schema"
              ]["$ref"] =~ "WebhookRequest"
 
-      for {verb, status, schema} <- [
-            {"post", "201", "WebhookResponse"},
-            {"post", "200", "WebhookResponse"},
-            {"get", "200", "WebhookListResponse"}
+      for {path, verb, status, schema} <- [
+            {path, "post", "201", "WebhookSecretResponse"},
+            {path, "post", "200", "WebhookResponse"},
+            {path, "get", "200", "WebhookListResponse"},
+            {path <> "/{id}/rotate_secret", "post", "200", "WebhookSecretResponse"}
           ] do
         assert get_in(doc, [
                  "paths",
@@ -786,8 +790,28 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
       webhook = schemas["Webhook"]
 
       assert Enum.sort(Map.keys(webhook["properties"])) ==
-               ~w(change_request disabled_reason id inserted_at last_delivery state types
-                  url_host url_sha256)
+               ~w(change_request disabled_reason has_auth_token id inserted_at last_delivery
+                  state types url_host url_sha256)
+
+      assert "has_auth_token" in webhook["required"]
+      refute Map.has_key?(webhook["properties"], "signing_secret")
+      refute Map.has_key?(webhook["properties"], "auth_token")
+
+      request = schemas["WebhookRequest"]
+      assert request["properties"]["auth_token"]["maxLength"] == 4096
+      assert request["properties"]["auth_token"]["minLength"] == 1
+      assert request["properties"]["auth_token"]["description"] =~ "Authorization: Bearer"
+
+      with_secret = schemas["WebhookWithSecret"]
+      assert "signing_secret" in with_secret["required"]
+      assert with_secret["properties"]["signing_secret"]["pattern"] =~ "whsec_"
+
+      assert Map.drop(with_secret["properties"], ["signing_secret"]) ==
+               webhook["properties"]
+
+      rotate = doc["paths"][path <> "/{id}/rotate_secret"]["post"]
+      refute Map.has_key?(rotate, "requestBody")
+      assert rotate["description"] =~ "24 hours"
 
       assert Enum.sort(Map.keys(webhook["properties"]["last_delivery"]["properties"])) ==
                ~w(at error event_id status)
@@ -798,6 +822,12 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
       assert delivery["properties"]["event"]["$ref"] =~ "ProjectEvent"
       assert delivery["description"] =~ "Idempotency-Key"
       assert delivery["description"] =~ "GoodFlows-Webhooks/1"
+
+      for header <- ~w(webhook-id webhook-timestamp webhook-signature Authorization),
+          do: assert(delivery["description"] =~ "`#{header}", header)
+
+      assert delivery["description"] =~ "v1,"
+      assert delivery["description"] =~ "Standard Webhooks"
     end
 
     test "the review schemas list every item kind and answer kind", %{conn: conn} do

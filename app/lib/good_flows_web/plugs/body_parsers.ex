@@ -62,7 +62,8 @@ defmodule GoodFlowsWeb.Plugs.BodyParsers do
   lease, recording a defect and registering a webhook (whose URL is a
   credential, so it never becomes request params). The state
   changes (`ready`, `draft`, `close`, `reopen`), marking a review task
-  done and a merge lease heartbeat take no body and are left unparsed
+  done, a merge lease heartbeat and rotating a webhook's signing secret
+  take no body and are left unparsed
   too, so no body is read before authentication; whatever is sent is
   ignored.
   """
@@ -140,6 +141,12 @@ defmodule GoodFlowsWeb.Plugs.BodyParsers do
   def strict_json_route?(%Plug.Conn{
         method: "POST",
         path_info: ["api", "v1", "projects", _project, "verify-runs", _run_id, "commit"]
+      }),
+      do: true
+
+  def strict_json_route?(%Plug.Conn{
+        method: "POST",
+        path_info: ["api", "v1", "projects", _project, "webhooks", _id, "rotate_secret"]
       }),
       do: true
 

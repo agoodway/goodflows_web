@@ -27,12 +27,20 @@ defmodule GoodFlows.Webhooks do
   receiver holds only its own task. `GoodFlows.Webhooks.Sender` resolves
   and checks the host and sends the request.
 
+  Every attempt is signed when it is made (`GoodFlows.Webhooks.Signature`,
+  Standard Webhooks `v1`): `webhook-id` is the event id, `webhook-timestamp`
+  the attempt time, and `webhook-signature` carries the current secret's
+  signature and, within 24 hours of a rotation (`rotate_secret/2`), the
+  previous secret's. A webhook with no secret gets one first. A webhook
+  with an `auth_token` sends it as `Authorization: Bearer`.
+
   Outcomes: `2xx` delivers; a timeout, connection error, unresolved host,
   `408` or `5xx` retries with exponential backoff
   (`config :good_flows, :webhook_backoff_base_ms`, default 10 seconds,
   doubling to at most an hour) until 24 hours after the event, when the
   delivery is dropped; `429` pauses the whole webhook until `Retry-After`
-  or the next backoff step; `404`, `410`, a refused address, or a revoked,
+  or the next backoff step; `404`, `410`, `401` or `403` to a webhook with
+  an `auth_token`, a refused address, or a revoked,
   expired or missing registering key disable the webhook and drop its
   deliveries; any other status fails the event without retrying. Every
   attempt is recorded in `last_delivery`; response bodies never are.
@@ -55,7 +63,7 @@ defmodule GoodFlows.Webhooks do
   alias GoodFlows.ProjectEvents.Event
   alias GoodFlows.Projects.Project
   alias GoodFlows.Repo
-  alias GoodFlows.Webhooks.{Address, Delivery, Sender, Webhook}
+  alias GoodFlows.Webhooks.{Address, Delivery, Sender, Signature, Webhook}
   alias GoodFlowsWeb.Api.V1.EventJSON
 
   @max_webhooks 100
@@ -66,6 +74,7 @@ defmodule GoodFlows.Webhooks do
   @lease_seconds 60
   @fan_out_batch 1_000
   @max_error_bytes 500
+  @max_auth_token_bytes 4096
 
   @doc "The most webhooks a project may hold."
   @spec max_webhooks() :: pos_integer()
@@ -75,9 +84,12 @@ defmodule GoodFlows.Webhooks do
 
   @doc """
   Registers a webhook from a decoded JSON body (`url`, `change_request`,
-  `types`) with `api_key`, the key recorded as the webhook's registrant.
-  Returns `{:ok, :created | :updated, webhook}`; a changeset keyed on
-  `url`, `types` or `change_request`; `{:unprocessable, detail}` at the
+  `types`, `auth_token`) with `api_key`, the key recorded as the webhook's
+  registrant. A new webhook gets a new signing secret; registering an
+  existing one replaces its `types` and `auth_token` (a missing token
+  clears it) and keeps its secret. Returns
+  `{:ok, :created | :updated, webhook}`; a changeset keyed on `url`,
+  `types`, `change_request` or `auth_token`; `{:unprocessable, detail}` at the
   limit; or `{:invalid_body, errors}` when the body is not an object.
   """
   @spec register(Project.t(), ApiKey.t(), term()) ::
@@ -102,7 +114,7 @@ defmodule GoodFlows.Webhooks do
   defp registration_params(project, body) do
     types = %{url: :string, change_request: :integer, types: {:array, :string}}
 
-    {%{change_request: nil, types: []}, types}
+    {%{change_request: nil, types: [], auth_token: nil}, Map.put(types, :auth_token, :string)}
     |> Ecto.Changeset.cast(body, Map.keys(types))
     |> Ecto.Changeset.validate_required(:url, message: "is required: an https URL")
     |> Ecto.Changeset.validate_change(:url, fn :url, url ->
@@ -124,11 +136,34 @@ defmodule GoodFlows.Webhooks do
       end
     end)
     |> validate_change_request(project.id)
+    |> validate_auth_token(Map.get(body, "auth_token"))
     |> Ecto.Changeset.apply_action(:register)
     |> case do
       {:ok, attrs} -> {:ok, %{attrs | types: attrs.types || []}}
       error -> error
     end
+  end
+
+  # Checked on the raw value: casting would turn "" or blanks into nil.
+  # The message never carries the value.
+  defp validate_auth_token(changeset, nil), do: changeset
+
+  defp validate_auth_token(changeset, token)
+       when is_binary(token) and byte_size(token) in 1..@max_auth_token_bytes//1 do
+    if token =~ ~r/\A[\x21-\x7E]+\z/,
+      do: Ecto.Changeset.put_change(changeset, :auth_token, token),
+      else: auth_token_error(changeset)
+  end
+
+  defp validate_auth_token(changeset, _token), do: auth_token_error(changeset)
+
+  defp auth_token_error(changeset) do
+    Ecto.Changeset.add_error(
+      changeset,
+      :auth_token,
+      "must be a string of 1 to #{@max_auth_token_bytes} visible ASCII characters " <>
+        "(U+0021 to U+007E, no spaces) or null; send the bearer token your receiver expects"
+    )
   end
 
   defp validate_change_request(changeset, project_id) do
@@ -156,7 +191,12 @@ defmodule GoodFlows.Webhooks do
 
     case existing(project.id, sha, attrs.change_request) do
       %Webhook{state: "active"} = webhook ->
-        {:updated, update!(webhook, types: attrs.types, api_key_id: api_key.id)}
+        {:updated,
+         update!(webhook,
+           types: attrs.types,
+           auth_token: attrs.auth_token,
+           api_key_id: api_key.id
+         )}
 
       %Webhook{} = webhook ->
         after_id = watermark(project.id)
@@ -170,6 +210,7 @@ defmodule GoodFlows.Webhooks do
         {:updated,
          update!(webhook,
            types: attrs.types,
+           auth_token: attrs.auth_token,
            api_key_id: api_key.id,
            state: "active",
            disabled_reason: nil,
@@ -181,7 +222,7 @@ defmodule GoodFlows.Webhooks do
       nil ->
         if count(project.id) >= @max_webhooks, do: Repo.rollback(limit_error())
 
-        # Not logged: Ecto logs the URL before encrypting it.
+        # Not logged: Ecto logs the URL, token and secret before encrypting them.
         webhook =
           Repo.insert!(
             %Webhook{
@@ -191,6 +232,8 @@ defmodule GoodFlows.Webhooks do
               url: attrs.url,
               url_sha256: sha,
               url_host: url_host(attrs.url),
+              auth_token: attrs.auth_token,
+              signing_secret: Signature.generate_secret(),
               api_key_id: api_key.id,
               deliver_after_event_id: watermark(project.id),
               inserted_at: now,
@@ -227,8 +270,9 @@ defmodule GoodFlows.Webhooks do
               w.change_request_number == ^number
       )
 
+  # Not logged: Ecto logs the token and secrets before encrypting them.
   defp update!(webhook, changes),
-    do: webhook |> Ecto.Changeset.change(changes) |> Repo.update!()
+    do: webhook |> Ecto.Changeset.change(changes) |> Repo.update!(log: false)
 
   defp count(project_id),
     do: Repo.aggregate(from(w in Webhook, where: w.project_id == ^project_id), :count)
@@ -288,6 +332,53 @@ defmodule GoodFlows.Webhooks do
       :ok
     else
       _missing -> {:error, :not_found}
+    end
+  end
+
+  @doc """
+  Replaces the signing secret of webhook `id` of the project with a new
+  one and keeps the replaced secret as the previous one, which also signs
+  deliveries for 24 hours; any older previous secret is dropped. The
+  webhook's row is locked, so concurrent rotations take effect one after
+  another and each one's secret is the next one's previous. State,
+  pending deliveries and the registering key are untouched. Returns the
+  webhook with its new `signing_secret`. An id that is malformed, unknown
+  or of another project gets the same `{:not_found, detail}` error; an
+  id that is not valid UTF-8 is named by its `inspect/1` form.
+  """
+  @spec rotate_secret(Project.t(), String.t()) ::
+          {:ok, Webhook.t()} | {:error, {:not_found, String.t()}}
+  def rotate_secret(%Project{id: project_id} = project, id) do
+    with {:ok, uuid} <- Ecto.UUID.cast(id),
+         {:ok, webhook} <- Repo.transaction(fn -> rotate_locked(project_id, uuid) end) do
+      {:ok, webhook}
+    else
+      _missing ->
+        shown = if String.valid?(id), do: id, else: inspect(id)
+
+        {:error,
+         {:not_found,
+          "No webhook #{shown} in project #{project.slug}; list the project's webhooks " <>
+            "with GET /api/v1/projects/#{project.slug}/webhooks to find its id"}}
+    end
+  end
+
+  defp rotate_locked(project_id, uuid) do
+    Repo.one(
+      from w in Webhook,
+        where: w.id == ^uuid and w.project_id == ^project_id,
+        lock: "FOR UPDATE"
+    )
+    |> case do
+      nil ->
+        Repo.rollback(:not_found)
+
+      webhook ->
+        update!(webhook,
+          previous_signing_secret: webhook.signing_secret,
+          signing_secret: Signature.generate_secret(),
+          signing_secret_rotated_at: DateTime.utc_now()
+        )
     end
   end
 
@@ -458,18 +549,63 @@ defmodule GoodFlows.Webhooks do
     now = DateTime.utc_now()
 
     with nil <- key_refusal(webhook.api_key_id, now),
-         {%Event{} = event, slug} <- event_and_slug(delivery.event_id) do
+         {%Event{} = event, slug} <- event_and_slug(delivery.event_id),
+         %Webhook{} = webhook <- with_secret(webhook) do
       body = payload(webhook, slug, event)
-      outcome(Sender.send(webhook, event.id, body), webhook, delivery)
+      outcome(Sender.send(webhook, body, headers(webhook, event.id, body)), webhook, delivery)
     else
       nil ->
         Repo.delete_all(from d in Delivery, where: d.id == ^delivery.id)
         :continue
 
+      :gone ->
+        :stop
+
       reason when is_binary(reason) ->
         disable(webhook.id, reason, now)
         :stop
     end
+  end
+
+  # A webhook registered before signing, or by the code before it during
+  # a deploy, gets a secret before its first signed attempt. A rotation
+  # that committed first wins; the webhook is read again either way.
+  defp with_secret(%Webhook{signing_secret: nil} = webhook) do
+    Repo.update_all(
+      from(w in Webhook, where: w.id == ^webhook.id and is_nil(w.signing_secret)),
+      [set: [signing_secret: Signature.generate_secret()]],
+      log: false
+    )
+
+    Repo.get(Webhook, webhook.id) || :gone
+  end
+
+  defp with_secret(%Webhook{} = webhook), do: webhook
+
+  # Signed now, with the secrets current now: the previous secret signs
+  # too within 24 hours of the rotation that replaced it.
+  defp headers(webhook, event_id, body) do
+    now = DateTime.utc_now()
+
+    previous =
+      if webhook.previous_signing_secret && webhook.signing_secret_rotated_at &&
+           DateTime.after?(
+             DateTime.add(webhook.signing_secret_rotated_at, @delivery_window_hours, :hour),
+             now
+           ),
+         do: [webhook.previous_signing_secret],
+         else: []
+
+    authorization =
+      if webhook.auth_token, do: [{"authorization", "Bearer " <> webhook.auth_token}], else: []
+
+    [{"idempotency-key", Integer.to_string(event_id)}] ++
+      Signature.headers(
+        [webhook.signing_secret | previous],
+        Integer.to_string(event_id),
+        DateTime.to_unix(now),
+        body
+      ) ++ authorization
   end
 
   defp event_and_slug(event_id) do
@@ -523,6 +659,17 @@ defmodule GoodFlows.Webhooks do
     reason =
       "the receiver at #{webhook.url_host} answered #{status}; register the webhook again " <>
         "with a URL that is live"
+
+    record_attempt(webhook.id, delivery.event_id, DateTime.utc_now(), status, reason)
+    disable(webhook.id, reason, DateTime.utc_now())
+    :stop
+  end
+
+  defp outcome({:status, status, _headers}, %Webhook{auth_token: token} = webhook, delivery)
+       when status in [401, 403] and is_binary(token) do
+    reason =
+      "the receiver at #{webhook.url_host} answered #{status}, rejecting this webhook's " <>
+        "credentials; register the webhook again with an auth_token the receiver accepts"
 
     record_attempt(webhook.id, delivery.event_id, DateTime.utc_now(), status, reason)
     disable(webhook.id, reason, DateTime.utc_now())

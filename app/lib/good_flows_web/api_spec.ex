@@ -361,7 +361,13 @@ defmodule GoodFlowsWeb.ApiSpec do
         private keys) webhooks that receive the project's events after they
         commit, as `WebhookDelivery` bodies. A webhook URL is a credential:
         it is stored encrypted and only `url_host` and `url_sha256` come
-        back. Delivery reaches only public `https` hosts.
+        back. Delivery reaches only public `https` hosts. An optional
+        `auth_token` is sent as `Authorization: Bearer`, and is never
+        returned. Every delivery is signed with Standard Webhooks `v1`
+        (`webhook-id`, `webhook-timestamp`, `webhook-signature`); the
+        `signing_secret` is returned once, when the webhook is created, and
+        `POST …/{id}/rotate_secret` (private keys) replaces it, signing
+        with both secrets for 24 hours.
 
         ## Merge coordination and calibration
 

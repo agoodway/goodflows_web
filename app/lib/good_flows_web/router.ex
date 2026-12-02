@@ -276,6 +276,7 @@ defmodule GoodFlowsWeb.Router do
     post "/defects", DefectController, :create
     post "/webhooks", WebhookController, :create
     delete "/webhooks/:id", WebhookController, :delete
+    post "/webhooks/:id/rotate_secret", WebhookController, :rotate_secret
   end
 
   # Cache listing and purging: private (sk_) keys only, and `503` while no
