@@ -4,6 +4,7 @@ defmodule GoodFlows.ChangeRequests.ClaimsDocumentTest do
   import GoodFlows.ChangeRequestFixtures
 
   alias GoodFlows.ChangeRequests.ClaimsDocument
+  alias GoodFlows.ChangeRequests.ClaimsDocument.DigitScalar
 
   @head sha(1)
   @context %{number: 42, head: @head, diff_paths: MapSet.new(["lib/a.ex", "lib/old.ex"])}
@@ -11,6 +12,42 @@ defmodule GoodFlows.ChangeRequests.ClaimsDocumentTest do
   defp parse_errors(raw) do
     {:error, {:invalid_body, errors}} = ClaimsDocument.parse(raw)
     errors
+  end
+
+  # Parses `raw` in a process traced by this one (a process cannot trace
+  # itself) and returns the result with the texts yamerl's integer builder,
+  # `:yamerl_node_int.string_to_integer/1`, was called with. The builder is
+  # quadratic in a text's leading digit run, so tests check those runs
+  # instead of timing the parse, which a busy machine slows down (the bignum
+  # work shows in neither reductions nor garbage collections).
+  defp parse_traced(raw) do
+    session = :trace.session_create(__MODULE__, self(), [])
+    Code.ensure_loaded!(:yamerl_node_int)
+    1 = :trace.function(session, {:yamerl_node_int, :string_to_integer, 1}, true, [:local])
+    task = Task.async(fn -> receive do: (:parse -> ClaimsDocument.parse(raw)) end)
+    1 = :trace.process(session, task.pid, true, [:call])
+    send(task.pid, :parse)
+    result = Task.await(task, :infinity)
+    ref = :trace.delivered(session, :all)
+    assert_receive {:trace_delivered, :all, ^ref}
+    :trace.session_destroy(session)
+    {result, receive_built_integers([])}
+  end
+
+  # The leading digit runs longer than the integer limit among `texts`.
+  defp long_digit_runs(texts) do
+    texts
+    |> Enum.map(&elem(DigitScalar.digit_run(&1), 1))
+    |> Enum.filter(&(&1 > DigitScalar.max_digits()))
+  end
+
+  defp receive_built_integers(texts) do
+    receive do
+      {:trace, _, :call, {:yamerl_node_int, :string_to_integer, [text]}} ->
+        receive_built_integers([text | texts])
+    after
+      0 -> Enum.reverse(texts)
+    end
   end
 
   defp errors(overrides, context \\ @context) do
@@ -73,23 +110,26 @@ defmodule GoodFlows.ChangeRequests.ClaimsDocumentTest do
             "x: -0x" <> String.duplicate("f", digits),
             "x: 0o" <> String.duplicate("7", digits),
             String.duplicate("9", digits) <> ": 1",
-            ~s({"x": #{String.duplicate("9", digits)}})
+            ~s({"x": #{String.duplicate("9", digits)}}),
+            "x: 0x" <> String.duplicate("f", 33)
           ] do
-        {micros, errors} = :timer.tc(fn -> parse_errors("---\n" <> yaml <> "\n---\n") end)
+        {{:error, {:invalid_body, errors}}, built} = parse_traced("---\n" <> yaml <> "\n---\n")
 
         assert errors["front_matter"] == ["must not have an integer of more than 32 digits"]
-        assert micros < 500_000, "took #{div(micros, 1000)} ms"
+        assert long_digit_runs(built) == []
       end
 
-      assert parse_errors("---\nx: 0x" <> String.duplicate("f", 33) <> "\n---\n")[
-               "front_matter"
-             ] == ["must not have an integer of more than 32 digits"]
+      # 32 digits are built, then refused as out of range, and the trace sees it.
+      thirty_two = String.duplicate("1", 32)
 
-      assert parse_errors("---\nx: " <> String.duplicate("1", 32) <> "\n---\n")["front_matter"] ==
-               ["must not contain NUL characters or huge integers"]
+      {{:error, {:invalid_body, errors}}, built} =
+        parse_traced("---\nx: " <> thirty_two <> "\n---\n")
+
+      assert errors["front_matter"] == ["must not contain NUL characters or huge integers"]
+      assert String.to_charlist(thirty_two) in built
     end
 
-    test "plain strings and floats with long digit runs are kept, quickly" do
+    test "plain strings and floats with long digit runs are kept without building an integer" do
       long = String.duplicate("9", 200_000)
 
       for {text, value} <- [
@@ -99,10 +139,12 @@ defmodule GoodFlows.ChangeRequests.ClaimsDocumentTest do
             {"1_" <> long, "1_" <> long},
             {String.duplicate("9", 300) <> ".5", 1.0e300}
           ] do
-        {micros, result} = :timer.tc(fn -> ClaimsDocument.parse("---\nx: #{text}\n---\n") end)
+        {result, built} = parse_traced("---\nx: #{text}\n---\n")
 
         assert {:ok, %{"x" => ^value}} = result
-        assert micros < 1_000_000, "took #{div(micros, 1000)} ms"
+        assert long_digit_runs(built) == []
+        # The key goes through the builder too, so the trace is working.
+        assert ~c"x" in built
       end
 
       for sha <- [
