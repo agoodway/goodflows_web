@@ -9,11 +9,15 @@ defmodule GoodFlowsWeb.Api.V1.EventControllerTest do
   import GoodFlows.SpryFixtures
   import OpenApiSpex.TestAssertions
 
+  alias GoodFlows.Accounts
+  alias GoodFlows.AccountsFixtures
   alias GoodFlows.Caches.Keys
+  alias GoodFlows.ChangeRequests
   alias GoodFlows.ProjectEvents
   alias GoodFlows.ProjectEvents.Event
   alias GoodFlows.Projects
   alias GoodFlows.Repo
+  alias GoodFlows.Review
   alias GoodFlowsWeb.ApiSpec
 
   setup :api_setup
@@ -563,6 +567,139 @@ defmodule GoodFlowsWeb.Api.V1.EventControllerTest do
         assert actor["key_id"] == ctx.sk_key.id
         assert [%{"data" => ^data, "actor" => nil}] = of_type(ctx.pk_conn, ctx, type)
       end
+    end
+  end
+
+  describe "actor channel" do
+    setup ctx do
+      slug = ctx.project.slug
+      owner = Repo.preload(ctx.sk_key, :account_user).account_user
+      %{slug: slug, owner: owner}
+    end
+
+    defp open_items!(ctx) do
+      _ = create_cr(ctx.sk_conn, ctx.slug, %{"change_id" => "add-export"})
+      facts!(ctx.sk_conn, ctx.slug, 1, sha(1))
+
+      left_open = [
+        %{"risk" => "slow", "location" => "lib/a.ex", "affected" => "ops"},
+        %{"risk" => "racy", "location" => "lib/b.ex", "affected" => "ops"}
+      ]
+
+      claims!(ctx.sk_conn, ctx.slug, 1, sha(1), %{"cr" => 1, "left_open" => left_open})
+      {:ok, cr} = ChangeRequests.get(ctx.project, 1)
+      {cr, items(packet(ctx.sk_conn, ctx.slug, 1), "open_item")}
+    end
+
+    defp answer_event(conn, ctx, item_id),
+      do:
+        conn |> of_type(ctx, "answer_recorded") |> Enum.find(&(&1["data"]["item_id"] == item_id))
+
+    test "cli, dashboard and mcp each show on their events; pk_ sees no actor", ctx do
+      policy!(ctx.sk_conn, ctx.slug, %{
+        "scenarios" => %{"require_approved_intent" => true, "approver" => "any"}
+      })
+
+      {cr, [cli_item, dashboard_item]} = open_items!(ctx)
+
+      _ =
+        ctx.sk_conn
+        |> post_json(cr_path(ctx.slug, 1, "/scenario-sets"), set_body(intent_fm("add-export")))
+        |> json_response(201)
+
+      set_item = item!(packet(ctx.sk_conn, ctx.slug, 1), "scenario_set_approval")
+
+      _ =
+        ctx.sk_conn
+        |> answer(ctx.slug, 1, cli_item["id"], %{"head" => sha(1), "answer" => "approve"})
+        |> json_response(201)
+
+      {:ok, _answer} =
+        Review.answer(
+          cr,
+          Review.dashboard_actor(ctx.owner),
+          dashboard_item["id"],
+          %{"head" => sha(1), "answer" => "approve"}
+        )
+
+      {:ok, _answer} =
+        Review.answer(cr, Review.mcp_actor(ctx.owner), set_item["id"], %{
+          "head" => sha(1),
+          "answer" => "approve"
+        })
+
+      user_id = ctx.owner.user_id
+      key_id = ctx.sk_key.id
+
+      assert %{"user_id" => ^user_id, "key_id" => ^key_id, "channel" => "cli"} =
+               answer_event(ctx.sk_conn, ctx, cli_item["id"])["actor"]
+
+      assert %{"user_id" => ^user_id, "key_id" => nil, "channel" => "dashboard"} =
+               answer_event(ctx.sk_conn, ctx, dashboard_item["id"])["actor"]
+
+      assert [%{"actor" => approved_by}] = of_type(ctx.sk_conn, ctx, "scenario_set_approved")
+      assert approved_by == %{"user_id" => user_id, "key_id" => nil, "channel" => "mcp"}
+
+      body = events(ctx.sk_conn, ctx.slug)
+      assert_schema(body, "ProjectEventListResponse", ApiSpec.spec())
+
+      assert ctx.pk_conn
+             |> events(ctx.slug)
+             |> Map.fetch!("data")
+             |> Enum.all?(&(&1["actor"] == nil))
+    end
+
+    test "events recorded without a channel show channel null and keep their ids", ctx do
+      now = DateTime.utc_now()
+
+      for {key_id, type} <- [{ctx.sk_key.id, "change_pushed"}, {nil, "change_deleted"}] do
+        Repo.insert!(%Event{
+          project_id: ctx.project.id,
+          type: type,
+          data: %{"change_id" => "add-export"},
+          actor_membership_id: ctx.owner.id,
+          actor_key_id: key_id,
+          inserted_at: now
+        })
+      end
+
+      user_id = ctx.owner.user_id
+      key_id = ctx.sk_key.id
+
+      body = events(ctx.sk_conn, ctx.slug)
+      assert_schema(body, "ProjectEventListResponse", ApiSpec.spec())
+
+      assert [
+               %{"actor" => %{"user_id" => ^user_id, "key_id" => ^key_id, "channel" => nil}},
+               %{"actor" => %{"user_id" => ^user_id, "key_id" => nil, "channel" => nil}}
+             ] = body["data"]
+    end
+
+    test "a removed member's dashboard event keeps its channel; one without stays null", ctx do
+      {cr, [item, _other]} = open_items!(ctx)
+      user = AccountsFixtures.user_fixture()
+      member = AccountsFixtures.account_user_fixture(ctx.account, user, :member)
+
+      {:ok, _answer} =
+        Review.answer(cr, Review.dashboard_actor(member), item["id"], %{
+          "head" => sha(1),
+          "answer" => "approve"
+        })
+
+      Repo.insert!(%Event{
+        project_id: ctx.project.id,
+        type: "change_deleted",
+        data: %{"change_id" => "add-export"},
+        actor_membership_id: member.id,
+        inserted_at: DateTime.utc_now()
+      })
+
+      {:ok, _removed} = Accounts.remove_user_from_account(ctx.account, user)
+
+      assert answer_event(ctx.sk_conn, ctx, item["id"])["actor"] ==
+               %{"user_id" => nil, "key_id" => nil, "channel" => "dashboard"}
+
+      assert [%{"actor" => nil}] = of_type(ctx.sk_conn, ctx, "change_deleted")
     end
   end
 end

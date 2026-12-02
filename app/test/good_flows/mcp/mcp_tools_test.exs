@@ -4,7 +4,10 @@ defmodule GoodFlows.MCPToolsTest do
   import GoodFlows.ChangeRequestFixtures,
     only: [create_cr: 2, create_cr: 3, cr_path: 2, crs_path: 1, sha: 1]
 
-  import GoodFlows.ReviewFixtures, only: [facts!: 4, claims!: 5, item!: 2, packet: 3]
+  import GoodFlows.MergeFixtures, only: [retarget: 4]
+
+  import GoodFlows.ReviewFixtures,
+    only: [answer: 5, events: 2, facts!: 4, claims!: 5, item!: 2, packet: 3]
 
   import GoodFlows.SpryFixtures, only: [project_fixture: 1]
   import GoodFlows.WorkflowRunFixtures, only: [stored_run: 3]
@@ -16,8 +19,8 @@ defmodule GoodFlows.MCPToolsTest do
 
   setup %{user: user, account: account} do
     project = project_fixture(account)
-    {_key, sk} = api_key_fixture(Accounts.get_account_user(user, account), %{type: :private})
-    %{project: project, api: ConnCase.api_conn(sk)}
+    {key, sk} = api_key_fixture(Accounts.get_account_user(user, account), %{type: :private})
+    %{project: project, api: ConnCase.api_conn(sk), api_key: key}
   end
 
   defp api_data(api, path), do: api |> get(path) |> json_response(200)
@@ -86,6 +89,37 @@ defmodule GoodFlows.MCPToolsTest do
 
       assert done_by == user.id
       assert {:ok, %{"data" => []}} = call_tool(mcp, "list_review_tasks", cr)
+    end
+
+    test "a task completed through MCP is the member's on mcp; a key's retarget is cli", %{
+      mcp: mcp,
+      user: user,
+      project: project,
+      api: api,
+      api_key: api_key,
+      number: number,
+      head: head
+    } do
+      item = api |> packet(project.slug, number) |> item!("question")
+      cr = %{"project" => project.slug, "number" => number}
+
+      body = %{"head" => head, "answer" => "request_change", "note" => "Limit per key"}
+      _ = api |> answer(project.slug, number, item["id"], body) |> json_response(201)
+      {:ok, %{"data" => [%{"id" => task_id}]}} = call_tool(mcp, "list_review_tasks", cr)
+      {:ok, _done} = call_tool(mcp, "complete_review_task", Map.put(cr, "task_id", task_id))
+      _ = api |> retarget(project.slug, number, "release/2") |> json_response(200)
+
+      feed = events(api, project.slug)["data"]
+      [completed] = Enum.filter(feed, &(&1["type"] == "task_completed"))
+      [retargeted] = Enum.filter(feed, &(&1["type"] == "cr_retargeted"))
+
+      assert completed["actor"] == %{"user_id" => user.id, "key_id" => nil, "channel" => "mcp"}
+
+      assert retargeted["actor"] == %{
+               "user_id" => user.id,
+               "key_id" => api_key.id,
+               "channel" => "cli"
+             }
     end
 
     test "an answer at a stale head is refused and names the current head", %{

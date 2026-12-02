@@ -754,6 +754,13 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
 
       for type <- ProjectEvents.types(),
           do: assert(schemas["ProjectEvent"]["description"] =~ "`#{type}`")
+
+      actor = schemas["ProjectEvent"]["properties"]["actor"]
+      assert Enum.sort(Map.keys(actor["properties"])) == ~w(channel key_id user_id)
+      assert actor["description"] =~ "without a channel whose member and key were deleted"
+      channel = actor["properties"]["channel"]
+      assert channel["nullable"]
+      assert Enum.sort(channel["enum"] -- [nil]) == ~w(carried cli dashboard mcp)
     end
 
     test "the webhook routes, the WEBHOOK object and the delivery body", %{conn: conn} do

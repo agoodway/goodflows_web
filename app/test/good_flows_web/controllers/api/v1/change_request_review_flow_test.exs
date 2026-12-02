@@ -198,7 +198,7 @@ defmodule GoodFlowsWeb.Api.V1.ChangeRequestReviewFlowTest do
                )
 
       assert event["data"] == %{"digest" => d2, "source" => "diff"}
-      assert event["actor"] == completing["answered_by"]
+      assert event["actor"] == Map.put(completing["answered_by"], "channel", "cli")
       assert verdict(ctx.sk_conn, ctx.slug, 1)["state"] == "mergeable"
     end
 

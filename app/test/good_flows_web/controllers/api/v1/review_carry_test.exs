@@ -80,7 +80,7 @@ defmodule GoodFlowsWeb.Api.V1.ReviewCarryTest do
   describe "scenario 1: approvals carry after a clean merge of the target" do
     test "both items carry, credited to T, naming their source and the pushing key", ctx do
       {items, [first, second]} = approved_at_h1!(ctx)
-      cursor = events(ctx.sk_conn, ctx.slug)["next_cursor"]
+      %{"data" => earlier, "next_cursor" => cursor} = events(ctx.sk_conn, ctx.slug)
 
       report!(ctx, merged_facts(patch_id: @p))
       claims!(ctx.sk_conn, ctx.slug, 1, sha(2), open_claims())
@@ -128,8 +128,26 @@ defmodule GoodFlowsWeb.Api.V1.ReviewCarryTest do
                  event["data"]
 
         assert {head, from} == {sha(2), sha(1)}
-        assert event["actor"]["key_id"] == ctx.sk_key.id
+
+        assert event["actor"] == %{
+                 "user_id" => Repo.preload(ctx.sk_key, :account_user).account_user.user_id,
+                 "key_id" => ctx.sk_key.id,
+                 "channel" => "carried"
+               }
       end
+
+      # The H1 events keep the channel they were recorded with.
+      originals = Enum.filter(earlier, &(&1["type"] == "answer_recorded"))
+      assert length(originals) == 2
+
+      assert Enum.all?(
+               originals,
+               &(&1["actor"] == %{
+                   "user_id" => member_user_id,
+                   "key_id" => member_key_id,
+                   "channel" => "cli"
+                 })
+             )
     end
 
     test "an answer not carried has carried_from null, and so has its event", ctx do

@@ -12,6 +12,7 @@ defmodule GoodFlows.MergeLeasesTest do
   alias GoodFlows.MergeLeases.{ExpiryJob, Lease}
   alias GoodFlows.ProjectEvents.Event
   alias GoodFlows.Repo
+  alias GoodFlowsWeb.Api.V1.EventJSON
 
   setup :api_setup
 
@@ -168,7 +169,12 @@ defmodule GoodFlows.MergeLeasesTest do
       assert {:ok, :created, l2} = acquire_ctx(ctx, b, sha(2))
       assert Repo.get!(Lease, l1.id).state == "expired"
       assert Repo.get!(Lease, l2.id).state == "active"
-      assert [%Event{actor_key_id: nil, change_request_number: ^a}] = events("lease_expired")
+
+      assert [%Event{actor_key_id: nil, change_request_number: ^a} = expired] =
+               events("lease_expired")
+
+      assert EventJSON.sk_event(Repo.preload(expired, :actor_membership)).actor == nil
+
       assert cr!(ctx, a).state == "open"
 
       # The expiry job finds nothing left to expire.

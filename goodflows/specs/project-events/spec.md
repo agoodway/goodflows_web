@@ -22,7 +22,7 @@ Gives clients and agents an append-only, per-project feed of change request and 
 - **THEN** the API responds `404`
 
 ### Requirement: Events have a fixed shape
-Each event SHALL have `id` (its cursor), `type`, `number` (the change request number, or null when the event concerns none), `data`, `actor` and `inserted_at`. `actor` SHALL be `user_id` and `key_id` for an event caused by an API key, `user_id` with `key_id` null for an event caused by a signed-in member in the dashboard, and null for server-made events. `type` MUST be one of the types listed in this requirement's scenarios.
+Each event SHALL have `id` (its cursor), `type`, `number` (the change request number, or null when the event concerns none), `data`, `actor` and `inserted_at`. `actor` SHALL be null for server-made events, and otherwise `user_id`, `key_id` and `channel`: `key_id` and `channel` `cli` for an event caused by an API key; `key_id` null and `channel` `dashboard` for an event caused by a signed-in member in the dashboard; `key_id` null and `channel` `mcp` for an event caused by a member through an MCP client; and `channel` `carried` for the `answer_recorded` event of an answer carried to a new head, with the `user_id` and `key_id` of the request that reported that head. `channel` SHALL be the channel of the action that recorded the event, stored with the event when it is recorded, and null for an event recorded without one, including every event recorded before this field existed. An event with a stored `channel` SHALL keep a non-null `actor` after its member or key is deleted, with `user_id` or `key_id` null for what was deleted; an event without one whose member and key are both deleted keeps `actor` null. Webhook deliveries SHALL carry `channel` as part of the event, which they carry exactly as an `sk_` key reads it. `type` MUST be one of the types listed in this requirement's scenarios.
 
 #### Scenario: Event fields
 - **WHEN** a client reads a `verdict_changed` event for change request 42
@@ -42,7 +42,7 @@ Each event SHALL have `id` (its cursor), `type`, `number` (the change request nu
 
 #### Scenario: Dashboard answer event
 - **WHEN** member M answers an item of change request 42 in the dashboard and an `sk_` client then reads the feed
-- **THEN** the `answer_recorded` event has `number` `42` and `actor` with M's `user_id` and `key_id` null
+- **THEN** the `answer_recorded` event has `number` `42` and `actor` with M's `user_id`, `key_id` null and `channel` `dashboard`
 
 ### Requirement: Each event type carries its change
 The `data` of each event type SHALL hold the fields in this requirement's scenarios and no others. A `verdict_changed` event SHALL be written whenever a recompute changes anything the stored verdict shows: its state, head, policy version, reasons, scenarios, coverage, counted runs or review counts. A recompute that changes none of these MUST write no `verdict_changed` event.
@@ -213,7 +213,7 @@ Deleting a project SHALL delete its events. Events MUST NOT block project deleti
 - **THEN** the deletion succeeds and the 2 events are gone
 
 ### Requirement: The event feed is in the OpenAPI document
-`GET /api/v1/projects/{project}/events` SHALL be described in `/api/v1/openapi` with `after`, `limit` and `wait`, every event type and its `data`, and responses `200`, `401`, `403`, `404`, `406`, `410` and `422`.
+`GET /api/v1/projects/{project}/events` SHALL be described in `/api/v1/openapi` with `after`, `limit` and `wait`, every event type and its `data`, the `actor` object with `user_id`, `key_id` and `channel` (`cli`, `dashboard`, `mcp`, `carried` or null), and responses `200`, `401`, `403`, `404`, `406`, `410` and `422`.
 
 #### Scenario: OpenAPI lists the feed
 - **WHEN** a client reads `/api/v1/openapi`
@@ -273,7 +273,7 @@ The OpenAPI document SHALL list `lease_acquired`, `lease_renewed`, `lease_expire
 - **THEN** the event type enum includes `lease_expired` and `defect_recorded`
 
 ### Requirement: Change request edits are recorded in the project feed
-The feed SHALL record `cr_retargeted` when a retarget changes a change request's target branch, `cr_parent_changed` when setting or clearing a parent changes it, and `task_completed` when a task moves to `done`. Each is written in the transaction that makes the change, with the change request's `number`. Its `actor` is the request's key and that key's membership.
+The feed SHALL record `cr_retargeted` when a retarget changes a change request's target branch, `cr_parent_changed` when setting or clearing a parent changes it, and `task_completed` when a task moves to `done`. Each is written in the transaction that makes the change, with the change request's `number`. Its `actor` is the one "Events have a fixed shape" gives the request that made the change: the request's key and that key's membership for an API request, or the member with `key_id` null for a change made in the dashboard or through an MCP client.
 
 #### Scenario: Retarget records one event
 - **WHEN** an `sk_` key retargets change request 42 from `main` to `release/2`
