@@ -27,18 +27,19 @@ if ((${#missing[@]})); then
   time sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${missing[@]}"
 fi
 
-echo 'Installing goodflows 0.10.0'
-if [[ "$(goodflows --version 2>/dev/null)" != 'goodflows 0.10.0' ]]; then
-  archive=$(mktemp)
-  # agoodway/goodflows is private, so an anonymous download of its release
-  # assets is 404; gh downloads with the orb's GitHub credentials.
-  gh release download v0.10.0 --repo agoodway/goodflows --clobber \
-    --pattern goodflows-v0.10.0-x86_64-unknown-linux-gnu.tar.gz --output "$archive"
-  echo "3d9679b6d2affbd5b73991064353007afdb0bc64987ca46f3b7cde151ebceede  $archive" | sha256sum -c -
-  extracted=$(mktemp -d)
-  tar -xzf "$archive" -C "$extracted" goodflows
-  sudo install -m 755 "$extracted/goodflows" /usr/local/bin/goodflows
-  rm -rf "$archive" "$extracted"
+# agoodway/goodflows is private, so anonymous release requests are 404;
+# gh uses the orb's GitHub credentials.
+goodflows_tag=$(gh release view --repo agoodway/goodflows --json tagName --jq .tagName)
+echo "Installing goodflows $goodflows_tag"
+if [[ "$(goodflows --version 2>/dev/null)" != "goodflows ${goodflows_tag#v}" ]]; then
+  asset="goodflows-$goodflows_tag-x86_64-unknown-linux-gnu.tar.gz"
+  download=$(mktemp -d)
+  gh release download "$goodflows_tag" --repo agoodway/goodflows \
+    --pattern "$asset" --pattern "$asset.sha256" --dir "$download"
+  (cd "$download" && sha256sum -c "$asset.sha256")
+  tar -xzf "$download/$asset" -C "$download" goodflows
+  sudo install -m 755 "$download/goodflows" /usr/local/bin/goodflows
+  rm -rf "$download"
 fi
 
 echo 'Preparing Elixir 1.19.4 and OTP 28.1.1'
