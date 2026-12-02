@@ -27,8 +27,12 @@ if ((${#missing[@]})); then
   time sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${missing[@]}"
 fi
 
-# agoodway/goodflows is private, so anonymous release requests are 404;
-# gh uses the orb's GitHub credentials.
+# agoodway/goodflows is private, so anonymous release requests are 404. gh is
+# not signed in during setup, so it uses the token Amp's GitHub app connection
+# hands git for that repository.
+GH_TOKEN=$(printf 'protocol=https\nhost=github.com\npath=agoodway/goodflows.git\n\n' |
+  GIT_TERMINAL_PROMPT=0 git credential fill | sed -n 's/^password=//p')
+export GH_TOKEN
 goodflows_tag=$(gh release view --repo agoodway/goodflows --json tagName --jq .tagName)
 echo "Installing goodflows $goodflows_tag"
 if [[ "$(goodflows --version 2>/dev/null)" != "goodflows ${goodflows_tag#v}" ]]; then
