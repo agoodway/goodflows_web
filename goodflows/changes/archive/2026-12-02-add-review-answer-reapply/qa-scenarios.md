@@ -167,7 +167,7 @@ Run against a seeded GoodFlows Web instance with a project, two members T and M,
 
 ### 9. A moved open item is left out of the bulk re-apply (Must)
 
-1. Approve both items at `H1`. Report `H2` with one commit changing `README.md` and a different `diff.patch_id`, and upload claims that move the first `left_open` entry to `app/c.py:5`, keeping its position and risk.
+1. Approve both items at `H1`, with `app/c.py` among `H1`'s commit files. Report `H2` with one commit changing `README.md` and a different `diff.patch_id`, and upload claims that move the first `left_open` entry to `app/c.py:5`, keeping its position and risk.
    - Expect: the first item has `item_paths_changed` false and `content_changed` true; the second has both false.
 2. Open the detail page as M.
    - Expect: the bulk re-apply covers only the second item; the first offers its own re-apply and says the item changed.

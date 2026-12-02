@@ -388,6 +388,26 @@ defmodule GoodFlowsWeb.Api.V1.ReviewReapplyTest do
       assert moved["content_changed"] == true
     end
 
+    test "QA 9: a move to a file among H1's commit files reads unchanged paths", ctx do
+      {[first, _second], _answers} = approved_at_h1!(ctx)
+      [entry, other] = @left_open
+
+      h1_commit = %{
+        "sha" => sha(1),
+        "parents" => [sha(0)],
+        "changed_files" => @h1_files ++ [file("app/c.py")]
+      }
+
+      at_h2!(ctx, ["README.md"], [%{entry | "location" => "app/c.py:5"}, other],
+        before: [h1_commit]
+      )
+
+      moved = by_id(packet(ctx.sk_conn, ctx.slug, 1))[first["id"]]["earlier_answer"]
+      assert moved["changed_since"]["item_paths"] == ["app/c.py"]
+      assert moved["changed_since"]["item_paths_changed"] == false
+      assert moved["content_changed"] == true
+    end
+
     test "content_changed is null when the earlier answer has no recorded content", ctx do
       {[first, _second], _answers} = approved_at_h1!(ctx)
       Repo.update_all(Answer, set: [content_digest: nil])
@@ -655,7 +675,35 @@ defmodule GoodFlowsWeb.Api.V1.ReviewReapplyTest do
         |> json_response(422)
         |> Map.fetch!("errors")
 
-      assert [_message] = errors["item_ids[0]"]
+      assert [message] = errors["item_ids[0]"]
+      assert message =~ "no earlier answer"
+    end
+
+    test "an answer whose member left and whose key is gone re-applies with null user_id and key_id",
+         ctx do
+      {[first, _second], [first_answer, _]} = approved_at_h1!(ctx)
+
+      from(a in Answer, where: a.id == ^first_answer["id"])
+      |> Repo.update_all(set: [account_user_id: nil, api_key_id: nil])
+
+      at_h2!(ctx, ["README.md"])
+
+      assert by_id(packet(ctx.sk_conn, ctx.slug, 1))[first["id"]]["earlier_answer"][
+               "reapplicable"
+             ]
+
+      [stored] =
+        ctx.sk_conn
+        |> reapply(ctx.slug, %{"head" => sha(2), "item_ids" => [first["id"]]})
+        |> json_response(201)
+        |> Map.fetch!("data")
+
+      assert stored["reapplied_from"] == %{
+               "answer_id" => first_answer["id"],
+               "head" => sha(1),
+               "answered_by" => %{"user_id" => nil, "key_id" => nil},
+               "answered_at" => first_answer["inserted_at"]
+             }
     end
   end
 

@@ -101,11 +101,15 @@ The `data` of each event type SHALL hold the fields in this requirement's scenar
 
 #### Scenario: Answer recorded
 - **WHEN** an answer is stored on an item of change request 42
-- **THEN** an `answer_recorded` event has `data` with `item_id`, `kind`, `head`, `answer`, `option`, `note` and `carried_from_head` (null)
+- **THEN** an `answer_recorded` event has `data` with `item_id`, `kind`, `head`, `answer`, `option`, `note`, `carried_from_head` (null) and `reapplied_from_head` (null)
 
 #### Scenario: Carried answer recorded
 - **WHEN** an approval at head `H1` carries to head `H2` under the change-request-review requirement "Answers carry to a head with an identical diff"
-- **THEN** an `answer_recorded` event has `head` `H2`, `answer` `approve` and `carried_from_head` `H1`, and its `actor` is the key that reported `H2`'s git facts; carrying several answers records one event per answer
+- **THEN** an `answer_recorded` event has `head` `H2`, `answer` `approve` and `carried_from_head` `H1`, and its `actor` is the key that reported `H2`'s git facts; carrying several answers records one event per answer, each with `reapplied_from_head` null
+
+#### Scenario: Re-applied answer recorded
+- **WHEN** an approval from head `H1` is re-applied at head `H2`
+- **THEN** one `answer_recorded` event per re-applied answer has `head` `H2`, `answer` `approve`, `reapplied_from_head` `H1` and `carried_from_head` null
 
 #### Scenario: Task created
 - **WHEN** a `request_change` answer creates a task

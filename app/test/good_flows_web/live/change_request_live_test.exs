@@ -2935,8 +2935,14 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
       {cr, _t, first, second} = approved_at_h1!(ctx)
       [entry, other] = @left_open
 
+      h1_commit = %{
+        "sha" => @h1,
+        "parents" => [sha(0)],
+        "changed_files" => @h1_files ++ [file("app/c.py")]
+      }
+
       at_h2!(ctx, cr, ["README.md"], [%{entry | "location" => "app/c.py:5"}, other],
-        extra: ["app/c.py"]
+        before: [h1_commit]
       )
 
       {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))

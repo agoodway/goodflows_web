@@ -1,7 +1,7 @@
 ---
 format: goodflows-change/1
 id: add-review-answer-reapply
-status: approved
+status: archived
 size: project
 door: one_way
 capabilities: [change-request-review, change-request-dashboard, project-events]
@@ -62,6 +62,18 @@ decisions:
     by: agent
     why: "A new CLI calling the route on an older server would get 404."
     rejected: []
+  - id: D8
+    question: What does the reapply 422 name for an item at the head that has no earlier answer?
+    answer: "That the item has no earlier answer, alongside the not_reapplicable_reason and not-an-item cases."
+    by: user
+    why: "Found while building: the requirement's 422 clause named no reason for this case. tbrewer chose the recommended option on CR 25 (open item question 1)."
+    rejected: [keep the requirement and change the message]
+  - id: D9
+    question: May an earlier answer whose member has left the account be re-applied?
+    answer: "Yes. Its reapplied_from.answered_by.user_id is null when the member has left, and key_id is null when that key no longer exists."
+    by: user
+    why: "Found while building: the code allows it, while carry refuses such answers. tbrewer chose the recommended option on CR 25 (open item question 2)."
+    rejected: [refuse it, as carry does]
 left_to_builder:
   - "Layout and wording of the earlier answer and changed-since lines; on unproven_claim items the earlier-answer line and re-apply action use that kind's Confirm verbs, as 'The unproven-claim item says what the reviewer decides' and archived reword-scenario-and-claim-review-items D13 require."
   - "Names of the dashboard actions and the confirm dialog's layout, as long as the bulk action shows how many items it covers and the dialog lists every item with its earlier answer before anything is stored."

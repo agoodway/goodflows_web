@@ -4,7 +4,7 @@ change: add-review-answer-reapply
 base: b87416b37662f53a9b57a6be6a89f3f0f4d5ae55
 deltas:
   "change-request-dashboard": 292719191cf3000594ff4f451b5ccd02c4ace5a1c06c20efe232f146ea1ca764
-  "change-request-review": 1ba669ff4f6c324b4a6127dd57bdbd7c9951dda1dd8758dd53bab1c837e34065
+  "change-request-review": 658f6b6107947e30b0e93a2ad273bb5d06d918e687b5253ba2b99999f1794305
   "project-events": fb31f53404d6f1789eb149d7696a51628bc7f5da81af4b35427755d3360177c6
 files:
   ".agents/skills/verify-goodflows/features/account-dashboard.md": 1340bd26213cdf88c6c35751b9cd7d2de118242833d980d1a733831a41e72bda
@@ -31,8 +31,8 @@ files:
   "app/test/good_flows_web/controllers/api/v1/event_controller_test.exs": e32d574c4c5b67b92b0d26173b607543d9fdcc1cfed6db3852b5776ebf74b30b
   "app/test/good_flows_web/controllers/api/v1/openapi_test.exs": 8b844e5b654d4ee647addf79dffa4227fe2acf965d5630e3728a3ad1847b5425
   "app/test/good_flows_web/controllers/api/v1/review_carry_test.exs": cb30e2b44b8f36ab1301636c0b04208d0cf78129ecb3b200699ee6f7dab6dd17
-  "app/test/good_flows_web/controllers/api/v1/review_reapply_test.exs": cad4be5000e9e42a35d69db3da7af8b3f736b70151257292204ae23df7f0e6e3
-  "app/test/good_flows_web/live/change_request_live_test.exs": 14ae6353ec38126c5937f17dc3608a6634e648ed07effb00a2e6c50dd29039d9
+  "app/test/good_flows_web/controllers/api/v1/review_reapply_test.exs": 3dbf7b328523b1cd9b19d704b55728c40cadeda64af30dff79a663cf8dc69128
+  "app/test/good_flows_web/live/change_request_live_test.exs": e53cf843f76b1823ecfd8c520ade85bc6175aea905d7a4a0907811fd01abb6d9
   "openspec/changes/add-review-answer-reapply/.openspec.yaml": null
   "openspec/changes/add-review-answer-reapply/design.md": null
   "openspec/changes/add-review-answer-reapply/proposal.md": null
@@ -40,11 +40,7 @@ files:
   "openspec/changes/add-review-answer-reapply/specs/change-request-review/spec.md": null
   "openspec/changes/add-review-answer-reapply/specs/project-events/spec.md": null
   "openspec/changes/add-review-answer-reapply/tasks.md": null
-open:
-  - "Reapply is all or nothing | question | .goodflows/build/add-review-answer-reapply/build-1.md | What should the 422 on item_ids[<index>] name for an item at the head that has no earlier answer (the code says \"has no earlier answer to re-apply\")? | Recommend: add \"or that the item has no earlier answer\" to the requirement's 422 clause"
-  - "Re-applied answers name their source | question | .goodflows/build/add-review-answer-reapply/build-1.md | May an earlier answer whose member has left the account be re-applied, with reapplied_from.answered_by.user_id null (the code allows it; carry refuses such answers)? | Recommend: allow it, and add \"answered_by.user_id is null when the original member has since left the account, and key_id is null when that key no longer exists\""
-  - "scenario 9 | question | .goodflows/build/add-review-answer-reapply/verify-qa-1.md | Scenario 9 step 1 doesn't say app/c.py is named in H2's git facts; if it isn't, the spec gives item_paths_changed null, not the expected false. Add to step 1 that app/c.py is among H1's commit files (needs re-approval of the intent set)? | Recommend: yes, add it"
-  - "scenario 5 | not_verified | .goodflows/build/add-review-answer-reapply/verify-qa-1.md | Two different members (T re-applied by M) could not be driven in the running app because it has no way to add a second member; only change_request_live_test.exs covers it. Accept the LiveView test as proof? | Recommend: yes"
+open: []
 ---
 
 # Verification: add-review-answer-reapply
@@ -54,15 +50,22 @@ open:
 - **verify-spec-1** (spec to code): read the change-request-review, change-request-dashboard and project-events deltas against the branch, requirement by requirement. Every requirement is built. Targeted `mix test` (5 files) gave 197 tests, 0 failures, and the full `mix test` gave 2232 tests, 0 failures. No rows.
 - **verify-drift-1** (code to spec): mapped every behavior in the diff (earlier answer query, reapplicable reasons, changed_since, the reapply route and its error order, strict JSON body, events, OpenAPI, LiveView) to a requirement. `change.md` is identical to the approved copy and no delta was edited. One row, drift-1: item ids were capped at 1024 characters, which the requirement does not allow.
 - **verify-bars-1** (decisions, goals, bars): checked D1 to D7, the goals, non-goals and anti-goals, and the left_to_builder points against the code. All decisions are followed as written. Rows bars-1 to bars-6 asked for missing tests (changed paths over several commits, withdrawn earlier answers, kind before answer, bulk exclusion of null paths or content) and clearer dashboard flashes for refused and closed re-applies.
-- **verify-qa-1** (running app): drove all ten scenarios in qa-scenarios.md through verify-goodflows (run `.verify/goodflows/20261202T105349Z-9a2ca65/`). All passed. Row qa-1 was for the new files that no feature file mapped. Scenario 5 was reported not_verified (see below).
+- **verify-qa-1** (running app): drove all ten scenarios in qa-scenarios.md through verify-goodflows (run `.verify/goodflows/20261202T105349Z-9a2ca65/`). All passed. Row qa-1 was for the new files that no feature file mapped. Scenario 5 was reported not_verified (see "The person's answers").
 - **fix-1**: fixed the eight rows. It added tests for bars-1 to bars-4 and checked each one with a mutation, made the flash changes for bars-5 and bars-6, removed the 1024-character cap for drift-1, and added feature globs to six verify-goodflows feature files for qa-1. No spec delta was edited. Targeted tests: 203, 0 failures.
 - **verify-repair-2**: confirmed that each of the eight rows is fixed as asked. Mutation runs showed the new tests catch the bugs they target. No ADDED or MODIFIED requirement regressed. 203 tests, 0 failures. No rows.
 - **verify-qa-2** (running app, after the fix): drove the seven Must scenarios again (1–6 and 9) in run `.verify/goodflows/20261202T111049Z-9a2ca65/`. All passed. The fix-1 flashes were checked in the app, and the verdict's `unmapped_areas` is empty, with a control file showing as unmapped. The Should scenarios 7, 8 and 10 were not run again; they passed in verify-qa-1.
+- **verify-answers-3** (the person's answers): checked the answers applied from change request 25 (`.goodflows/build/add-review-answer-reapply/verify-answers-3.md`). Each tightened or new test failed on a matching mutation of the code, and 215 targeted tests passed with 0 failures. Its one suggestion, answers-1, was fixed: the dashboard QA 9 test now puts app/c.py among H1's commit files, as scenario 9 step 1 says.
 
-## Not verified
+## The person's answers
 
-- **Scenario 5, two different members.** Neither QA run could drive "T's answer re-applied by M" with two different people. The app has no way to add a second member to an account: no invitation or membership route, and registration creates a new account. Inserting rows directly is against the proof rules. Both runs used `user@example.com` as both T and M. The two-member case is covered only by `change_request_live_test.exs`. This is the not_verified line in `open`.
+tbrewer answered the three held questions on change request 25, and the answers were applied:
+
+- **Reapply is all or nothing.** The requirement's 422 clause now also covers an item at the head that has no earlier answer (decision D8). The test requires the 422 message to say "no earlier answer".
+- **Re-applied answers name their source.** An earlier answer whose member has left the account may be re-applied. `reapplied_from.answered_by.user_id` is null when the member has left, and `key_id` is null when the key no longer exists (decision D9). A new API test covers it.
+- **Scenario 9.** Step 1 in qa-scenarios.md now says app/c.py is among H1's commit files. A new API test covers that case.
+
+Scenario 5's two-member case was the one not_verified item. Neither QA run could drive it, because the app has no way to add a second member to an account. tbrewer accepted the test in `change_request_live_test.exs` as proof, so the item is no longer open.
 
 ## Gate
 
-`goodflows run ci` from the repository root passed all 8 jobs (compile, test, deps, format, credo, doctor, sobelow, dialyzer).
+`goodflows run ci` from the repository root passed all 8 jobs again after the answers were applied (compile, test, deps, format, credo, doctor, sobelow, dialyzer).
