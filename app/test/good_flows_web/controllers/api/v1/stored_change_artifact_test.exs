@@ -517,6 +517,23 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeArtifactTest do
 
     defp pushes_count, do: Repo.aggregate(from(p in "stored_change_pushes"), :count)
 
+    test "a committed push stores links but its response has no links key", ctx do
+      text =
+        "---\nformat: goodflows-change/1\nid: add-login\nstatus: approved\n" <>
+          "links: {tickets: [GOO-291], threads: [\"https://ampcode.com/threads/T-1\"]}\n---\n"
+
+      png = {decl("artifacts/login.png", @png), @png}
+      created = store(ctx.sk_conn, ctx, %{"change.md" => text}, [png])
+      refute Map.has_key?(created["data"], "links")
+
+      shown = ctx.sk_conn |> get(changes_path(ctx, "/add-login")) |> json_response(200)
+
+      assert shown["data"]["links"] == %{
+               "tickets" => ["GOO-291"],
+               "threads" => ["https://ampcode.com/threads/T-1"]
+             }
+    end
+
     test "a committed push stores its files byte for byte and its source as given", ctx do
       text =
         "---\nformat: goodflows-change/1\nid: add-login\nstatus: approved\n---\r\n\té 😀\u2028 \n"

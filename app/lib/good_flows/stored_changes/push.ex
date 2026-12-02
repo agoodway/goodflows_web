@@ -28,7 +28,10 @@ defmodule GoodFlows.StoredChanges.Push do
 
   Nothing else of the change is checked. `size`, `door`, `capabilities`
   and `depends_on` are read from `change.md` when well formed and are nil
-  otherwise.
+  otherwise. `links` is read when it passes every rule a workflow run's
+  `links` passes (`GoodFlows.WorkflowRuns.Validator.links_spec/0` and
+  `links_errors/1`), and is nil when it is missing or breaks any of them,
+  even in one entry.
   """
 
   alias GoodFlows.ChangeRequests.Params
@@ -38,6 +41,7 @@ defmodule GoodFlows.StoredChanges.Push do
   alias GoodFlows.ScenarioSets.Document
   alias GoodFlows.StoredChanges.Artifacts
   alias GoodFlows.TestReports.Shape
+  alias GoodFlows.WorkflowRuns.Validator, as: RunValidator
 
   @segment "[a-z0-9][a-z0-9-]*"
   @slug ~r/\A[a-z0-9][a-z0-9-]*\z/
@@ -63,6 +67,7 @@ defmodule GoodFlows.StoredChanges.Push do
           door: String.t() | nil,
           capabilities: [String.t()] | nil,
           depends_on: [String.t()] | nil,
+          links: map() | nil,
           files: %{String.t() => String.t()},
           artifacts: [Artifacts.t()],
           digest: binary(),
@@ -257,9 +262,20 @@ defmodule GoodFlows.StoredChanges.Push do
       size: if(front_matter["size"] in @sizes, do: front_matter["size"]),
       door: if(front_matter["door"] in @doors, do: front_matter["door"]),
       capabilities: list_of(front_matter["capabilities"], &capability?/1),
-      depends_on: list_of(front_matter["depends_on"], &change_id?/1)
+      depends_on: list_of(front_matter["depends_on"], &change_id?/1),
+      links: links(front_matter)
     }
   end
+
+  defp links(%{"links" => links} = front_matter) do
+    errors =
+      Shape.check(links, RunValidator.links_spec(), ["links"]) ++
+        RunValidator.links_errors(front_matter)
+
+    if errors == [], do: links
+  end
+
+  defp links(_front_matter), do: nil
 
   defp capability?(value), do: is_binary(value) and Regex.match?(@capability, value)
 

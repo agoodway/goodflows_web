@@ -4,7 +4,8 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
   account member can view it; it writes nothing.
 
   The Version panel shows the version's own fields, each null as not
-  given. The Change requests panel lists the change requests of the
+  given, except its `links`: a Tickets row of tags and a Threads row of
+  links, each left out when the version has none. The Change requests panel lists the change requests of the
   project with this change id. What changed lists the files the version
   added, removed and changed against the version before it, with a line
   diff for each changed file unless either side is over 262,144 UTF-8
@@ -331,6 +332,18 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
               <% end %>
             </span>
           </:item>
+          <:item :if={link_list(@version, "tickets") != []} title="Tickets">
+            <span id="change-tickets" class="inline-flex flex-wrap justify-end gap-1">
+              <.tag :for={ticket <- link_list(@version, "tickets")}>{ticket}</.tag>
+            </span>
+          </:item>
+          <:item :if={link_list(@version, "threads") != []} title="Threads">
+            <span id="change-threads" class="flex flex-col items-end gap-1">
+              <.text_link :for={thread <- link_list(@version, "threads")} href={thread}>
+                <span class="break-all">{thread}</span>
+              </.text_link>
+            </span>
+          </:item>
           <:item title="Commit">
             <span id="change-commit">
               <.tag :if={@version.commit}>{short_sha(@version.commit)}</.tag>
@@ -638,6 +651,9 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
     |> String.replace(~r/(\d{3})(?=\d)/, "\\1,")
     |> String.reverse()
   end
+
+  defp link_list(%{links: %{} = links}, key), do: Map.get(links, key, [])
+  defp link_list(_version, _key), do: []
 
   defp pusher(%{account_user_id: id}, emails), do: Map.get(emails, id, "a former member")
 

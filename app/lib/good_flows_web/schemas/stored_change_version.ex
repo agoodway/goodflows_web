@@ -6,7 +6,7 @@ defmodule GoodFlowsWeb.Schemas.StoredChangeVersion do
   """
   require OpenApiSpex
 
-  alias GoodFlowsWeb.Schemas.StoredChangeSource
+  alias GoodFlowsWeb.Schemas.{StoredChangeSource, WorkflowRunParts}
   alias OpenApiSpex.Schema
 
   @properties %{
@@ -47,6 +47,22 @@ defmodule GoodFlowsWeb.Schemas.StoredChangeVersion do
   @doc "The version's required properties."
   @spec required() :: [atom()]
   def required, do: @required
+
+  @doc """
+  The `links` property of the change and version reads: the workflow-run
+  `links` object, as given in `change.md`, or null.
+  """
+  @spec links() :: Schema.t()
+  def links do
+    %{
+      WorkflowRunParts.document().properties["links"]
+      | nullable: true,
+        description:
+          "`links` from `change.md`'s front matter, as given, when it passes every rule a " <>
+            "workflow run's `links` passes; null when it is missing or breaks any of them, " <>
+            "and for versions stored before links were read"
+    }
+  end
 
   OpenApiSpex.schema(%{
     title: "StoredChangeVersion",
