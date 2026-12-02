@@ -61,6 +61,12 @@ paths:
   - "app/priv/repo/migrations/*_add_carry_fields_to_review_answers.exs"
   - "goodflows/changes/carry-review-answers-on-identical-diff/**"
   - "goodflows/changes/archive/*-carry-review-answers-on-identical-diff/**"
+  - "app/lib/good_flows_web/schemas/review_reapply_request.ex"
+  - "app/test/good_flows_web/controllers/api/v1/review_reapply_test.exs"
+  - "app/priv/repo/migrations/*_add_reapplied_from_to_review_answers.exs"
+  - "goodflows/changes/add-review-answer-reapply/**"
+  - "goodflows/changes/archive/*-add-review-answer-reapply/**"
+  - "openspec/changes/add-review-answer-reapply/**"
 ---
 
 # Change requests API

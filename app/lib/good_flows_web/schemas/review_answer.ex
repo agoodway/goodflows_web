@@ -17,7 +17,8 @@ defmodule GoodFlowsWeb.Schemas.ReviewAnswer do
       :option,
       :note,
       :channel,
-      :carried_from
+      :carried_from,
+      :reapplied_from
     ],
     properties: %{
       id: %Schema{type: :string},
@@ -49,6 +50,29 @@ defmodule GoodFlowsWeb.Schemas.ReviewAnswer do
           head: %Schema{type: :string},
           answered_at: %Schema{type: :string, format: :"date-time"},
           push_key_id: %Schema{type: :string, nullable: true}
+        }
+      },
+      reapplied_from: %Schema{
+        type: :object,
+        nullable: true,
+        description:
+          "Null unless a person re-applied this answer from an earlier head: the answer it " <>
+            "copied and that answer's head, and the person (`answered_by`) and time " <>
+            "(`answered_at`) of the original decision, which for a copied carried answer " <>
+            "are those its `carried_from` leads back to",
+        required: [:answer_id, :head, :answered_by, :answered_at],
+        properties: %{
+          answer_id: %Schema{type: :string},
+          head: %Schema{type: :string},
+          answered_by: %Schema{
+            type: :object,
+            required: [:user_id, :key_id],
+            properties: %{
+              user_id: %Schema{type: :string, nullable: true},
+              key_id: %Schema{type: :string, nullable: true}
+            }
+          },
+          answered_at: %Schema{type: :string, format: :"date-time"}
         }
       },
       answered_by: %Schema{

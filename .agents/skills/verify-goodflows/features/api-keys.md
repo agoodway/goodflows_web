@@ -13,6 +13,7 @@ paths:
   - "app/lib/good_flows_web/controllers/fallback_controller.ex"
   - "app/test/good_flows_web/controllers/api/v1/openapi_test.exs"
   - ".agents/skills/verify-goodflows/features/api-keys.md"
+  - "app/lib/good_flows/accounts.ex"
 ---
 
 # API keys

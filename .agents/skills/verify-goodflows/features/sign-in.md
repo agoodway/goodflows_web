@@ -9,6 +9,8 @@ paths:
   - "app/test/good_flows_web/live/user_live/confirmation_test.exs"
   - "app/test/good_flows_web/controllers/user_session_controller_test.exs"
   - "app/test/good_flows_web/user_auth_test.exs"
+  - "app/lib/good_flows/accounts.ex"
+  - ".agents/skills/verify-goodflows/features/sign-in.md"
 ---
 
 # Sign in and sign out

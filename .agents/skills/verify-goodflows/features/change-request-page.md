@@ -19,6 +19,9 @@ paths:
   - "goodflows/changes/archive/*-carry-review-answers-on-identical-diff/**"
   - "goodflows/specs/change-request-dashboard/**"
   - "goodflows/specs/change-request-review/**"
+  - "app/lib/good_flows/accounts.ex"
+  - "goodflows/changes/add-review-answer-reapply/**"
+  - "goodflows/changes/archive/*-add-review-answer-reapply/**"
 ---
 
 # Change request page

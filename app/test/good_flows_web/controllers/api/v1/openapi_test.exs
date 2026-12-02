@@ -112,6 +112,7 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
     {"/api/v1/projects/{project}/change-requests/{number}/review", "get"},
     {"/api/v1/projects/{project}/change-requests/{number}/review/items/{item_id}/answers",
      "post"},
+    {"/api/v1/projects/{project}/change-requests/{number}/review/reapply", "post"},
     {"/api/v1/projects/{project}/change-requests/{number}/tasks", "get"},
     {"/api/v1/projects/{project}/change-requests/{number}/tasks/{task_id}/done", "post"},
     {"/api/v1/projects/{project}/change-requests/{number}/parent", "put"},
@@ -665,6 +666,7 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
       {@cr <> "/{number}/review", "get", ~w(200 401 403 404 406 422)},
       {@cr <> "/{number}/review/items/{item_id}/answers", "post",
        ~w(201 400 401 403 404 406 409 413 415 422)},
+      {@cr <> "/{number}/review/reapply", "post", ~w(201 400 401 403 404 406 409 413 415 422)},
       {@cr <> "/{number}/tasks", "get", ~w(200 401 403 404 406 422)},
       {@cr <> "/{number}/tasks/{task_id}/done", "post", ~w(200 401 403 404 406 422)},
       {@cr <> "/{number}/parent", "put", ~w(200 400 401 403 404 406 409 413 415 422)},
@@ -707,6 +709,7 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
             {@vr, "post", "VerifyRunRequest"},
             {@fi, "post", "FeatureIndexSyncRequest"},
             {@cr <> "/{number}/review/items/{item_id}/answers", "post", "ReviewAnswerRequest"},
+            {@cr <> "/{number}/review/reapply", "post", "ReviewReapplyRequest"},
             {@cr <> "/{number}/parent", "put", "ChangeRequestParentRequest"},
             {@cr <> "/{number}/dependencies", "put", "ChangeRequestDependenciesRequest"},
             {@cr <> "/{number}/retarget", "post", "ChangeRequestRetargetRequest"},
@@ -761,6 +764,9 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
       channel = actor["properties"]["channel"]
       assert channel["nullable"]
       assert Enum.sort(channel["enum"] -- [nil]) == ~w(carried cli dashboard mcp)
+
+      assert schemas["ProjectEvent"]["description"] =~
+               ~r/`answer_recorded`: `item_id`, `kind`, `head`, `answer`, `option`, `note`,\s+`carried_from_head`.*`reapplied_from_head` \(null unless/s
     end
 
     test "the webhook routes, the WEBHOOK object and the delivery body", %{conn: conn} do
@@ -863,6 +869,41 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
 
       assert Enum.sort(Map.keys(carried_from["properties"])) ==
                ~w(answer_id answered_at head push_key_id)
+
+      assert "reapplied_from" in answer["required"]
+      reapplied_from = answer["properties"]["reapplied_from"]
+      assert reapplied_from["nullable"]
+
+      assert Enum.sort(Map.keys(reapplied_from["properties"])) ==
+               ~w(answer_id answered_at answered_by head)
+
+      assert Enum.sort(Map.keys(reapplied_from["properties"]["answered_by"]["properties"])) ==
+               ~w(key_id user_id)
+
+      assert "earlier_answer" in schemas["ReviewItem"]["required"]
+      earlier = schemas["ReviewItem"]["properties"]["earlier_answer"]
+      assert earlier["nullable"]
+
+      assert Enum.sort(earlier["required"]) ==
+               ~w(answer changed_since content_changed not_reapplicable_reason reapplicable)
+
+      assert earlier["properties"]["answer"]["$ref"] == "#/components/schemas/ReviewAnswer"
+
+      assert Enum.reject(earlier["properties"]["not_reapplicable_reason"]["enum"], &is_nil/1) ==
+               ~w(kind answer option_removed answered_at_head)
+
+      assert Enum.sort(Map.keys(earlier["properties"]["changed_since"]["properties"])) ==
+               ~w(commits item_paths item_paths_changed)
+
+      reapply = schemas["ReviewReapplyRequest"]
+      assert reapply["additionalProperties"] == false
+      assert Enum.sort(reapply["required"]) == ~w(head item_ids)
+      assert reapply["properties"]["item_ids"]["minItems"] == 1
+      assert reapply["properties"]["item_ids"]["maxItems"] == 200
+      assert reapply["properties"]["item_ids"]["uniqueItems"]
+
+      assert schemas["ReviewAnswerListResponse"]["properties"]["data"]["items"]["$ref"] ==
+               "#/components/schemas/ReviewAnswer"
 
       patch_id = schemas["GitFactsDocument"]["properties"]["diff"]["properties"]["patch_id"]
       assert patch_id["pattern"] == "^([0-9a-f]{40}|[0-9a-f]{64})$"

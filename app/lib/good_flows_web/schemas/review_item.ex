@@ -43,7 +43,7 @@ defmodule GoodFlowsWeb.Schemas.ReviewItem do
     `expired` (true, with no URL, once retention deleted the object).
     """,
     type: :object,
-    required: [:id, :kind, :rule, :subject, :message, :data, :answers, :answer],
+    required: [:id, :kind, :rule, :subject, :message, :data, :answers, :answer, :earlier_answer],
     properties: %{
       id: %Schema{type: :string},
       kind: %Schema{
@@ -64,6 +64,66 @@ defmodule GoodFlowsWeb.Schemas.ReviewItem do
         type: :object,
         nullable: true,
         description: "The current answer at the head (a `ReviewAnswer`), or null"
+      },
+      earlier_answer: %Schema{
+        type: :object,
+        nullable: true,
+        description:
+          "Null when no current answer to the same item `id` exists at another head. " <>
+            "Otherwise the most recently stored one (`answer`, a `ReviewAnswer` with its own " <>
+            "`head`), which never counts, and whether it can be re-applied at this head " <>
+            "through `POST .../review/reapply`",
+        required: [
+          :answer,
+          :reapplicable,
+          :not_reapplicable_reason,
+          :changed_since,
+          :content_changed
+        ],
+        properties: %{
+          answer: GoodFlowsWeb.Schemas.ReviewAnswer,
+          reapplicable: %Schema{
+            type: :boolean,
+            description:
+              "True when the kind is none of `scenario_set_approval`, `diff_set_weakened` and " <>
+                "`diff_only_set`, the answer is `approve` or `choose`, a chosen option is " <>
+                "still offered, and no answer to the item was ever stored at this head"
+          },
+          not_reapplicable_reason: %Schema{
+            type: :string,
+            nullable: true,
+            enum: ["kind", "answer", "option_removed", "answered_at_head", nil],
+            description: "The first failing check, in this order; null when `reapplicable`"
+          },
+          changed_since: %Schema{
+            type: :object,
+            nullable: true,
+            description:
+              "Null unless the earlier answer's head is a commit of this head's Git facts. " <>
+                "`commits` is the number of commits after it; `item_paths` are an " <>
+                "`open_item`'s location without its `:<line>` suffix or a `sensitive_path` " <>
+                "item's matched paths (null for other kinds); `item_paths_changed` is whether " <>
+                "the later commits changed any of them (`path` or `old_path`), null without " <>
+                "item paths or when an `open_item`'s location names no path in the Git facts",
+            required: [:commits, :item_paths, :item_paths_changed],
+            properties: %{
+              commits: %Schema{type: :integer, minimum: 0},
+              item_paths: %Schema{
+                type: :array,
+                nullable: true,
+                items: %Schema{type: :string}
+              },
+              item_paths_changed: %Schema{type: :boolean, nullable: true}
+            }
+          },
+          content_changed: %Schema{
+            type: :boolean,
+            nullable: true,
+            description:
+              "Whether the item's content differs from when the earlier answer was given, " <>
+                "as carried answers compare it; null when that answer recorded no content"
+          }
+        }
       }
     }
   })

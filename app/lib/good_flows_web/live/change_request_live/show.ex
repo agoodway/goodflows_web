@@ -66,6 +66,17 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   item at once from its group (`GoodFlows.Review.approve_all/5`); the list
   in its dialog is fixed when it opens.
 
+  An item with an `earlier_answer` in the packet shows it below the
+  current answer: who gave it, its short head, answer, option and note,
+  what changed since (`changed_since`) and whether the item itself
+  changed (`content_changed`). A re-applicable item offers its own
+  re-apply, and the review panel offers a bulk re-apply of the items whose
+  paths are known unchanged and whose content did not change. Both open a
+  dialog whose list is fixed when it opens, and confirming calls
+  `GoodFlows.Review.reapply/3` with a `dashboard` actor at the head the
+  page showed. A re-applied answer says whose answer it re-applied, from
+  which short head.
+
   The page reloads 500 ms after a project event, keeping an open answer
   or bulk dialog and the open scenario rows.
   """
@@ -196,6 +207,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
          answer_form: nil,
          bulk: nil,
          bulk_form: nil,
+         reapply: nil,
          set_form: set_form(),
          open_scenarios: MapSet.new(),
          changed_files_open?: false,
@@ -249,6 +261,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
       lease: lease && Repo.preload(lease, :api_key),
       claims: Packet.claims(change_request),
       emails: Accounts.member_emails(account),
+      user_emails: Accounts.member_emails_by_user(account),
       change_stored?:
         change_request.change_id != nil and
           StoredChanges.stored_ids(socket.assigns.project, [change_request.change_id]) != [],
@@ -365,7 +378,8 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
       assign(assigns,
         shown: shown_verdict(assigns.change_request, assigns.loaded.verdict),
         subject_context: subject_context(assigns),
-        item_groups: item_groups(assigns.packet)
+        item_groups: item_groups(assigns.packet),
+        bulk_reapply: bulk_reapply_items(assigns.packet, assigns.may_approve?, assigns.membership)
       )
 
     assigns =
@@ -580,6 +594,17 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
           <span id="review-cleared" class="font-mono text-xs text-muted">
             {cleared(@loaded.verdict)}
           </span>
+          <.button
+            :if={@bulk_reapply != []}
+            id="bulk-reapply"
+            type="button"
+            variant="outline"
+            size="sm"
+            phx-click="open_reapply"
+            aria-label={"Re-apply the earlier answers of #{plural_count(length(@bulk_reapply), "item", "items")} whose files and content are unchanged"}
+          >
+            Re-apply {length(@bulk_reapply)} unchanged…
+          </.button>
         </:actions>
         <p :if={@packet.items == []} id="no-items" class="text-sm text-muted">
           Nothing at this head needs a person.
@@ -674,10 +699,20 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
                     <span :if={item.answer.carried_from}>
                       · carried from {short_sha(item.answer.carried_from["head"])}
                     </span>
+                    <span :if={item.answer.reapplied_from}>
+                      · re-applied from {reapplied_by(@user_emails, item.answer.reapplied_from)}'s answer at {short_sha(
+                        item.answer.reapplied_from["head"]
+                      )}
+                    </span>
                     <span :if={item.answer.note} class="block break-words font-sans text-sm italic">
                       “{item.answer.note}”
                     </span>
                   </p>
+                  <.earlier_answer
+                    :if={item.earlier_answer}
+                    item={item}
+                    emails={@emails}
+                  />
                 </div>
                 <%= if may_answer?(item, @may_approve?, @membership) do %>
                   <div class="-ml-2 flex flex-wrap items-center gap-1 sm:ml-0 sm:justify-end">
@@ -715,6 +750,18 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
                         </button>
                       </:menu>
                     </.split_button>
+                    <.button
+                      :if={reapplicable?(item)}
+                      id={"#{item_dom_id(item)}-reapply"}
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      phx-click="open_reapply"
+                      phx-value-item={item.id}
+                      aria-label={"#{reapply_label(item)}: #{kind_label(item.kind)}"}
+                    >
+                      {reapply_label(item)}…
+                    </.button>
                     <.button
                       :if={withdrawable?(item)}
                       id={"#{item_dom_id(item)}-unapprove"}
@@ -1164,6 +1211,51 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
         </.dialog_actions>
       </.form>
     </.editor_dialog>
+
+    <.editor_dialog
+      :if={@reapply}
+      id="reapply-dialog"
+      title={"Re-apply #{plural_count(length(@reapply.items), "earlier answer", "earlier answers")}"}
+      on_cancel="cancel_reapply"
+    >
+      <.form for={to_form(%{}, as: :reapply)} id="reapply-form" phx-submit="submit_reapply">
+        <p class="mb-2 text-sm">
+          You answer each of these items at this head with the earlier answer shown, as yourself. Check each one before you confirm.
+        </p>
+        <ul
+          id="reapply-items"
+          class="mb-4 max-h-64 space-y-2 overflow-y-auto rounded border border-base-300 p-2"
+        >
+          <li :for={item <- @reapply.items} class="space-y-0.5 text-sm">
+            <span class="font-medium">{kind_label(item.kind)}</span>
+            <span class="block break-all font-mono text-xs">{reapply_subject(item)}</span>
+            <span class="block font-mono text-xs text-muted">
+              {earlier_line(item, @emails)}
+            </span>
+            <span
+              :if={item.earlier_answer.answer.note}
+              class="block break-words text-xs italic text-muted"
+            >
+              “{item.earlier_answer.answer.note}”
+            </span>
+          </li>
+        </ul>
+        <p class="mt-2 font-mono text-xs text-muted">
+          Answers head {short_sha(@reapply.head) || "none"}
+        </p>
+        <.dialog_actions>
+          <.button type="button" variant="ghost" phx-click="cancel_reapply">Cancel</.button>
+          <.button
+            id="reapply-confirm"
+            type="submit"
+            variant="primary"
+            phx-disable-with="Saving…"
+          >
+            Re-apply {length(@reapply.items)}
+          </.button>
+        </.dialog_actions>
+      </.form>
+    </.editor_dialog>
     """
   end
 
@@ -1184,6 +1276,49 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   end
 
   def handle_event("cancel_bulk", _params, socket), do: {:noreply, close_bulk(socket)}
+
+  def handle_event("open_reapply", params, socket) do
+    %{packet: packet, may_approve?: may_approve?, membership: membership} = socket.assigns
+
+    items =
+      case params do
+        %{"item" => item_id} ->
+          packet
+          |> reapplicable_items(may_approve?, membership)
+          |> Enum.filter(&(&1.id == item_id))
+
+        _bulk ->
+          bulk_reapply_items(packet, may_approve?, membership)
+      end
+
+    if items == [],
+      do: {:noreply, socket},
+      else: {:noreply, assign(socket, reapply: %{head: packet.head, items: items})}
+  end
+
+  def handle_event("cancel_reapply", _params, socket),
+    do: {:noreply, assign(socket, reapply: nil)}
+
+  def handle_event("submit_reapply", _params, %{assigns: %{reapply: nil}} = socket),
+    do: {:noreply, socket}
+
+  def handle_event("submit_reapply", _params, socket) do
+    %{reapply: reapply, current_scope: scope, current_account: account} = socket.assigns
+    socket = assign(socket, reapply: nil)
+
+    case Accounts.get_account_user(scope.user, account) do
+      nil ->
+        {:noreply, put_flash(socket, :error, "You can't answer this item")}
+
+      membership ->
+        socket.assigns.change_request
+        |> Review.reapply(Review.dashboard_actor(membership), %{
+          "head" => reapply.head,
+          "item_ids" => Enum.map(reapply.items, & &1.id)
+        })
+        |> reapplied(reapply.items, socket)
+    end
+  end
 
   def handle_event("submit_bulk", _params, %{assigns: %{bulk: nil}} = socket),
     do: {:noreply, socket}
@@ -1498,6 +1633,41 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
 
   defp close_dialog(socket), do: assign(socket, dialog: nil, answer_form: nil)
   defp close_bulk(socket), do: assign(socket, bulk: nil, bulk_form: nil)
+
+  defp reapplied({:ok, answers}, _items, socket) do
+    message = "#{plural_count(length(answers), "earlier answer", "earlier answers")} re-applied."
+    {:noreply, socket |> put_flash(:info, message) |> reload()}
+  end
+
+  # Names the listed items whose `item_ids[<index>]` the re-apply refused.
+  defp reapplied({:error, {:invalid_body, errors}}, items, socket) do
+    refused =
+      for {item, index} <- Enum.with_index(items),
+          Map.has_key?(errors, "item_ids[#{index}]"),
+          do: "#{kind_label(item.kind)} · #{reapply_subject(item)}"
+
+    subject =
+      case refused do
+        [] -> "an item was"
+        [one] -> "#{one} was"
+        many -> "#{Enum.join(many, "; ")} were"
+      end
+
+    message =
+      "Nothing was re-applied: #{subject} answered or changed meanwhile and can no longer be re-applied at this head. Review the items again."
+
+    {:noreply, socket |> put_flash(:error, message) |> reload()}
+  end
+
+  defp reapplied({:error, :not_active}, _items, socket) do
+    message =
+      "This change request is no longer open, so nothing was re-applied. Its items can be answered again only once it is reopened."
+
+    {:noreply, socket |> put_flash(:error, message) |> reload()}
+  end
+
+  defp reapplied({:error, reason}, _items, socket),
+    do: {:noreply, socket |> put_flash(:error, error_message(reason)) |> reload()}
 
   defp bulk_approved({:ok, answers}, _params, socket) do
     {:noreply,
@@ -2239,6 +2409,107 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
     do: answer in ~w(approve choose) and kind not in @approval_kinds
 
   defp withdrawable?(_item), do: false
+
+  defp reapplicable?(%{earlier_answer: %{reapplicable: true}}), do: true
+  defp reapplicable?(_item), do: false
+
+  # The items the member may re-apply an earlier answer to, in page order.
+  defp reapplicable_items(nil, _may_approve?, _membership), do: []
+
+  defp reapplicable_items(packet, may_approve?, membership) do
+    for group <- item_groups(packet),
+        item <- group.items,
+        reapplicable?(item) and may_answer?(item, may_approve?, membership),
+        do: item
+  end
+
+  # The items the bulk re-apply covers: re-applicable ones whose paths are
+  # known unchanged and whose content did not change (never true or nil).
+  defp bulk_reapply_items(packet, may_approve?, membership) do
+    packet
+    |> reapplicable_items(may_approve?, membership)
+    |> Enum.filter(
+      &match?(
+        %{changed_since: %{item_paths_changed: false}, content_changed: false},
+        &1.earlier_answer
+      )
+    )
+  end
+
+  defp reapply_label(%{kind: "unproven_claim"} = item),
+    do: "#{answer_label(item, "approve")} again"
+
+  defp reapply_label(%{earlier_answer: %{answer: %{answer: "choose"}}}), do: "Re-apply choice"
+  defp reapply_label(_item), do: "Re-apply approval"
+
+  defp reapply_subject(%{kind: "open_item", data: data}),
+    do: Enum.join(Enum.reject([data[:risk], data[:location]], &is_nil/1), " · ")
+
+  defp reapply_subject(%{kind: "question", data: data}), do: data[:text]
+  defp reapply_subject(item), do: bulk_line(item)
+
+  # "Approved by t@x at a1b2c3d · 2026-…" for an item's earlier answer,
+  # in its kind's own verbs.
+  defp earlier_line(%{earlier_answer: %{answer: answer}} = item, emails) do
+    verb =
+      if answer.answer == "choose",
+        do: answer_verb(answer),
+        else: state_label(%{item | answer: answer})
+
+    "#{verb} by #{email(emails, answer.account_user_id)} at #{short_sha(answer.head)} · #{format_time(answered_at(answer))}"
+  end
+
+  defp reapplied_by(user_emails, %{"answered_by" => %{"user_id" => user_id}}),
+    do: Map.get(user_emails, user_id, "a former member")
+
+  defp reapplied_by(_user_emails, _reapplied_from), do: "a former member"
+
+  defp changed_since_text(%{changed_since: nil, answer: answer}),
+    do:
+      "Can't tell what changed since #{short_sha(answer.head)}: its commits are not in this head's history."
+
+  defp changed_since_text(%{changed_since: %{commits: n, item_paths_changed: changed}}) do
+    commits = plural_count(n, "commit", "commits")
+
+    case changed do
+      false -> "Its files are unchanged in #{commits} since."
+      true -> "Its files changed in #{commits} since."
+      nil -> "#{commits} since; can't tell whether its files changed."
+    end
+  end
+
+  attr :item, :map, required: true
+  attr :emails, :map, required: true
+
+  defp earlier_answer(assigns) do
+    ~H"""
+    <div
+      id={"#{item_dom_id(@item)}-earlier"}
+      class="mt-2 space-y-0.5 border-l-2 border-base-300 pl-2 font-mono text-xs text-muted"
+    >
+      <p>
+        <span class="font-sans font-medium">Earlier answer:</span>
+        {earlier_line(@item, @emails)}
+      </p>
+      <p
+        :if={@item.earlier_answer.answer.note}
+        class="break-words font-sans text-sm italic"
+      >
+        “{@item.earlier_answer.answer.note}”
+      </p>
+      <p id={"#{item_dom_id(@item)}-changed-since"} class="font-sans">
+        {changed_since_text(@item.earlier_answer)}
+      </p>
+      <p
+        :if={@item.earlier_answer.content_changed == true}
+        id={"#{item_dom_id(@item)}-content-changed"}
+        class="font-sans font-medium text-base-content"
+      >
+        The item itself changed since then.
+      </p>
+    </div>
+    """
+  end
 
   defp other_answers(%{answer: nil} = item), do: item.answers
   defp other_answers(item), do: Enum.reject(item.answers, &(&1 == item.answer.answer))

@@ -129,6 +129,9 @@ defmodule GoodFlowsWeb.Api.V1.ReviewCarryTest do
 
         assert {head, from} == {sha(2), sha(1)}
 
+        assert Map.has_key?(event["data"], "reapplied_from_head")
+        assert event["data"]["reapplied_from_head"] == nil
+
         assert event["actor"] == %{
                  "user_id" => Repo.preload(ctx.sk_key, :account_user).account_user.user_id,
                  "key_id" => ctx.sk_key.id,

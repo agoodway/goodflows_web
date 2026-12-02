@@ -22,7 +22,9 @@ defmodule GoodFlowsWeb.Schemas.ProjectEvent do
     - `scenario_set_rejected`: `source`, `digest`, `note`
     - `answer_recorded`: `item_id`, `kind`, `head`, `answer`, `option`, `note`,
       `carried_from_head` (null unless the answer carried from that head because both
-      heads have the same `diff.patch_id`; `actor` is then the key that reported `head`)
+      heads have the same `diff.patch_id`; `actor` is then the key that reported `head`),
+      `reapplied_from_head` (null unless the answer re-applies the earlier answer given at
+      that head; `actor` is then whoever re-applied it)
     - `answer_withdrawn`: `item_id`, `kind`, `head`, `answer` (a member withdrew the item's
       current answer at the head in the dashboard)
     - `task_created`: `task_id`, `item_id`, `head`, `note`

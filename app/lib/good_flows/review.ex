@@ -31,6 +31,13 @@ defmodule GoodFlows.Review do
   `diff.patch_id` equals the previous head's, as answers with channel
   `carried`.
 
+  `packet/1` also gives each item its latest earlier answer: the most
+  recently stored current answer to the same item id at another head,
+  which never counts, with whether it can be re-applied and what changed
+  since (`GoodFlows.Review.Packet.build/4`). `reapply/3` copies earlier
+  `approve` and `choose` answers to the current head for a person, all or
+  nothing, as answers that name their source in `reapplied_from`.
+
   `approve_all/5` approves several `unmapped_area` or `undriven_feature`
   items from the dashboard in one transaction with the same checks and
   effects per item, refusing all of them if any is answered at the head
@@ -120,10 +127,42 @@ defmodule GoodFlows.Review do
           Repo.one!(from c in ChangeRequest, where: c.id == ^id, lock: "FOR SHARE")
 
         verdict = Repo.get!(Verdict, id)
-        Packet.build(change_request, verdict, current_answer_rows(change_request))
+
+        Packet.build(
+          change_request,
+          verdict,
+          current_answer_rows(change_request),
+          earlier_answer_rows(change_request)
+        )
       end)
 
     packet
+  end
+
+  # In one query, each item's most recently stored current answer at a
+  # head other than the current one (`GoodFlows.Review.Packet.earlier/0`),
+  # with whether any answer to the item was ever stored at the current
+  # head, withdrawn and replaced ones included.
+  defp earlier_answer_rows(%ChangeRequest{id: id, head: head}) do
+    Repo.all(
+      from a in Answer,
+        left_join: u in assoc(a, :account_user),
+        where: a.change_request_id == ^id and is_nil(a.superseded_at),
+        where: fragment("? IS DISTINCT FROM ?", a.head, type(^head, :string)),
+        distinct: a.item_id,
+        order_by: [asc: a.item_id, desc: a.inserted_at, desc: a.id],
+        select:
+          {a, u,
+           fragment(
+             "EXISTS (SELECT 1 FROM review_answers h WHERE h.change_request_id = ? AND h.item_id = ? AND h.head IS NOT DISTINCT FROM ?)",
+             a.change_request_id,
+             a.item_id,
+             type(^head, :string)
+           )}
+    )
+    |> Map.new(fn {answer, account_user, answered_at_head} ->
+      {answer.item_id, {%{answer | account_user: account_user}, answered_at_head}}
+    end)
   end
 
   @doc """
@@ -252,6 +291,165 @@ defmodule GoodFlows.Review do
     answers = Enum.map(ids, &store_answer(change_request, actor, items[&1], attrs, digests[&1]))
     ChangeRequests.recompute(change_request)
     answers
+  end
+
+  @max_reapply_ids 200
+
+  @doc """
+  Re-applies the earlier answers of items `item_ids` at `head` from a
+  normalized body `{"head", "item_ids"}` (change-request-review "Re-apply
+  earlier answers"): all or nothing, in one transaction under the change
+  request's row lock. It checks the change request is `draft` or `open`
+  (`:not_active`) first, then the body (`{:invalid_body, errors}`: `head`
+  a SHA, `item_ids` 1 to 200 unique strings, no other key), then that
+  `head` is current (`{:stale_head, head}`), then that every id is an
+  item at the head whose `earlier_answer` is `reapplicable`
+  (`{:invalid_body, errors}` with one error per refused id on
+  `item_ids[<index>]` naming its `not_reapplicable_reason`). Each item
+  then gets an answer at the head with the earlier answer's `answer`,
+  `option` and `note`, made by `actor`, with `reapplied_from` (see
+  `GoodFlows.Review.Answer`), the item's content digest and the effects
+  of `answer/4`; the verdict is recomputed once. Returns the answers in
+  `item_ids` order.
+  """
+  @spec reapply(ChangeRequest.t(), actor(), term()) ::
+          {:ok, [Answer.t()]}
+          | {:error,
+             :not_active
+             | {:stale_head, String.t() | nil}
+             | {:invalid_body, DocumentErrors.errors()}}
+  def reapply(
+        %ChangeRequest{} = change_request,
+        %{account_user: %AccountUser{}, channel: channel} = actor,
+        body
+      )
+      when channel in ~w(cli dashboard) do
+    with :ok <- ChangeRequests.require_active(change_request),
+         {:ok, head, item_ids} <- reapply_body(body) do
+      Repo.transaction(fn ->
+        change_request
+        |> ChangeRequests.lock_active()
+        |> reapply_locked(actor, head, item_ids)
+      end)
+      |> case do
+        {:ok, answers} -> {:ok, Repo.preload(answers, :account_user)}
+        {:error, reason} -> {:error, reason}
+      end
+    end
+  end
+
+  defp reapply_body(body) do
+    spec =
+      {:object,
+       %{
+         "head" => Params.sha_spec(),
+         "item_ids" => {:list, {:string, min: 1}, min: 1, max: @max_reapply_ids}
+       }}
+
+    errors =
+      case Shape.check(body, spec, []) do
+        [] -> duplicate_ids(body["item_ids"])
+        errors -> errors
+      end
+
+    if errors == [],
+      do: {:ok, body["head"], body["item_ids"]},
+      else: {:error, {:invalid_body, DocumentErrors.render(errors)}}
+  end
+
+  defp duplicate_ids(ids) do
+    {errors, _seen} =
+      ids
+      |> Enum.with_index()
+      |> Enum.reduce({[], MapSet.new()}, fn {id, index}, {errors, seen} ->
+        if MapSet.member?(seen, id),
+          do: {[{["item_ids", index], "is a duplicate of an earlier id"} | errors], seen},
+          else: {errors, MapSet.put(seen, id)}
+      end)
+
+    Enum.reverse(errors)
+  end
+
+  defp reapply_locked(change_request, actor, head, item_ids) do
+    if head != change_request.head, do: Repo.rollback({:stale_head, change_request.head})
+
+    verdict = Repo.get!(Verdict, change_request.id)
+    packet = Packet.build(change_request, verdict, %{}, earlier_answer_rows(change_request))
+    items = Map.new(packet.items, &{&1.id, &1})
+
+    errors =
+      for {id, index} <- Enum.with_index(item_ids),
+          message = reapply_error(items[id]),
+          message != nil,
+          into: %{},
+          do: {"item_ids[#{index}]", [message]}
+
+    if errors != %{}, do: Repo.rollback({:invalid_body, errors})
+
+    selected = Enum.map(item_ids, &items[&1])
+    digests = Packet.content_digests(change_request, verdict, selected)
+
+    answers =
+      for item <- selected do
+        earlier = item.earlier_answer.answer
+
+        store_answer(
+          change_request,
+          actor,
+          item,
+          %{head: head, answer: earlier.answer, option: earlier.option, note: earlier.note},
+          digests[item.id],
+          reapplied_from(earlier)
+        )
+      end
+
+    ChangeRequests.recompute(change_request)
+    answers
+  end
+
+  defp reapply_error(nil), do: "is not an item at the head; read the review packet again"
+
+  defp reapply_error(%{earlier_answer: nil}),
+    do: "has no earlier answer to re-apply; answer the item at the head instead"
+
+  defp reapply_error(%{earlier_answer: %{reapplicable: true}}), do: nil
+
+  defp reapply_error(%{earlier_answer: %{not_reapplicable_reason: reason}}),
+    do: "is not re-applicable (#{reason}): #{reapply_hint(reason)}"
+
+  defp reapply_hint("kind"),
+    do: "answers to this item kind are never re-applied; answer the item at the head instead"
+
+  defp reapply_hint("answer"),
+    do: "only approve and choose answers are re-applied; answer the item at the head instead"
+
+  defp reapply_hint("option_removed"),
+    do: "the chosen option is no longer offered; choose again at the head"
+
+  defp reapply_hint("answered_at_head"),
+    do: "the item has already had an answer at this head; answer it directly instead"
+
+  # The source of a re-applied answer: the answer it copied and its head,
+  # and the person and time of the original decision, which a carried
+  # answer takes from its `carried_from` (its membership and key are
+  # already the original's).
+  defp reapplied_from(%Answer{} = earlier) do
+    answered_at =
+      (earlier.carried_from && earlier.carried_from["answered_at"]) ||
+        DateTime.to_iso8601(earlier.inserted_at)
+
+    user_id =
+      case earlier.account_user do
+        %AccountUser{user_id: user_id} -> user_id
+        _none -> nil
+      end
+
+    %{
+      "answer_id" => earlier.id,
+      "head" => earlier.head,
+      "answered_by" => %{"user_id" => user_id, "key_id" => earlier.api_key_id},
+      "answered_at" => answered_at
+    }
   end
 
   @no_withdraw_kinds ~w(scenario_set_approval diff_set_weakened)
@@ -409,7 +607,7 @@ defmodule GoodFlows.Review do
   # Stores the answer with the item's content digest, supersedes the
   # item's earlier one at the head and records its events; the caller
   # recomputes the verdict.
-  defp store_answer(change_request, actor, item, attrs, content_digest) do
+  defp store_answer(change_request, actor, item, attrs, content_digest, reapplied_from \\ nil) do
     now = DateTime.utc_now()
     supersede(change_request, item.id, attrs.head, now)
 
@@ -426,7 +624,8 @@ defmodule GoodFlows.Review do
         channel: actor.channel,
         account_user_id: actor.account_user.id,
         api_key_id: actor.api_key && actor.api_key.id,
-        content_digest: content_digest
+        content_digest: content_digest,
+        reapplied_from: reapplied_from
       })
 
     record_answer(change_request, answer, nil, actor)
@@ -449,7 +648,8 @@ defmodule GoodFlows.Review do
         "answer" => answer.answer,
         "option" => answer.option,
         "note" => answer.note,
-        "carried_from_head" => carried_from_head
+        "carried_from_head" => carried_from_head,
+        "reapplied_from_head" => answer.reapplied_from && answer.reapplied_from["head"]
       },
       actor
     )

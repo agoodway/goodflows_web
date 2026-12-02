@@ -2615,4 +2615,393 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
       refute has_element?(view, "##{id}-files")
     end
   end
+
+  describe "earlier answers" do
+    # Heads whose short forms differ, so the page's short heads can be told apart.
+    @h1 "a1b2c3d" <> String.duplicate("1", 33)
+    @h2 "d4e5f6a" <> String.duplicate("2", 33)
+    @h3 "f00ba47" <> String.duplicate("3", 33)
+    @patch1 String.duplicate("a1", 20)
+    @patch2 String.duplicate("b2", 20)
+    @patch3 String.duplicate("c3", 20)
+
+    @left_open [
+      %{"risk" => "slow", "location" => "app/a.py:10", "affected" => "ops"},
+      %{"risk" => "racy", "location" => "app/b.py:20", "affected" => "ops"}
+    ]
+
+    @h1_files [file("app/a.py"), file("app/b.py")]
+
+    # Member T with an `sk_` key; the signed-in user is M.
+    defp member_t(ctx) do
+      user = user_fixture()
+      membership = account_user_fixture(ctx.account, user, :member)
+      {_key, sk} = api_key_fixture(membership, %{type: :private})
+      %{email: user.email, membership: membership, conn: api_conn(sk)}
+    end
+
+    defp open_claims(number, left_open \\ @left_open),
+      do: %{"cr" => number, "left_open" => left_open}
+
+    # Change request with both open items approved by T at H1, the first
+    # with a note. Returns the change request, T and the two item ids.
+    defp approved_at_h1!(ctx) do
+      t = member_t(ctx)
+      cr = create!(ctx)
+      facts!(ctx.sk_conn, ctx.slug, cr.number, @h1, files: @h1_files, patch_id: @patch1)
+      claims!(ctx.sk_conn, ctx.slug, cr.number, @h1, open_claims(cr.number))
+      [first, second] = items(packet(ctx.sk_conn, ctx.slug, cr.number), "open_item")
+
+      for {id, note} <- [{first["id"], "first looks fine"}, {second["id"], nil}] do
+        body = %{"head" => @h1, "answer" => "approve"}
+        body = if note, do: Map.put(body, "note", note), else: body
+        _ = t.conn |> answer(ctx.slug, cr.number, id, body) |> json_response(201)
+      end
+
+      {cr, t, first["id"], second["id"]}
+    end
+
+    # Git facts of `head` whose commits are `before` then one commit changing `changed`.
+    defp next_facts(head, changed, opts) do
+      changed_files = Enum.map(changed, &file/1)
+      extra = Enum.map(Keyword.get(opts, :extra, []), &file/1)
+      files = Enum.uniq_by(@h1_files ++ changed_files ++ extra, & &1["path"])
+      doc = git_facts(head, files: files, patch_id: Keyword.get(opts, :patch_id, @patch2))
+      from = Keyword.get(opts, :from, @h1)
+
+      before =
+        Keyword.get(opts, :before, [
+          %{"sha" => @h1, "parents" => [sha(0)], "changed_files" => @h1_files}
+        ])
+
+      %{
+        doc
+        | "commits" =>
+            before ++ [%{"sha" => head, "parents" => [from], "changed_files" => changed_files}]
+      }
+    end
+
+    defp report!(ctx, cr, doc) do
+      ctx.sk_conn
+      |> post_json(cr_path(ctx.slug, cr.number, "/git-facts"), doc)
+      |> json_response(201)
+    end
+
+    defp at_h2!(ctx, cr, changed, left_open \\ @left_open, opts \\ []) do
+      report!(ctx, cr, next_facts(@h2, changed, opts))
+      claims!(ctx.sk_conn, ctx.slug, cr.number, @h2, open_claims(cr.number, left_open))
+    end
+
+    defp dom(id), do: "item-" <> String.replace(id, ":", "-")
+
+    defp current_answer(id),
+      do:
+        Repo.one(
+          from a in Answer,
+            where: a.item_id == ^id and a.head == ^@h2 and is_nil(a.superseded_at)
+        )
+
+    defp answers_at(head), do: Repo.aggregate(from(a in Answer, where: a.head == ^head), :count)
+
+    test "QA 1: each item shows T's earlier answer apart from the current answer, counting 0",
+         ctx do
+      {cr, t, first, second} = approved_at_h1!(ctx)
+      at_h2!(ctx, cr, ["README.md"])
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+
+      assert has_element?(view, "#review-cleared", "0 of 2 cleared")
+
+      for id <- [first, second] do
+        refute has_element?(view, "##{dom(id)}-answer")
+        assert has_element?(view, "##{dom(id)}-state", "Needs an answer")
+        assert has_element?(view, "##{dom(id)}-earlier", "Approved")
+        assert has_element?(view, "##{dom(id)}-earlier", t.email)
+        assert has_element?(view, "##{dom(id)}-earlier", "a1b2c3d")
+        assert has_element?(view, "##{dom(id)}-changed-since", "unchanged")
+        assert has_element?(view, "##{dom(id)}-changed-since", "1 commit")
+        refute has_element?(view, "##{dom(id)}-content-changed")
+      end
+
+      assert has_element?(view, "##{dom(first)}-earlier", "first looks fine")
+      refute has_element?(view, "##{dom(second)}-earlier", "first looks fine")
+    end
+
+    test "QA 5: the bulk re-apply covers only the unchanged item and stores M's answer", ctx do
+      {cr, t, first, second} = approved_at_h1!(ctx)
+      at_h2!(ctx, cr, ["app/a.py"])
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+
+      assert has_element?(view, "##{dom(first)}-changed-since", "changed")
+      assert has_element?(view, "##{dom(second)}-changed-since", "unchanged")
+      assert has_element?(view, "##{dom(first)}-reapply")
+      assert has_element?(view, "#bulk-reapply", "1")
+
+      view |> element("#bulk-reapply") |> render_click()
+      assert has_element?(view, "#reapply-dialog")
+
+      assert [_one] =
+               view
+               |> render()
+               |> LazyHTML.from_fragment()
+               |> LazyHTML.query("#reapply-items li")
+               |> Enum.to_list()
+
+      assert has_element?(view, "#reapply-items li", "app/b.py:20")
+      assert has_element?(view, "#reapply-items li", t.email)
+      assert has_element?(view, "#reapply-items li", "a1b2c3d")
+      refute has_element?(view, "#reapply-items", "app/a.py")
+      assert answers_at(@h2) == 0
+
+      view |> form("#reapply-form") |> render_submit()
+      refute has_element?(view, "#reapply-dialog")
+
+      assert current_answer(first) == nil
+
+      assert %Answer{answer: "approve", head: @h2, channel: "dashboard"} =
+               stored = current_answer(second)
+
+      assert stored.account_user_id == ctx.membership.id
+      assert stored.reapplied_from["head"] == @h1
+      assert stored.reapplied_from["answered_by"]["user_id"] == t.membership.user_id
+
+      assert has_element?(view, "##{dom(second)}-answer", ctx.user.email)
+      assert has_element?(view, "##{dom(second)}-answer", "re-applied from #{t.email}")
+      assert has_element?(view, "##{dom(second)}-answer", "a1b2c3d")
+      refute has_element?(view, "##{dom(first)}-answer")
+      assert has_element?(view, "#review-cleared", "1 of 2 cleared")
+      refute has_element?(view, "#bulk-reapply")
+      refute has_element?(view, "##{dom(second)}-reapply")
+
+      assert [event] =
+               Repo.all(
+                 from e in GoodFlows.ProjectEvents.Event,
+                   where: e.type == "answer_recorded" and fragment("?->>'head'", e.data) == ^@h2
+               )
+
+      assert event.data["reapplied_from_head"] == @h1
+      assert event.data["item_id"] == second
+    end
+
+    test "QA 6: a re-apply after the head moved stores nothing and says why", ctx do
+      {cr, _t, first, _second} = approved_at_h1!(ctx)
+      at_h2!(ctx, cr, ["README.md"])
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+
+      view |> element("##{dom(first)}-reapply") |> render_click()
+      assert has_element?(view, "#reapply-items li", "app/a.py:10")
+      assert has_element?(view, "#reapply-dialog", "d4e5f6a")
+
+      doc =
+        next_facts(@h3, ["README.md"],
+          from: @h2,
+          patch_id: @patch3,
+          before: [
+            %{"sha" => @h1, "parents" => [sha(0)], "changed_files" => @h1_files},
+            %{"sha" => @h2, "parents" => [@h1], "changed_files" => [file("README.md")]}
+          ]
+        )
+
+      report!(ctx, cr, doc)
+      view |> form("#reapply-form") |> render_submit()
+
+      assert render(view) =~ "A new head was reported. Review the items at the new head."
+      assert answers_at(@h2) == 0
+      assert answers_at(@h3) == 0
+      refute has_element?(view, "#reapply-dialog")
+    end
+
+    test "the listed items stay fixed while the dialog is open and a stale item stores nothing",
+         ctx do
+      {cr, t, first, second} = approved_at_h1!(ctx)
+      at_h2!(ctx, cr, ["README.md"])
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+
+      view |> element("#bulk-reapply", "2") |> render_click()
+
+      _ =
+        t.conn
+        |> answer(ctx.slug, cr.number, first, %{"head" => @h2, "answer" => "approve"})
+        |> json_response(201)
+
+      _ = project_event(view, ctx)
+      assert has_element?(view, "#reapply-items li", "app/a.py:10")
+      assert has_element?(view, "#reapply-items li", "app/b.py:20")
+
+      view |> form("#reapply-form") |> render_submit()
+      assert has_element?(view, "#flash-error", "Nothing was re-applied")
+      assert has_element?(view, "#flash-error", "app/a.py:10 was answered")
+      refute has_element?(view, "#flash-error", "app/b.py:20")
+      assert has_element?(view, "#flash-error", "Review the items again")
+      assert current_answer(second) == nil
+      assert current_answer(first).channel == "cli"
+    end
+
+    test "a re-apply on a closed change request stores nothing and says why", ctx do
+      {cr, _t, first, _second} = approved_at_h1!(ctx)
+      at_h2!(ctx, cr, ["README.md"])
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+
+      view |> element("##{dom(first)}-reapply") |> render_click()
+      close!(ctx, cr.number)
+      view |> form("#reapply-form") |> render_submit()
+
+      assert has_element?(view, "#flash-error", "This change request is no longer open")
+      assert has_element?(view, "#flash-error", "nothing was re-applied")
+      assert has_element?(view, "#flash-error", "once it is reopened")
+      assert answers_at(@h2) == 0
+    end
+
+    test "a re-applicable question, whose paths are unknown, is left out of the bulk re-apply",
+         ctx do
+      t = member_t(ctx)
+      cr = create!(ctx)
+
+      claims = fn head_claims ->
+        Map.put(head_claims, "questions", [
+          %{
+            "id" => "q1",
+            "text" => "Keep the cache?",
+            "options" => ["keep", "drop"],
+            "recommendation" => "keep"
+          }
+        ])
+      end
+
+      facts!(ctx.sk_conn, ctx.slug, cr.number, @h1, files: @h1_files, patch_id: @patch1)
+      claims!(ctx.sk_conn, ctx.slug, cr.number, @h1, claims.(open_claims(cr.number)))
+      packet = packet(ctx.sk_conn, ctx.slug, cr.number)
+
+      for item <- items(packet, "open_item") do
+        _ =
+          t.conn
+          |> answer(ctx.slug, cr.number, item["id"], %{"head" => @h1, "answer" => "approve"})
+          |> json_response(201)
+      end
+
+      question = item!(packet, "question")["id"]
+
+      _ =
+        t.conn
+        |> answer(ctx.slug, cr.number, question, %{
+          "head" => @h1,
+          "answer" => "choose",
+          "option" => "keep"
+        })
+        |> json_response(201)
+
+      report!(ctx, cr, next_facts(@h2, ["README.md"], []))
+      claims!(ctx.sk_conn, ctx.slug, cr.number, @h2, claims.(open_claims(cr.number)))
+
+      earlier = item!(packet(ctx.sk_conn, ctx.slug, cr.number), "question")["earlier_answer"]
+      assert earlier["reapplicable"] == true
+      assert %{"commits" => 1, "item_paths_changed" => nil} = earlier["changed_since"]
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+      assert has_element?(view, "##{dom(question)}-reapply")
+      assert has_element?(view, "#bulk-reapply", "Re-apply 2 unchanged")
+
+      view |> element("#bulk-reapply") |> render_click()
+      assert has_element?(view, "#reapply-items li", "app/a.py:10")
+      assert has_element?(view, "#reapply-items li", "app/b.py:20")
+      refute has_element?(view, "#reapply-items", "Keep the cache?")
+    end
+
+    test "an item whose earlier answer has no recorded content is left out of the bulk re-apply",
+         ctx do
+      {cr, _t, first, second} = approved_at_h1!(ctx)
+
+      Repo.update_all(from(a in Answer, where: a.item_id == ^first),
+        set: [content_digest: nil]
+      )
+
+      at_h2!(ctx, cr, ["README.md"])
+
+      assert %{"content_changed" => nil, "changed_since" => %{"item_paths_changed" => false}} =
+               packet(ctx.sk_conn, ctx.slug, cr.number)["items"]
+               |> Enum.find(&(&1["id"] == first))
+               |> Map.fetch!("earlier_answer")
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+      assert has_element?(view, "##{dom(first)}-reapply")
+      assert has_element?(view, "##{dom(second)}-reapply")
+      assert has_element?(view, "#bulk-reapply", "Re-apply 1 unchanged")
+
+      view |> element("#bulk-reapply") |> render_click()
+      assert has_element?(view, "#reapply-items li", "app/b.py:20")
+      refute has_element?(view, "#reapply-items", "app/a.py:10")
+    end
+
+    test "QA 9: a moved open item is left out of the bulk re-apply and says it changed", ctx do
+      {cr, _t, first, second} = approved_at_h1!(ctx)
+      [entry, other] = @left_open
+
+      at_h2!(ctx, cr, ["README.md"], [%{entry | "location" => "app/c.py:5"}, other],
+        extra: ["app/c.py"]
+      )
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+
+      assert has_element?(view, "##{dom(first)}-content-changed")
+      refute has_element?(view, "##{dom(second)}-content-changed")
+      assert has_element?(view, "##{dom(first)}-reapply")
+      assert has_element?(view, "#bulk-reapply", "1")
+
+      view |> element("#bulk-reapply") |> render_click()
+      assert has_element?(view, "#reapply-items li", "app/b.py:20")
+      refute has_element?(view, "#reapply-items", "app/c.py")
+    end
+
+    test "QA 8: after a rebase the item says it cannot tell what changed, outside the bulk",
+         ctx do
+      {cr, _t, first, _second} = approved_at_h1!(ctx)
+      rebased = "e0e0e0e" <> String.duplicate("4", 33)
+
+      doc =
+        next_facts(@h2, ["README.md"],
+          from: rebased,
+          before: [%{"sha" => rebased, "parents" => [sha(0)], "changed_files" => @h1_files}]
+        )
+
+      report!(ctx, cr, doc)
+      claims!(ctx.sk_conn, ctx.slug, cr.number, @h2, open_claims(cr.number))
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+
+      assert has_element?(view, "##{dom(first)}-changed-since", "Can't tell what changed")
+      assert has_element?(view, "##{dom(first)}-reapply")
+      refute has_element?(view, "#bulk-reapply")
+    end
+
+    test "QA 7: a carried item offers no re-apply", ctx do
+      {cr, _t, first, second} = approved_at_h1!(ctx)
+      report!(ctx, cr, next_facts(@h2, [], patch_id: @patch1))
+      claims!(ctx.sk_conn, ctx.slug, cr.number, @h2, open_claims(cr.number))
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+
+      for id <- [first, second] do
+        assert has_element?(view, "##{dom(id)}-answer", "carried from a1b2c3d")
+        refute has_element?(view, "##{dom(id)}-reapply")
+      end
+
+      refute has_element?(view, "#bulk-reapply")
+    end
+
+    test "QA 10: a withdrawn re-apply offers no re-apply, and the item can still be approved",
+         ctx do
+      {cr, _t, first, _second} = approved_at_h1!(ctx)
+      at_h2!(ctx, cr, ["README.md"])
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+
+      view |> element("##{dom(first)}-reapply") |> render_click()
+      view |> form("#reapply-form") |> render_submit()
+      assert has_element?(view, "##{dom(first)}-answer", "re-applied from")
+
+      view |> element("##{dom(first)}-unapprove") |> render_click()
+      assert current_answer(first) == nil
+      refute has_element?(view, "##{dom(first)}-reapply")
+      assert has_element?(view, "##{dom(first)}-earlier", "a1b2c3d")
+
+      view |> element("##{dom(first)}-approve") |> render_click()
+      assert %Answer{answer: "approve", reapplied_from: nil} = current_answer(first)
+    end
+  end
 end

@@ -20,6 +20,7 @@ paths:
   - "goodflows/specs/account-dashboard-routing/**"
   - "goodflows/changes/switch-dashboard-routing-to-account-slug/**"
   - "goodflows/changes/archive/*-switch-dashboard-routing-to-account-slug/**"
+  - "app/lib/good_flows/accounts.ex"
 ---
 
 # Account dashboard

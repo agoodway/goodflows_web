@@ -58,7 +58,7 @@ defmodule GoodFlowsWeb.Plugs.BodyParsers do
   or rejecting a scenario set, uploading or committing a verify run,
   syncing a feature index, pushing a stored change or committing its
   pending push, answering a review
-  item, setting a parent or dependencies, retargeting, acquiring a merge
+  item, re-applying earlier review answers, setting a parent or dependencies, retargeting, acquiring a merge
   lease, recording a defect and registering a webhook (whose URL is a
   credential, so it never becomes request params). The state
   changes (`ready`, `draft`, `close`, `reopen`), marking a review task
@@ -169,6 +169,21 @@ defmodule GoodFlowsWeb.Plugs.BodyParsers do
           "items",
           _item_id,
           "answers"
+        ]
+      }),
+      do: true
+
+  def strict_json_route?(%Plug.Conn{
+        method: "POST",
+        path_info: [
+          "api",
+          "v1",
+          "projects",
+          _project,
+          "change-requests",
+          _number,
+          "review",
+          "reapply"
         ]
       }),
       do: true

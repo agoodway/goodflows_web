@@ -47,19 +47,49 @@ defmodule GoodFlows.Review.Packet do
     end
   end
 
-  @doc """
-  Builds the packet of `change_request` from its stored `verdict` and the
-  current answers at the head (`%{item_id => answer}`).
+  @typedoc """
+  Each item's latest earlier answer, by item id: the most recently stored
+  current answer to it at a head other than the packet's, and whether any
+  answer to the item was ever stored at the packet's head.
   """
-  @spec build(ChangeRequest.t(), Verdict.t(), %{String.t() => Answer.t()}) :: t()
-  def build(%ChangeRequest{} = change_request, %Verdict{} = verdict, answers) do
+  @type earlier :: %{String.t() => {Answer.t(), boolean()}}
+
+  @doc """
+  Builds the packet of `change_request` from its stored `verdict`, the
+  current answers at the head (`%{item_id => answer}`) and the earlier
+  answers (`t:earlier/0`).
+
+  Every item gets `earlier_answer`: nil without an earlier answer, else
+  the answer, whether it can be re-applied (`reapplicable`, and otherwise
+  `not_reapplicable_reason`: `kind`, `answer`, `option_removed` or
+  `answered_at_head`, the first that fails), `changed_since` and
+  `content_changed`. `changed_since` is nil unless the earlier answer's
+  head is a commit of the head's Git facts; then it has the number of
+  later `commits`, the item's `item_paths` (an `open_item`'s location
+  without a `:<line>` or `:<line>-<line>` suffix, a `sensitive_path`
+  item's matched paths, else nil) and `item_paths_changed`, whether the
+  later commits changed any of them (`path` or `old_path`), nil without
+  item paths or for an `open_item` location the facts never name.
+  `content_changed` compares the item's content digest with the one
+  recorded on the earlier answer, nil when none was recorded. The later
+  commits' paths are computed once per distinct earlier head.
+  """
+  @spec build(ChangeRequest.t(), Verdict.t(), %{String.t() => Answer.t()}, earlier()) :: t()
+  def build(%ChangeRequest{} = change_request, %Verdict{} = verdict, answers, earlier \\ %{}) do
     inputs = inputs(change_request, verdict)
     facts = inputs.facts
     {pending, blocked} = Items.context(verdict.reasons)
+    changes = changes(facts, earlier)
 
     items =
       for item <- Items.build(verdict.reasons, inputs.claims) do
-        Map.merge(item, %{data: data(item, inputs), answer: Map.get(answers, item.id)})
+        data = data(item, inputs)
+
+        Map.merge(item, %{
+          data: data,
+          answer: Map.get(answers, item.id),
+          earlier_answer: earlier_answer(item, data, Map.get(earlier, item.id), changes)
+        })
       end
 
     %{
@@ -102,12 +132,109 @@ defmodule GoodFlows.Review.Packet do
     "unmapped_area" => [:feature_index_version]
   }
 
-  defp content_digest(%{kind: kind}, _inputs) when kind in @uncarried_kinds, do: nil
+  defp content_digest(item, inputs), do: content_digest_of(item, data(item, inputs))
 
-  defp content_digest(item, inputs) do
-    data = item |> data(inputs) |> Map.drop(Map.get(@provenance, item.kind, []))
+  defp content_digest_of(%{kind: kind}, _data) when kind in @uncarried_kinds, do: nil
+
+  defp content_digest_of(item, data) do
+    data = Map.drop(data, Map.get(@provenance, item.kind, []))
     JsonDocument.digest(%{"message" => item.message, "data" => data})
   end
+
+  # The earlier answer of an item (change-request-review "Items show their
+  # latest earlier answer"), or nil without one.
+  defp earlier_answer(_item, _data, nil, _changes), do: nil
+
+  defp earlier_answer(item, data, {%Answer{} = answer, answered_at_head}, changes) do
+    reason = not_reapplicable_reason(item, data, answer, answered_at_head)
+
+    %{
+      answer: answer,
+      reapplicable: reason == nil,
+      not_reapplicable_reason: reason,
+      changed_since: changed_since(item, data, Map.get(changes.by_head, answer.head), changes),
+      content_changed:
+        answer.content_digest && content_digest_of(item, data) != answer.content_digest
+    }
+  end
+
+  defp not_reapplicable_reason(item, data, answer, answered_at_head) do
+    cond do
+      item.kind in @uncarried_kinds ->
+        "kind"
+
+      answer.answer not in ~w(approve choose) ->
+        "answer"
+
+      answer.answer == "choose" and answer.option not in (data[:options] || []) ->
+        "option_removed"
+
+      answered_at_head ->
+        "answered_at_head"
+
+      true ->
+        nil
+    end
+  end
+
+  defp changed_since(_item, _data, nil, _changes), do: nil
+
+  defp changed_since(item, data, {count, changed}, changes) do
+    paths = item_paths(item, data)
+
+    paths_changed =
+      cond do
+        paths == nil -> nil
+        item.kind == "open_item" and not MapSet.member?(changes.known, hd(paths)) -> nil
+        true -> Enum.any?(paths, &MapSet.member?(changed, &1))
+      end
+
+    %{commits: count, item_paths: paths, item_paths_changed: paths_changed}
+  end
+
+  defp item_paths(%{kind: "open_item"}, %{location: location}) when is_binary(location),
+    do: [Regex.replace(~r/:\d+(-\d+)?\z/, location, "")]
+
+  defp item_paths(%{kind: "sensitive_path", subject: [_glob | matched]}, _data), do: matched
+  defp item_paths(_item, _data), do: nil
+
+  # For each distinct head of `earlier` that is a commit of the head's Git
+  # facts, the number of later commits and the paths they changed
+  # (`path` and `old_path`), plus every path the facts name (`known`).
+  defp changes(nil, _earlier), do: %{by_head: %{}, known: MapSet.new()}
+
+  defp changes(facts, earlier) do
+    commits = facts["commits"] || []
+
+    heads = for {_id, {%Answer{head: head}, _answered}} <- earlier, uniq: true, do: head
+
+    by_head =
+      Map.new(
+        for head <- heads,
+            index = Enum.find_index(commits, &(&1["sha"] == head)),
+            index != nil do
+          later = Enum.drop(commits, index + 1)
+          {head, {length(later), file_paths(Enum.flat_map(later, & &1["changed_files"]))}}
+        end
+      )
+
+    known =
+      if by_head == %{},
+        do: MapSet.new(),
+        else: file_paths(facts["diff"]["files"] ++ Enum.flat_map(commits, & &1["changed_files"]))
+
+    %{by_head: by_head, known: known}
+  end
+
+  defp file_paths(files),
+    do:
+      for(
+        file <- files,
+        path <- [file["path"], file["old_path"]],
+        is_binary(path),
+        into: MapSet.new(),
+        do: path
+      )
 
   defp inputs(change_request, verdict) do
     facts = facts(change_request)

@@ -256,6 +256,8 @@ defmodule GoodFlowsWeb.Router do
          ReviewController,
          :answer
 
+    post "/change-requests/:number/review/reapply", ReviewController, :reapply
+
     get "/change-requests/:number/tasks", ReviewController, :tasks
     post "/change-requests/:number/tasks/:task_id/done", ReviewController, :done
 

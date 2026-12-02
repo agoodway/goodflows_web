@@ -5,8 +5,8 @@ defmodule GoodFlowsWeb.Api.V1.ReviewController do
 
   Every route is on the project write pipeline: `sk_` keys only (`pk_`
   and `ck_` keys are `403`). `GoodFlowsWeb.Plugs.LoadChangeRequest`
-  resolves `:number` first. An answer to a change request that is not
-  `draft` or `open` is `409` before its body is read
+  resolves `:number` first. An answer or a re-apply to a change request
+  that is not `draft` or `open` is `409` before its body is read
   (`GoodFlowsWeb.Plugs.JsonBody`), so a closed or merged change request is
   always `409`; see `GoodFlows.Review.answer/4` for the order of the other
   checks.
@@ -21,9 +21,11 @@ defmodule GoodFlowsWeb.Api.V1.ReviewController do
 
   alias GoodFlowsWeb.Schemas.{
     ErrorResponse,
+    ReviewAnswerListResponse,
     ReviewAnswerRequest,
     ReviewAnswerResponse,
     ReviewPacketResponse,
+    ReviewReapplyRequest,
     ReviewTaskListResponse,
     ReviewTaskResponse,
     StaleHeadResponse,
@@ -33,10 +35,11 @@ defmodule GoodFlowsWeb.Api.V1.ReviewController do
   alias OpenApiSpex.Schema
 
   plug LoadChangeRequest
-  plug :require_active when action in [:answer]
+  plug :require_active when action in [:answer, :reapply]
 
   plug JsonBody,
-       [limit: :change_request_max_body_bytes, default: 65_536] when action in [:answer]
+       [limit: :change_request_max_body_bytes, default: 65_536]
+       when action in [:answer, :reapply]
 
   action_fallback GoodFlowsWeb.FallbackController
 
@@ -137,6 +140,58 @@ defmodule GoodFlowsWeb.Api.V1.ReviewController do
              conn.private.json_body
            ) do
       conn |> put_status(:created) |> render(:answer, answer: answer)
+    end
+  end
+
+  operation(:reapply,
+    summary: "Re-apply earlier answers",
+    description: """
+    Stores, for each of `item_ids` at `head`, a copy of the item's
+    `earlier_answer` (its `answer`, `option` and `note`), made by this key and
+    its membership with channel `cli`, all or nothing in one transaction, and
+    recomputes the verdict once (`201`, the answers in `item_ids` order). Each
+    stored answer has `reapplied_from`: the answer it copied, that answer's
+    head, and the person and time of the original decision, followed back
+    through `carried_from`. A re-applied answer then behaves as an answer
+    given at the head. Checked in order: the change request is `draft` or
+    `open` (`409` without `errors.head`), the body (`422`), `head` is current
+    (`409` with the current `head`), then every id is an item at the head
+    whose `earlier_answer.reapplicable` is true (`422` with an error on
+    `item_ids[<index>]` naming its `not_reapplicable_reason`, or that it is not
+    an item at the head). Strict JSON, 64 KiB.
+    """,
+    parameters: ApiParams.project() ++ @number_param,
+    request_body: {"Items to re-apply", "application/json", ReviewReapplyRequest, required: true},
+    responses: [
+      created: {"Stored", "application/json", ReviewAnswerListResponse},
+      bad_request: {"Malformed JSON or unreadable body", "application/json", ErrorResponse},
+      unauthorized: @unauthorized,
+      forbidden: @forbidden,
+      not_found: @not_found,
+      not_acceptable: @not_acceptable,
+      conflict:
+        {"Not `draft` or `open`, or not the current head", "application/json", StaleHeadResponse},
+      request_entity_too_large: {"Body exceeds 64 KiB", "application/json", ErrorResponse},
+      unsupported_media_type:
+        {"Not `application/json`, or a `Content-Encoding` other than `identity`",
+         "application/json", ErrorResponse},
+      unprocessable_entity:
+        {"Invalid body, an id that is not re-applicable at the head, or invalid project slug " <>
+           "or number", "application/json", ValidationErrorResponse}
+    ]
+  )
+
+  @doc "Re-applies earlier answers."
+  def reapply(conn, _params) do
+    %{change_request: change_request, current_api_key: api_key} = conn.assigns
+
+    with {:ok, answers} <-
+           Review.reapply(
+             change_request,
+             Review.cli_actor(conn.assigns.current_account_user, api_key),
+             conn.private.json_body
+           ) do
+      conn |> put_status(:created) |> render(:answers, answers: answers)
     end
   end
 

@@ -4,6 +4,8 @@ paths:
   - "app/lib/good_flows/accounts/user.ex"
   - "app/lib/good_flows/accounts/user_notifier.ex"
   - "app/test/good_flows_web/live/user_live/registration_test.exs"
+  - "app/lib/good_flows/accounts.ex"
+  - ".agents/skills/verify-goodflows/features/registration.md"
 ---
 
 # Registration

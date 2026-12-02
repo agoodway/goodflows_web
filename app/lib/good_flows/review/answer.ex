@@ -14,6 +14,12 @@ defmodule GoodFlows.Review.Answer do
   `answer_id` and `head` of the answer it copied, `answered_at` (when a
   person gave the original answer) and `push_key_id` (the key that
   reported the head's Git facts).
+  `reapplied_from` is null except on an answer a person re-applied from an
+  earlier head (`GoodFlows.Review.reapply/3`), where it holds `answer_id`
+  and `head` of the answer it copied, and `answered_by` (`user_id`,
+  `key_id`) and `answered_at` of the original decision, followed back
+  through `carried_from`. It is a snapshot, so it stays readable after the
+  copied answer is replaced or withdrawn.
   """
   use Ecto.Schema
 
@@ -37,6 +43,7 @@ defmodule GoodFlows.Review.Answer do
     field :superseded_at, :utc_datetime_usec
     field :content_digest, :binary
     field :carried_from, :map
+    field :reapplied_from, :map
 
     belongs_to :change_request, ChangeRequest
     belongs_to :account_user, AccountUser

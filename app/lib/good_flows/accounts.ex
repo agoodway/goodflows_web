@@ -371,6 +371,21 @@ defmodule GoodFlows.Accounts do
   end
 
   @doc """
+  The email of each member of the account, as `%{user_id => email}`, for
+  records that name a person by user id.
+  """
+  @spec member_emails_by_user(Account.t()) :: %{Ecto.UUID.t() => String.t()}
+  def member_emails_by_user(%Account{id: account_id}) do
+    Repo.all(
+      from au in AccountUser,
+        join: u in assoc(au, :user),
+        where: au.account_id == ^account_id,
+        select: {u.id, u.email}
+    )
+    |> Map.new()
+  end
+
+  @doc """
   Creates an account.
   """
   def create_account(attrs \\ %{}) do
