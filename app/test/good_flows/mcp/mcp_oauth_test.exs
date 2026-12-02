@@ -1,0 +1,127 @@
+defmodule GoodFlows.MCPOAuthTest do
+  use GoodFlows.MCPCase, async: false
+
+  import GoodFlows.SpryFixtures, only: [project_fixture: 1]
+
+  alias GoodFlows.MCP.Authorization
+  alias GoodFlows.Oauth
+  alias GoodFlows.Repo
+
+  setup :setup_mcp_account
+
+  defp error_body(conn, status), do: json_response(conn, status)["error"]
+
+  defp challenge(conn) do
+    assert [value] = get_resp_header(conn, "www-authenticate")
+    value
+  end
+
+  describe "the bearer token" do
+    test "a request without one is challenged with the account's metadata URL", %{
+      account: account
+    } do
+      conn = mcp_post(%{account: account, token: nil}, "tools/list", %{})
+
+      assert error_body(conn, 401) == "invalid_request"
+
+      assert challenge(conn) =~
+               ~s(resource_metadata="#{Oauth.protected_resource_metadata_url(account.slug)}")
+    end
+
+    test "a made-up token is refused", %{account: account} do
+      conn = mcp_post(%{account: account, token: "not-a-token"}, "tools/list", %{})
+
+      assert error_body(conn, 401) == "invalid_token"
+    end
+
+    test "a browser session is not accepted in place of a token", %{user: user, account: account} do
+      conn =
+        build_conn()
+        |> GoodFlowsWeb.ConnCase.log_in_user(user)
+        |> put_req_header("content-type", "application/json")
+        |> post(
+          mcp_path(account),
+          Jason.encode!(%{"jsonrpc" => "2.0", "id" => 1, "method" => "ping"})
+        )
+
+      assert error_body(conn, 401) == "invalid_request"
+    end
+
+    test "a token for one account is refused on another account of the same user", %{
+      user: user,
+      mcp: mcp
+    } do
+      other = account_fixture()
+      account_user_fixture(other, user)
+
+      conn = mcp_post(%{mcp | account: other}, "tools/list", %{})
+
+      assert error_body(conn, 401) == "invalid_token"
+    end
+
+    test "stops working when the user leaves the account", %{
+      user: user,
+      account: account,
+      mcp: mcp
+    } do
+      assert mcp_post(mcp, "tools/list", %{}).status == 200
+
+      Repo.delete!(GoodFlows.Accounts.get_account_user(user, account))
+      conn = mcp_post(mcp, "tools/list", %{})
+
+      assert error_body(conn, 404) == "not_found"
+      assert get_resp_header(conn, "www-authenticate") == []
+    end
+
+    test "an unknown account answers like a missing page", %{mcp: mcp} do
+      conn = mcp_post(%{mcp | account: %{slug: "no-such-account"}}, "tools/list", %{})
+
+      assert error_body(conn, 404) == "not_found"
+      assert get_resp_header(conn, "www-authenticate") == []
+    end
+  end
+
+  describe "scopes" do
+    test "every tool has a scope and every scope entry names a tool", %{mcp: mcp} do
+      tools = json_response(mcp_post(mcp, "tools/list", %{}), 200)["result"]["tools"]
+
+      assert tools |> Enum.map(& &1["name"]) |> Enum.sort() ==
+               Authorization.tool_scopes() |> Map.keys() |> Enum.sort()
+    end
+
+    test "a read token can call a read tool", %{user: user, account: account} do
+      mcp = %{account: account, token: access_token(user, account, scope: "mcp:read")}
+
+      assert {:ok, %{"data" => _}} = call_tool(mcp, "list_projects")
+    end
+
+    test "a write token cannot read", %{user: user, account: account} do
+      mcp = %{account: account, token: access_token(user, account, scope: "mcp:write")}
+
+      conn = mcp_post(mcp, "tools/call", %{"name" => "list_projects", "arguments" => %{}})
+
+      assert error_body(conn, 403) == "insufficient_scope"
+      assert challenge(conn) =~ ~s(scope="mcp:read")
+    end
+  end
+
+  describe "account isolation" do
+    test "a project is only visible on its own account's endpoint", %{
+      user: user,
+      account: account,
+      mcp: mcp
+    } do
+      other = account_fixture()
+      account_user_fixture(other, user)
+      other_mcp = %{account: other, token: access_token(user, other)}
+      project = project_fixture(account)
+
+      assert {:ok, %{"data" => [%{"slug" => slug}]}} = call_tool(mcp, "list_projects")
+      assert slug == project.slug
+      assert {:ok, %{"data" => []}} = call_tool(other_mcp, "list_projects")
+
+      assert {:error, "Not found" <> _} =
+               call_tool(other_mcp, "list_change_requests", %{"project" => project.slug})
+    end
+  end
+end

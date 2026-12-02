@@ -23,6 +23,14 @@ config :good_flows, GoodFlowsWeb.Endpoint,
   secret_key_base: "WOfQglvaxzm4BnsDuxAim8osKhtzkaIagyoNYnJxtNd9wVZq2jGcTRq3X41iKb0u",
   server: false
 
+config :good_flows, :oauth,
+  issuer: "http://localhost:4002",
+  provision_local_client: true,
+  dcr_ip_limit: 1_000,
+  dcr_global_limit: 10_000
+
+config :boruta, Boruta.Oauth, issuer: "http://localhost:4002"
+
 # Fixed encryption key for tests only.
 config :good_flows, GoodFlows.Vault, key: "OItCtf1i+OuEvu0P7Ik+csu7g7Rx1cO0Jz/7NNwFjwk="
 

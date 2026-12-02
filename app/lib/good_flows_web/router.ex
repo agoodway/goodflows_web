@@ -61,10 +61,75 @@ defmodule GoodFlowsWeb.Router do
     plug GoodFlowsWeb.Plugs.LoadAccount
   end
 
+  # Public OAuth endpoints called by MCP clients, some from a browser.
+  pipeline :oauth_public do
+    plug GoodFlowsWeb.Plugs.OauthBasicCredentials
+    plug GoodFlowsWeb.Plugs.OauthCors
+  end
+
+  # MCP over Streamable HTTP, one endpoint per account. Not :browser (no
+  # cookies or CSRF) and not :api (the same POST may answer JSON or SSE).
+  pipeline :mcp do
+    plug GoodFlowsWeb.MCP.LoadAccount
+  end
+
   scope "/", GoodFlowsWeb do
     pipe_through :browser
 
     get "/", PageController, :home
+  end
+
+  ## MCP and its OAuth 2.1 authorization server
+
+  scope "/accounts/:account_slug" do
+    pipe_through :mcp
+
+    # Every method goes to one plug: Arbor answers the ones MCP does not use.
+    match :*, "/mcp", GoodFlowsWeb.MCP.AuthPlug, []
+  end
+
+  # OAuth discovery documents (RFC 9728 and RFC 8414). Clients probe several
+  # spellings of the authorization-server URL.
+  scope "/", GoodFlowsWeb.Oauth do
+    pipe_through :oauth_public
+
+    get "/.well-known/oauth-protected-resource/accounts/:account_slug/mcp",
+        MetadataController,
+        :protected_resource
+
+    get "/.well-known/oauth-authorization-server", MetadataController, :authorization_server
+
+    get "/.well-known/oauth-authorization-server/accounts/:account_slug/mcp",
+        MetadataController,
+        :authorization_server
+
+    get "/accounts/:account_slug/mcp/.well-known/oauth-authorization-server",
+        MetadataController,
+        :authorization_server
+
+    options "/.well-known/*path", MetadataController, :options
+    options "/accounts/:account_slug/mcp/.well-known/*path", MetadataController, :options
+  end
+
+  # OAuth token endpoints. Unauthenticated callers present a code, a refresh
+  # token or client credentials, so there is no session and no CSRF check.
+  scope "/oauth", GoodFlowsWeb.Oauth do
+    pipe_through [:oauth_public, :api]
+
+    post "/register", RegisterController, :register
+    post "/token", TokenController, :token
+    post "/revoke", RevokeController, :revoke
+    post "/introspect", IntrospectController, :introspect
+    options "/register", RegisterController, :options
+    options "/token", TokenController, :options
+  end
+
+  # The authorize endpoint is a browser page for a signed-in user.
+  # :require_authenticated_user sends guests to log in and brings them back.
+  scope "/oauth", GoodFlowsWeb.Oauth do
+    pipe_through [:browser, :require_authenticated_user]
+
+    get "/authorize", AuthorizeController, :authorize
   end
 
   ## JSON API
@@ -299,6 +364,7 @@ defmodule GoodFlowsWeb.Router do
       on_mount: [{GoodFlowsWeb.UserAuth, :require_authenticated}] do
       live "/users/settings", UserLive.Settings, :edit
       live "/users/settings/confirm-email/:token", UserLive.Settings, :confirm_email
+      live "/oauth/consent", Oauth.ConsentLive, :show
     end
 
     post "/users/update-password", UserSessionController, :update_password

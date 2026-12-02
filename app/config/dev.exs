@@ -83,3 +83,6 @@ config :swoosh, :api_client, false
 
 # Lets QA register http webhooks to a receiver on a loopback port.
 config :good_flows, webhooks_allow_loopback: true
+
+# The shared loopback OAuth client lets MCP Inspector and local agents connect.
+config :good_flows, :oauth, provision_local_client: true

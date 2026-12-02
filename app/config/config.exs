@@ -129,6 +129,46 @@ config :good_flows,
 # Repo for enqueue without a running PgFlow supervisor (tests).
 config :pgflow, repo: GoodFlows.Repo
 
+# OAuth 2.1 authorization server for MCP clients. This app issues the tokens:
+# each one belongs to a user and is bound to one account's MCP URL.
+config :good_flows, :oauth,
+  issuer: "http://localhost:4000",
+  redirect_uri: "http://127.0.0.1/callback",
+  client_id: "11111111-1111-4111-8111-111111111111",
+  provision_local_client: false,
+  scopes: ["mcp:read", "mcp:write"],
+  dcr_body_limit: 16_384,
+  dcr_max_client_name_length: 128,
+  dcr_max_redirects: 8,
+  dcr_max_redirect_uri_length: 512,
+  dcr_ip_limit: 10,
+  dcr_global_limit: 100,
+  dcr_window_seconds: 3_600,
+  dcr_unused_ttl_seconds: 1_209_600,
+  cimd_body_limit: 16_384,
+  cimd_timeout_ms: 3_000,
+  cimd_cache_ttl_ms: 60_000,
+  dcr_redirect_allowlist: [
+    "https://claude.ai/api/mcp/auth_callback",
+    "https://chatgpt.com/connector_platform_oauth_redirect",
+    "https://chatgpt.com/oauth/callback",
+    "https://chat.openai.com/oauth/callback",
+    "https://vscode.dev/redirect",
+    "https://insiders.vscode.dev/redirect",
+    "https://antigravity.google/oauth-callback",
+    "https://grok.com/connectors-oauth-exchange-code/",
+    "cursor://anysphere.cursor-mcp/oauth/callback",
+    "https://www.cursor.com/agents/mcp/oauth/callback",
+    "https://ampcode.com/auth/mcp/callback"
+  ]
+
+config :boruta, Boruta.Oauth,
+  repo: GoodFlows.Repo,
+  issuer: "http://localhost:4000",
+  contexts: [
+    resource_owners: GoodFlows.Oauth.ResourceOwners
+  ]
+
 # Sentry error tracking. Events are only sent when SENTRY_DSN is set (runtime.exs).
 config :sentry,
   enable_source_code_context: true,

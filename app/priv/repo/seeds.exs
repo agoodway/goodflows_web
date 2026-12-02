@@ -9,6 +9,9 @@ alias GoodFlows.Accounts.{Account, AccountUser, User}
 alias GoodFlows.Projects
 alias GoodFlows.Repo
 
+# MCP OAuth scopes, and in dev the shared loopback client.
+:ok = GoodFlows.Oauth.Provisioning.provision()
+
 email = "user@example.com"
 password = "password1234password1234"
 

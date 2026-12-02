@@ -54,6 +54,29 @@ defmodule GoodFlows.AccountContext do
 
   def get_account_for_user_by_slug(_user, _slug), do: {:error, :not_found}
 
+  @doc """
+  Fetches the active account whose stored slug equals `slug`, with no
+  membership check: the MCP endpoint and its OAuth metadata resolve the
+  account before they know the user. Unknown slugs, suspended accounts and
+  segments the database cannot take as text return `{:error, :not_found}`.
+  """
+  @spec get_active_account_by_slug(term()) :: {:ok, Account.t()} | {:error, :not_found}
+  def get_active_account_by_slug(slug) when is_binary(slug) do
+    with true <- String.valid?(slug) and not String.contains?(slug, <<0>>),
+         %Account{status: :active} = account <- Accounts.get_account_by_slug(slug) do
+      {:ok, account}
+    else
+      _ -> {:error, :not_found}
+    end
+  end
+
+  def get_active_account_by_slug(_slug), do: {:error, :not_found}
+
+  @doc "Whether the user is a member of the account, in any role."
+  @spec full_member?(User.t() | nil, Account.t()) :: boolean()
+  def full_member?(%User{} = user, %Account{} = account), do: user_has_access?(user, account)
+  def full_member?(_user, _account), do: false
+
   @doc "Returns whether `user` has a membership in `account`."
   @spec user_has_access?(User.t(), Account.t()) :: boolean()
   def user_has_access?(%User{} = user, %Account{} = account) do

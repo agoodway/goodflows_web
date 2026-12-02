@@ -25,7 +25,15 @@ defmodule GoodFlows.Application do
         {Task.Supervisor, name: GoodFlows.Spry.TaskSupervisor},
         {Phoenix.PubSub, name: GoodFlows.PubSub},
         {Registry, keys: :duplicate, name: GoodFlows.ProjectEvents.waiters()},
-        GoodFlows.ProjectEvents.Listener
+        GoodFlows.ProjectEvents.Listener,
+        GoodFlows.Oauth.MetadataCache,
+        {Arbor.MCP.Server.Runtime,
+         name: GoodFlows.MCP.Runtime,
+         transport: :mounted_http,
+         handler: GoodFlowsWeb.MCP.Server,
+         handler_args: [],
+         request_timeout_ms: 30_000,
+         services: [replay_cache: []]}
       ] ++
         webhook_children() ++
         pgflow_children() ++

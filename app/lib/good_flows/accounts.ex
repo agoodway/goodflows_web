@@ -60,6 +60,15 @@ defmodule GoodFlows.Accounts do
   """
   def get_user!(id), do: Repo.get!(User, id)
 
+  @doc "Gets a single user. Returns nil for an unknown or malformed id."
+  @spec get_user(term()) :: User.t() | nil
+  def get_user(id) do
+    case Ecto.UUID.cast(id) do
+      {:ok, uuid} -> Repo.get(User, uuid)
+      :error -> nil
+    end
+  end
+
   ## User registration
 
   @doc """

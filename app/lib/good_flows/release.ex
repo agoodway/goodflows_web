@@ -6,9 +6,13 @@ defmodule GoodFlows.Release do
   @app :good_flows
 
   alias GoodFlows.ChangeRequests
+  alias GoodFlows.Oauth.Provisioning
   alias GoodFlows.WorkflowRuns.Backfill
 
-  @doc "Runs every pending migration for each repo (rel/overlays/bin/migrate)."
+  @doc """
+  Runs every pending migration for each repo (rel/overlays/bin/migrate),
+  then provisions OAuth, so a deploy needs only that one command.
+  """
   @spec migrate() :: :ok
   def migrate do
     load_app()
@@ -17,7 +21,24 @@ defmodule GoodFlows.Release do
       {:ok, _, _} = Ecto.Migrator.with_repo(repo, &Ecto.Migrator.run(&1, :up, all: true))
     end
 
-    :ok
+    provision_oauth()
+  end
+
+  @doc """
+  Inserts the MCP scopes, and the shared loopback client when
+  `provision_local_client` is on. Safe to run again.
+  """
+  @spec provision_oauth() :: :ok
+  def provision_oauth do
+    load_app()
+
+    {:ok, result, _} =
+      Ecto.Migrator.with_repo(GoodFlows.Repo, fn _repo -> Provisioning.provision() end)
+
+    case result do
+      :ok -> :ok
+      {:error, reason} -> raise "OAuth provisioning failed: #{reason}"
+    end
   end
 
   @doc "Rolls `repo` back down to migration `version`."
