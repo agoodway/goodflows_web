@@ -342,6 +342,11 @@ if config_env() == :prod do
     # pool_count: 4,
     socket_options: maybe_ipv6
 
+  # LISTEN needs a direct connection: set DATABASE_LISTEN_URL when
+  # DATABASE_URL goes through a transaction-mode pooler (PgBouncer, Neon's
+  # -pooler host), or LiveViews and event long-polls never see new events.
+  config :good_flows, GoodFlows.ProjectEvents.Listener, url: System.get_env("DATABASE_LISTEN_URL")
+
   # The secret key base is used to sign/encrypt cookies and other secrets.
   # A default value is used in config/dev.exs and config/test.exs but you
   # want to use a different value for prod and you most likely don't want

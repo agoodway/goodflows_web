@@ -36,6 +36,7 @@ The server starts without these, but the defaults do not suit most Docker setups
 | --- | --- | --- |
 | `PHX_HOST` | `example.com` | The public hostname, without a scheme. Links in emails and redirects point to `https://PHX_HOST`. |
 | `RELEASE_NODE` | `good_flows@<hostname>` | A node name that stays the same across restarts, such as `good_flows@127.0.0.1` for a single node. Docker gives every new container a new hostname, and `bin/good_flows rpc` cannot connect to a node under that default name. In a cluster, give each node a unique name whose host part the other nodes can resolve. |
+| `DATABASE_LISTEN_URL` | `DATABASE_URL` | A direct (unpooled) URL to the same database when `DATABASE_URL` goes through a transaction-mode pooler such as PgBouncer or Neon's `-pooler` host. Pages and event long-polls update live through Postgres `LISTEN`, which those poolers drop. Leave it unset for a direct connection or a session-mode pooler. |
 | `ECTO_SSL` | `true` | `false` when PostgreSQL does not offer TLS. Otherwise the connection fails with `ssl not available`. |
 | `PORT` | `4000` | The HTTP port to listen on. |
 

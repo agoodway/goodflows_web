@@ -45,17 +45,27 @@ defmodule GoodFlows.ProjectEvents.Listener do
   @doc """
   The `Postgrex.Notifications` options for a Repo config: the keys that
   decide how to reach the Repo's database, plus `auto_reconnect`.
+
+  A transaction-mode pooler such as PgBouncer or Neon's `-pooler`
+  endpoint drops `LISTEN`, so when the Repo goes through one, `listen_url`
+  (`config :good_flows, GoodFlows.ProjectEvents.Listener, url: ...`)
+  names a direct connection to the same database; its parts override the
+  Repo's.
   """
-  @spec connection_options(keyword()) :: keyword()
-  def connection_options(repo_config) do
+  @spec connection_options(keyword(), String.t() | nil) :: keyword()
+  def connection_options(repo_config, listen_url \\ nil) do
     repo_config
+    |> Keyword.merge(Ecto.Repo.Supervisor.parse_url(listen_url || ""))
     |> Keyword.take(@connection_keys)
     |> Keyword.put(:auto_reconnect, true)
   end
 
   @impl GenServer
   def init(_opts) do
-    {:ok, pid} = Postgrex.Notifications.start_link(connection_options(Repo.config()))
+    listen_url = Application.get_env(:good_flows, __MODULE__, [])[:url]
+
+    {:ok, pid} =
+      Postgrex.Notifications.start_link(connection_options(Repo.config(), listen_url))
 
     for channel <- [@channel, @runs_channel] do
       {status, _ref} = Postgrex.Notifications.listen(pid, channel)

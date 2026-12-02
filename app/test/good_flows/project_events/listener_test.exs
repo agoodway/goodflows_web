@@ -30,4 +30,29 @@ defmodule GoodFlows.ProjectEvents.ListenerTest do
                auto_reconnect: true
              )
   end
+
+  test "a listen URL overrides where to connect, keeping the Repo's other keys" do
+    config = [
+      hostname: "ep-x-pooler.neon.tech",
+      username: "app",
+      password: "secret",
+      database: "good_flows",
+      ssl: true,
+      socket_options: [:inet6]
+    ]
+
+    assert Enum.sort(
+             Listener.connection_options(config, "ecto://listener:pw@ep-x.neon.tech:5433/flows")
+           ) ==
+             Enum.sort(
+               hostname: "ep-x.neon.tech",
+               port: 5433,
+               username: "listener",
+               password: "pw",
+               database: "flows",
+               ssl: true,
+               socket_options: [:inet6],
+               auto_reconnect: true
+             )
+  end
 end
