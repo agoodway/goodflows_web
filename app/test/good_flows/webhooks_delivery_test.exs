@@ -359,12 +359,13 @@ defmodule GoodFlows.WebhooksDeliveryTest do
       WebhookReceiver.script(ctx.receiver, [{429, [{"retry-after", date}]}])
       hook = register!(ctx, %{"url" => ctx.receiver.url})
       event = record!(ctx, 1)
-      first = next_request!(ctx.receiver)
+      _first = next_request!(ctx.receiver)
       w = eventually(fn -> (w = webhook(hook["id"])).last_delivery_status == 429 && w end)
       assert DateTime.compare(w.paused_until, at) == :eq
       second = next_request!(ctx.receiver, 4_000)
       assert event_id(second) == event.id
-      assert second.at - first.at >= 1_000
+      # `at` is whole seconds, so it can be under a second after `first`.
+      assert DateTime.compare(second.received_at, at) != :lt
     end
 
     test "retry_after/2 reads seconds and HTTP dates and returns nil for anything else" do

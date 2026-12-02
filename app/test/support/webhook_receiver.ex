@@ -67,7 +67,8 @@ defmodule GoodFlows.WebhookReceiver do
          query: conn.query_string,
          headers: Map.new(conn.req_headers),
          body: body,
-         at: System.monotonic_time(:millisecond)
+         at: System.monotonic_time(:millisecond),
+         received_at: DateTime.utc_now()
        }}
     )
 
