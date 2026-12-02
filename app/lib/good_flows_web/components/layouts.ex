@@ -166,6 +166,12 @@ defmodule GoodFlowsWeb.Layouts do
 
       <div class="nav-section-header">// Developers</div>
       <.sidebar_nav_item
+        href={"#{@account_base}/how-to"}
+        icon="hero-book-open"
+        label="How to"
+        active={@active_nav == :how_to}
+      />
+      <.sidebar_nav_item
         href={"#{@account_base}/api-keys"}
         icon="hero-key"
         label="API keys"
