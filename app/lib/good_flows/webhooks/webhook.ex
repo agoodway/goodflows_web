@@ -30,6 +30,10 @@ defmodule GoodFlows.Webhooks.Webhook do
     field :url, GoodFlows.Encrypted.Binary, redact: true
     field :url_sha256, :string
     field :url_host, :string
+    field :auth_token, GoodFlows.Encrypted.Binary, redact: true
+    field :signing_secret, GoodFlows.Encrypted.Binary, redact: true
+    field :previous_signing_secret, GoodFlows.Encrypted.Binary, redact: true
+    field :signing_secret_rotated_at, :utc_datetime_usec
     field :state, :string, default: "active"
     field :disabled_reason, :string
     field :disabled_at, :utc_datetime_usec

@@ -78,6 +78,24 @@ defmodule GoodFlows.WebhooksConcurrencyTest do
     assert count(ctx) == 1
   end
 
+  test "concurrent rotations each return a secret that still signs", ctx do
+    {:ok, :created, webhook} =
+      unboxed(fn -> Webhooks.register(ctx.project, ctx.key, %{"url" => url(1)}) end)
+
+    for _round <- 1..5 do
+      returned =
+        race(fn _i -> Webhooks.rotate_secret(ctx.project, webhook.id) end, 2)
+        |> Enum.map(fn {:ok, %Webhook{signing_secret: secret}} -> secret end)
+
+      stored = unboxed(fn -> Repo.get!(Webhook, webhook.id) end)
+      assert Enum.uniq(returned) == returned
+
+      # The last to commit is current and the other its previous secret.
+      assert Enum.sort(returned) ==
+               Enum.sort([stored.signing_secret, stored.previous_signing_secret])
+    end
+  end
+
   test "an event committed while a webhook registers is delivered only if recorded after it",
        ctx do
     # Registration takes the project's event lock, so every event either

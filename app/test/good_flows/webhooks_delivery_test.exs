@@ -5,6 +5,7 @@ defmodule GoodFlows.WebhooksDeliveryTest do
   use Mimic
 
   import Ecto.Query
+  import ExUnit.CaptureLog
   import GoodFlows.ChangeRequestFixtures
   import GoodFlows.MergeFixtures
   import GoodFlows.ReviewFixtures
@@ -15,6 +16,7 @@ defmodule GoodFlows.WebhooksDeliveryTest do
   alias GoodFlows.ProjectEvents
   alias GoodFlows.Repo
   alias GoodFlows.Review
+  alias GoodFlows.StandardWebhooks
   alias GoodFlows.WebhookReceiver
   alias GoodFlows.Webhooks
   alias GoodFlows.Webhooks.{Address, Delivery, Dispatcher, Webhook}
@@ -611,6 +613,312 @@ defmodule GoodFlows.WebhooksDeliveryTest do
 
       eventually(fn -> Repo.aggregate(Delivery, :count) == 0 end)
       refute_receive {:webhook_request, _ref, _request}, 300
+    end
+  end
+
+  describe "every delivery is signed with Standard Webhooks v1" do
+    defp rotate!(ctx, id) do
+      ctx.sk_conn
+      |> post("#{path(ctx)}/#{id}/rotate_secret")
+      |> json_response(200)
+      |> get_in(["data", "signing_secret"])
+    end
+
+    defp verifies?(request, secret),
+      do: StandardWebhooks.verify(request.headers, request.body, secret) == :ok
+
+    test "a delivery verifies with its secret and fails once a byte changes", ctx do
+      %{"signing_secret" => secret} = register!(ctx, %{"url" => ctx.receiver.url})
+      event = record!(ctx, 1)
+      request = next_request!(ctx.receiver)
+
+      assert request.headers["webhook-id"] == Integer.to_string(event.id)
+      assert request.headers["webhook-id"] == request.headers["idempotency-key"]
+      assert request.headers["webhook-id"] == Integer.to_string(event_id(request))
+
+      assert abs(
+               String.to_integer(request.headers["webhook-timestamp"]) - System.os_time(:second)
+             ) <=
+               60
+
+      assert [_one] = StandardWebhooks.signatures(request.headers)
+      assert :ok = StandardWebhooks.verify(request.headers, request.body, secret)
+
+      <<first, rest::binary>> = request.body
+      tampered = <<Bitwise.bxor(first, 1), rest::binary>>
+      assert {:error, _} = StandardWebhooks.verify(request.headers, tampered, secret)
+
+      other = "whsec_" <> Base.encode64(:crypto.strong_rand_bytes(32))
+      refute verifies?(request, other)
+    end
+
+    test "two webhooks of one event get the same webhook-id and their own signatures", ctx do
+      second = WebhookReceiver.start!()
+      %{"signing_secret" => s1} = register!(ctx, %{"url" => ctx.receiver.url})
+      %{"signing_secret" => s2} = register!(ctx, %{"url" => second.url})
+      event = record!(ctx, 1)
+      r1 = next_request!(ctx.receiver)
+      r2 = next_request!(second)
+      assert r1.headers["webhook-id"] == Integer.to_string(event.id)
+      assert r2.headers["webhook-id"] == r1.headers["webhook-id"]
+      assert verifies?(r1, s1) and verifies?(r2, s2)
+      refute verifies?(r1, s2) or verifies?(r2, s1)
+    end
+
+    test "a retry gets the same webhook-id, a later timestamp and a valid signature", ctx do
+      WebhookReceiver.script(ctx.receiver, [{503, []}])
+      Application.put_env(:good_flows, :webhook_backoff_base_ms, 1_100)
+
+      try do
+        %{"signing_secret" => secret} = register!(ctx, %{"url" => ctx.receiver.url})
+        _ = record!(ctx, 1)
+        first = next_request!(ctx.receiver)
+        second = next_request!(ctx.receiver, 4_000)
+        assert first.headers["webhook-id"] == second.headers["webhook-id"]
+
+        assert String.to_integer(second.headers["webhook-timestamp"]) >
+                 String.to_integer(first.headers["webhook-timestamp"])
+
+        assert verifies?(first, secret)
+        assert verifies?(second, secret)
+      after
+        Application.put_env(:good_flows, :webhook_backoff_base_ms, 100)
+      end
+    end
+
+    test "a webhook without a secret gets one before its next attempt, and rotation shows it",
+         ctx do
+      hook = register!(ctx, %{"url" => ctx.receiver.url})
+
+      # As left by the code before signing, or registered by it during the deploy.
+      Repo.update_all(from(w in Webhook, where: w.id == ^hook["id"]),
+        set: [signing_secret: nil, previous_signing_secret: nil]
+      )
+
+      _ = record!(ctx, 1)
+      request = next_request!(ctx.receiver)
+      assert [_one] = StandardWebhooks.signatures(request.headers)
+      assert request.headers["webhook-id"] && request.headers["webhook-timestamp"]
+      generated = webhook(hook["id"]).signing_secret
+      assert "whsec_" <> _ = generated
+      assert verifies?(request, generated)
+
+      rotated = rotate!(ctx, hook["id"])
+      _ = record!(ctx, 1)
+      request = next_request!(ctx.receiver)
+      assert verifies?(request, rotated)
+    end
+
+    test "after a rotation both secrets sign for 24 hours, then only the new one", ctx do
+      %{"id" => id, "signing_secret" => s1} = register!(ctx, %{"url" => ctx.receiver.url})
+      s2 = rotate!(ctx, id)
+      refute s2 == s1
+
+      _ = record!(ctx, 1)
+      request = next_request!(ctx.receiver)
+      assert length(StandardWebhooks.signatures(request.headers)) == 2
+      assert verifies?(request, s1)
+      assert verifies?(request, s2)
+
+      # Just inside the 24 hours, both still sign.
+      Repo.update_all(from(w in Webhook, where: w.id == ^id),
+        set: [signing_secret_rotated_at: DateTime.add(DateTime.utc_now(), -(24 * 3600 - 60))]
+      )
+
+      _ = record!(ctx, 1)
+      request = next_request!(ctx.receiver)
+      assert verifies?(request, s1) and verifies?(request, s2)
+
+      Repo.update_all(from(w in Webhook, where: w.id == ^id),
+        set: [signing_secret_rotated_at: DateTime.add(DateTime.utc_now(), -(24 * 3600 + 1))]
+      )
+
+      _ = record!(ctx, 1)
+      request = next_request!(ctx.receiver)
+      assert [_one] = StandardWebhooks.signatures(request.headers)
+      assert verifies?(request, s2)
+      refute verifies?(request, s1)
+      assert webhook(id).state == "active"
+    end
+
+    test "a second rotation drops the oldest secret at once", ctx do
+      %{"id" => id, "signing_secret" => s1} = register!(ctx, %{"url" => ctx.receiver.url})
+      s2 = rotate!(ctx, id)
+      s3 = rotate!(ctx, id)
+      _ = record!(ctx, 1)
+      request = next_request!(ctx.receiver)
+      assert length(StandardWebhooks.signatures(request.headers)) == 2
+      assert verifies?(request, s3)
+      assert verifies?(request, s2)
+      refute verifies?(request, s1)
+    end
+
+    test "a refused rotation leaves the old secret signing alone", ctx do
+      %{"id" => id, "signing_secret" => s1} = register!(ctx, %{"url" => ctx.receiver.url})
+      assert ctx.pk_conn |> post("#{path(ctx)}/#{id}/rotate_secret") |> json_response(403)
+      _ = record!(ctx, 1)
+      request = next_request!(ctx.receiver)
+      assert [_one] = StandardWebhooks.signatures(request.headers)
+      assert verifies?(request, s1)
+    end
+  end
+
+  describe "a delivery carries the bearer token only when one is set" do
+    test "Authorization is the webhook's token, or absent without one", ctx do
+      plain = WebhookReceiver.start!()
+      token = "grok-key-#{System.unique_integer([:positive])}"
+      with_token = register!(ctx, %{"url" => ctx.receiver.url, "auth_token" => token})
+      without = register!(ctx, %{"url" => plain.url})
+      event = record!(ctx, 1)
+
+      authed = next_request!(ctx.receiver)
+      bare = next_request!(plain)
+      assert authed.headers["authorization"] == "Bearer #{token}"
+      refute Map.has_key?(bare.headers, "authorization")
+
+      for {request, hook} <- [{authed, with_token}, {bare, without}] do
+        body = Jason.decode!(request.body)
+        assert Enum.sort(Map.keys(body)) == ~w(event format project webhook_id)
+        assert body["format"] == "goodflows-webhook/1"
+        assert body["webhook_id"] == hook["id"]
+        assert body["event"]["id"] == event.id
+        assert request.headers["idempotency-key"] == Integer.to_string(event.id)
+        assert request.headers["user-agent"] == "GoodFlows-Webhooks/1"
+        assert request.headers["content-type"] == "application/json"
+      end
+    end
+
+    test "re-registration replaces or clears the token and the secret keeps verifying", ctx do
+      url = ctx.receiver.url
+
+      %{"signing_secret" => secret, "has_auth_token" => true} =
+        register!(ctx, %{"url" => url, "auth_token" => "tok-A"})
+
+      _ = record!(ctx, 1)
+      request = next_request!(ctx.receiver)
+      assert request.headers["authorization"] == "Bearer tok-A"
+      assert StandardWebhooks.verify(request.headers, request.body, secret) == :ok
+
+      assert register!(ctx, %{"url" => url, "auth_token" => "tok-B"}, 200)["has_auth_token"]
+      _ = record!(ctx, 1)
+      request = next_request!(ctx.receiver)
+      assert request.headers["authorization"] == "Bearer tok-B"
+      assert StandardWebhooks.verify(request.headers, request.body, secret) == :ok
+
+      refute register!(ctx, %{"url" => url}, 200)["has_auth_token"]
+      _ = record!(ctx, 1)
+      request = next_request!(ctx.receiver)
+      refute Map.has_key?(request.headers, "authorization")
+      assert StandardWebhooks.verify(request.headers, request.body, secret) == :ok
+    end
+  end
+
+  describe "401 and 403 disable only a webhook with a token" do
+    for status <- [401, 403] do
+      test "#{status} to a webhook with an auth_token disables it", ctx do
+        WebhookReceiver.script(ctx.receiver, [{unquote(status), []}])
+        hook = register!(ctx, %{"url" => ctx.receiver.url, "auth_token" => "tok-wrong"})
+        _ = record!(ctx, 1)
+        _ = record!(ctx, 1)
+        _ = next_request!(ctx.receiver)
+        w = eventually(fn -> (w = webhook(hook["id"])).state == "disabled" && w end)
+        assert w.disabled_reason =~ "credentials"
+        assert w.disabled_reason =~ "auth_token"
+        refute w.disabled_reason =~ "tok-wrong"
+        assert w.last_delivery_status == unquote(status)
+        refute_receive {:webhook_request, _ref, _request}, 300
+        assert Repo.aggregate(Delivery, :count) == 0
+      end
+
+      test "#{status} to a webhook without an auth_token fails the event without retrying",
+           ctx do
+        WebhookReceiver.script(ctx.receiver, [{unquote(status), []}])
+        hook = register!(ctx, %{"url" => ctx.receiver.url})
+        _ = record!(ctx, 1)
+        _ = next_request!(ctx.receiver)
+
+        w =
+          eventually(fn ->
+            (w = webhook(hook["id"])).last_delivery_status == unquote(status) && w
+          end)
+
+        assert w.state == "active"
+        refute_receive {:webhook_request, _ref, _request}, 300
+        assert Repo.aggregate(Delivery, :count) == 0
+      end
+    end
+
+    test "a disabled webhook registered again with its token is disabled again by 403", ctx do
+      WebhookReceiver.script(ctx.receiver, [{401, []}, {403, []}])
+      body = %{"url" => ctx.receiver.url, "auth_token" => "tok-A"}
+      hook = register!(ctx, body)
+      _ = record!(ctx, 1)
+      _ = next_request!(ctx.receiver)
+      eventually(fn -> webhook(hook["id"]).state == "disabled" end)
+
+      assert register!(ctx, body, 200)["state"] == "active"
+      _ = record!(ctx, 1)
+      _ = next_request!(ctx.receiver)
+      w = eventually(fn -> (w = webhook(hook["id"])).state == "disabled" && w end)
+      assert w.disabled_reason =~ "403"
+      assert w.disabled_reason =~ "credentials"
+    end
+
+    test "400 to a webhook with an auth_token keeps it active", ctx do
+      WebhookReceiver.script(ctx.receiver, [{400, []}])
+      hook = register!(ctx, %{"url" => ctx.receiver.url, "auth_token" => "tok-A"})
+      _ = record!(ctx, 1)
+      _ = next_request!(ctx.receiver)
+      w = eventually(fn -> (w = webhook(hook["id"])).last_delivery_status == 400 && w end)
+      assert w.state == "active"
+    end
+  end
+
+  describe "the token and secrets reach no log line" do
+    test "registering, re-registering, rotating and delivering log neither", ctx do
+      first = "tok-first-#{System.unique_integer([:positive])}"
+      second = "tok-second-#{System.unique_integer([:positive])}"
+      WebhookReceiver.script(ctx.receiver, [{500, []}, {200, []}])
+
+      {secrets, log} =
+        with_log([level: :debug], fn ->
+          Logger.configure(level: :debug)
+
+          try do
+            %{"id" => id, "signing_secret" => s1} =
+              register!(ctx, %{"url" => ctx.receiver.url, "auth_token" => first})
+
+            again = register!(ctx, %{"url" => ctx.receiver.url, "auth_token" => second}, 200)
+            assert again["has_auth_token"]
+            s2 = rotate!(ctx, id)
+            _ = record!(ctx, 1)
+            _ = next_request!(ctx.receiver)
+            request = next_request!(ctx.receiver)
+            assert request.headers["authorization"] == "Bearer #{second}"
+            eventually(fn -> webhook(id).last_delivery_status == 200 end)
+
+            listed = ctx.sk_conn |> get(path(ctx)) |> json_response(200)
+            assert [%{"has_auth_token" => true}] = listed["data"]
+            encoded = Jason.encode!(listed)
+            for value <- [first, second, s1, s2], do: refute(encoded =~ value)
+
+            [s1, s2]
+          after
+            Logger.configure(level: :warning)
+          end
+        end)
+
+      assert log =~ "/webhooks"
+      assert log =~ "rotate_secret"
+
+      for value <- [first, second | secrets] do
+        refute log =~ value
+
+        "whsec_" <> encoded =
+          if String.starts_with?(value, "whsec_"), do: value, else: "whsec_" <> value
+
+        refute log =~ encoded
+      end
     end
   end
 

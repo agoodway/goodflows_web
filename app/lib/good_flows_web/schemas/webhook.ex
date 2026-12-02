@@ -8,7 +8,8 @@ defmodule GoodFlowsWeb.Schemas.Webhook do
     title: "Webhook",
     description:
       "A project event webhook. The URL is a credential: it is stored encrypted and never " <>
-        "returned; `url_host` and `url_sha256` identify it.",
+        "returned; `url_host` and `url_sha256` identify it. The `auth_token` is never " <>
+        "returned either; `has_auth_token` says whether one is set.",
     type: :object,
     additionalProperties: false,
     required: [
@@ -17,6 +18,7 @@ defmodule GoodFlowsWeb.Schemas.Webhook do
       :types,
       :url_host,
       :url_sha256,
+      :has_auth_token,
       :state,
       :disabled_reason,
       :inserted_at,
@@ -39,6 +41,10 @@ defmodule GoodFlowsWeb.Schemas.Webhook do
         type: :string,
         pattern: "^[0-9a-f]{64}$",
         description: "Hex SHA-256 of the submitted URL bytes"
+      },
+      has_auth_token: %Schema{
+        type: :boolean,
+        description: "Whether deliveries carry `Authorization: Bearer <auth_token>`"
       },
       state: %Schema{type: :string, enum: ["active", "disabled"]},
       disabled_reason: %Schema{type: :string, nullable: true},

@@ -7,26 +7,31 @@ paths:
   - "app/lib/good_flows_web/controllers/api/v1/event_*.ex"
   - "app/priv/repo/migrations/*_create_project_webhooks.exs"
   - "app/priv/repo/migrations/*_add_change_request_index_to_project_events.exs"
+  - "app/priv/repo/migrations/*_add_signing_and_auth_to_project_webhooks.exs"
   - "app/test/good_flows/webhooks_*.exs"
   - "app/test/good_flows/project_events_test.exs"
   - "app/test/good_flows_web/controllers/api/v1/webhook_*_test.exs"
   - "app/test/good_flows_web/controllers/api/v1/event_controller_test.exs"
   - "app/test/support/webhook_receiver.ex"
+  - "app/test/support/standard_webhooks.ex"
   - ".agents/skills/verify-goodflows/scripts/webhook-receiver"
   - ".agents/skills/verify-goodflows/features/project-webhooks.md"
   - "goodflows/changes/add-project-event-webhooks/**"
   - "goodflows/changes/archive/*-add-project-event-webhooks/**"
+  - "goodflows/changes/add-webhook-auth-and-signing/**"
+  - "goodflows/changes/archive/*-add-webhook-auth-and-signing/**"
   - "goodflows/specs/project-event-webhooks/**"
 ---
 
 # Project event webhooks
 
-An API client with a private key registers a URL to receive a project's events as they happen, for one change request or for every change request, and optionally only some event types. GoodFlows then POSTs each matching event of the project's event feed to that URL, retries what the receiver could not take, and disables a webhook whose receiver is gone or whose key was revoked. The event feed at `/api/v1/projects/<slug>/events` also filters by change request.
+An API client with a private key registers a URL to receive a project's events as they happen, for one change request or for every change request, and optionally only some event types. GoodFlows then POSTs each matching event of the project's event feed to that URL, retries what the receiver could not take, and disables a webhook whose receiver is gone, whose key was revoked, or whose bearer token the receiver rejects. Every delivery is signed with Standard Webhooks v1, and a webhook can carry an `auth_token` that each delivery sends as `Authorization: Bearer`. The event feed at `/api/v1/projects/<slug>/events` also filters by change request.
 
 ## Sub-features
 
 - `events-filter` reads the event feed with `change_request=<n>`: only that change request's events come back, `next_cursor` still moves past the events it skipped, and a number that is not a positive integer or names no change request of the project is 422 on `change_request`.
 - `webhooks-register` registers a URL with `POST …/webhooks` (`url`, optional `change_request`, optional `types`): 201 with `state` `active` the first time, 200 with the same `id` when the same URL and change request register again (the new `types` replace the old). A `pk_` key gets 403; an unknown type, an unknown change request, or a URL that is not https to a public host is 422 on its field. The 101st webhook of a project is 422.
+- `webhooks-signing-auth` signs and authenticates deliveries: a new registration (201) returns `signing_secret` (`whsec_` plus base64 of 32 bytes) once, and no re-registration (200), list or other response carries it. Each delivery carries `webhook-id` (the event id, equal to `Idempotency-Key`), `webhook-timestamp` (new on every attempt, retries included) and `webhook-signature` (`v1,<base64>` entries) that the official Standard Webhooks library verifies with that secret. `POST …/webhooks/<id>/rotate_secret` (no body, `sk_` only; `pk_` and `ck_` get 403, an unknown, malformed or other project's id gets 404) returns 200 with a new `signing_secret`; for 24 hours after it deliveries carry two signatures, the new and the replaced secret's, then one; a second rotation drops the oldest at once; rotation leaves `state` and pending deliveries alone and works on a disabled webhook. A registration's optional `auth_token` (1 to 4096 bytes of U+0021 to U+007E; anything else is 422 on `auth_token` without echo) is sent as `Authorization: Bearer <token>`; re-registering replaces or, without the field, clears it and keeps the secret; webhooks show only `has_auth_token`. A 401 or 403 to a webhook with a token disables it with a reason naming rejected credentials; without a token they fail the event without retry and the webhook stays `active`. A webhook registered before signing existed (no secret) gets one before its next delivery. Neither token nor secret reaches `server.log`.
 - `webhooks-list-delete` lists webhooks newest first (`?change_request=<n>` for one change request; `pk_` keys may read) and deletes one with `DELETE …/webhooks/<id>` (204, then 404).
 - `webhooks-no-url` never returns the URL: responses carry `url_host` and `url_sha256` only, the server log never holds the path or query, and the database stores the URL encrypted.
 - `webhooks-delivery` POSTs each matching event with `Idempotency-Key` set to the event id, `User-Agent` `GoodFlows-Webhooks/1`, and a `goodflows-webhook/1` body (`format`, `project`, `webhook_id`, `event`) whose `event` equals the feed's event. Events recorded before the registration are never sent.
@@ -37,6 +42,7 @@ An API client with a private key registers a URL to receive a project's events a
 ## How to get to it (user POV)
 
 - Call `POST`, `GET $GF_URL/api/v1/projects/<slug>/webhooks` and `DELETE …/webhooks/<id>` with a dashboard-created key, or use Swagger UI at `$GF_URL/api/v1/docs`.
+- Call `POST $GF_URL/api/v1/projects/<slug>/webhooks/<id>/rotate_secret` with an `sk_` key to rotate a webhook's signing secret.
 - Read `GET $GF_URL/api/v1/projects/<slug>/events?change_request=<n>&after=<cursor>&wait=<seconds>`.
 - Events come from the usual paths: change request transitions and reports through the API or the goodflows CLI, review answers on the change request page, review policy writes.
 
@@ -53,6 +59,8 @@ Preconditions:
 - **Register.** With `GF_API_KEY=$SK`, `$C api reg POST /api/v1/projects/verify-wh/webhooks '{"url":"http://127.0.0.1:4601/hook","change_request":42,"types":["answer_recorded"]}'` is 201 `active`. The same call with `"types":[]` is 200 with the same `id`. With `PK` it is 403.
 - **No URL comes back.** Register a URL with a secret path and query, list webhooks with both keys, and grep the responses and `server.log` for the secret strings: none match. `$C db "select octet_length(url), url_host from project_webhooks"` shows ciphertext, not the URL.
 - **Delivery.** Register the receiver for 42 with `types` `["answer_recorded","task_created","verdict_changed"]`, then request a change on a review item of 42 in the change request page (see [Change request page](./change-request-page.md)). `curl -s http://127.0.0.1:4601/__log` shows one POST per event with the headers and body above; compare each body's `event` with the feed's event by id.
+- **Signing and bearer token.** Install the official library once outside the repo (`python3 -m venv <dir> && <dir>/bin/pip install standardwebhooks`) and verify each logged delivery with `Webhook(secret).verify(body, headers)` from `standardwebhooks.webhooks`, using the receiver log's raw `body` and lower-cased `headers`; flip one body byte to see it fail. Keep `signing_secret` from the 201 register response (it is never shown again). Rotate with `$C api rot POST /api/v1/projects/verify-wh/webhooks/<id>/rotate_secret`; the next delivery has two signatures, each verifying with one secret alone. To see the 24-hour window end, backdate with logged SQL: `$C db "update project_webhooks set signing_secret_rotated_at = now() - interval '25 hours' where id = '<id>'"`. Register with `"auth_token":"tok-A"`: the list shows `has_auth_token: true` and the delivery carries `authorization: Bearer tok-A`. Script the receiver `{"status":401}` (or 403) on it: one attempt, then `disabled` with a reason naming rejected credentials. The same answers to a webhook without a token leave it `active`. A `ck_` key for the 403 check comes from `POST /api/v1/projects/<slug>/cache-keys` with the `sk_` key.
+- **Upgrade path.** For a webhook made before signing existed, check out the base commit in a temporary worktree outside the repo (`git worktree add --detach <dir> <base sha>`), run `mix ecto.setup` there with its own `BRANCH_DB`, start that server on another port, make a key in its dashboard and register a webhook. Stop it, run `mix ecto.migrate` from the repo's `app/` with the same `BRANCH_DB`, start the branch's server on that database and record an event: the delivery carries all three signing headers. Rotate, then verify the next delivery with the returned secret. Drop that database and remove the worktree afterwards.
 - **Retries.** Script the receiver `[{"status":503},{"status":503},{"status":200}]` and record an event: three requests about 10 s and 20 s apart, and `last_delivery.status` reads 503 between them and 200 at the end. Script `[{"status":429,"headers":{"Retry-After":"5"}},{"status":429},{"status":200}]`: the second request comes 5 s after the first, and a second event waits until the first is delivered.
 - **Disable.** Set the receiver's default to `{"status":410}` while a delivery waits after a 503: the webhook reads `disabled` and `$C db "select count(*) from project_webhook_deliveries"` is 0. Revoke the key that registered a webhook in the dashboard: the webhook reads `disabled` with a reason naming the revoked key.
 - **Refused hosts.** Add `10.0.0.5 private.wh.test` to `/etc/hosts` (back it up first and restore it after), register `https://private.wh.test/hook`, and record an event: the webhook reads `disabled` with a reason naming the RFC 1918 range, and nothing is sent.
@@ -62,6 +70,8 @@ Preconditions:
 
 ## Gotchas
 
+- `signing_secret` appears only in the 201 register and the rotate responses; mask `whsec_…` before pasting responses into notes, and never write a secret or token into `run.md`.
+- The Standard Webhooks library rejects a `webhook-timestamp` more than 5 minutes old, so verify logged deliveries soon after they arrive.
 - Receiver logs keep header names in lower case (`idempotency-key`, `user-agent`); look them up that way.
 - A 503 makes only that event wait; the webhook's next event is still sent. Only a 429 holds the whole webhook. To have a 410 answer a retry, record two events, let both get a 503, then set the default to 410.
 - Registration does not resolve the host; the check happens at delivery, so a private host registers with 201 and is disabled at the first matching event.

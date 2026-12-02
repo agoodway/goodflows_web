@@ -36,7 +36,7 @@ defmodule GoodFlowsWeb.Api.V1.WebhookControllerTest do
         |> register(ctx, %{"url" => url, "change_request" => 1, "types" => ["answer_recorded"]})
         |> json_response(201)
 
-      assert_schema(created, "WebhookResponse", ApiSpec.spec())
+      assert_schema(created, "WebhookSecretResponse", ApiSpec.spec())
       data = created["data"]
       assert {:ok, _uuid} = Ecto.UUID.cast(data["id"])
       assert data["state"] == "active"
@@ -209,6 +209,274 @@ defmodule GoodFlowsWeb.Api.V1.WebhookControllerTest do
       assert ctx.sk_conn
              |> register(ctx, %{"url" => hook_url(), "change_request" => 2})
              |> json_response(201)
+    end
+  end
+
+  describe "signing secret and auth_token" do
+    defp stored(id), do: Repo.get!(Webhook, id)
+
+    test "the signing secret is in the 201 response only, never on re-registration or list",
+         ctx do
+      url = hook_url()
+
+      created =
+        ctx.sk_conn |> register(ctx, %{"url" => url, "change_request" => 1}) |> json_response(201)
+
+      assert_schema(created, "WebhookSecretResponse", ApiSpec.spec())
+      %{"id" => id, "signing_secret" => "whsec_" <> encoded} = created["data"]
+      assert {:ok, key} = Base.decode64(encoded)
+      assert byte_size(key) == 32
+      assert stored(id).signing_secret == "whsec_" <> encoded
+
+      again =
+        ctx.sk_conn |> register(ctx, %{"url" => url, "change_request" => 1}) |> json_response(200)
+
+      refute Map.has_key?(again["data"], "signing_secret")
+
+      Repo.update_all(Webhook,
+        set: [state: "disabled", disabled_reason: "gone", disabled_at: DateTime.utc_now()]
+      )
+
+      revived =
+        ctx.sk_conn |> register(ctx, %{"url" => url, "change_request" => 1}) |> json_response(200)
+
+      refute Map.has_key?(revived["data"], "signing_secret")
+
+      for conn <- [ctx.sk_conn, ctx.pk_conn] do
+        listed = conn |> get(path(ctx)) |> json_response(200)
+        refute Enum.any?(listed["data"], &Map.has_key?(&1, "signing_secret"))
+        refute Jason.encode!(listed) =~ encoded
+      end
+
+      # Two webhooks get two different secrets.
+      %{"data" => %{"signing_secret" => other}} =
+        ctx.sk_conn |> register(ctx, %{"url" => hook_url()}) |> json_response(201)
+
+      refute other == "whsec_" <> encoded
+    end
+
+    test "re-registration replaces or clears the auth_token and keeps the secret", ctx do
+      url = hook_url()
+
+      %{"data" => %{"id" => id, "signing_secret" => secret, "has_auth_token" => true}} =
+        ctx.sk_conn
+        |> register(ctx, %{"url" => url, "auth_token" => "tok-A"})
+        |> json_response(201)
+
+      assert stored(id).auth_token == "tok-A"
+
+      body =
+        ctx.sk_conn
+        |> register(ctx, %{"url" => url, "auth_token" => "tok-B"})
+        |> json_response(200)
+
+      assert_schema(body, "WebhookResponse", ApiSpec.spec())
+      assert body["data"]["has_auth_token"] == true
+      assert %Webhook{auth_token: "tok-B", signing_secret: ^secret} = stored(id)
+
+      body = ctx.sk_conn |> register(ctx, %{"url" => url}) |> json_response(200)
+      assert body["data"]["has_auth_token"] == false
+      assert %Webhook{auth_token: nil, signing_secret: ^secret} = stored(id)
+
+      _ =
+        ctx.sk_conn
+        |> register(ctx, %{"url" => url, "auth_token" => "tok-C"})
+        |> json_response(200)
+
+      body =
+        ctx.sk_conn |> register(ctx, %{"url" => url, "auth_token" => nil}) |> json_response(200)
+
+      assert body["data"]["has_auth_token"] == false
+      assert %Webhook{auth_token: nil, signing_secret: ^secret} = stored(id)
+    end
+
+    test "an invalid auth_token is 422 on auth_token without echoing it", ctx do
+      for token <- [
+            "",
+            "tok with-space",
+            String.duplicate("a", 4097),
+            "tök-#{System.unique_integer([:positive])}",
+            "tab\there",
+            "del\x7Fhere",
+            "soh\x01here",
+            "esc\x1Bhere",
+            12_345_678,
+            ["tok-list"],
+            %{"tok" => "map"}
+          ] do
+        conn = ctx.sk_conn |> register(ctx, %{"url" => hook_url(), "auth_token" => token})
+        body = json_response(conn, 422)
+        assert Map.keys(body["errors"]) == ["auth_token"], inspect(token)
+
+        if is_binary(token) and token != "",
+          do: refute(conn.resp_body =~ token, "echoed #{inspect(token)}")
+
+        refute conn.resp_body =~ "12345678"
+        refute conn.resp_body =~ "tok-list"
+      end
+
+      assert count() == 0
+
+      token = String.duplicate("!~", 2048)
+
+      %{"data" => %{"id" => id, "has_auth_token" => true}} =
+        ctx.sk_conn
+        |> register(ctx, %{"url" => hook_url(), "auth_token" => token})
+        |> json_response(201)
+
+      assert stored(id).auth_token == token
+    end
+
+    test "the token and secrets are stored encrypted and redacted from inspect", ctx do
+      token = "tok-#{System.unique_integer([:positive])}"
+
+      %{"data" => %{"id" => id, "signing_secret" => secret}} =
+        ctx.sk_conn
+        |> register(ctx, %{"url" => hook_url(), "auth_token" => token})
+        |> json_response(201)
+
+      %{"data" => %{"signing_secret" => rotated}} =
+        ctx.sk_conn |> post("#{path(ctx)}/#{id}/rotate_secret") |> json_response(200)
+
+      %{rows: [[stored_token, current, previous]]} =
+        Repo.query!(
+          "SELECT auth_token, signing_secret, previous_signing_secret FROM project_webhooks"
+        )
+
+      for {raw, plain} <- [{stored_token, token}, {current, rotated}, {previous, secret}] do
+        assert is_binary(raw)
+        refute raw =~ plain
+        refute raw =~ "whsec_"
+      end
+
+      webhook = stored(id)
+      assert webhook.previous_signing_secret == secret
+      inspected = inspect(webhook)
+      for plain <- [token, secret, rotated], do: refute(inspected =~ plain)
+    end
+  end
+
+  describe "rotate_secret" do
+    defp rotate(conn, ctx, id), do: post(conn, "#{path(ctx)}/#{id}/rotate_secret")
+
+    test "returns a new secret once and keeps state, deliveries and the registering key", ctx do
+      %{"data" => %{"id" => id, "signing_secret" => s1}} =
+        ctx.sk_conn
+        |> register(ctx, %{"url" => hook_url(), "change_request" => 1})
+        |> json_response(201)
+
+      {:ok, event} =
+        Repo.transaction(fn ->
+          GoodFlows.ProjectEvents.record(ctx.project.id, 1, "task_completed", %{}, nil)
+        end)
+
+      now = DateTime.utc_now()
+
+      Repo.insert!(%GoodFlows.Webhooks.Delivery{
+        webhook_id: id,
+        event_id: event.id,
+        attempts: 2,
+        next_attempt_at: DateTime.add(now, 600),
+        expires_at: DateTime.add(now, 3_600),
+        inserted_at: now
+      })
+
+      before = stored(id)
+
+      # A body is ignored, whatever it holds.
+      body =
+        ctx.member_sk_conn
+        |> post_json("#{path(ctx)}/#{id}/rotate_secret", %{"signing_secret" => "whsec_mine"})
+        |> json_response(200)
+
+      assert_schema(body, "WebhookSecretResponse", ApiSpec.spec())
+
+      assert %{"id" => ^id, "state" => "active", "signing_secret" => "whsec_" <> encoded = s2} =
+               body["data"]
+
+      refute s2 == s1
+      assert {:ok, <<_key::binary-size(32)>>} = Base.decode64(encoded)
+
+      after_rotation = stored(id)
+      assert after_rotation.signing_secret == s2
+      assert after_rotation.previous_signing_secret == s1
+      assert after_rotation.signing_secret_rotated_at
+      assert after_rotation.api_key_id == before.api_key_id
+      assert after_rotation.state == before.state
+      assert after_rotation.deliver_after_event_id == before.deliver_after_event_id
+
+      assert [%{attempts: 2, event_id: event_id}] = Repo.all(GoodFlows.Webhooks.Delivery)
+      assert event_id == event.id
+
+      listed = ctx.sk_conn |> get(path(ctx)) |> json_response(200)
+      assert [%{"id" => ^id, "state" => "active"} = listed_hook] = listed["data"]
+      refute Map.has_key?(listed_hook, "signing_secret")
+    end
+
+    test "a second rotation keeps only the secret it replaced as previous", ctx do
+      %{"data" => %{"id" => id}} =
+        ctx.sk_conn |> register(ctx, %{"url" => hook_url()}) |> json_response(201)
+
+      %{"data" => %{"signing_secret" => s2}} =
+        ctx.sk_conn |> rotate(ctx, id) |> json_response(200)
+
+      %{"data" => %{"signing_secret" => s3}} =
+        ctx.sk_conn |> rotate(ctx, id) |> json_response(200)
+
+      assert %Webhook{signing_secret: ^s3, previous_signing_secret: ^s2} = stored(id)
+    end
+
+    test "only sk_ keys rotate, only their project's webhooks, active or disabled", ctx do
+      %{"data" => %{"id" => id, "signing_secret" => s1}} =
+        ctx.sk_conn |> register(ctx, %{"url" => hook_url()}) |> json_response(201)
+
+      owner = Repo.preload(ctx.sk_key, :account_user).account_user
+      {:ok, {_key, ck}} = Keys.mint(owner, ctx.project, %{"access" => "read_write"})
+      assert ctx.pk_conn |> rotate(ctx, id) |> json_response(403)
+      assert api_conn(ck) |> rotate(ctx, id) |> json_response(403)
+      assert build_conn() |> rotate(ctx, id) |> json_response(401)
+      assert ctx.other_conn |> rotate(ctx, id) |> json_response(404)
+      assert %Webhook{signing_secret: ^s1, previous_signing_secret: nil} = stored(id)
+
+      other = project_fixture(ctx.account)
+
+      %{"data" => %{"id" => other_id, "signing_secret" => other_secret}} =
+        ctx.sk_conn
+        |> post_json("/api/v1/projects/#{other.slug}/webhooks", %{"url" => hook_url()})
+        |> json_response(201)
+
+      unknown = Ecto.UUID.generate()
+
+      for {segment, shown} <- [
+            {unknown, unknown},
+            {other_id, other_id},
+            {"not-a-uuid", "not-a-uuid"},
+            {"%FF", inspect(<<0xFF>>)}
+          ] do
+        detail =
+          "No webhook #{shown} in project #{ctx.project.slug}; list the project's " <>
+            "webhooks with GET /api/v1/projects/#{ctx.project.slug}/webhooks to find its id"
+
+        assert ctx.sk_conn |> rotate(ctx, segment) |> json_response(404) ==
+                 %{"errors" => %{"detail" => detail}}
+
+        refute detail =~ other.slug
+      end
+
+      assert %Webhook{signing_secret: ^other_secret, previous_signing_secret: nil} =
+               stored(other_id)
+
+      Repo.update_all(Webhook,
+        set: [state: "disabled", disabled_reason: "gone", disabled_at: DateTime.utc_now()]
+      )
+
+      body = ctx.sk_conn |> rotate(ctx, id) |> json_response(200)
+
+      assert %{"state" => "disabled", "disabled_reason" => "gone", "signing_secret" => s2} =
+               body["data"]
+
+      refute s2 == s1
+      assert stored(id).state == "disabled"
     end
   end
 
