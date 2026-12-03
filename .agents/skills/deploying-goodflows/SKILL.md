@@ -1,0 +1,81 @@
+---
+name: deploying-goodflows
+description: "Deploys the GoodFlows web app (the Phoenix app in app/) to the Fly app goodflows, checks which commit is live, and rolls back a bad release. Use when asked to deploy, ship to production or Fly, check whether the latest code is deployed, find the deployed commit, or roll back."
+---
+
+# Deploying GoodFlows to Fly
+
+Production is the Fly app `goodflows` (org `goodway`, region `iad`, one machine, served at https://app.goodflows.dev). `flyctl` in the orb is already signed in.
+
+Deploying changes production. Deploy or roll back only when the user asked for that in this thread; checking what is live never needs approval.
+
+## Facts about this deployment
+
+- `app/fly.toml` and `app/fly.just` are gitignored. They live on the maintainers' machines, so an orb usually has neither. Never commit them.
+- The image is built from `app/Dockerfile`. It takes a `GIT_SHA` build arg and stores it as the `GIT_SHA` environment variable in the running machine. Releases deployed before that arg existed have no `GIT_SHA`.
+- `deploy.release_command` is `/app/bin/migrate`, which runs `GoodFlows.Release.migrate` in a temporary machine before the new release starts. If it fails, the deploy stops and the old release keeps serving.
+- Migrations are not rolled back by a rollback. A rollback to an image older than the newest migration must still work with the migrated schema.
+- `/app/releases/COOKIE` in the image is a secret. Do not print it, and do not dump `/app/releases` or the environment wholesale; read only the variable you need.
+
+## Check what is live
+
+```bash
+fly releases -a goodflows --image | head -5
+fly ssh console -a goodflows -C 'printenv GIT_SHA'
+```
+
+- Images deployed by this skill are labelled `main-<short sha>`, which `fly releases --image` shows.
+- If `GIT_SHA` is empty and the label is a `deployment-…` ID, the release predates the build arg. Estimate the commit from the release build time instead: `fly ssh console -a goodflows -C 'ls -l --time-style=full-iso /app/releases'` and find the last `origin/main` commit before that time. Also compare the newest migration in `/app/lib/good_flows-*/priv/repo/migrations` with `app/priv/repo/migrations`. Report this as an estimate.
+
+To see whether a deploy would ship anything, compare the live commit with `origin/main`, looking only at what goes into the image:
+
+```bash
+git fetch --quiet origin
+git log --oneline <live-sha>..origin/main -- app ':!app/test'
+```
+
+No output means `main` has no app changes since the live release.
+
+## Deploy
+
+1. Deploy a pushed commit from `main`, normally `origin/main`. Check out a clean tree at that commit (`git status --short` is empty), so `GIT_SHA` names exactly what was built. If the user wants a different commit, use that one and say so.
+2. Make sure `goodflows run ci` passed on that commit. If you have no passing run for it, run it from the repository root (see the `run-ci-goodflows` skill) and stop on failure.
+3. If `app/fly.toml` is missing, fetch the live config: `cd app && fly config save -a goodflows`. Leave the file uncommitted.
+4. Deploy from `app/`:
+
+   ```bash
+   cd app
+   fly deploy -a goodflows --remote-only \
+     --build-arg GIT_SHA=$(git rev-parse HEAD) \
+     --image-label main-$(git rev-parse --short HEAD)
+   ```
+
+   The build takes several minutes. Run it in the background and follow its output with `shell_command_status`. Do not start a second deploy while one is running.
+
+5. Verify:
+
+   ```bash
+   fly releases -a goodflows --image | head -3          # new version, status complete, label main-<sha>
+   fly ssh console -a goodflows -C 'printenv GIT_SHA'  # equals the deployed commit
+   curl -s -o /dev/null -w '%{http_code}\n' https://app.goodflows.dev/users/log-in  # 200
+   fly logs -a goodflows --no-tail | tail -50          # no crash loop or migration errors
+   ```
+
+Report the release version, the deployed commit as a link to `https://github.com/agoodway/goodflows_web/commit/<sha>`, and the checks above.
+
+## Roll back
+
+Only when the user asks. Pick the last good release's image from `fly releases -a goodflows --image`, then redeploy that image without building:
+
+```bash
+cd app
+fly deploy -a goodflows --image registry.fly.io/goodflows:<tag>
+```
+
+The release command runs migrations again, which is a no-op for an older image. Verify the same way as a deploy. Warn the user if the newer release added migrations, since the schema stays migrated.
+
+## Failures
+
+- Build fails: read the builder output; it is the same Dockerfile `mix release` path, so reproduce locally with `MIX_ENV=prod mix release` in `app/` if the error is unclear.
+- Release command fails: `fly logs -a goodflows --no-tail` shows the migration error. The previous release is still serving; fix forward with a new commit.
+- Machine fails health checks after starting: check `fly logs` for a boot error, such as a missing secret (`fly secrets list -a goodflows` shows names only). Roll back if the user wants production restored before the fix.
