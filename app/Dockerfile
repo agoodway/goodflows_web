@@ -97,6 +97,11 @@ ENV MIX_ENV="prod"
 # Only copy the final release from the build stage
 COPY --from=builder --chown=nobody:root /app/_build/${MIX_ENV}/rel/good_flows ./
 
+# Record the deployed commit for runtime provenance. Kept after the release
+# COPY so a changed SHA does not invalidate the cached build layers above.
+ARG GIT_SHA
+ENV GIT_SHA=${GIT_SHA}
+
 USER nobody
 
 # If using an environment that doesn't automatically reap zombie processes, it is
