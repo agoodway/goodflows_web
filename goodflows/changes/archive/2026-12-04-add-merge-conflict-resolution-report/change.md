@@ -1,7 +1,7 @@
 ---
 format: goodflows-change/1
 id: add-merge-conflict-resolution-report
-status: approved
+status: archived
 size: project
 door: one_way
 capabilities: [merge-coordination, change-requests, change-request-review, change-request-dashboard, project-events]
