@@ -4,6 +4,8 @@ paths:
   - "app/lib/good_flows/projects.ex"
   - "app/lib/good_flows/projects/**"
   - "app/test/good_flows_web/live/project_live_test.exs"
+  - "app/priv/repo/seeds.exs"
+  - "app/lib/good_flows_web/components/layouts.ex"
   - ".agents/skills/verify-goodflows/features/projects-page.md"
 ---
 
@@ -38,7 +40,7 @@ Preconditions:
 - **Duplicate.** Dismiss the flash (`$C browser click '#flash-info'`), open `#new-project-btn`, submit `verify-ui` again, and the form shows `has already been taken by another project in this account`. `$C browser press Escape` closes it.
 - **Edit.** Run `$C browser find role button click --name "Edit verify-ui"`, `$C browser fill '#edit-project-form #project_default_branch' trunk`, and `$C browser click '#edit-project-form button[type=submit]'`. `#flash-info` reads `Project “verify-ui” updated.` With an Acme `sk_` key exported, `$C api page-show GET /api/v1/projects/verify-ui` returns `default_branch` `trunk`.
 - **Blocked delete.** Create a recipe with `$C api page-recipe POST /api/v1/projects/verify-ui/recipes '{"name":"verify-recipe"}'`. Run `$C browser find role button click --name "Delete verify-ui"`, `$C browser wait '#delete-confirm-modal'`, and `$C browser click '#delete-confirm-modal-confirm'`. `#flash-error` reads `“verify-ui” still has recipes, so it can't be deleted.` and the row stays.
-- **Delete.** Delete the recipe through the API (204), dismiss the flash, and confirm the delete again. `#flash-info` reads `Project “verify-ui” deleted.`, `#projects-empty` returns, and `$C api page-gone GET /api/v1/projects/verify-ui` returns 404.
+- **Delete.** Delete the recipe with `$C api page-recipe-del DELETE /api/v1/projects/verify-ui/recipes/<data.id from the create response>` (204), dismiss the flash, and confirm the delete again. `#flash-info` reads `Project “verify-ui” deleted.`, `#projects-empty` returns, and `$C api page-gone GET /api/v1/projects/verify-ui` returns 404.
 - **Member view.** Switch to Globex Industries (see [Account dashboard](./account-dashboard.md)) and open `Projects`. The seeded `globex-api` row is listed with default branch `main`, `#projects-read-only` is shown, and `#new-project-btn`, `#empty-new-project-btn`, and every `Edit` or `Delete` button (`[id^=edit-]`, `[id^=delete-]`) are absent.
 - **Proof.** Keep screenshots of the empty state, the invalid and duplicate errors, the created row, the edit dialog, the delete confirmation, the blocked and deleted flashes, and the member view, plus `$C db "select slug, default_branch from projects order by slug" projects-page/db-rows.txt`.
 

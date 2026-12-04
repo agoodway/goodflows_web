@@ -10,11 +10,8 @@ paths:
   - "app/test/good_flows_web/controllers/api/v1/review_policy_controller_test.exs"
   - "app/test/good_flows_web/live/review_policy_live_test.exs"
   - ".agents/skills/verify-goodflows/features/review-policy.md"
-  - "goodflows/changes/add-coverage-ignore-paths/**"
   - "goodflows/changes/archive/*-add-coverage-ignore-paths/**"
-  - "goodflows/changes/ignore-goodflows-change-files/**"
   - "goodflows/changes/archive/*-ignore-goodflows-change-files/**"
-  - "goodflows/changes/widen-default-coverage-ignore-paths/**"
   - "goodflows/changes/archive/*-widen-default-coverage-ignore-paths/**"
   - "goodflows/specs/review-policy/**"
 ---
@@ -47,16 +44,16 @@ Preconditions:
 - Baseline state, `$C login` succeeded, and a private key created in the dashboard while it showed Acme Corp, as in [API keys](./api-keys.md), exported as `GF_API_KEY`.
 - A project: `$C api project POST /api/v1/projects '{"slug":"verify-policy"}'` returns 201.
 
-- **Default.** Run `$C api policy-v0 GET /api/v1/projects/verify-policy/review-policy`. It returns 200 with `version` `0`, `written_by` null, `effective.coverage.unmapped_areas` `ignore`, and `effective.coverage.ignore_paths` exactly `["**/*.md", "**/*.txt", "**/*.toml", "**/*.yaml", "**/*.yml", "**/*.ini", "**/*.cfg", "**/*.conf", "goodflows/changes/**"]`. `$C api policy-list-empty GET /api/v1/projects/verify-policy/review-policy/versions` returns `{"data":[],"next_cursor":null}`.
+- **Default.** Run `$C api policy-v0 GET /api/v1/projects/verify-policy/review-policy`. It returns 200 with `data.version` `0`, `data.written_by` null, `data.effective.coverage.unmapped_areas` `ignore`, and `data.effective.coverage.ignore_paths` exactly `["**/*.md", "**/*.txt", "**/*.toml", "**/*.yaml", "**/*.yml", "**/*.ini", "**/*.cfg", "**/*.conf", "goodflows/changes/**"]`. `$C api policy-list-empty GET /api/v1/projects/verify-policy/review-policy/versions` returns `{"data":[],"next_cursor":null}`.
 - **Page, default.** Run `$C browser open "$GF_URL/dashboard"`, choose `Projects`, open `verify-policy`, then `$C browser click '#review-policy-link'` and `$C browser wait '#policy-settings'`. `#policy-version` reads `Version 0`, `#default-policy-notice` is shown, and `#policy-history-0` reads `The default`.
-- **Write.** Run `$C api policy-v1 PUT /api/v1/projects/verify-policy/review-policy '{"previous_version":0,"policy":{"format":"review-policy/1","evidence":{"required_workflows":["ci"]},"coverage":{"ignore_paths":["app/config/**"]}},"note":"Require ci"}'`. It returns 201 with `version` `1`, `previous_version` `0`, `note` `Require ci`, and `active_settings` including `coverage.ignore_paths`. The same request again returns 200 with `version` `1`.
+- **Write.** Run `$C api policy-v1 PUT /api/v1/projects/verify-policy/review-policy '{"previous_version":0,"policy":{"format":"review-policy/1","evidence":{"required_workflows":["ci"]},"coverage":{"ignore_paths":["app/config/**"]}},"note":"Require ci"}'`. It returns 201 with `data.version` `1`, `data.previous_version` `0`, `data.note` `Require ci`, and `data.active_settings` including `coverage.ignore_paths`. The same request again returns 200 with `data.version` `1`.
 - **Stale write.** Send the same body with `"note":"other"`. It returns 409 and no version is stored.
 - **Invalid.** Send `previous_version` `1` with `"coverage":{"ignore_paths":"app/config/**"}`. It returns 422 with `{"errors":{"policy.coverage.ignore_paths":[…]}}`, and `$C db "select version from review_policy_versions order by version" review-policy/db-versions.txt` still lists only `1`.
 - **History.** Run `$C api policy-list GET /api/v1/projects/verify-policy/review-policy/versions` (one version, `1`), `$C api policy-show-1 GET /api/v1/projects/verify-policy/review-policy/versions/1` (200), and `$C api policy-show-9 GET /api/v1/projects/verify-policy/review-policy/versions/9` (404).
 - **Page, written.** The open page reloads by itself: `$C browser wait --text "Version 1"`. `#policy-version` reads `Version 1`, `#setting-coverage-ignore_paths` shows `app/config/**` without `default`, `#setting-coverage-unmapped_areas` shows `default`, `#policy-note` reads `Require ci`, and `#policy-history-1` and `#policy-history-0` are listed. `$C browser open "$GF_URL/dashboard/accounts/<account-slug>/projects/verify-policy/review-policy?version=0"` shows `Version 0` with `#old-version-notice`.
 - **Not found.** Open `…/review-policy?version=9`: it shows the current version and `$C browser get text '#flash-error'` reads `Policy version 9 not found`.
-- **From a change request.** On a change request page of the project, the verdict reasons' `Policy version N` link goes to `…/review-policy?version=N` under `/dashboard/accounts/<account-slug>/`.
-- **Public key.** Create a public key in the dashboard and export it as `GF_API_KEY`. `$C api policy-pk GET /api/v1/projects/verify-policy/review-policy` returns 200 with `note` and `written_by` null, and a `PUT` returns 403.
+- **From a change request.** On a change request page of the project, the verdict reasons' `Policy version N` link (`#verdict-policy-link`) goes to `…/review-policy?version=N` under `/dashboard/accounts/<account-slug>/`.
+- **Public key.** Create a public key in the dashboard and export it as `GF_API_KEY`. `$C api policy-pk GET /api/v1/projects/verify-policy/review-policy` returns 200 with `data.note` and `data.written_by` null, and a `PUT` returns 403.
 - **Proof.** Keep the `api/policy-*` files, the `db` output, a screenshot and an ARIA snapshot of `#policy-settings` for version 0 and version 1, and a screenshot of the old-version notice, in `review-policy/`.
 
 ## Gotchas

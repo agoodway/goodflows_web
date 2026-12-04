@@ -18,9 +18,12 @@ paths:
   - ".agents/skills/verify-goodflows/features/account-dashboard.md"
   - ".agents/skills/verify-goodflows/SKILL.md"
   - "goodflows/specs/account-dashboard-routing/**"
-  - "goodflows/changes/switch-dashboard-routing-to-account-slug/**"
   - "goodflows/changes/archive/*-switch-dashboard-routing-to-account-slug/**"
   - "app/lib/good_flows/accounts.ex"
+  - "app/lib/good_flows_web/router.ex"
+  - "app/lib/good_flows_web/user_auth.ex"
+  - "app/lib/good_flows_web/controllers/page_html/home.html.heex"
+  - "app/priv/repo/seeds.exs"
 ---
 
 # Account dashboard
@@ -31,7 +34,7 @@ A signed-in user opens the dashboard for one of their accounts, named by its slu
 
 - `dash-redirect` sends `/dashboard` to `/dashboard/accounts/<account-slug>` for the last-used account, or the user's first account by name.
 - `dash-home` shows the account name as the page heading (`#dashboard h1`), with a `Make your first API call` card (`#get-started`) and an `Account` card (`#account-details`).
-- `dash-sidebar` links `Dashboard`, `Projects`, `API keys`, and `Settings`, and marks the current page with `aria-current="page"`.
+- `dash-sidebar` links `Dashboard` and `Projects` under `// Overview`, `How to` and `API keys` under `// Developers`, and `Settings` under `// You`, and marks the current page with `aria-current="page"`.
 - `dash-switch` opens the `Switch account` menu at the bottom of the sidebar, which lists the current account as plain text and each other account as a link to its slug URL with its role (`Globex Industries Member`), and loads the chosen account.
 - `dash-remember` makes `/dashboard` reopen the last account chosen.
 - `dash-forbidden` sends any segment that names no account the user can use (an unknown slug, an account they do not belong to, a suspended account, an account's UUID, a slug in the wrong case, or a malformed segment) back to `/dashboard` with the same 302 and the same `Unable to access this account.`
@@ -39,7 +42,7 @@ A signed-in user opens the dashboard for one of their accounts, named by its slu
 ## How to get to it (user POV)
 
 - Choose `Go to dashboard` (`#home-dashboard-link`) or `Dashboard` in the header of `/` after signing in, or open `/dashboard`.
-- Use the dashboard sidebar to reach `Dashboard`, `Projects`, `API keys`, and `Settings`.
+- Use the dashboard sidebar to reach `Dashboard`, `Projects`, `How to`, `API keys`, and `Settings`.
 - Choose the `Switch account` button (it shows the account name and role) at the bottom of the dashboard sidebar.
 
 ## Driving it with control-goodflows
@@ -50,7 +53,7 @@ Preconditions:
 - The seeded user belongs to three accounts, so the switcher renders as a dropdown: `Acme Corp` (slug `acme-corp`, owner), `Globex Industries` (slug `globex-industries`, member), and the user's own sign-up account (named `user`, slug `user-<6 hex>`, owner).
 
 - **Redirect.** Run `$C browser open "$GF_URL/"`, `$C browser click '#home-dashboard-link'`, and `$C browser wait --url '**/dashboard/accounts/*'`. The `h1` in `#dashboard` reads `Acme Corp` or `Globex Industries`, and `#get-started` reads `Make your first API call`. `$C browser get url` ends in the account's slug, such as `/dashboard/accounts/acme-corp`, never its UUID.
-- **Sidebar.** Run `$C browser snapshot -s 'nav[aria-label=Main]'`: it lists `Dashboard`, `Projects`, `API keys`, and `Settings`. Run `$C browser click '#sidebar a[href$="/api-keys"]'`. The URL ends in `/api-keys`, `$C browser get text 'nav[aria-label=Breadcrumb]'` reads `Dashboard / API keys`, and the sidebar link has `aria-current` `page`. Return with `$C browser find role link click --name "Dashboard"` (the first match is the sidebar link).
+- **Sidebar.** Run `$C browser snapshot -s 'nav[aria-label=Main]'`: it lists `Dashboard`, `Projects`, `How to`, `API keys`, and `Settings` under the `// Overview`, `// Developers`, and `// You` headers. Run `$C browser click '#sidebar a[href$="/api-keys"]'`. The URL ends in `/api-keys`, `$C browser get text 'nav[aria-label=Breadcrumb]'` reads `Dashboard / API keys`, and the sidebar link has `aria-current` `page`. Return with `$C browser find role link click --name "Dashboard"` (the first match is the sidebar link).
 - **Switch.** Run `$C browser focus '#account-switcher [role=button]'` to open the menu, and `$C browser snapshot -s '#account-switcher'` for its proof. Every link in the menu is `/dashboard/accounts/<slug>`. Then choose Globex Industries with `$C browser focus '#account-switcher a[href="/dashboard/accounts/globex-industries"]'` and `$C browser press Enter`. The URL changes to `/dashboard/accounts/globex-industries` and the `h1` names the chosen account.
 - **Remembered.** Run `$C browser open "$GF_URL/dashboard"`. It lands on the account just chosen.
 - **Forbidden.** Open `$GF_URL/dashboard/accounts/no-such-account`, then the same with Acme Corp's UUID (`$C db "select id from accounts where slug = 'acme-corp'"`) and with `ACME-CORP`, each also with `/projects` appended. Each answers 302 to `/dashboard`, which lands on the remembered account, and `$C browser get text '#flash-error'` reads `Unable to access this account.` For the raw response, `curl -s -D - -o /dev/null -H "cookie: $($C browser cookies get | grep '^_good_flows_key=')" "$GF_URL/dashboard/accounts/<segment>"` shows the same status, `location: /dashboard` and body for every segment.

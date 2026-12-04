@@ -14,6 +14,9 @@ paths:
   - "app/test/good_flows_web/controllers/api/v1/openapi_test.exs"
   - ".agents/skills/verify-goodflows/features/api-keys.md"
   - "app/lib/good_flows/accounts.ex"
+  - "app/lib/good_flows_web/components/layouts.ex"
+  - "app/lib/good_flows_web/components/core_components.ex"
+  - "app/lib/good_flows_web/controllers/error_json.ex"
 ---
 
 # API keys
@@ -61,7 +64,7 @@ Preconditions:
 - The token is only readable while `#token-display-modal` is open. Export it before choosing `Done`; it cannot be recovered afterwards.
 - Revoking a row updates the stream in place: the `Last used` cell shows a time when the key was used before it was revoked. Assert the `Status` cell, not the column positions.
 - `Revoke` buttons are `revoke-<uuid>` with the accessible name `Revoke <key name>`. New keys go to the top of the table, so the first `revoke-` button is the newest key. Pick the button by name. `button[id^="revoke-"]` also matches `#revoke-confirm-modal` while it is open.
-- The `Copy API key` button writes to the browser clipboard, which headless Chromium may deny. A red icon there is not a product failure. Read `#token-value` instead.
+- The `Copy API key` button writes to the browser clipboard, which headless Chromium may deny. The button text changing to `Copy failed` there is not a product failure. Read `#token-value` instead.
 - `Expires at` is UTC. A past time fails validation with `must be in the future`.
 - `$C browser fill` cannot set the `datetime-local` expiry field: the value stays empty and the key is created without an expiry. Set it with `$C browser eval "(() => { const el = document.querySelector('#api_key_expires_at'); el.value = '2020-01-01T00:00'; el.dispatchEvent(new Event('input', {bubbles: true})); return el.value })()"`, and check it with `$C browser get value '#api_key_expires_at'` before submitting.
-- Keys are per account. A key made while the dashboard shows Globex Industries is a member's key, which cannot write projects (see [Projects API](./projects-api.md)).
+- The page lists and revokes only the signed-in user's own keys in that account. A key made while the dashboard shows Globex Industries is a member's key, which cannot write projects (see [Projects API](./projects-api.md)).

@@ -18,7 +18,7 @@ paths:
 
 # Verify runs API
 
-An agent uploads the folder a verify skill wrote after driving a scenario set, with `goodflows cr runs upload`. The server stores it under the project as a `verify-run/1` document, counts it for every change request whose head is the run's commit, and puts its scenario results into that change request's verdict. A run names a set the server already stores, carries one result per scenario of that set, and is stored once: an upload of the same folder again stores nothing new.
+An agent uploads the folder a verify skill wrote after driving a scenario set, with `goodflows cr runs upload`. The server stores it under the project as a `verify-run/1` document, counts a final, clean run that is not a merge result for every draft or open change request whose head is the run's commit, or whose later commits only change `ignore_paths` files, and puts its scenario results into that change request's verdict. A run names a set the server already stores, carries one result per scenario of that set, and is stored once: an upload of the same folder again stores nothing new.
 
 ## Sub-features
 
@@ -52,5 +52,6 @@ Preconditions:
 
 - Launch configures no object storage, so a run with evidence files cannot be uploaded and stays `verified-unreachable`. Keep evidence in the folder for the person reading it, and upload a copy whose results list `evidence: []`.
 - The set digest is the SHA-256 of the folder's `scenarios.md`, so the copy must match the uploaded set byte for byte. `control-goodflows launch --scenarios <file>` makes that copy for runs of GoodFlows Web itself.
-- The server stores a run whose `dirty` is `true` but never counts it, and it counts a run only for a change request whose head is the run's `commit`. A new commit needs a new run.
+- The server stores a run whose `dirty` is `true` but never counts it, and it counts a run only for a draft or open change request whose head is the run's `commit` or adds only commits that change `ignore_paths` files since it. A new commit needs a new run unless it touches only ignored paths.
+- A different document under a `run_id` that is already stored is refused with 409.
 - `cr runs upload` finds the change request of the current branch. Pass `-n <number>` from another branch.

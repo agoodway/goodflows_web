@@ -12,6 +12,10 @@ paths:
   - "app/lib/good_flows_web/controllers/fallback_controller.ex"
   - "app/test/good_flows_web/controllers/api/v1/openapi_test.exs"
   - "app/test/good_flows/migrations/create_projects_migration_test.exs"
+  - "app/lib/good_flows_web/plugs/api_auth.ex"
+  - "app/lib/good_flows_web/plugs/require_parsed_body.ex"
+  - "app/lib/good_flows_web/controllers/error_json.ex"
+  - "app/priv/repo/seeds.exs"
   - ".agents/skills/verify-goodflows/features/projects-api.md"
 ---
 
@@ -25,7 +29,7 @@ An API client authenticated with a dashboard-created key manages the account's p
 - `projects-list` lists the account's projects ordered by slug.
 - `projects-show` reads one project at `/api/v1/projects/<slug>`.
 - `projects-update` changes only `default_branch`. The slug cannot be renamed.
-- `projects-delete` removes a project, after which reads return 404. It is refused with 409 while the project has recipes, test reports, workflow runs, change requests, or verify runs.
+- `projects-delete` removes a project, after which reads return 404. It is refused with 409 while the project has recipes, test reports, workflow runs, change requests, verify runs, or stored changes (`The project has stored changes and cannot be deleted; delete them first`).
 - `projects-validation` rejects an invalid or duplicate slug, or an empty `default_branch`, with 422.
 - `projects-public-readonly` returns 403 to a `pk_` key on every write.
 - `projects-member-readonly` returns 403 to a plain member's `sk_` key on create, update, and delete, and 200 on reads.
