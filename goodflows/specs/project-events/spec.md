@@ -30,7 +30,7 @@ Each event SHALL have `id` (its cursor), `type`, `number` (the change request nu
 
 #### Scenario: Event types
 - **WHEN** a client reads the feed
-- **THEN** each event's `type` is one of `cr_state_changed`, `cr_retargeted`, `cr_parent_changed`, `cr_dependencies_changed`, `verdict_changed`, `scenario_set_uploaded`, `scenario_set_approved`, `scenario_set_rejected`, `answer_recorded`, `answer_withdrawn`, `task_created`, `task_completed`, `policy_version_created`, `lease_acquired`, `lease_renewed`, `lease_expired`, `lease_released`, `defect_recorded`, `workflow_run_stored`, `verify_run_stored`, `change_pushed` and `change_deleted`
+- **THEN** each event's `type` is one of `cr_state_changed`, `cr_retargeted`, `cr_parent_changed`, `cr_dependencies_changed`, `verdict_changed`, `scenario_set_uploaded`, `scenario_set_approved`, `scenario_set_rejected`, `answer_recorded`, `answer_withdrawn`, `task_created`, `task_completed`, `policy_version_created`, `lease_acquired`, `lease_renewed`, `lease_expired`, `lease_released`, `merge_resolution_reported`, `defect_recorded`, `workflow_run_stored`, `verify_run_stored`, `change_pushed` and `change_deleted`
 
 #### Scenario: Event without a change request
 - **WHEN** a client reads a `policy_version_created` event, a `change_pushed` or `change_deleted` event, or the `defect_recorded` event of an unattributed defect
@@ -128,12 +128,16 @@ The `data` of each event type SHALL hold the fields in this requirement's scenar
 - **THEN** the `lease_acquired`, `lease_renewed` or `lease_expired` event has `data` `{"lease_id": "L1", "target_branch": "main", "expires_at": <the lease's expires_at after the change>}`
 
 #### Scenario: Lease released
-- **WHEN** lease `L1` of change request 42 on `main` is released by the release route, a merge report or a close
-- **THEN** a `lease_released` event has `data` with `lease_id`, `target_branch`, `expires_at` and `release_reason` `released`, `merged` or `closed`
+- **WHEN** lease `L1` of change request 42 on `main` is released by the release route, a merge report, a close or a heartbeat while its verdict needs review
+- **THEN** a `lease_released` event has `data` with `lease_id`, `target_branch`, `expires_at` and `release_reason` `released`, `merged`, `closed` or `needs_review`
 
 #### Scenario: Defect recorded
 - **WHEN** a defect is stored
 - **THEN** a `defect_recorded` event has `data` with `defect_id`, `commit` (or null), `attribution`, `severity` (or null) and `ticket` (or null)
+
+#### Scenario: Resolution reported
+- **WHEN** CR 42 reports a resolution with commit `M` and 3 paths under lease `L1` on `main` at base `B`
+- **THEN** a `merge_resolution_reported` event has `data` `{"lease_id": "L1", "target_branch": "main", "base": "B", "commit": "M", "path_count": 3}`
 
 ### Requirement: Events commit with the change they describe
 An event SHALL be inserted in the same transaction as the change it describes. A change that rolls back MUST leave no event, and a committed change MUST have its event. Notifying waiting readers MUST happen only after commit.
@@ -387,3 +391,6 @@ The OpenAPI document SHALL describe the event feed's `change_request` parameter 
 
 ### Requirement: Change approvals are recorded in the project feed
 A `scenario_set_approved` event that does not record a change approval MUST NOT carry `via`, `change_id` or `change_version`. The `scenario_set_uploaded` event of an upload that records a change approval SHALL keep the uploader as its actor.
+
+### Requirement: Resolution reports are recorded in the project feed
+The feed SHALL record `merge_resolution_reported` in the transaction that stores a new or changed resolution. Its top-level `number` is the lease's change request and its `actor` the reporting request.

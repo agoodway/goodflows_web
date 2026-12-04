@@ -303,7 +303,8 @@ defmodule GoodFlowsWeb.ApiSpec do
 
         Private keys of any role write change requests. Public keys read
         them with user ids, thread links, descriptions, claims documents,
-        file lists and reason subjects and messages redacted to null.
+        file lists, reason subjects and messages, and a merge resolution's
+        paths redacted to null.
         Write bodies are strict JSON (claims: Markdown) read after
         authentication: `413`, `415`, `400` and `422` as for workflow runs.
 
@@ -376,7 +377,12 @@ defmodule GoodFlowsWeb.ApiSpec do
         of the project and target branch for an `open`, `mergeable` change
         request at its head, for `merge.lease_ttl` (default 10 minutes);
         `POST …/merge-leases/{lease_id}/heartbeat` extends it and
-        `DELETE …/merge-leases/{lease_id}` releases it. A taken slot is `409`
+        `DELETE …/merge-leases/{lease_id}` releases it. A heartbeat while the
+        verdict is `needs_review` releases the lease and is `409` `needs_review`.
+        `PUT …/merge-leases/{lease_id}/resolution` reports a conflict resolution
+        made inside the merge commit; review-gated resolved paths then need a
+        person (`merge_conflict_resolved`) and required workflows must pass on
+        that commit. A taken slot is `409`
         `slot_taken` with the holder; there is no queue. Name the lease as
         `lease_id` when reporting the merge, or the merge is flagged
         `merge.merged_without_lease`. With `merge.regrade_merge_result` and a

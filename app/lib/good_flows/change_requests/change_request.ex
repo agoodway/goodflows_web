@@ -54,6 +54,8 @@ defmodule GoodFlows.ChangeRequests.ChangeRequest do
     field :merged_without_lease, :boolean, default: false
     field :merged_fix_iterations, :integer
     field :merged_head_count, :integer
+    field :merged_conflict_resolved, :boolean
+    field :merged_resolution, :map
 
     belongs_to :account, Account
     belongs_to :parent, __MODULE__
@@ -110,7 +112,9 @@ defmodule GoodFlows.ChangeRequests.ChangeRequest do
   Records the merge: `merge` holds `merged_commit`, `target_branch`,
   `merged_at`, `head`, `verdict_state`, `policy_version`, `reasons`,
   `merged_without_mergeable_verdict`, `merged_without_lease`,
-  `fix_iterations` and `head_count`.
+  `fix_iterations`, `head_count`, `conflict_resolved` and `resolution`
+  (`commit`, `base`, `paths` and `patch_id` of the resolution that applied,
+  or nil).
   """
   @spec merge_changeset(t(), map()) :: Ecto.Changeset.t()
   def merge_changeset(change_request, merge) do
@@ -127,7 +131,9 @@ defmodule GoodFlows.ChangeRequests.ChangeRequest do
       merged_without_mergeable_verdict: merge.merged_without_mergeable_verdict,
       merged_without_lease: merge.merged_without_lease,
       merged_fix_iterations: merge.fix_iterations,
-      merged_head_count: merge.head_count
+      merged_head_count: merge.head_count,
+      merged_conflict_resolved: merge.conflict_resolved,
+      merged_resolution: merge.resolution
     )
   end
 

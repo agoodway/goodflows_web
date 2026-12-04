@@ -7,8 +7,9 @@ defmodule GoodFlowsWeb.Api.V1.ChangeRequestJSON do
   present) as null; `description` as null; claims with `document` null and
   only `format`, `cr`, `head` and `door` in `front_matter`; Git facts with
   every commit's `changed_files` and `diff.files` null (`totals` stay); and
-  every verdict and merge reason with `subject` and `message` null; the
-  verdict's `coverage.unmapped_areas` null and each mapped feature's `id`
+  every verdict and merge reason with `subject` and `message` null;
+  `merge.resolution` with `paths` null (`commit`, `base` and `patch_id`
+  stay); the verdict's `coverage.unmapped_areas` null and each mapped feature's `id`
   null (`driven` stays). Verdict `scenarios` (IDs, priorities, results and
   run IDs) and `counted_runs` are shown to every key.
   """
@@ -134,11 +135,16 @@ defmodule GoodFlowsWeb.Api.V1.ChangeRequestJSON do
       merged_without_mergeable_verdict: change_request.merged_without_mergeable_verdict,
       merged_without_lease: change_request.merged_without_lease,
       head_count: change_request.merged_head_count,
-      fix_iterations: change_request.merged_fix_iterations
+      fix_iterations: change_request.merged_fix_iterations,
+      conflict_resolved: change_request.merged_conflict_resolved,
+      resolution: resolution(change_request.merged_resolution, redact?)
     }
   end
 
   defp merge(%ChangeRequest{}, _redact?), do: nil
+
+  defp resolution(%{} = resolution, true), do: %{resolution | "paths" => nil}
+  defp resolution(resolution, _redact?), do: resolution
 
   defp verdict_data(nil, _redact?), do: nil
 

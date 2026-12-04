@@ -75,7 +75,7 @@ The packet SHALL hold one item per `needs_review` reason of the verdict, plus th
 - **THEN** the packet has two `size` items, one with rule `max_changed_files` and one with rule `max_changed_lines`
 
 ### Requirement: Each kind comes from fixed rules
-Each item kind SHALL come only from fixed reasons. `scenario_set_approval`, `diff_only_set`, `diff_set_weakened`, `spec_gap`, `one_way_door`, `unmapped_area` and `undriven_feature` come from the rule of the same name; `failed_scenario` from `should_failed`; `not_run` from `should_not_run`; `unproven_claim` from `proof_below_minimum`; `question` and `open_item` from `open_items`; `sensitive_path` from `path_match`; `size` from `max_changed_files` or `max_changed_lines`.
+Each item kind SHALL come only from fixed reasons. `scenario_set_approval`, `diff_only_set`, `diff_set_weakened`, `spec_gap`, `one_way_door`, `unmapped_area`, `undriven_feature` and `merge_conflict_resolved` come from the rule of the same name; `failed_scenario` from `should_failed`; `not_run` from `should_not_run`; `unproven_claim` from `proof_below_minimum`; `question` and `open_item` from `open_items`; `sensitive_path` from `path_match`; `size` from `max_changed_files` or `max_changed_lines`.
 
 #### Scenario: Spec gap item
 - **WHEN** `scenarios.spec_gaps` is `needs_review` and the graded intent set has a `no_check` row
@@ -154,6 +154,10 @@ Each item's `data` SHALL carry what a reviewer needs for its kind, from stored i
 #### Scenario: Undriven feature item
 - **WHEN** the item kind is `undriven_feature`
 - **THEN** `data` has the feature `id`, `title`, and the changed paths that map to it
+
+#### Scenario: Merge conflict resolution item data
+- **WHEN** the item kind is `merge_conflict_resolved`
+- **THEN** `data` has the policy `glob`, or the feature's `id` and `title`, the matched resolved `paths`, and the resolution's `commit`, `base` and `patch_id`
 
 ### Requirement: Artifact URLs are presigned per read
 Each artifact in an item's `data` SHALL have `id`, `content_type`, `size`, `url` and `expires_at`. `url` MUST be a presigned GET URL created on that packet read and valid for 15 minutes. An artifact whose object was deleted by retention MUST have `url` and `expires_at` null and `expired` `true`. A project without object storage MUST return `url` null.

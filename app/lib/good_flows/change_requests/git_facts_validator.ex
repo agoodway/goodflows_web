@@ -94,7 +94,9 @@ defmodule GoodFlows.ChangeRequests.GitFactsValidator do
      }}
   end
 
-  defp path_spec, do: {:fun, &path_errors/2, :path}
+  @doc "The Shape spec of a repo-relative path: 1 to 4,096 bytes, relative, no control characters."
+  @spec path_spec() :: Shape.spec()
+  def path_spec, do: {:fun, &path_errors/2, :path}
 
   defp parents_errors([_ | _] = parents, path) do
     if Enum.all?(parents, &Params.sha?/1),

@@ -189,7 +189,7 @@ Every state change, including a merge report, SHALL be allowed for any `sk_` key
 - **THEN** the API responds `422` with an error on `lease_id` and the state is unchanged
 
 ### Requirement: The merge record keeps the verdict at merge
-The response's `merge` MUST hold `merged_commit`, `target_branch`, `merged_at`, the `head`, the `verdict_state`, `policy_version` and `reasons` of the verdict at that head, `merged_without_mergeable_verdict`, `merged_without_lease`, `head_count` and `fix_iterations`. `head_count` and `fix_iterations` MUST be null for a merge recorded before they existed. These values MUST NOT change after the merge is recorded.
+The response's `merge` MUST hold `merged_commit`, `target_branch`, `merged_at`, the `head`, the `verdict_state`, `policy_version` and `reasons` of the verdict at that head, `merged_without_mergeable_verdict`, `merged_without_lease`, `head_count`, `fix_iterations`, `conflict_resolved` and `resolution`. `conflict_resolved` MUST be true when a reported resolution applied to the change request at merge, with `resolution` holding its `commit`, `base`, `paths` and `patch_id`, whether or not `merged_commit` equals that `commit`, and false with `resolution` null otherwise. `conflict_resolved` and `resolution` MUST be null for a merge recorded before they existed. `head_count` and `fix_iterations` MUST be null for a merge recorded before they existed. These values MUST NOT change after the merge is recorded.
 
 #### Scenario: Verdict stored with the merge
 - **WHEN** an `open` change request whose verdict at head `H` is `needs_review` under policy version `4` with one `one_way_door` reason is reported merged
@@ -507,7 +507,7 @@ Stored claims MUST stay stored when the head moves. Only claims whose head equal
 - **THEN** the first read returns the `main` report and the second returns the `a` report
 
 ### Requirement: Public keys see redacted change request data
-Responses to a `pk_` key SHALL be redacted without changing stored rows or adding absent fields: every `user_id`, and `links.threads` when present, is null; the show response's `description` is null; claims reads have `document` null and `front_matter` with only `format`, `cr`, `head` and `door`; Git facts reads have every commit's `changed_files` and `diff.files` null; reasons in the verdict and in `merge` keep `rule` and `outcome` with `subject` and `message` null.
+Responses to a `pk_` key SHALL be redacted without changing stored rows or adding absent fields: every `user_id`, and `links.threads` when present, is null; the show response's `description` is null; claims reads have `document` null and `front_matter` with only `format`, `cr`, `head` and `door`; Git facts reads have every commit's `changed_files` and `diff.files` null; reasons in the verdict and in `merge` keep `rule` and `outcome` with `subject` and `message` null; `merge.resolution` has `paths` null and keeps `commit`, `base` and `patch_id`.
 
 #### Scenario: Public key reads claims
 - **WHEN** claims for `H1` with `door` `one_way` are stored and a client with a `pk_` key reads them
@@ -524,6 +524,10 @@ Responses to a `pk_` key SHALL be redacted without changing stored rows or addin
 #### Scenario: Public key shows a change request
 - **WHEN** a client with a `pk_` key shows a change request with claims for its head
 - **THEN** `description` and `opened_by.user_id` are null and the history entries have `user_id` null
+
+#### Scenario: Public key reads a merge with a resolution
+- **WHEN** a client with a `pk_` key shows a change request merged while a resolution applied
+- **THEN** `merge.conflict_resolved` is true and `merge.resolution` has `commit`, `base` and `patch_id` with `paths` null, and a later `sk_` read returns the paths as stored
 
 ### Requirement: The verdict has four states
 A change request's verdict SHALL have `state` `pending` (an input is missing at the head), `blocked` (an input fails, or a reviewer's current `request_change` or `reject` answer at the head holds a `needs_review` verdict), `needs_review` (rules fired that need a person) or `mergeable` (no rule fired, or every reason is a `needs_review` reason cleared by answers at the head). It MUST carry the `head` (or null), the `policy_version`, `reasons`, the input digests under `inputs`, and `computed_at`. A verdict is computed in `draft` and `open`.
@@ -566,7 +570,7 @@ A reason's `subject` SHALL be an array of strings, sorted unless its rule define
 - **THEN** the verdict has two `path_match` reasons with subjects `["app/priv/**", "app/priv/repo/a.exs"]` and `["app/priv/repo/**", "app/priv/repo/a.exs"]`
 
 ### Requirement: The verdict covers only the last reported head
-The verdict MUST be computed for the change request's current head only. Inputs for other heads, including claims and workflow runs on earlier heads, MUST NOT affect it. There are two exceptions: a verify run on an earlier commit that counts for the head under the verify-runs rule for when a run counts for a change request, and a merge-result verify run that decides the merge-result check of the `merge-coordination` capability.
+The verdict MUST be computed for the change request's current head only. Inputs for other heads, including claims and workflow runs on earlier heads, MUST NOT affect it. There are three exceptions: a verify run on an earlier commit that counts for the head under the verify-runs rule for when a run counts for a change request, a merge-result verify run that decides the merge-result check of the `merge-coordination` capability, and a workflow run on the commit of an applying resolution, which decides that capability's required-workflow gate on the resolved merge commit.
 
 #### Scenario: Workflow passed on an earlier head
 - **WHEN** `ci` passed on `H1`, the head is now `H2`, and `ci` has no run on `H2`

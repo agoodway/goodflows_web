@@ -262,7 +262,10 @@ defmodule GoodFlowsWeb.Api.V1.ChangeRequestController do
     distinct heads with Git facts and `merge.fix_iterations` the number of
     `fast_forward` or `rewrite` head changes away from a head whose verdict
     had been `blocked` or `needs_review` (null when a Git facts row predates
-    head kinds). The stored verdict is recorded as it is, not recomputed:
+    head kinds). `merge.conflict_resolved` is true when a conflict resolution
+    reported under a merge lease still applied, and `merge.resolution` then
+    holds its `commit`, `base`, `paths` and `patch_id`; `resolution.commit`
+    can differ from `merged_commit`. The stored verdict is recorded as it is, not recomputed:
     after a policy write that recomputes in the background (more than the
     inline limit of active change requests, default 100), `merge.policy_version`
     can be older than the current policy until that job runs. The same report

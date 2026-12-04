@@ -19,7 +19,9 @@ defmodule GoodFlows.MergeLeases do
   `merge.lease_ttl` (policy current at acquire, default 10 minutes) later.
 
   `heartbeat/3` moves `expires_at` of an active, unexpired lease to now
-  plus its TTL, with no overall cap; `release/3` releases it with
+  plus its TTL, with no overall cap, unless the change request's verdict
+  is `needs_review`: then it releases the lease with `release_reason:
+  "needs_review"` and answers `needs_review`. `release/3` releases it with
   `release_reason: "released"`. Both are `lease_not_active` for an unknown,
   released or expired lease ID. `release_held/3` (called by
   `GoodFlows.ChangeRequests` when a change request is merged or closed)
@@ -28,7 +30,15 @@ defmodule GoodFlows.MergeLeases do
   its `expires_at` `expired` with `UPDATE … WHERE state = 'active'`, so
   each lease expires once.
 
-  Lock order in every path: the slot advisory lock (acquire only), change
+  `report_resolution/4` stores the merge conflict resolution a lease
+  holder reports (`GoodFlows.MergeLeases.Resolution`, one per change
+  request). It applies while the change request is `draft` or `open` at
+  its head (`applying_resolution/1`); an acquire, a retarget, a close and a
+  new head delete it (`drop_resolution/1`). An acquire checks the verdict
+  recomputed without it.
+
+  Lock order in every path: the slot advisory lock (acquire only), the
+  (project, commit) head lock (resolution report only), change
   request rows, lease rows, then `GoodFlows.ProjectEvents.record/5`. No
   path locks the project row. Change request rows are locked in `number`
   order, the order of every multi-row change request lock in
@@ -48,7 +58,7 @@ defmodule GoodFlows.MergeLeases do
   alias GoodFlows.Accounts.ApiKey
   alias GoodFlows.ChangeRequests
   alias GoodFlows.ChangeRequests.{ChangeRequest, Params, Verdict}
-  alias GoodFlows.MergeLeases.Lease
+  alias GoodFlows.MergeLeases.{Lease, Resolution}
   alias GoodFlows.ProjectEvents
   alias GoodFlows.Projects.Project
   alias GoodFlows.Repo
@@ -184,10 +194,7 @@ defmodule GoodFlows.MergeLeases do
       recompute_holder(lease)
     end)
 
-    verdict = Repo.get(Verdict, change_request.id)
-
-    state =
-      if verdict && verdict.head == change_request.head, do: verdict.state, else: "pending"
+    state = acquirable_state(change_request)
 
     if state != "mergeable",
       do: Repo.rollback({:coded_conflict, "not_mergeable", %{state: state}})
@@ -214,6 +221,21 @@ defmodule GoodFlows.MergeLeases do
     {:created, lease}
   end
 
+  # The verdict state an acquire checks. An acquire ends the change
+  # request's resolution, so with one the verdict is first recomputed
+  # without it (and without a lease, which is not inserted yet); a refused
+  # acquire rolls both back.
+  defp acquirable_state(change_request) do
+    if drop_resolution(change_request) > 0, do: ChangeRequests.recompute(change_request)
+
+    current = change_request.head
+
+    case Repo.get(Verdict, change_request.id) do
+      %Verdict{head: ^current, state: state} -> state
+      _other -> "pending"
+    end
+  end
+
   defp recompute_holder(%Lease{change_request_id: id}),
     do: ChangeRequests.recompute(Repo.get!(ChangeRequest, id))
 
@@ -228,13 +250,47 @@ defmodule GoodFlows.MergeLeases do
 
   @doc """
   Extends an active, unexpired lease of `project` to now plus its TTL.
-  Returns `{:ok, lease}` or `{:error, {:coded_conflict,
-  "lease_not_active", %{}}}`.
+  When its change request's verdict is `needs_review`, it releases the
+  lease instead (`release_reason: "needs_review"`), records
+  `lease_released`, recomputes the verdict and commits, so no client holds
+  the slot while it waits for a person. Returns `{:ok, lease}`, or
+  `{:error, {:coded_conflict, error, %{}}}` with `lease_not_active` or
+  `needs_review`.
   """
   @spec heartbeat(Project.t(), ApiKey.t(), String.t()) :: {:ok, Lease.t()} | {:error, conflict()}
   def heartbeat(%Project{id: project_id}, %ApiKey{} = api_key, lease_id) do
-    with {:ok, id} <- cast_id(lease_id) do
-      Repo.transaction(fn -> extend(project_id, id, api_key) end)
+    with {:ok, id} <- cast_id(lease_id),
+         %Lease{} = lease <- Repo.get_by(Lease, id: id, project_id: project_id),
+         {:ok, {:extended, lease}} <- Repo.transaction(fn -> heartbeat_locked(lease, api_key) end) do
+      {:ok, lease}
+    else
+      nil -> {:error, not_active()}
+      {:ok, {:released, _lease}} -> {:error, {:coded_conflict, "needs_review", %{}}}
+      error -> error
+    end
+  end
+
+  defp heartbeat_locked(lease, api_key) do
+    locked = lock_change_requests([lease.change_request_id])
+    change_request = Map.fetch!(locked, lease.change_request_id)
+
+    if needs_review?(change_request),
+      do: release_for_review(lease, change_request, api_key),
+      else: {:extended, extend(lease.project_id, lease.id, api_key)}
+  end
+
+  defp needs_review?(%ChangeRequest{id: id, head: head}),
+    do: match?(%Verdict{state: "needs_review", head: ^head}, Repo.get(Verdict, id))
+
+  defp release_for_review(lease, change_request, api_key) do
+    case end_lease(lease.id, :released, "needs_review", DateTime.utc_now()) do
+      {1, [lease]} ->
+        record(lease, "lease_released", Review.cli_actor(api_key))
+        ChangeRequests.recompute(change_request)
+        {:released, lease}
+
+      {0, _} ->
+        Repo.rollback(not_active())
     end
   end
 
@@ -337,6 +393,140 @@ defmodule GoodFlows.MergeLeases do
       {:released, lease} -> record(lease, "lease_released", actor)
       {:expired, lease} -> record(lease, "lease_expired", nil)
     end)
+  end
+
+  @doc """
+  Stores a merge conflict resolution reported under lease `lease_id` of
+  `project` from a body of `commit`, `paths` and `patch_id`, as the lease
+  change request's resolution at the lease's `head` and `base`, replacing
+  any earlier one, and recomputes the verdict. The lease must be active
+  and unexpired (`lease_not_active`) and its head the change request's
+  head (`stale_head` with the current head). A report equal to the stored
+  resolution (same head, base, commit, set of paths and patch ID) changes
+  nothing and returns the stored one. A new or changed resolution records
+  `merge_resolution_reported` in the same transaction, with the change
+  request as `number` and the reporting key as `actor`.
+
+  The transaction takes the (project, `commit`) head lock of
+  `GoodFlows.ChangeRequests.lock_head/2` first, so a workflow run stored
+  on `commit` sees the resolution or is seen by its recompute, then the
+  change request row, so reports serialize with heartbeats, releases,
+  merge reports and closes. Returns `{:ok, resolution, number}`.
+  """
+  @spec report_resolution(Project.t(), ApiKey.t(), String.t(), term()) ::
+          {:ok, Resolution.t(), pos_integer()}
+          | {:error, {:invalid_body, map()} | conflict()}
+  def report_resolution(%Project{id: project_id}, %ApiKey{} = api_key, lease_id, body) do
+    with {:ok, attrs} <- Params.resolution(body),
+         {:ok, id} <- cast_id(lease_id),
+         %Lease{} = lease <- Repo.get_by(Lease, id: id, project_id: project_id),
+         {:ok, {resolution, number}} <-
+           Repo.transaction(fn -> report_locked(lease, attrs, Review.cli_actor(api_key)) end) do
+      {:ok, resolution, number}
+    else
+      nil -> {:error, not_active()}
+      error -> error
+    end
+  end
+
+  defp report_locked(%Lease{} = lease, attrs, actor) do
+    ChangeRequests.lock_head(lease.project_id, attrs.commit)
+    locked = lock_change_requests([lease.change_request_id])
+    change_request = Map.fetch!(locked, lease.change_request_id)
+    now = DateTime.utc_now()
+
+    lease =
+      Repo.one(
+        from l in Lease,
+          where: l.id == ^lease.id and l.state == "active" and l.expires_at > ^now,
+          lock: "FOR UPDATE"
+      )
+
+    cond do
+      lease == nil ->
+        Repo.rollback(not_active())
+
+      lease.head != change_request.head ->
+        Repo.rollback({:coded_conflict, "stale_head", %{head: change_request.head}})
+
+      true ->
+        {store_resolution(change_request, lease, attrs, now, actor), change_request.number}
+    end
+  end
+
+  defp store_resolution(change_request, lease, attrs, now, actor) do
+    case Repo.get_by(Resolution, change_request_id: change_request.id) do
+      %Resolution{} = stored ->
+        if same_resolution?(stored, lease, attrs),
+          do: stored,
+          else: replace_resolution(stored, change_request, lease, attrs, now, actor)
+
+      nil ->
+        replace_resolution(nil, change_request, lease, attrs, now, actor)
+    end
+  end
+
+  defp same_resolution?(stored, lease, attrs) do
+    {stored.head, stored.base, stored.commit, stored.paths, stored.patch_id} ==
+      {lease.head, lease.base, attrs.commit, attrs.paths, attrs.patch_id}
+  end
+
+  defp replace_resolution(stored, change_request, lease, attrs, now, actor) do
+    if stored, do: Repo.delete!(stored)
+
+    resolution =
+      Repo.insert!(%Resolution{
+        project_id: change_request.project_id,
+        change_request_id: change_request.id,
+        lease_id: lease.id,
+        head: lease.head,
+        base: lease.base,
+        commit: attrs.commit,
+        paths: attrs.paths,
+        patch_id: attrs.patch_id,
+        reported_at: now
+      })
+
+    ProjectEvents.record(
+      change_request.project_id,
+      change_request.number,
+      "merge_resolution_reported",
+      %{
+        "lease_id" => lease.id,
+        "target_branch" => lease.target_branch,
+        "base" => lease.base,
+        "commit" => resolution.commit,
+        "path_count" => length(resolution.paths)
+      },
+      actor
+    )
+
+    ChangeRequests.recompute(change_request)
+    resolution
+  end
+
+  @doc """
+  The resolution that applies to `change_request`: its stored one when
+  the change request is `draft` or `open` at the resolution's head, else
+  nil. A later acquire, a retarget, a close and a new head delete the
+  stored resolution (`drop_resolution/1`).
+  """
+  @spec applying_resolution(ChangeRequest.t()) :: Resolution.t() | nil
+  def applying_resolution(%ChangeRequest{state: state, head: head} = change_request)
+      when state in ~w(draft open) and is_binary(head),
+      do: Repo.get_by(Resolution, change_request_id: change_request.id, head: head)
+
+  def applying_resolution(%ChangeRequest{}), do: nil
+
+  @doc """
+  Inside the caller's transaction, after it locked `change_request`'s row:
+  deletes its stored resolution, so it stops applying. Returns how many
+  rows were deleted (0 or 1); the caller recomputes the verdict.
+  """
+  @spec drop_resolution(ChangeRequest.t()) :: non_neg_integer()
+  def drop_resolution(%ChangeRequest{id: id}) do
+    {count, _} = Repo.delete_all(from r in Resolution, where: r.change_request_id == ^id)
+    count
   end
 
   @doc """
