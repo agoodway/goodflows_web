@@ -2706,7 +2706,7 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
     test "QA 1: each item shows T's earlier answer apart from the current answer, counting 0",
          ctx do
       {cr, t, first, second} = approved_at_h1!(ctx)
-      at_h2!(ctx, cr, ["README.md"])
+      at_h2!(ctx, cr, ["app/other.py"])
       {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
 
       assert has_element?(view, "#review-cleared", "0 of 2 cleared")
@@ -2784,7 +2784,7 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
 
     test "QA 6: a re-apply after the head moved stores nothing and says why", ctx do
       {cr, _t, first, _second} = approved_at_h1!(ctx)
-      at_h2!(ctx, cr, ["README.md"])
+      at_h2!(ctx, cr, ["app/other.py"])
       {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
 
       view |> element("##{dom(first)}-reapply") |> render_click()
@@ -2792,12 +2792,12 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
       assert has_element?(view, "#reapply-dialog", "d4e5f6a")
 
       doc =
-        next_facts(@h3, ["README.md"],
+        next_facts(@h3, ["app/other.py"],
           from: @h2,
           patch_id: @patch3,
           before: [
             %{"sha" => @h1, "parents" => [sha(0)], "changed_files" => @h1_files},
-            %{"sha" => @h2, "parents" => [@h1], "changed_files" => [file("README.md")]}
+            %{"sha" => @h2, "parents" => [@h1], "changed_files" => [file("app/other.py")]}
           ]
         )
 
@@ -2813,7 +2813,7 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
     test "the listed items stay fixed while the dialog is open and a stale item stores nothing",
          ctx do
       {cr, t, first, second} = approved_at_h1!(ctx)
-      at_h2!(ctx, cr, ["README.md"])
+      at_h2!(ctx, cr, ["app/other.py"])
       {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
 
       view |> element("#bulk-reapply", "2") |> render_click()
@@ -2838,7 +2838,7 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
 
     test "a re-apply on a closed change request stores nothing and says why", ctx do
       {cr, _t, first, _second} = approved_at_h1!(ctx)
-      at_h2!(ctx, cr, ["README.md"])
+      at_h2!(ctx, cr, ["app/other.py"])
       {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
 
       view |> element("##{dom(first)}-reapply") |> render_click()
@@ -2889,7 +2889,7 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
         })
         |> json_response(201)
 
-      report!(ctx, cr, next_facts(@h2, ["README.md"], []))
+      report!(ctx, cr, next_facts(@h2, ["app/other.py"], []))
       claims!(ctx.sk_conn, ctx.slug, cr.number, @h2, claims.(open_claims(cr.number)))
 
       earlier = item!(packet(ctx.sk_conn, ctx.slug, cr.number), "question")["earlier_answer"]
@@ -2914,7 +2914,7 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
         set: [content_digest: nil]
       )
 
-      at_h2!(ctx, cr, ["README.md"])
+      at_h2!(ctx, cr, ["app/other.py"])
 
       assert %{"content_changed" => nil, "changed_since" => %{"item_paths_changed" => false}} =
                packet(ctx.sk_conn, ctx.slug, cr.number)["items"]
@@ -2941,7 +2941,7 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
         "changed_files" => @h1_files ++ [file("app/c.py")]
       }
 
-      at_h2!(ctx, cr, ["README.md"], [%{entry | "location" => "app/c.py:5"}, other],
+      at_h2!(ctx, cr, ["app/other.py"], [%{entry | "location" => "app/c.py:5"}, other],
         before: [h1_commit]
       )
 
@@ -2963,7 +2963,7 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
       rebased = "e0e0e0e" <> String.duplicate("4", 33)
 
       doc =
-        next_facts(@h2, ["README.md"],
+        next_facts(@h2, ["app/other.py"],
           from: rebased,
           before: [%{"sha" => rebased, "parents" => [sha(0)], "changed_files" => @h1_files}]
         )
@@ -2994,7 +2994,7 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
     test "QA 10: a withdrawn re-apply offers no re-apply, and the item can still be approved",
          ctx do
       {cr, _t, first, _second} = approved_at_h1!(ctx)
-      at_h2!(ctx, cr, ["README.md"])
+      at_h2!(ctx, cr, ["app/other.py"])
       {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
 
       view |> element("##{dom(first)}-reapply") |> render_click()

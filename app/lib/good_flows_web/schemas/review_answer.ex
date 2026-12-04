@@ -35,7 +35,9 @@ defmodule GoodFlowsWeb.Schemas.ReviewAnswer do
         description:
           "`mcp` for an answer given through an MCP client. `carried` for an answer " <>
             "copied from the previous head because both heads reported the same " <>
-            "`diff.patch_id`; its membership and key are the original's"
+            "`diff.patch_id`, or because the commits since the previous head touch only " <>
+            "goodflows change and spec files and paths the policy ignores; its " <>
+            "membership and key are the original's"
       },
       carried_from: %Schema{
         type: :object,

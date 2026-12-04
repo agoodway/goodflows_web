@@ -26,10 +26,11 @@ defmodule GoodFlows.Review do
   Each answer records the item's content digest
   (`GoodFlows.Review.Packet.content_digests/3`).
 
-  `carry/4`, called from every verdict recompute once the head has claims,
-  copies the previous head's `approve` and `choose` answers to a head whose
-  `diff.patch_id` equals the previous head's, as answers with channel
-  `carried`.
+  `carry/5`, called from every verdict recompute once the head has claims,
+  copies the previous head's `approve` and `choose` answers, as answers
+  with channel `carried`, to a head whose `diff.patch_id` equals the
+  previous head's or whose commits since the previous head touch only
+  goodflows docs and the policy's ignored paths.
 
   `packet/1` also gives each item its latest earlier answer: the most
   recently stored current answer to the same item id at another head,
@@ -62,11 +63,13 @@ defmodule GoodFlows.Review do
 
   alias GoodFlows.Accounts.{AccountUser, ApiKey}
   alias GoodFlows.ChangeRequests
-  alias GoodFlows.ChangeRequests.{ChangeRequest, GitFacts, Params, Verdict}
+  alias GoodFlows.ChangeRequests.{ChangeRequest, GitFacts, Params, Rules, Verdict}
   alias GoodFlows.DocumentErrors
+  alias GoodFlows.FeatureIndex
   alias GoodFlows.ProjectEvents
   alias GoodFlows.Repo
   alias GoodFlows.Review.{Answer, Items, Packet, Task}
+  alias GoodFlows.ReviewPolicies.Glob
   alias GoodFlows.ScenarioSets
   alias GoodFlows.TestReports.Shape
 
@@ -659,34 +662,52 @@ defmodule GoodFlows.Review do
   @uncarried_kinds ~w(scenario_set_approval diff_set_weakened diff_only_set)
 
   @doc """
-  Carries answers to the change request's head when its diff is identical
-  to the previous head's (`change-request-review`: "Answers carry to a
-  head with an identical diff"). `facts` is the head's Git facts row for
-  the current target branch and `verdict` the verdict being computed from
-  `items`; the caller calls it in its recompute, under the change
-  request's row lock, only once claims exist for the head, and before it
-  resolves the verdict with the current answers.
+  Carries answers to the change request's head from its previous head
+  (`change-request-review`: "Answers carry to a head with an identical
+  diff" and "Answers carry across commits that touch only goodflows docs
+  and ignored paths"). `facts` is the head's Git facts row for the
+  current target branch, `verdict` the verdict being computed from `items`
+  and `policy` the compiled policy it is computed with; the caller calls
+  it in its recompute, under the change request's row lock, only once
+  claims exist for the head, and before it resolves the verdict with the
+  current answers.
 
-  Nothing carries unless the row was not a `retarget`, its `previous_head`
-  has Git facts for the same target branch, and both documents have the
-  same `diff.patch_id`. Then each item of `items` gets a copy of the
-  previous head's current answer to the same item id when that answer is
-  `approve` or `choose`, its membership still exists, the item's kind is
-  none of `scenario_set_approval`, `diff_set_weakened` and
-  `diff_only_set`, its content digest equals the item's now
-  (`GoodFlows.Review.Packet.content_digests/3`; an answer without one
-  never carries), and no answer to the item was ever stored at the head.
-  The copy has channel `carried`, the original's answer, option, note,
-  membership, key and content digest, and `carried_from` (see
-  `GoodFlows.Review.Answer`); each records `answer_recorded` with
+  Nothing carries unless the row was not a `retarget` and its
+  `previous_head` has Git facts for the same target branch. Then either
+  both documents have the same `diff.patch_id`, or the head's commits
+  after `previous_head` form a single-parent chain from it on the same
+  merge base whose changed files, renamed-from paths included, all match
+  `goodflows/changes/**`, `goodflows/specs/**` or the policy's
+  `evidence.ignore_paths` and built-in ignore paths, and none matches a
+  `paths` glob whose outcome is not `ignore`; this route works with or
+  without `diff.patch_id`.
+
+  Then each item of `items` gets a copy of the previous head's current
+  answer to the same item id when that answer is `approve` or `choose`, its membership
+  still exists, the item's kind is none of `scenario_set_approval`,
+  `diff_set_weakened` and `diff_only_set`, its content digest equals the
+  item's now (`GoodFlows.Review.Packet.content_digests/3`; an answer
+  without one never carries), and no answer to the item was ever stored
+  at the head. The copy has channel `carried`, the original's answer,
+  option, note, membership, key and content digest, and `carried_from`
+  (see `GoodFlows.Review.Answer`); each records `answer_recorded` with
   `carried_from_head`, its actor the key that reported `facts`.
   """
-  @spec carry(ChangeRequest.t(), Verdict.t(), [Items.item()], GitFacts.t()) :: :ok
-  def carry(%ChangeRequest{} = change_request, %Verdict{} = verdict, items, %GitFacts{} = facts) do
-    with %{"patch_id" => patch_id} <- facts.document["diff"],
-         true <- carry_source?(change_request, facts),
-         {:ok, %GitFacts{document: %{"diff" => %{"patch_id" => ^patch_id}}}} <-
+  @spec carry(ChangeRequest.t(), Verdict.t(), [Items.item()], GitFacts.t(), Rules.policy()) ::
+          :ok
+  def carry(
+        %ChangeRequest{} = change_request,
+        %Verdict{} = verdict,
+        items,
+        %GitFacts{} = facts,
+        policy
+      ) do
+    with true <- carry_source?(change_request, facts),
+         {:ok, %GitFacts{document: previous}} <-
            ChangeRequests.get_git_facts(change_request, facts.previous_head),
+         true <-
+           same_patch_id?(previous, facts.document) or
+             docs_only_since?(previous, facts.document, policy),
          [_ | _] = candidates <- carry_candidates(change_request, facts.previous_head, items) do
       digests =
         Packet.content_digests(change_request, verdict, Enum.map(candidates, &elem(&1, 0)))
@@ -697,6 +718,38 @@ defmodule GoodFlows.Review do
     end
 
     :ok
+  end
+
+  defp same_patch_id?(%{"diff" => %{"patch_id" => id}}, %{"diff" => %{"patch_id" => id}}),
+    do: true
+
+  defp same_patch_id?(_previous, _current), do: false
+
+  defp docs_only_since?(previous, current, policy) do
+    later =
+      current["commits"]
+      |> Enum.drop_while(&(&1["sha"] != previous["head"]))
+      |> Enum.drop(1)
+
+    excluded =
+      Enum.map(~w(goodflows/changes/** goodflows/specs/**), &Glob.compile/1) ++
+        Map.get(policy, :ignore, [])
+
+    reviewed = for {_glob, outcome, regex} <- policy.globs, outcome != "ignore", do: regex
+    files = Enum.flat_map(later, & &1["changed_files"])
+
+    later != [] and previous["target"]["merge_base"] == current["target"]["merge_base"] and
+      chain?(previous["head"], later) and Enum.all?(files, &FeatureIndex.ignored?(&1, excluded)) and
+      not Enum.any?(files, &matches_any?(&1, reviewed))
+  end
+
+  defp chain?(_parent, []), do: true
+  defp chain?(parent, [%{"sha" => sha, "parents" => [parent]} | rest]), do: chain?(sha, rest)
+  defp chain?(_parent, _commits), do: false
+
+  defp matches_any?(file, regexes) do
+    paths = Enum.filter([file["path"], file["old_path"]], &is_binary/1)
+    Enum.any?(for regex <- regexes, path <- paths, do: Glob.match?(regex, path))
   end
 
   defp carry_source?(change_request, facts),

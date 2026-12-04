@@ -2,7 +2,10 @@ defmodule GoodFlowsWeb.Api.V1.ReviewCarryTest do
   @moduledoc """
   Answers carry to a new head whose `diff.patch_id` equals the previous
   head's (change-request-review "Answers carry to a head with an
-  identical diff"), and the optional `diff.patch_id` of `git-facts/1`.
+  identical diff") or whose commits since the previous head touch only
+  goodflows docs and ignored paths ("Answers carry across commits that
+  touch only goodflows docs and ignored paths"), and the optional
+  `diff.patch_id` of `git-facts/1`.
   """
   use GoodFlowsWeb.ConnCase, async: true
 
@@ -637,6 +640,272 @@ defmodule GoodFlowsWeb.Api.V1.ReviewCarryTest do
       assert current[first["id"]]["answer"] == nil
       assert current[second["id"]]["answer"]["channel"] == "carried"
       assert Repo.aggregate(Task, :count) == 1
+    end
+  end
+
+  defp docs_facts(changed_files, opts \\ []) do
+    parents = Keyword.get(opts, :parents, [sha(1)])
+    files = [file("lib/a.ex") | changed_files]
+
+    doc =
+      case Keyword.fetch(opts, :patch_id) do
+        {:ok, nil} -> git_facts(sha(2), files: files)
+        {:ok, patch_id} -> git_facts(sha(2), files: files, patch_id: patch_id)
+        :error -> git_facts(sha(2), files: files, patch_id: @q)
+      end
+
+    commits = [
+      %{"sha" => sha(1), "parents" => [sha(0)], "changed_files" => [file("lib/a.ex")]},
+      %{"sha" => sha(2), "parents" => parents, "changed_files" => changed_files}
+    ]
+
+    %{doc | "commits" => commits}
+  end
+
+  defp two_commits_facts(first, second, parents \\ [sha(0x20)]) do
+    doc = docs_facts(first ++ second, parents: parents)
+    [h1, h2] = doc["commits"]
+    middle = %{"sha" => sha(0x20), "parents" => [sha(1)], "changed_files" => first}
+    %{doc | "commits" => [h1, middle, %{h2 | "changed_files" => second}]}
+  end
+
+  defp archive,
+    do: [
+      file("goodflows/changes/archive/2026-12-04-x/change.md", %{
+        status: "renamed",
+        old_path: "goodflows/changes/x/change.md"
+      }),
+      file("goodflows/specs/cap/spec.md")
+    ]
+
+  defp carried_at_h2?(ctx) do
+    items = packet(ctx.sk_conn, ctx.slug, 1)["items"]
+
+    Enum.all?(
+      items,
+      &match?(%{"answer" => "approve", "channel" => "carried"}, &1["answer"])
+    ) and Enum.all?(items, &(&1["answer"]["head"] == sha(2)))
+  end
+
+  defp none_at_h2?(ctx),
+    do: Enum.all?(packet(ctx.sk_conn, ctx.slug, 1)["items"], &(&1["answer"] == nil))
+
+  describe "docs-only commits: answers carry across commits that touch only goodflows docs" do
+    test "approvals carry across an archive commit with a different patch id", ctx do
+      {items, answers} = approved_at_h1!(ctx)
+      state_at_h1 = verdict(ctx.sk_conn, ctx.slug, 1)["state"]
+
+      report!(ctx, docs_facts(archive()))
+      claims!(ctx.sk_conn, ctx.slug, 1, sha(2), open_claims())
+
+      current = by_id(packet(ctx.sk_conn, ctx.slug, 1))
+
+      for {item, original} <- Enum.zip(items, answers) do
+        answer = current[item["id"]]["answer"]
+        assert %{"answer" => "approve", "channel" => "carried"} = answer
+        assert answer["head"] == sha(2)
+        assert answer["answered_by"] == original["answered_by"]
+
+        assert answer["carried_from"] == %{
+                 "answer_id" => original["id"],
+                 "head" => sha(1),
+                 "answered_at" => original["inserted_at"],
+                 "push_key_id" => ctx.sk_key.id
+               }
+      end
+
+      verdict = verdict(ctx.sk_conn, ctx.slug, 1)
+      assert verdict["head"] == sha(2)
+      assert verdict["state"] == state_at_h1
+      assert verdict["review"]["cleared"] == 2
+      assert verdict["review"]["items"] == 2
+    end
+
+    test "a later commit that also touches code carries nothing", ctx do
+      {_items, _answers} = approved_at_h1!(ctx)
+
+      report!(ctx, docs_facts([file("app/lib/x.ex") | archive()]))
+      claims!(ctx.sk_conn, ctx.slug, 1, sha(2), open_claims())
+
+      assert none_at_h2?(ctx)
+      verdict = verdict(ctx.sk_conn, ctx.slug, 1)
+      assert verdict["state"] == "needs_review"
+      assert verdict["review"]["cleared"] == 0
+    end
+
+    test "a merge commit carries nothing", ctx do
+      {_items, _answers} = approved_at_h1!(ctx)
+
+      report!(
+        ctx,
+        docs_facts([file("goodflows/specs/cap/spec.md")], parents: [sha(1), sha(0x10)])
+      )
+
+      claims!(ctx.sk_conn, ctx.slug, 1, sha(2), open_claims())
+      assert none_at_h2?(ctx)
+    end
+
+    test "a commit whose parent is not the previous entry carries nothing", ctx do
+      {_items, _answers} = approved_at_h1!(ctx)
+
+      report!(ctx, docs_facts([file("goodflows/specs/cap/spec.md")], parents: [sha(0x10)]))
+      claims!(ctx.sk_conn, ctx.slug, 1, sha(2), open_claims())
+      assert none_at_h2?(ctx)
+    end
+
+    test "a moved merge base carries nothing", ctx do
+      {_items, _answers} = approved_at_h1!(ctx)
+
+      doc = docs_facts([file("goodflows/specs/cap/spec.md")])
+      report!(ctx, put_in(doc, ["target", "merge_base"], sha(0x10)))
+      claims!(ctx.sk_conn, ctx.slug, 1, sha(2), open_claims())
+      assert none_at_h2?(ctx)
+    end
+
+    test "a docs commit under a review-gated paths glob carries nothing", ctx do
+      policy!(ctx.sk_conn, ctx.slug, %{
+        "paths" => [%{"glob" => "goodflows/specs/**", "outcome" => "needs_review"}]
+      })
+
+      spec = file("goodflows/specs/cap/spec.md")
+      facts!(ctx.sk_conn, ctx.slug, 1, sha(1), files: [spec, file("lib/a.ex")], patch_id: @p)
+      claims!(ctx.sk_conn, ctx.slug, 1, sha(1), open_claims())
+      items = packet(ctx.sk_conn, ctx.slug, 1)["items"]
+      assert Enum.any?(items, &(&1["kind"] == "sensitive_path"))
+
+      for item <- items do
+        _ =
+          ctx.member_sk_conn
+          |> answer(ctx.slug, 1, item["id"], %{"head" => sha(1), "answer" => "approve"})
+          |> json_response(201)
+      end
+
+      doc = docs_facts([spec])
+      commits = [%{hd(doc["commits"]) | "changed_files" => [spec, file("lib/a.ex")]}]
+      report!(ctx, %{doc | "commits" => commits ++ tl(doc["commits"])})
+      claims!(ctx.sk_conn, ctx.slug, 1, sha(2), open_claims())
+
+      assert Repo.aggregate(from(a in Answer, where: a.head == ^sha(2)), :count) == 0
+      assert none_at_h2?(ctx)
+    end
+
+    test "a paths glob with outcome ignore does not stop the carry", ctx do
+      policy!(ctx.sk_conn, ctx.slug, %{
+        "paths" => [%{"glob" => "goodflows/specs/**", "outcome" => "ignore"}]
+      })
+
+      {_items, _answers} = approved_at_h1!(ctx)
+      report!(ctx, docs_facts(archive()))
+      claims!(ctx.sk_conn, ctx.slug, 1, sha(2), open_claims())
+      assert carried_at_h2?(ctx)
+    end
+
+    test "a commit under the policy's evidence.ignore_paths carries", ctx do
+      {_items, _answers} = approved_at_h1!(ctx)
+
+      report!(ctx, docs_facts([file("docs/guide.txt")]))
+      claims!(ctx.sk_conn, ctx.slug, 1, sha(2), open_claims())
+      assert carried_at_h2?(ctx)
+    end
+
+    test "a goodflows docs commit outside the ignore paths carries", ctx do
+      {_items, _answers} = approved_at_h1!(ctx)
+
+      report!(ctx, docs_facts([file("goodflows/changes/x/notes.txt")]))
+      claims!(ctx.sk_conn, ctx.slug, 1, sha(2), open_claims())
+      assert carried_at_h2?(ctx)
+    end
+
+    test "a rename out of reviewed code carries nothing", ctx do
+      {_items, _answers} = approved_at_h1!(ctx)
+
+      rename =
+        file("goodflows/changes/x/notes.ex", %{status: "renamed", old_path: "app/lib/x.ex"})
+
+      report!(ctx, docs_facts([rename]))
+      claims!(ctx.sk_conn, ctx.slug, 1, sha(2), open_claims())
+      assert none_at_h2?(ctx)
+    end
+
+    test "heads without a fingerprint still carry", ctx do
+      facts!(ctx.sk_conn, ctx.slug, 1, sha(1))
+      claims!(ctx.sk_conn, ctx.slug, 1, sha(1), open_claims())
+
+      for item <- packet(ctx.sk_conn, ctx.slug, 1)["items"] do
+        _ =
+          ctx.member_sk_conn
+          |> answer(ctx.slug, 1, item["id"], %{"head" => sha(1), "answer" => "approve"})
+          |> json_response(201)
+      end
+
+      report!(ctx, docs_facts(archive(), patch_id: nil))
+      claims!(ctx.sk_conn, ctx.slug, 1, sha(2), open_claims())
+      assert carried_at_h2?(ctx)
+    end
+
+    test "a chain of two docs-only commits carries", ctx do
+      {_items, _answers} = approved_at_h1!(ctx)
+
+      report!(ctx, two_commits_facts(archive(), [file("goodflows/specs/other/spec.md")]))
+      claims!(ctx.sk_conn, ctx.slug, 1, sha(2), open_claims())
+      assert carried_at_h2?(ctx)
+    end
+
+    test "a code commit followed by a docs commit carries nothing", ctx do
+      {_items, _answers} = approved_at_h1!(ctx)
+
+      report!(
+        ctx,
+        two_commits_facts([file("app/lib/x.ex")], [file("goodflows/specs/cap/spec.md")])
+      )
+
+      claims!(ctx.sk_conn, ctx.slug, 1, sha(2), open_claims())
+      assert none_at_h2?(ctx)
+    end
+
+    test "a merge commit after a docs commit carries nothing", ctx do
+      {_items, _answers} = approved_at_h1!(ctx)
+
+      report!(
+        ctx,
+        two_commits_facts(archive(), [file("goodflows/specs/other/spec.md")], [
+          sha(0x20),
+          sha(0x10)
+        ])
+      )
+
+      claims!(ctx.sk_conn, ctx.slug, 1, sha(2), open_claims())
+      assert none_at_h2?(ctx)
+    end
+
+    test "a second commit whose parent is not the first carries nothing", ctx do
+      {_items, _answers} = approved_at_h1!(ctx)
+
+      report!(
+        ctx,
+        two_commits_facts(archive(), [file("goodflows/specs/other/spec.md")], [sha(1)])
+      )
+
+      claims!(ctx.sk_conn, ctx.slug, 1, sha(2), open_claims())
+      assert none_at_h2?(ctx)
+    end
+
+    test "a rename out of a review-gated paths glob carries nothing", ctx do
+      policy!(ctx.sk_conn, ctx.slug, %{
+        "paths" => [%{"glob" => "goodflows/specs/**", "outcome" => "needs_review"}]
+      })
+
+      {_items, _answers} = approved_at_h1!(ctx)
+
+      rename =
+        file("goodflows/changes/x/spec.md", %{
+          status: "renamed",
+          old_path: "goodflows/specs/cap/spec.md"
+        })
+
+      report!(ctx, docs_facts([rename]))
+      claims!(ctx.sk_conn, ctx.slug, 1, sha(2), open_claims())
+      assert Repo.aggregate(from(a in Answer, where: a.head == ^sha(2)), :count) == 0
     end
   end
 

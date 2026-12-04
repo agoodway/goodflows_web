@@ -40,6 +40,12 @@ decisions:
     by: agent
     why: "That is the policy the verdict's evidence rules already read in the same recompute. A carried answer, once stored, is an answer at its head, so a later policy write that drops a glob does not take back answers already carried; it only affects carries not yet made. The route runs in the same recomputes as the identical-diff route, policy-write and deploy recomputes included, so the deploy of this change carries answers to open heads whose archive commit already reset them, and a policy write that widens evidence.ignore_paths can carry to a head nobody has answered yet; the carried answer still credits the original person and names the pushing key, as the identical-diff route does."
     rejected: [the policy version of the previous head's verdict]
+  - id: D5
+    question: Does the docs-only route carry when `previous_head` is not in the current head's commits, or when no commit follows it?
+    answer: "No. `previous_head` must be the sha of an entry of the current head's commits, and at least one entry must follow it."
+    by: agent
+    why: "Found while building: the requirement said only that the commits after previous_head form a chain from it. When previous_head is missing from the list, that set of commits is empty, and a reader could take an empty chain to meet every condition. That reading would carry approvals across rewritten history with the same merge base, which A1 forbids. The code already refuses both cases, so the requirement now says so."
+    rejected: [leave the requirement as written]
 left_to_builder:
   - "How each requirement is tested, with the bar that breaking the behavior of any Must scenario fails an automated test."
   - "How the carry code is split between the two routes, as long as a head that meets either route's conditions carries and the per-item checks are the same for both."
