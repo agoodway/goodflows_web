@@ -2,7 +2,7 @@
 format: qa-scenarios/2
 source: intent
 change: "key-path-items-on-file-blobs"
-specs: uncommitted
+specs: 652a0a7
 review: null
 scenarios:
   - id: 1
