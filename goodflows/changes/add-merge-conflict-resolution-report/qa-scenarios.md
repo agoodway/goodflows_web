@@ -111,6 +111,9 @@ scenarios:
       - capability: "change-requests"
         requirement: "The merge record keeps the verdict at merge"
         implied: true
+      - capability: "change-requests"
+        requirement: "Public keys see redacted change request data"
+        implied: true
   - id: 11
     name: "OpenAPI describes the route, rules, kind and event"
     priority: must
@@ -223,6 +226,8 @@ Run these against a local server with a seeded project whose policy has `[[paths
    - Expect: `merge.conflict_resolved` false and `merge.resolution` null.
 3. Read a change request merged before this change.
    - Expect: both fields are null.
+4. Show CR 42 with the `pk_` key.
+   - Expect: `merge.conflict_resolved` true and `merge.resolution` with `commit` `M`, `base` and `patch_id`, and `paths` null.
 
 ### 11. OpenAPI describes the route, rules, kind and event (Must)
 

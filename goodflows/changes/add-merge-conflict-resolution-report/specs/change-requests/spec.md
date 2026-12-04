@@ -31,3 +31,27 @@ The verdict MUST be computed for the change request's current head only. Inputs 
 #### Scenario: Merge-result run on a merge commit
 - **WHEN** CR 42 at head `H` holds a lease with `base` `B`, regrading applies, and a final clean run with `merge_result` `{base: B, commit: M}` and `source.commit` `M` passes every Must of the approved intent set
 - **THEN** the merge-result check passes, although `M` is not `H`
+
+### Requirement: Public keys see redacted change request data
+Refs: D19
+Responses to a `pk_` key SHALL be redacted without changing stored rows or adding absent fields: every `user_id`, and `links.threads` when present, is null; the show response's `description` is null; claims reads have `document` null and `front_matter` with only `format`, `cr`, `head` and `door`; Git facts reads have every commit's `changed_files` and `diff.files` null; reasons in the verdict and in `merge` keep `rule` and `outcome` with `subject` and `message` null; `merge.resolution` has `paths` null and keeps `commit`, `base` and `patch_id`.
+
+#### Scenario: Public key reads claims
+- **WHEN** claims for `H1` with `door` `one_way` are stored and a client with a `pk_` key reads them
+- **THEN** the API responds `200` with `document` null and `front_matter` `{"format": "change-claims/2", "cr": 42, "head": "H1", "door": "one_way"}`
+
+#### Scenario: Public key reads Git facts
+- **WHEN** a client with a `pk_` key reads Git facts for `H1`
+- **THEN** the response keeps `head`, `target`, `totals` and each commit's `sha` and `parents`, and has `diff.files` and every commit's `changed_files` null
+
+#### Scenario: Public key reads the verdict
+- **WHEN** a client with a `pk_` key reads a verdict with a `path_match` reason
+- **THEN** that reason has its `rule` and `outcome`, and `subject` and `message` null, and a later `sk_` read returns them as stored
+
+#### Scenario: Public key shows a change request
+- **WHEN** a client with a `pk_` key shows a change request with claims for its head
+- **THEN** `description` and `opened_by.user_id` are null and the history entries have `user_id` null
+
+#### Scenario: Public key reads a merge with a resolution
+- **WHEN** a client with a `pk_` key shows a change request merged while a resolution applied
+- **THEN** `merge.conflict_resolved` is true and `merge.resolution` has `commit`, `base` and `patch_id` with `paths` null, and a later `sk_` read returns the paths as stored

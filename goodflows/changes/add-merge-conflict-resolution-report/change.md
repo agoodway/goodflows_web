@@ -40,10 +40,10 @@ decisions:
     rejected: [reuse required_workflow_missing and required_workflow_failed with the merged commit in the subject]
   - id: D4
     question: How does an answer to a resolution item survive a new base at the same head?
-    answer: "Through item identity, not a carry step: the subject is [<glob or feature:<id>>, <key>, <paths>], where <key> is the patch_id, or base:<base> when patch_id is null. The base is left out otherwise, so the same resolution at a new base has the same item id, and the answer stored at the head applies."
+    answer: "Through item identity, not a carry step: the subject is [<glob or feature:<id>>, <key>, <paths>], where <key> is the patch_id, or commit:<commit> when patch_id is null. The base is left out, so the same resolution at a new base has the same item id when it has a patch_id, and the answer stored at the head applies."
     by: user
-    why: "Accepted recommendation, confirmed by tbrewer on its own and agreed with the answer-carry coordinator: answers already bind to item id and head, so no second carry path is needed in review code. With a null patch_id the base stays in, so a different resolution touching the same paths cannot reuse an answer."
-    rejected: ["answers valid only for the same head and base", "a carry step in Review.carry/4"]
+    why: "Accepted recommendation, confirmed by tbrewer on its own and agreed with the answer-carry coordinator: answers already bind to item id and head, so no second carry path is needed in review code. Changed by tbrewer on CR #34 (answer to Q3): keying a null patch_id on base:<base> let a different merge commit at the same head and base reuse an approval nobody gave it (A1), so a null patch_id keys on the merge commit, and an approval covers that commit only."
+    rejected: ["answers valid only for the same head and base", "a carry step in Review.carry/4", "base:<base> as the key when patch_id is null"]
   - id: D5
     question: When does the required-workflow gate on the merged commit apply?
     answer: "Only while a reported resolution applies, not on every merge where the base moved."
@@ -122,6 +122,24 @@ decisions:
     by: agent
     why: "D4's guarantee that a different resolution of the same paths cannot reuse an answer holds only if client and server agree that patch_id identifies the resolution itself, not the whole merge diff."
     rejected: ["patch-id of the whole merge commit against its first parent"]
+  - id: D18
+    question: What does the resolution route do with a body larger than the Git facts body limit?
+    answer: "It returns 413, as the Git facts route does. The largest body the field limits allow (10,000 paths of 4,096 bytes, about 41 MB) is larger than that limit."
+    by: user
+    why: "tbrewer on CR #34 (answer to Q1): no merge resolves anywhere near that many long paths, and reusing the Git facts limit keeps one body limit for path lists."
+    rejected: ["raise the route's body limit to fit the largest legal body"]
+  - id: D19
+    question: What does a pk_ key see of a merge record's resolution?
+    answer: "merge.resolution with paths null; commit, base and patch_id stay."
+    by: user
+    why: "tbrewer on CR #34 (answer to Q2): paths are redacted from pk_ keys everywhere else (diff files, changed files, reason subjects), so the resolution's paths are too."
+    rejected: ["keep the paths visible to pk_ keys"]
+  - id: D20
+    question: Where does the 422 go for an unknown key that is not a plain name?
+    answer: "On body when the key is not 1 to 64 letters, digits or underscores; on the key itself otherwise. No submitted value is echoed."
+    by: user
+    why: "tbrewer on CR #34 (answer to Q4): an arbitrary key could carry a submitted value or an unbounded string into the error map."
+    rejected: ["leave the requirement as written"]
 left_to_builder:
   - "Allowing release_reason needs_review wherever lease release reasons are constrained in storage."
   - "Storage of the resolution and how it links to the lease and change request, as long as 'applies' can be read in the verdict's recompute without a query per path."
