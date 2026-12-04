@@ -17,3 +17,11 @@ After writing, run the validator the schema names and fix every error it lists.
 ## CI
 
 - No GitHub Actions or other hosted CI: `goodflows run ci` from the repo root is the only CI, so run it before pushing and don't subscribe to or wait on GitHub checks. See `.agents/skills/run-ci-goodflows`.
+
+## Verification drivers
+
+Drive verification runs on the first of these models the harness reaches:
+
+1. DeepSeek V4.1 Flash, max effort.
+2. GPT-6 Luna, high effort.
+3. Gemini 4 Neon, low effort.
