@@ -10,7 +10,7 @@ GoodFlows Web is the Phoenix app in `app/`. Users reach it through two surfaces:
 - **Browser dashboard** (primary): sign in, registration, account dashboard and switcher, project management, API key management, user settings. LiveView pages driven with `agent-browser`.
 - **JSON API** at `/api/v1`: projects, recipes, runs, workflow-run history, and caches, authenticated with a dashboard-created key (`Authorization: Bearer sk_…` or `pk_…`). Driven with `curl`. Swagger UI is at `/api/v1/docs`.
 
-The goodflows CLI's upload path has its own end-to-end script, `scripts/e2e-cli-smoke.sh` (see `.agents/README.md`). Use it for CLI proofs; this skill covers the app.
+The goodflows CLI drives the same instance with the run's disposable key (see [People and keys](#people-and-keys)). The CLI's run-history upload path also has its own end-to-end script, `scripts/e2e-cli-smoke.sh` (see `.agents/README.md`).
 
 Everything goes through one helper, [`scripts/control-goodflows`](scripts/control-goodflows). Call it by path from the repository root:
 
@@ -36,9 +36,31 @@ Launch does this:
 1. It picks the first free port in 4400–4499, or uses `VERIFY_PORT`. A taken `VERIFY_PORT` makes it refuse to start.
 2. It creates `.verify/goodflows/$RUN_ID/` and `run.md`, and adds `/.verify/` to `.gitignore` when it is missing. With a scenario set, it copies the set byte for byte to `scenarios.md` in the run folder; never edit that copy.
 3. It runs `mix ecto.setup` with `BRANCH_DB=verify_<timestamp>`, which creates, migrates, and seeds a new `good_flows_verify_<timestamp>_dev` database. The default `good_flows_dev` database and the portal service on Amp's port are never touched.
-4. It starts `mix phx.server` under `setsid`, logging to `$GF_RUN_DIR/server.log`.
+4. It mints a disposable private key, `verify-cli`, in that database and writes it to `$GF_RUN_DIR/cli.env` (mode 600) without printing it.
+5. It starts `mix phx.server` under `setsid`, logging to `$GF_RUN_DIR/server.log`.
 
-It is ready when `server.log` contains `Running GoodFlowsWeb.Endpoint` **and** `GET /users/log-in` returns 200. A cold compile can take a few minutes; launch waits up to 180 s. The seeded login is `user@example.com` / `password1234password1234`, an owner of `Acme Corp` and a member of `Globex Industries`.
+It is ready when `server.log` contains `Running GoodFlowsWeb.Endpoint` **and** `GET /users/log-in` returns 200. A cold compile can take a few minutes; launch waits up to 180 s.
+
+## People and keys
+
+Every run database is seeded with two people, both with the password `password1234password1234`:
+
+- `user@example.com`, an owner of `Acme Corp` and a member of `Globex Industries`. `$C login` and `$C browser` act as this person.
+- `teammate@example.com`, an admin of `Acme Corp`: a second member of the same account. `$C login --as teammate` and `$C browser --as teammate …` act as them in a browser session of their own, so both people stay signed in at once.
+
+Launch also gives the run a disposable private key, `verify-cli`, that belongs to the teammate in Acme Corp and exists only in the run database. `$GF_RUN_DIR/cli.env` exports `GOODFLOWS_URL` (this instance) and `GOODFLOWS_API_KEY` (that key). Source it in a subshell so the shell's own `GOODFLOWS_*` values, which point at production, stay as they were and the token never reaches the transcript:
+
+```bash
+(source "$GF_RUN_DIR/cli.env" && cd "$W/checkout" && goodflows cr open --title "feat: hello")
+export GF_API_KEY="$(. "$GF_RUN_DIR/cli.env"; echo "$GOODFLOWS_API_KEY")"   # for $C api
+```
+
+A scenario may revoke or replace this key through the teammate's API keys page; cleanup drops it with the database. Never point a scenario at production `GOODFLOWS_URL`/`GOODFLOWS_API_KEY`, and never revoke or rotate the production key: other orbs share it. `$C doctor` reports the key's status as `active` or `revoked` without failing on either.
+
+Which key to use:
+
+- To prove the API keys feature itself (creating, the one-time token, revoking, `pk_` versus `sk_`), create the key in the dashboard; the proof standards below still apply.
+- For anything else that needs a key, such as goodflows CLI commands, change requests, verify runs, or a scenario that revokes a key to check what follows, use `cli.env`. `verify-cli` is setup, like the seeded people, not proof that keys work.
 
 Each launch has its own port, database, and browser session (`verify-goodflows-$RUN_ID`), so concurrent runs do not collide. They share `app/_build`, so do not run launches while another agent is recompiling the same checkout.
 
@@ -50,7 +72,7 @@ Run it first, and again whenever anything looks off:
 $C doctor
 ```
 
-It is read-only and prints `ok` or `FAIL` for each check: the server pid is alive, the port is held by a process in this run's server session, `/users/log-in` returns 200, the run database has the seeded user in both accounts, and `HEAD` still matches the commit launch recorded. Any `FAIL` means this instance is not worth driving. Clean up and launch again; do not fix it in place.
+It is read-only and prints `ok` or `FAIL` for each check: the server pid is alive, the port is held by a process in this run's server session, `/users/log-in` returns 200, the run database has the seeded user in both accounts and the teammate as an admin of Acme Corp, `cli.env` is mode 600 and holds the teammate's `verify-cli` key (its status in parentheses), and `HEAD` still matches the commit launch recorded. Any `FAIL` means this instance is not worth driving. Clean up and launch again; do not fix it in place.
 
 ## Drive
 
@@ -58,6 +80,7 @@ Browser commands pass straight to `agent-browser` in this run's session:
 
 ```bash
 $C login                                   # password login; prints http://127.0.0.1:<port>/
+$C login --as teammate                     # the same, as teammate@example.com in their own session
 $C browser open "$GF_URL/dashboard"        # redirects to /dashboard/accounts/<account-slug>
 $C browser wait --url '**/dashboard/accounts/*'
 $C browser snapshot -i                     # refs and accessible names
@@ -77,7 +100,7 @@ Two things on every dev page get in the way of clicks. Both were seen in proof r
 
 Read flashes by ID (`#flash-info`, `#flash-error`), not `[role=alert]`: the hidden `#client-error` and `#server-error` notices also carry that role.
 
-API calls use the key a feature created through the dashboard:
+API calls use the key a feature created through the dashboard, or the run's `verify-cli` key from `cli.env`:
 
 ```bash
 export GF_API_KEY="$($C browser get value '#token-value')"   # only while the token modal is open
@@ -101,7 +124,7 @@ Every run writes to `.verify/goodflows/$RUN_ID/`, where `RUN_ID` is `<UTC yyyymm
 $C record keys-create "API keys page → Create key (empty state)" pass api-keys/03-token-shown.png api/me-active.json
 $C result 1 passed api-keys/03-token-shown.png                 # scenario 1 of the set
 $C result 2 failed --step 3 --reason "No token modal" api-keys/04-no-modal.png
-$C result 3 not_run --reason "Needs a second account owner"
+$C result 3 not_run --reason "Needs object storage"
 $C drift "api-keys.md: #empty-new-key-btn is now #create-first-key"
 $C finish pass "one-line summary"      # or fail / partial
 ```
@@ -119,11 +142,11 @@ Keep screenshots, ARIA snapshots (`$C browser snapshot -s '<selector>' > file.ar
 
 Proof standards:
 
-- Drive the real user path: dashboard clicks and API calls with a key made in the UI. Do not call context functions with `mix run`, insert rows, or mint keys directly. The smoke script's `mix run` key is setup for a CLI proof, not proof of the API keys feature.
+- Drive the real user path: dashboard clicks, API calls, and goodflows CLI commands. Do not call context functions with `mix run`, insert rows, or mint keys yourself. The seeded people and the `verify-cli` key are setup, not proof; a proof of the API keys feature creates its keys in the UI.
 - Capture the action and the resulting state: the form before submit, the modal or flash after, and a second view (a reloaded table, an API call, or a `db` row).
 - Check side effects next to what is visible: a key that shows `Revoked` must also return 401 from the API.
 - The dev server sends mail to the in-memory Swoosh mailbox at `$GF_URL/dev/mailbox`. That is the production mail boundary, so magic-link and registration mail is read there, never faked. Mailed links say `localhost`; open them with `127.0.0.1` so they use the browser session's cookies.
-- Never paste full `sk_` tokens into `run.md` or the reply. The run database is dropped at cleanup, so any captured token is dead afterwards.
+- Never paste full `sk_` tokens into `run.md` or the reply. The run database is dropped at cleanup, so any captured token, `verify-cli` included, is dead afterwards. `cli.env` stays in the evidence folder under `.verify/`, which is never committed or uploaded.
 
 ## Cleanup
 
@@ -131,7 +154,7 @@ Proof standards:
 $C cleanup
 ```
 
-It closes this run's browser session, sends TERM and then KILL to the server's process group (the one launch started under `setsid`, never anything matched by name), and drops the run database. It then appends a `Cleaned up` line to `run.md`. It never removes `.verify/`. Run it after failed attempts too. If the shell lost `RUN_ID`, pick it from `ls .verify/goodflows/` and `export RUN_ID=<id>` before cleaning up.
+It closes this run's browser sessions (both people's), sends TERM and then KILL to the server's process group (the one launch started under `setsid`, never anything matched by name), and drops the run database. It then appends a `Cleaned up` line to `run.md`. It never removes `.verify/`. Run it after failed attempts too. If the shell lost `RUN_ID`, pick it from `ls .verify/goodflows/` and `export RUN_ID=<id>` before cleaning up.
 
 ## Helpers
 

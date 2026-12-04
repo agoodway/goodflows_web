@@ -71,7 +71,7 @@ paths:
 
 # Change requests API
 
-An agent takes a branch through a change request, the record that replaces a pull request, with the goodflows CLI and a dashboard-created private key. It opens a draft for the branch, reports Git facts for each pushed head, uploads a scenario set and the claims file, and reads a verdict of `pending`, `blocked`, `needs_review`, or `mergeable`. A person answers what the policy flagged, and the agent takes the merge slot, merges on the Git host, and reports the merge. The server never talks to the Git host. Verify runs that grade the set are in [Verify runs API](./verify-runs-api.md).
+An agent takes a branch through a change request, the record that replaces a pull request, with the goodflows CLI and a private key. It opens a draft for the branch, reports Git facts for each pushed head, uploads a scenario set and the claims file, and reads a verdict of `pending`, `blocked`, `needs_review`, or `mergeable`. A person answers what the policy flagged, and the agent takes the merge slot, merges on the Git host, and reports the merge. The server never talks to the Git host. Verify runs that grade the set are in [Verify runs API](./verify-runs-api.md).
 
 ## Sub-features
 
@@ -88,16 +88,16 @@ An agent takes a branch through a change request, the record that replaces a pul
 
 ## How to get to it (user POV)
 
-- Run `goodflows cr …` from a Git checkout whose `goodflows.toml` has a `[reporting]` block naming the project, with `GOODFLOWS_URL` set to `$GF_URL` and `GOODFLOWS_API_KEY` set to a dashboard-created `sk_` key.
+- Run `goodflows cr …` from a Git checkout whose `goodflows.toml` has a `[reporting]` block naming the project, with `GOODFLOWS_URL` and `GOODFLOWS_API_KEY` from `$GF_RUN_DIR/cli.env` (this instance and its disposable `sk_` key) or set to a dashboard-created `sk_` key.
 - Each route is also under `$GF_URL/api/v1/projects/<slug>/change-requests` in Swagger UI at `$GF_URL/api/v1/docs`.
 
 ## Driving it with control-goodflows
 
 Preconditions:
 
-- Baseline state, and a private key created in the dashboard while it showed Acme Corp, as in [API keys](./api-keys.md), exported as `GF_API_KEY`.
+- Baseline state, and the run's `verify-cli` key exported as `GF_API_KEY` (`export GF_API_KEY="$(. "$GF_RUN_DIR/cli.env"; echo "$GOODFLOWS_API_KEY")"`), or a private key created in the dashboard while it showed Acme Corp, as in [API keys](./api-keys.md).
 - A project: `$C api project POST /api/v1/projects '{"slug":"verify-cr"}'` returns 201.
-- A goodflows CLI binary as `GF`: `goodflows` on `PATH`, or one built from agoodway/goodflows `main` with `cargo build --locked`. `cr reapply` needs a CLI built from `main` at or after `26c1398`; release 0.13.0 and older lack it. Export `GOODFLOWS_URL=$GF_URL GOODFLOWS_API_KEY=$GF_API_KEY`.
+- A goodflows CLI binary as `GF`: `goodflows` on `PATH`, or one built from agoodway/goodflows `main` with `cargo build --locked`. `cr reapply` needs a CLI built from `main` at or after `26c1398`; release 0.13.0 and older lack it. Run it with `cli.env` sourced: `GF() { (source "$GF_RUN_DIR/cli.env" && goodflows "$@"); }`, or export `GOODFLOWS_URL=$GF_URL GOODFLOWS_API_KEY=$GF_API_KEY` for a dashboard key. Never run it against the shell's production `GOODFLOWS_*`.
 - A scratch checkout inside the run folder with a bare `origin`: `W=$GF_RUN_DIR/cr`, `git init -q --bare $W/origin.git`, `git init -q -b main $W/checkout`, and in the checkout `git config commit.gpgsign false`, a name and email, a `goodflows.toml` holding `[reporting]` with `project = "verify-cr"` and one `[[jobs]]` entry, one commit on `main` pushed to `origin`, `git remote set-head origin main`, then a branch `feat/hello` with one more commit.
 
 Run every `$GF` command from `$W/checkout`.
@@ -121,6 +121,7 @@ Run every `$GF` command from `$W/checkout`.
 - `cr open` needs `origin/HEAD`. Run `git remote set-head origin main` after the first push.
 - The server requires question and decision `id` values in claims to be strings, such as `id: "1"`. A bare integer gets 422 `questions[0].id: must be a string`. `gs-change-request` writes quoted ids, and `goodflows cr validate` reports a bare one in CLI releases after `4ba3522`; an older CLI misses it.
 - Without a policy, the verdict reaches `mergeable` once every item is answered. The policy rules for required workflows, coverage, and sensitive paths need `$GF policy set` with an owner's key, and coverage needs `$GF features sync`.
+- `verify-cli` belongs to the teammate, so answers given with it are recorded as the teammate's. To answer as a second person, answer the same item as `user@example.com` in the dashboard (`$C login`) or with a key they create there.
 - Change requests are scoped to the key's project and account. A key made while the dashboard showed Globex Industries gets 404 for `verify-cr`.
 - When the new head's Git facts carry the same `diff.patch_id` as the old head's, the answers carry instead and nothing is left to re-apply. `cr push` computes `patch_id` from the diff, so change the diff (a new commit, not only an amended message) to drive re-apply.
 - After a deploy, `bin/recompute_verdicts` in a release recomputes every draft and open verdict once. To drive it against a run database, build `cd app && MIX_ENV=dev mix release --path /tmp/gfrel --overwrite` and run `BRANCH_DB=<run branch db> /tmp/gfrel/bin/recompute_verdicts`; without `BRANCH_DB` it reads `good_flows_dev`. A second run records no `verdict_changed` event.

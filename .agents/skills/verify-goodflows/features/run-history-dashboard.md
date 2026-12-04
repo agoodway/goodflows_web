@@ -29,8 +29,8 @@ A member reads a project's workflow runs in the dashboard: the run list with its
 
 Preconditions:
 
-- Baseline state, `$C login` succeeded, and a private key created in the dashboard while it showed Acme Corp, as in [API keys](./api-keys.md), exported as `GF_API_KEY`.
-- A project `web` and a workflow run uploaded to it by `goodflows run` with `[reporting]` `history = true` from a scratch checkout, as in [Change requests API](./change-requests-api.md) (`GOODFLOWS_URL=$GF_URL GOODFLOWS_API_KEY=$GF_API_KEY`). Its output ends with `run history for default uploaded`.
+- Baseline state, `$C login` succeeded, and the run's `verify-cli` key exported as `GF_API_KEY` from `$GF_RUN_DIR/cli.env`, or a private key created in the dashboard while it showed Acme Corp, as in [API keys](./api-keys.md).
+- A project `web` and a workflow run uploaded to it by `goodflows run` with `[reporting]` `history = true` from a scratch checkout, as in [Change requests API](./change-requests-api.md) (with `$GF_RUN_DIR/cli.env` sourced). Its output ends with `run history for default uploaded`.
 
 - **List.** Run `$C browser open "$GF_URL/dashboard/accounts/acme-corp/projects/web/runs"`. The `h1` reads `Workflow runs`, `#runs` has one row, and every row and filter link starts with `/dashboard/accounts/acme-corp/projects/web/runs`. Read the run id from the row's link.
 - **Detail.** Open the row's link. The `h1` names the workflow and outcome (`default`, `PASSED`), `#run-id` shows the run id, and `#no-reports` reads `No test report was uploaded for this run.`

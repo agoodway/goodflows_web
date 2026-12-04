@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Launches, inspects, drives, and tears down one isolated GoodFlows Web
 # instance for verification. See ../SKILL.md. Every command except `launch`
-# needs RUN_ID, which `launch` prints.
+# needs RUN_ID, which `launch` prints. Launch also writes $GF_RUN_DIR/cli.env,
+# which exports GOODFLOWS_URL and GOODFLOWS_API_KEY (a disposable key) for
+# this instance: source it in a subshell before running goodflows.
 #
 #   eval "$(control-goodflows launch [--scenarios <set-file>])"   # exports RUN_ID, GF_URL, GF_RUN_DIR
 #   control-goodflows doctor
-#   control-goodflows login
-#   control-goodflows browser <agent-browser args...>
+#   control-goodflows login [--as teammate]
+#   control-goodflows browser [--as teammate] <agent-browser args...>
 #   control-goodflows api <name> <METHOD> <path> [json-body]
 #   control-goodflows db <sql> [output-file]
 #   control-goodflows record <feature-id> <entry-point> <pass|fail> <artifact>...
@@ -20,7 +22,9 @@ repo=$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)
 app="$repo/app"
 evidence_root="$repo/.verify/goodflows"
 email=user@example.com
+teammate_email=teammate@example.com
 password=password1234password1234
+cli_key_name=verify-cli
 
 [[ -f "$HOME/.local/share/goodflows/env" ]] && source "$HOME/.local/share/goodflows/env"
 export PGUSER=${PGUSER:-postgres} PGPASSWORD=${PGPASSWORD:-postgres} PGHOST=${PGHOST:-localhost}
@@ -109,6 +113,25 @@ cmd_launch() {
   (cd "$app" && env -u PHX_HOST BRANCH_DB="$branch_db" MIX_ENV=dev mix ecto.setup) \
     >"$run_dir/ecto-setup.log" 2>&1 || { tail -30 "$run_dir/ecto-setup.log" >&2; die "mix ecto.setup failed"; }
 
+  # The run's disposable private key, so the goodflows CLI can drive this
+  # instance without the shared production key. It lives only in the run
+  # database and in cli.env (mode 600); the token is never printed.
+  local token
+  token=$(cd "$app" && env -u PHX_HOST BRANCH_DB="$branch_db" MIX_ENV=dev mix run -e '
+    alias GoodFlows.{Accounts, Repo}
+    user = Accounts.get_user_by_email("'"$teammate_email"'")
+    account = Repo.get_by!(Accounts.Account, name: "Acme Corp")
+    {:ok, {_key, token}} =
+      Accounts.create_api_key(Accounts.get_account_user(user, account), %{
+        "name" => "'"$cli_key_name"'",
+        "type" => "private"
+      })
+    IO.puts("TOKEN=" <> token)
+  ' 2>>"$run_dir/ecto-setup.log" | sed -n 's/^TOKEN=//p') || true
+  [[ $token == sk_* ]] || die "could not mint the disposable $cli_key_name key; see $run_dir/ecto-setup.log"
+  (umask 077 && printf 'export GOODFLOWS_URL=%q GOODFLOWS_API_KEY=%q\n' \
+    "http://127.0.0.1:$port" "$token" >"$run_dir/cli.env")
+
   (cd "$app" && exec env -u PHX_HOST BRANCH_DB="$branch_db" PORT="$port" MIX_ENV=dev \
     setsid mix phx.server) >"$run_dir/server.log" 2>&1 &
   local pid=$!
@@ -152,23 +175,42 @@ cmd_doctor() {
     bash -c "[[ \$(curl -s -o /dev/null -w '%{http_code}' $GF_URL/users/log-in) == 200 ]]"
   check "database $GF_DB has the seeded $email in Acme Corp and Globex Industries" \
     bash -c "[[ \$(psql -d $GF_DB -tAc \"select count(*) from accounts a join account_users au on au.account_id = a.id join users u on u.id = au.user_id where u.email = '$email' and a.name in ('Acme Corp', 'Globex Industries')\") == 2 ]]"
+  check "database $GF_DB has the seeded $teammate_email as an admin of Acme Corp" \
+    bash -c "[[ \$(psql -d $GF_DB -tAc \"select count(*) from accounts a join account_users au on au.account_id = a.id join users u on u.id = au.user_id where u.email = '$teammate_email' and a.name = 'Acme Corp' and au.role = 'admin'\") == 1 ]]"
+  # The key's status is reported, not checked: a scenario may revoke it.
+  local key_status prefix
+  prefix=$(sed -n 's/.*GOODFLOWS_API_KEY=\(sk_[A-Za-z0-9_-]*\).*/\1/p' "$run_dir/cli.env" 2>/dev/null | cut -c1-12)
+  key_status=$(psql -d "$GF_DB" -tAc "select k.status from api_keys k join account_users au on au.id = k.account_user_id join users u on u.id = au.user_id where u.email = '$teammate_email' and k.name = '$cli_key_name' and k.token_prefix = '$prefix'" 2>/dev/null || true)
+  check "$run_dir/cli.env (mode 600) holds $teammate_email's disposable $cli_key_name key (${key_status:-missing})" \
+    bash -c "[[ \$(stat -c %a $run_dir/cli.env) == 600 && -n '$key_status' ]]"
   check "checkout is still at the launched commit ${GF_SHA:0:7}" \
     bash -c "[[ \$(git -C $repo rev-parse HEAD) == $GF_SHA ]]"
   return $ok
 }
 
-ab() { agent-browser --session "$GF_BROWSER_SESSION" "$@"; }
+# `--as teammate` drives the second person's own browser session, so both
+# people can stay signed in at once.
+as_person() {
+  case $1 in
+    user) session=$GF_BROWSER_SESSION login_email=$email ;;
+    teammate) session=$GF_BROWSER_SESSION-teammate login_email=$teammate_email ;;
+    *) die "--as takes user or teammate, not '$1'" ;;
+  esac
+}
+ab() { agent-browser --session "$session" "$@"; }
 
 cmd_browser() {
   load_run
+  if [[ ${1:-} == --as ]]; then as_person "${2:-}"; shift 2; else as_person user; fi
   ab "$@"
 }
 
 cmd_login() {
   load_run
+  if [[ ${1:-} == --as ]]; then as_person "${2:-}"; else as_person user; fi
   ab open "$GF_URL/users/log-in" >/dev/null
   ab set viewport 1280 800 2 >/dev/null
-  ab fill '#login_form_password input[type=email]' "$email" >/dev/null
+  ab fill '#login_form_password input[type=email]' "$login_email" >/dev/null
   ab fill '#login_form_password input[type=password]' "$password" >/dev/null
   ab find role button click --name "Log in only this time" >/dev/null
   # Login goes to the page that bounced the user to log in, else `/`. Every
@@ -180,7 +222,7 @@ cmd_login() {
 cmd_api() {
   load_run
   [[ $# -ge 3 ]] || die "usage: api <name> <METHOD> <path> [json-body]"
-  [[ -n ${GF_API_KEY:-} ]] || die "GF_API_KEY is not set; create a key through the API keys page first"
+  [[ -n ${GF_API_KEY:-} ]] || die "GF_API_KEY is not set; create a key through the API keys page, or export the run's disposable key: export GF_API_KEY=\"\$(. \"\$GF_RUN_DIR/cli.env\"; echo \"\$GOODFLOWS_API_KEY\")\""
   local name=$1 method=$2 path=$3 body=${4:-}
   local out="$run_dir/api/$name"
   mkdir -p "$run_dir/api"
@@ -328,7 +370,10 @@ cmd_finish() {
 
 cmd_cleanup() {
   load_run
-  ab close >/dev/null 2>&1 || true
+  local s
+  for s in "$GF_BROWSER_SESSION" "$GF_BROWSER_SESSION-teammate"; do
+    agent-browser --session "$s" close >/dev/null 2>&1 || true
+  done
   if kill -0 "$GF_PID" 2>/dev/null; then
     # setsid made the server a session and group leader: this kills only what launch started.
     kill -TERM -- "-$GF_PID" 2>/dev/null || true
@@ -344,5 +389,5 @@ command=${1:-}
 shift || true
 case $command in
   launch | doctor | login | browser | api | db | record | result | drift | finish | cleanup) "cmd_$command" "$@" ;;
-  *) sed -n '2,18p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

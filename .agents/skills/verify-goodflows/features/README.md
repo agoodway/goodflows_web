@@ -7,7 +7,7 @@ This directory is the maintained source for verifying the user-facing behavior o
 - Launch with `eval "$(.agents/skills/verify-goodflows/scripts/control-goodflows launch)"` from the repository root. This exports `RUN_ID`, `GF_URL` (`http://127.0.0.1:44xx`), and `GF_RUN_DIR`.
 - `C=.agents/skills/verify-goodflows/scripts/control-goodflows` is set in the shell.
 - `$C doctor` prints only `ok` lines.
-- The run database is freshly seeded: `user@example.com` / `password1234password1234` is the owner of `Acme Corp` (slug `acme-corp`) and of its own sign-up account (`user`, slug `user-<6 hex>`), and a member of `Globex Industries` (slug `globex-industries`). Dashboard URLs name the account by slug: `/dashboard/accounts/<account-slug>/…`. Neither account has API keys. Acme Corp has no projects; Globex Industries has one, `globex-api` (default branch `main`), so the member views have a row.
+- The run database is freshly seeded: `user@example.com` / `password1234password1234` is the owner of `Acme Corp` (slug `acme-corp`) and of its own sign-up account (`user`, slug `user-<6 hex>`), and a member of `Globex Industries` (slug `globex-industries`). Dashboard URLs name the account by slug: `/dashboard/accounts/<account-slug>/…`. `teammate@example.com` (same password) is an admin of `Acme Corp`, a second member of the same account; act as them with `$C login --as teammate` and `$C browser --as teammate …`. Their disposable private key `verify-cli` in Acme Corp is the only API key in the database, and `$GF_RUN_DIR/cli.env` exports it with this instance's URL as `GOODFLOWS_API_KEY` and `GOODFLOWS_URL` (see [People and keys](../SKILL.md#people-and-keys)). The user has no API keys. Acme Corp has no projects; Globex Industries has one, `globex-api` (default branch `main`), so the member views have a row.
 - Never drive an instance this run did not launch, including the `web` portal service.
 
 ## Driving conventions
@@ -16,7 +16,7 @@ This directory is the maintained source for verifying the user-facing behavior o
 - Prefer template element IDs, then ARIA role and name, then form field names. Avoid DOM position.
 - Treat every command as literal.
 - Run browser actions through `$C browser`, API calls through `$C api`, and database checks through `$C db`.
-- A dashboard-created key is the only API credential. Export it as `GF_API_KEY` while the token modal is open.
+- API keys: a recipe that proves the API keys feature creates its keys in the dashboard and exports one as `GF_API_KEY` while the token modal is open. Every other recipe may use the run's `verify-cli` key instead: `export GF_API_KEY="$(. "$GF_RUN_DIR/cli.env"; echo "$GOODFLOWS_API_KEY")"` for `$C api`, and `(source "$GF_RUN_DIR/cli.env" && goodflows …)` for the CLI. Never use the shell's production `GOODFLOWS_API_KEY`.
 
 ## Proof and skip reporting
 

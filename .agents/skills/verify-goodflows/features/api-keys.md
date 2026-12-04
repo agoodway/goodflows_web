@@ -40,7 +40,7 @@ A signed-in user creates an API key for the current account on the API keys page
 Preconditions:
 
 - Baseline state, and `$C login` succeeded.
-- Acme Corp has no API keys (true for a fresh launch).
+- The user has no API keys in Acme Corp (true for a fresh launch). The teammate's `verify-cli` key is not theirs, so it does not show on their API keys page.
 
 - **Open the page.** Run `$C browser open "$GF_URL/dashboard"`, `$C browser wait --url '**/dashboard/accounts/*'`, `$C browser click '#sidebar a[href$="/api-keys"]'`, `$C browser wait '#api-keys-empty'`, and `$C browser wait --fn "document.querySelector('[data-phx-main]')?.classList.contains('phx-connected')"` (see Gotchas). The heading reads `API keys` and the card reads `No API keys yet`.
 - **Open the create modal.** Run `$C browser click '#empty-new-key-btn'` and `$C browser wait '#create-key-form'`. A dialog titled `Create API key` shows `Name` (`#api_key_name`), `Access` (`#api_key_type`, options `Read only (public key)` and `Read and write (private key)`), and `Expires at (UTC, optional)` (`#api_key_expires_at`). `$C browser press Escape` closes it with nothing stored.
@@ -51,7 +51,7 @@ Preconditions:
 - **Public key cannot write.** Create a second key named `verify-public` through `#new-key-btn`, leaving `Access` at `Read only (public key)`, export its `pk_` token, and run `$C api public-write POST /api/v1/projects '{"slug":"verify-public"}'`. The result is HTTP 403, and `$C api public-read GET /api/v1/projects` returns 200.
 - **Revoke.** Run `$C browser find role button click --name "Revoke verify-private"`, then `$C browser wait '#revoke-confirm-modal'`. `$C browser press Escape` closes it with the key still `Active`. Open it again, run `$C browser click '#revoke-confirm-modal-confirm'` (`Revoke key`) and `$C browser wait --text "API key revoked."`. The `verify-private` row's status reads `Revoked` and it no longer has a `Revoke` button. `verify-public` stays `Active`.
 - **Revoked key is refused.** With `GF_API_KEY` set to the `verify-private` token, run `$C api me-revoked GET /api/v1/me`. The result is HTTP 401 with `Unauthorized - valid API key required`.
-- **Proof.** Run `$C db "select name, type, status from api_keys order by inserted_at" api-keys/db-rows.txt`. Rows match the table, and the revoked key reads `revoked`. Keep screenshots of the empty state, the filled form, the token dialog, the table, the revoke confirmation, and the revoked table.
+- **Proof.** Run `$C db "select k.name, k.type, k.status from api_keys k join account_users au on au.id = k.account_user_id join users u on u.id = au.user_id where u.email = 'user@example.com' order by k.inserted_at" api-keys/db-rows.txt` (the teammate's `verify-cli` key is not on this page). Rows match the table, and the revoked key reads `revoked`. Keep screenshots of the empty state, the filled form, the token dialog, the table, the revoke confirmation, and the revoked table.
 
 ## Gotchas
 
@@ -64,4 +64,5 @@ Preconditions:
 - The `Copy API key` button writes to the browser clipboard, which headless Chromium may deny. A red icon there is not a product failure. Read `#token-value` instead.
 - `Expires at` is UTC. A past time fails validation with `must be in the future`.
 - `$C browser fill` cannot set the `datetime-local` expiry field: the value stays empty and the key is created without an expiry. Set it with `$C browser eval "(() => { const el = document.querySelector('#api_key_expires_at'); el.value = '2020-01-01T00:00'; el.dispatchEvent(new Event('input', {bubbles: true})); return el.value })()"`, and check it with `$C browser get value '#api_key_expires_at'` before submitting.
+- Keys are per membership. The page lists only the signed-in person's keys in that account: `$C login --as teammate` shows `verify-cli`, which a scenario may revoke there.
 - Keys are per account. A key made while the dashboard shows Globex Industries is a member's key, which cannot write projects (see [Projects API](./projects-api.md)).

@@ -13,9 +13,10 @@ alias GoodFlows.Repo
 :ok = GoodFlows.Oauth.Provisioning.provision()
 
 email = "user@example.com"
+teammate_email = "teammate@example.com"
 password = "password1234password1234"
 
-user =
+find_or_create_user = fn email ->
   Accounts.get_user_by_email(email) ||
     (
       {:ok, user} = Accounts.register_user(%{email: email})
@@ -26,6 +27,12 @@ user =
       |> User.confirm_changeset()
       |> Repo.update!()
     )
+end
+
+user = find_or_create_user.(email)
+# A second person in Acme Corp, so a scenario can act as another member of
+# the same account. Admin, so their API key may write projects.
+teammate = find_or_create_user.(teammate_email)
 
 find_or_create_account = fn name ->
   case Repo.get_by(Account, name: name) do
@@ -38,7 +45,7 @@ find_or_create_account = fn name ->
   end
 end
 
-ensure_membership = fn account, role ->
+ensure_membership = fn user, account, role ->
   if !Repo.get_by(AccountUser, user_id: user.id, account_id: account.id) do
     {:ok, _} = Accounts.create_account_user(account, user, %{role: role})
   end
@@ -47,8 +54,9 @@ end
 acme = find_or_create_account.("Acme Corp")
 globex = find_or_create_account.("Globex Industries")
 
-ensure_membership.(acme, :owner)
-ensure_membership.(globex, :member)
+ensure_membership.(user, acme, :owner)
+ensure_membership.(user, globex, :member)
+ensure_membership.(teammate, acme, :admin)
 
 # A project in the account where the user is only a member, so the
 # read-only projects views have a row. Acme Corp stays empty on purpose.
@@ -60,4 +68,5 @@ end
 IO.puts("Seeds created successfully!")
 IO.puts("  User: #{email} / #{password}")
 IO.puts("  Accounts: Acme Corp (owner), Globex Industries (member)")
+IO.puts("  Teammate: #{teammate_email} / #{password}, admin of Acme Corp")
 IO.puts("  Projects: globex-api (Globex Industries)")
