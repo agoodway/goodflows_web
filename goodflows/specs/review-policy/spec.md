@@ -296,3 +296,6 @@ Every policy version object SHALL carry `builtin_ignore_paths`, the globs the se
 #### Scenario: Version 0 lists the built-in paths
 - **WHEN** a client reads version 0 of a project with no written policy
 - **THEN** `data.builtin_ignore_paths` is `["goodflows/specs/**/*.md", "goodflows/changes/**/*.md"]` and `data.effective.evidence.ignore_paths` is `["docs/**", "**/*.md"]`
+
+### Requirement: Ignored evidence paths also decide whether review answers carry
+`evidence.ignore_paths` and the built-in ignore paths SHALL also decide whether review answers carry to a new head, as `change-request-review` "Answers carry across commits that touch only goodflows docs and ignored paths" requires. The OpenAPI descriptions of `evidence.ignore_paths` in the policy document and of `builtin_ignore_paths` in the policy version SHALL say so.
