@@ -47,10 +47,13 @@ scenarios:
         implied: true
   - id: 4
     name: "A commit under the policy's evidence.ignore_paths carries"
-    priority: should
+    priority: must
     covers:
       - capability: "change-request-review"
         requirement: "Answers carry across commits that touch only goodflows docs and ignored paths"
+        implied: true
+      - capability: "review-policy"
+        requirement: "Ignored evidence paths also decide whether review answers carry"
         implied: true
   - id: 5
     name: "A rename out of reviewed code carries nothing"
@@ -98,10 +101,12 @@ Run against a seeded GoodFlows Web instance with a project on the default policy
 2. Report `H2` as in scenario 1, with `H2`'s only changed file a modification of `goodflows/specs/cap/spec.md`, and upload claims.
    - Expect: no item has an answer at `H2`.
 
-### 4. A commit under the policy's evidence.ignore_paths carries (Should)
+### 4. A commit under the policy's evidence.ignore_paths carries (Must)
 
 1. With both items approved at `H1`, report `H2` as in scenario 1, but with `H2`'s `changed_files` modifying only `docs/guide.txt` (the default policy ignores `docs/**`), and upload claims.
    - Expect: both items have a `carried` `approve` at `H2`.
+2. Read `GET /api/v1/openapi`.
+   - Expect: the description of the policy document's `evidence.ignore_paths` and of the policy version's `builtin_ignore_paths` each say that these paths also decide whether review answers carry.
 
 ### 5. A rename out of reviewed code carries nothing (Should)
 

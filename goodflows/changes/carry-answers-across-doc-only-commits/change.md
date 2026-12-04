@@ -4,7 +4,7 @@ id: carry-answers-across-doc-only-commits
 status: approved
 size: small
 door: two_way
-capabilities: [change-request-review]
+capabilities: [change-request-review, review-policy]
 depends_on: []
 goals:
   - {id: G1, text: "Review answers survive an archive commit or any other push that only adds commits touching goodflows change and spec files or the policy's evidence.ignore_paths"}
@@ -46,6 +46,12 @@ decisions:
     by: agent
     why: "Found while building: the requirement said only that the commits after previous_head form a chain from it. When previous_head is missing from the list, that set of commits is empty, and a reader could take an empty chain to meet every condition. That reading would carry approvals across rewritten history with the same merge base, which A1 forbids. The code already refuses both cases, so the requirement now says so."
     rejected: [leave the requirement as written]
+  - id: D6
+    question: Answers now carry across commits that touch only evidence.ignore_paths, which widens what that setting means. Document it, or drop evidence.ignore_paths from the route?
+    answer: "Keep the route and document it: the review-policy spec says evidence.ignore_paths and the built-in ignore paths also decide whether review answers carry, and the OpenAPI descriptions of evidence.ignore_paths and builtin_ignore_paths say so."
+    by: user
+    why: "Accepted recommendation: tbrewer answered review item Q1 on change request 31 (\"approve all CR #31 items with your recommendations\"). A project that lists a path as needing no evidence also accepts that a push touching only that path keeps its approvals, unless a paths glob sends the path to review."
+    rejected: [drop evidence.ignore_paths from the route]
 left_to_builder:
   - "How each requirement is tested, with the bar that breaking the behavior of any Must scenario fails an automated test."
   - "How the carry code is split between the two routes, as long as a head that meets either route's conditions carries and the per-item checks are the same for both."
