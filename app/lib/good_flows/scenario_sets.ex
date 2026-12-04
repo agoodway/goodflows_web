@@ -9,7 +9,11 @@ defmodule GoodFlows.ScenarioSets do
   or answers `:duplicate` when its digest equals the current version's. An
   intent set's `change` must equal the change request's linked
   `change_id`. `decide/5` records an `approve` or `reject` decision on the
-  current intent digest, under the policy's `scenarios.approver`. A digest
+  current intent digest, under the policy's `scenarios.approver`. An
+  intent upload with `"approval": "change"` records an approval with
+  channel `change` when a stored `approved` or `archived` version of the
+  linked change holds the same `qa-scenarios.md` bytes
+  (`change_approval/3`). A digest
   is approved when its latest decision is `approve` (`approved_digests/1`),
   so the approval follows the bytes, not the head.
 
@@ -35,6 +39,7 @@ defmodule GoodFlows.ScenarioSets do
   alias GoodFlows.Review
   alias GoodFlows.ReviewPolicies
   alias GoodFlows.ScenarioSets.{Decision, Document, Version}
+  alias GoodFlows.StoredChanges.Version, as: ChangeVersion
   alias GoodFlows.TestReports.Shape
 
   @sha256 ~r/\A[0-9a-f]{64}\z/
@@ -57,9 +62,15 @@ defmodule GoodFlows.ScenarioSets do
   `open` change request. Returns `{:ok, :created, version}`, `{:ok,
   :duplicate, version}` (the current version, when the digest is equal),
   or `:not_active` or `{:invalid_body, errors}`.
+
+  A body with `"approval": "change"` (intent sets only) also asks for the
+  change's approval, and the result has a fourth element, the
+  `t:change_approval/0`: see `change_approval/3`. The verdict is
+  recomputed once, after the approval is recorded.
   """
   @spec upload(ChangeRequest.t(), ApiKey.t(), term()) ::
           {:ok, :created | :duplicate, Version.t()}
+          | {:ok, :created | :duplicate, Version.t(), change_approval()}
           | {:error, :not_active | {:invalid_body, DocumentErrors.errors()}}
   def upload(%ChangeRequest{} = change_request, %ApiKey{} = api_key, body) do
     with :ok <- ChangeRequests.require_active(change_request),
@@ -67,7 +78,8 @@ defmodule GoodFlows.ScenarioSets do
          :ok <- check_change(change_request, upload) do
       Repo.transaction(fn -> upload_locked(change_request, api_key, upload) end)
       |> case do
-        {:ok, {status, version}} -> {:ok, status, version}
+        {:ok, {status, version, nil}} -> {:ok, status, version}
+        {:ok, {status, version, approval}} -> {:ok, status, version, approval}
         {:error, reason} -> {:error, reason}
       end
     end
@@ -96,7 +108,9 @@ defmodule GoodFlows.ScenarioSets do
 
     case current(change_request, upload.source) do
       %Version{digest: ^digest} = current ->
-        {:duplicate, current}
+        {approval, recorded?} = maybe_change_approval(change_request, upload, digest)
+        if recorded?, do: ChangeRequests.recompute(change_request)
+        {:duplicate, current, approval}
 
       current ->
         version =
@@ -117,18 +131,160 @@ defmodule GoodFlows.ScenarioSets do
           )
 
         if version.source == "diff", do: Review.supersede_diff_answers(change_request)
+
+        record_uploaded(change_request, api_key, version)
+        {approval, _recorded?} = maybe_change_approval(change_request, upload, digest)
         ChangeRequests.recompute(change_request)
-
-        ProjectEvents.record(
-          change_request.project_id,
-          change_request.number,
-          "scenario_set_uploaded",
-          %{"source" => version.source, "digest" => digest, "version" => version.version},
-          Review.cli_actor(api_key)
-        )
-
-        {:created, version}
+        {:created, version, approval}
     end
+  end
+
+  defp record_uploaded(change_request, api_key, version) do
+    ProjectEvents.record(
+      change_request.project_id,
+      change_request.number,
+      "scenario_set_uploaded",
+      %{"source" => version.source, "digest" => version.digest, "version" => version.version},
+      Review.cli_actor(api_key)
+    )
+  end
+
+  defp maybe_change_approval(_change_request, %{approval: nil}, _digest), do: {nil, false}
+
+  defp maybe_change_approval(change_request, %{approval: "change"} = upload, digest),
+    do: change_approval(change_request, upload.content, digest)
+
+  @typedoc """
+  Whether an upload's change approval stands: `recorded` true, or false
+  with the `reason`.
+  """
+  @type change_approval :: %{
+          required(:recorded) => boolean(),
+          optional(:reason) =>
+            :digest_rejected
+            | :no_approved_change_version
+            | :content_differs
+            | :approver_forbidden
+        }
+
+  @doc """
+  Records a change approval of the current intent digest `digest`, whose
+  file is `content`, for a change request the caller has locked, in the
+  caller's transaction, without recomputing the verdict. Returns the
+  `t:change_approval/0` and whether a decision row was added.
+
+  Checked in order: the digest's latest decision is `reject`
+  (`:digest_rejected`); no version of the stored change named by the
+  change request's `change_id` is `approved` or `archived`, or there is no
+  such stored change (`:no_approved_change_version`); none of those holds
+  `qa-scenarios.md` equal to `content` byte for byte (`:content_differs`).
+  The newest matching version counts, whatever the status of later ones.
+  When the digest's latest decision is a change approval linked to that
+  version, it stands: recorded, with nothing new and no approver check.
+  Otherwise the version's pushing membership must still exist, its key
+  must be active and unexpired, and the current `scenarios.approver`
+  must allow the membership (`:approver_forbidden`). Then an `approve`
+  decision with channel `change`, the pusher's membership and key and
+  the version's `change_id` and `change_version` is recorded.
+  """
+  @spec change_approval(ChangeRequest.t(), String.t(), String.t()) ::
+          {change_approval(), boolean()}
+  def change_approval(%ChangeRequest{} = change_request, content, digest) do
+    latest = latest_decision(change_request.id, digest)
+
+    with :ok <- check_not_rejected(latest),
+         {:ok, version} <- matching_change_version(change_request, content),
+         :new <- standing_change_approval(latest, change_request, version),
+         {:ok, actor} <- change_actor(change_request, version) do
+      {:created, _decision} =
+        record_decision(change_request, actor, %{
+          decision: "approve",
+          digest: digest,
+          note: nil,
+          change_id: change_request.change_id,
+          change_version: version.version
+        })
+
+      {%{recorded: true}, true}
+    else
+      :standing -> {%{recorded: true}, false}
+      {:error, reason} -> {%{recorded: false, reason: reason}, false}
+    end
+  end
+
+  defp check_not_rejected(%Decision{decision: "reject"}), do: {:error, :digest_rejected}
+  defp check_not_rejected(_latest), do: :ok
+
+  defp matching_change_version(%ChangeRequest{} = change_request, content) do
+    approved =
+      from v in ChangeVersion,
+        join: c in assoc(v, :stored_change),
+        where: c.project_id == ^change_request.project_id,
+        where: c.change_id == ^change_request.change_id,
+        where: v.status in ["approved", "archived"]
+
+    cond do
+      not Repo.exists?(approved) ->
+        {:error, :no_approved_change_version}
+
+      version =
+          Repo.one(
+            from v in approved,
+              where: fragment("? ->> 'qa-scenarios.md'", v.files) == ^content,
+              order_by: [desc: v.version],
+              limit: 1,
+              select: struct(v, [:id, :version, :account_user_id, :api_key_id])
+          ) ->
+        {:ok, version}
+
+      true ->
+        {:error, :content_differs}
+    end
+  end
+
+  defp standing_change_approval(latest, change_request, version) do
+    if change_approval?(latest) and latest.decision == "approve" and
+         latest.change_id == change_request.change_id and
+         latest.change_version == version.version,
+       do: :standing,
+       else: :new
+  end
+
+  defp change_actor(_change_request, %ChangeVersion{account_user_id: nil}),
+    do: {:error, :approver_forbidden}
+
+  defp change_actor(_change_request, %ChangeVersion{api_key_id: nil}),
+    do: {:error, :approver_forbidden}
+
+  defp change_actor(change_request, %ChangeVersion{} = version) do
+    account_user = Repo.get(AccountUser, version.account_user_id)
+    api_key = Repo.get(ApiKey, version.api_key_id)
+
+    with true <- account_user != nil and usable_key?(api_key),
+         :ok <- check_approver(change_request, account_user) do
+      {:ok, %{account_user: account_user, api_key: api_key, channel: "change"}}
+    else
+      _refused -> {:error, :approver_forbidden}
+    end
+  end
+
+  defp usable_key?(%ApiKey{status: :active, expires_at: nil}), do: true
+
+  defp usable_key?(%ApiKey{status: :active, expires_at: expires_at}),
+    do: DateTime.compare(expires_at, DateTime.utc_now()) == :gt
+
+  defp usable_key?(_api_key), do: false
+
+  defp change_approval?(%Decision{channel: "change"}), do: true
+  defp change_approval?(_decision), do: false
+
+  defp latest_decision(change_request_id, digest) do
+    Repo.one(
+      from d in Decision,
+        where: d.change_request_id == ^change_request_id and d.digest == ^digest,
+        order_by: [desc: d.id],
+        limit: 1
+    )
   end
 
   @doc """
@@ -361,10 +517,15 @@ defmodule GoodFlows.ScenarioSets do
   (`t:GoodFlows.Review.actor/0`, whose channel and key the decision
   stores), with its
   `scenario_set_approved` or `scenario_set_rejected` event carrying
-  `source`, in the caller's transaction. Does not recompute the verdict. A
-  decision equal to the digest's latest one by the same membership is
-  `{:retry, latest}` and records nothing; a digest that is not the
-  current version's of `source` rolls back with `:stale_digest`.
+  `source`, in the caller's transaction. Does not recompute the verdict.
+  `attrs` of a change approval (actor channel `change`) also carry
+  `change_id` and `change_version`, which the decision stores and its
+  event carries with `via` `change`. A decision with the `decision` and
+  `note` of the digest's latest one is `{:retry, latest}` and records
+  nothing when both are change approvals of the same change version, or
+  neither is a change approval and both were made by the same
+  membership. A digest that is not the current version's of `source`
+  rolls back with `:stale_digest`.
   """
   @spec record_decision(ChangeRequest.t(), Review.actor(), map(), String.t()) ::
           {:created | :retry, Decision.t()}
@@ -377,16 +538,10 @@ defmodule GoodFlows.ScenarioSets do
       _other -> Repo.rollback(:stale_digest)
     end
 
-    latest =
-      Repo.one(
-        from d in Decision,
-          where: d.change_request_id == ^change_request.id and d.digest == ^attrs.digest,
-          order_by: [desc: d.id],
-          limit: 1
-      )
+    latest = latest_decision(change_request.id, attrs.digest)
+    change = Map.take(attrs, [:change_id, :change_version])
 
-    if latest && latest.account_user_id == account_user.id && latest.decision == attrs.decision &&
-         latest.note == attrs.note do
+    if repeats?(latest, actor, attrs, change) do
       {:retry, latest}
     else
       decision =
@@ -397,6 +552,8 @@ defmodule GoodFlows.ScenarioSets do
             decision: attrs.decision,
             note: attrs.note,
             channel: actor.channel,
+            change_id: change[:change_id],
+            change_version: change[:change_version],
             account_user_id: account_user.id,
             api_key_id: actor.api_key && actor.api_key.id
           },
@@ -408,9 +565,36 @@ defmodule GoodFlows.ScenarioSets do
     end
   end
 
+  defp repeats?(nil, _actor, _attrs, _change), do: false
+
+  defp repeats?(%Decision{} = latest, actor, attrs, change) do
+    same? = latest.decision == attrs.decision and latest.note == attrs.note
+
+    case {change_approval?(latest), actor.channel == "change"} do
+      {false, false} ->
+        same? and latest.account_user_id == actor.account_user.id
+
+      {true, true} ->
+        same? and latest.change_id == change[:change_id] and
+          latest.change_version == change[:change_version]
+
+      _mixed ->
+        false
+    end
+  end
+
   defp record_decision_event(change_request, %Decision{} = decision, source, actor) do
     {type, data} =
       case decision.decision do
+        "approve" when decision.channel == "change" ->
+          {"scenario_set_approved",
+           %{
+             "digest" => decision.digest,
+             "via" => "change",
+             "change_id" => decision.change_id,
+             "change_version" => decision.change_version
+           }}
+
         "approve" ->
           {"scenario_set_approved", %{"digest" => decision.digest}}
 

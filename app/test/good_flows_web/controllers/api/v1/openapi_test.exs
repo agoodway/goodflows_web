@@ -763,7 +763,13 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
       assert actor["description"] =~ "without a channel whose member and key were deleted"
       channel = actor["properties"]["channel"]
       assert channel["nullable"]
-      assert Enum.sort(channel["enum"] -- [nil]) == ~w(carried cli dashboard mcp)
+      assert Enum.sort(channel["enum"] -- [nil]) == ~w(carried change cli dashboard mcp)
+
+      assert schemas["ProjectEvent"]["description"] =~
+               ~r/`scenario_set_approved`: `source`, `digest`.*`via` `change`, `change_id`,\s+`change_version`/s
+
+      assert schemas["ProjectEvent"]["description"] =~
+               ~r/`change` for the\s+`scenario_set_approved` event of a change approval/
 
       assert schemas["ProjectEvent"]["description"] =~
                ~r/`answer_recorded`: `item_id`, `kind`, `head`, `answer`, `option`, `note`,\s+`carried_from_head`.*`reapplied_from_head` \(null unless/s

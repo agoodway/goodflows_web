@@ -7,11 +7,19 @@ defmodule GoodFlowsWeb.Schemas.ScenarioSetUploadRequest do
   OpenApiSpex.schema(%{
     title: "ScenarioSetUploadRequest",
     description:
-      "A scenario set upload: the raw `qa-scenarios/2` Markdown file and one section digest per scenario.",
+      "A scenario set upload: the raw `qa-scenarios/2` Markdown file, one section digest per scenario, and optionally `approval`.",
     type: :object,
     required: [:content, :sections],
     additionalProperties: false,
     properties: %{
+      approval: %Schema{
+        type: :string,
+        enum: ["change"],
+        description:
+          "Intent sets only: ask for the change's approval. The set is approved when an " <>
+            "`approved` or `archived` version of the linked stored change holds the same " <>
+            "`qa-scenarios.md` bytes; the response's `change_approval` says whether it was"
+      },
       content: %Schema{
         type: :string,
         description: "The set file, byte for byte. Only its YAML front matter is read."

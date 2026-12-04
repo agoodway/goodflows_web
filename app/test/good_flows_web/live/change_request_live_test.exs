@@ -1465,6 +1465,46 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
       assert has_element?(view, decisions, "Check Retry-After")
     end
 
+    test "an approval with the change names the change version and its pusher", ctx do
+      policy!(ctx.sk_conn, ctx.slug, %{"scenarios" => %{"require_approved_intent" => true}})
+      {_key, token} = api_key_fixture(ctx.membership, %{type: :private})
+      body = set_body(intent_fm("add-export", [scenario("S1")]))
+
+      api_conn(token)
+      |> post_json("/api/v1/projects/#{ctx.slug}/changes", %{
+        "files" => %{
+          "change.md" =>
+            "---\nformat: goodflows-change/1\nid: add-export\nstatus: approved\n---\n",
+          "qa-scenarios.md" => body["content"]
+        },
+        "source" => %{"commit" => nil, "branch" => nil, "dirty" => false}
+      })
+      |> json_response(201)
+
+      cr = head!(ctx, %{"change_id" => "add-export"})
+      digest = set!(ctx, cr.number, Map.put(body, "approval", "change"))
+      assert [decision] = ScenarioSets.decisions(cr, digest)
+      assert decision.channel == "change"
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+
+      line = "#qa-set-intent-decisions #decision-#{decision.id}"
+      assert has_element?(view, line, "Approved with change add-export v1")
+      assert has_element?(view, line, "pushed by #{ctx.user.email}")
+      assert has_element?(view, "#decision-#{decision.id}-channel", "· change ·")
+      refute has_element?(view, "#qa-set-intent-decisions", "Approved by")
+      assert has_element?(view, "#qa-set-intent-status", "Approved")
+
+      Repo.update_all(
+        from(d in ScenarioSets.Decision, where: d.id == ^decision.id),
+        set: [change_id: nil, change_version: nil]
+      )
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+      assert has_element?(view, line, "Approved with the change, pushed by #{ctx.user.email}")
+      refute has_element?(view, "#qa-set-intent-decisions", "Approved by")
+    end
+
     test "without require_approved_intent, the intent set shows no approval state", ctx do
       cr = head!(ctx, %{"change_id" => "add-export"})
       _v1 = set!(ctx, cr.number, set_body(intent_fm("add-export", [scenario("S1")])))

@@ -45,6 +45,26 @@ defmodule GoodFlowsWeb.Schemas.ScenarioSetVersion do
       duplicate: %Schema{
         type: :boolean,
         description: "On uploads: the digest equals the current version's"
+      },
+      change_approval: %Schema{
+        type: :object,
+        description:
+          "On uploads with `approval` only: whether the change approval stands, and why not",
+        required: [:recorded],
+        additionalProperties: false,
+        properties: %{
+          recorded: %Schema{type: :boolean},
+          reason: %Schema{
+            type: :string,
+            enum:
+              ~w(digest_rejected no_approved_change_version content_differs approver_forbidden),
+            description:
+              "Only when `recorded` is false: the digest's latest decision is a rejection; " <>
+                "no version of the change is `approved` or `archived`; such versions exist " <>
+                "but none holds these bytes; or `scenarios.approver` refuses the pusher, " <>
+                "whose membership is gone or whose key is revoked or expired"
+          }
+        }
       }
     }
   })

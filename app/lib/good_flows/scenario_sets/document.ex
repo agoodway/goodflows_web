@@ -2,7 +2,9 @@ defmodule GoodFlows.ScenarioSets.Document do
   @moduledoc """
   Validates a scenario set upload: a JSON body of exactly `content` (the
   `qa-scenarios/2` Markdown file) and `sections` (`{id, sha256}` per
-  scenario), design D1 and D2.
+  scenario), design D1 and D2, and optionally `approval`. `approval` may
+  only be `"change"`, and only on an intent set: any other value, or any
+  `approval` on a diff set, is an error on `approval`.
 
   Only the YAML front matter of `content` is read (`GoodFlows.FrontMatter`).
   It must have `format` `qa-scenarios/2` (any other is one error on
@@ -41,12 +43,16 @@ defmodule GoodFlows.ScenarioSets.Document do
   @max_covers 100
   @max_coverage 1_000
   @max_regressions 200
+  @approval "change"
+  @approval_value ~s(must be "change"; leave it out to upload without the change's approval)
+  @approval_diff "is only for intent sets; leave it out when uploading a diff set"
   @run_results "must not hold run results; results belong in a verification run"
 
   @typedoc "A validated upload: the raw content, its front matter and sections."
   @type upload :: %{
           content: String.t(),
           source: String.t(),
+          approval: String.t() | nil,
           front_matter: map(),
           sections: [%{String.t() => String.t()}]
         }
@@ -86,16 +92,18 @@ defmodule GoodFlows.ScenarioSets.Document do
          "content" => {:string, []},
          "sections" =>
            {:list, {:object, %{"id" => id_spec(), "sha256" => {:string, format: @sha256}}},
-            max: @max_scenarios}
+            max: @max_scenarios},
+         "approval" => {:optional, {:fun, &approval_errors/2, :approval}}
        }}
 
     with [] <- Shape.check(body, spec, []) |> cut(),
-         {:ok, front_matter} <- check_content(body["content"]),
-         [] <- section_errors(front_matter, body["sections"]) do
+         {:ok, front_matter} <- FrontMatter.parse(body["content"]),
+         [] <- upload_errors(front_matter, body) do
       {:ok,
        %{
          content: body["content"],
          source: front_matter["source"],
+         approval: body["approval"],
          front_matter: stringify(front_matter),
          sections:
            Enum.map(body["sections"], &%{"id" => id_string(&1["id"]), "sha256" => &1["sha256"]})
@@ -122,6 +130,21 @@ defmodule GoodFlows.ScenarioSets.Document do
   end
 
   defp invalid(errors), do: {:error, {:invalid_body, errors}}
+
+  defp upload_errors(front_matter, body) do
+    case front_matter_errors(front_matter) do
+      [] -> section_errors(front_matter, body["sections"])
+      errors -> errors
+    end ++ approval_source_errors(front_matter, body)
+  end
+
+  defp approval_errors(@approval, _path), do: []
+  defp approval_errors(_value, path), do: [{path, @approval_value}]
+
+  defp approval_source_errors(%{"source" => "diff"}, %{"approval" => _approval}),
+    do: [{["approval"], @approval_diff}]
+
+  defp approval_source_errors(_front_matter, _body), do: []
 
   defp front_matter_errors(%{"format" => @format} = front_matter) do
     cond do
