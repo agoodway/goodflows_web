@@ -31,6 +31,10 @@ eval "$($C launch --scenarios <qa-scenarios.md>)"    # also grade a scenario set
 
 A run uploads to a goodflows change request only when it graded a scenario set, such as the diff set `gs-qa-scenarios` writes to `.goodflows/change-requests/<branch>/qa-scenarios.md` or a goodflows change's `goodflows/changes/<id>/qa-scenarios.md`. Pass it with `--scenarios`, or set `VERIFY_SCENARIOS`. Launch from a clean, committed tree: goodflows stores a run built from a dirty tree but never counts it.
 
+When the request names a remote ref, such as `origin/main`, run `git fetch` and check that `git rev-parse HEAD` equals `git rev-parse origin/main` before launching. Doctor only checks that `HEAD` has not moved since launch, so a stale local branch passes it.
+
+Launch does not fetch Mix dependencies. If it fails with `Unchecked dependencies` or `lock mismatch` (setup stopped before its `mix deps.get`), run `(cd app && mix deps.get)` and launch again; rerunning setup is not needed.
+
 Launch does this:
 
 1. It picks the first free port in 4400–4499, or uses `VERIFY_PORT`. A taken `VERIFY_PORT` makes it refuse to start.
@@ -39,7 +43,7 @@ Launch does this:
 4. It mints a disposable private key, `verify-cli`, in that database and writes it to `$GF_RUN_DIR/cli.env` (mode 600) without printing it.
 5. It starts `mix phx.server` under `setsid`, logging to `$GF_RUN_DIR/server.log`.
 
-It is ready when `server.log` contains `Running GoodFlowsWeb.Endpoint` **and** `GET /users/log-in` returns 200. A cold compile can take a few minutes; launch waits up to 180 s.
+It is ready when `server.log` contains `Running GoodFlowsWeb.Endpoint` **and** `GET /users/log-in` returns 200. A cold compile can take a few minutes; launch waits up to 180 s. A launch that fails at any step, minting the `verify-cli` key included, stops its server, closes both browser sessions, drops its database, and removes its run folder (and `cli.env` with it), after printing the tail of the failing log.
 
 ## People and keys
 
@@ -91,7 +95,9 @@ $C browser screenshot "$GF_RUN_DIR/<feature>/<step>.png"
 
 `login` sets a 1280×800 viewport at 2x after the first `open`, since the session must exist before `set viewport` works. It fills `#login_form_password` and chooses `Log in only this time`, then waits until it leaves `/users/log-in` and the page has a `/users/log-out` link. It prints the landing URL: the page that sent the user to log in, or `/`.
 
-Use stable handles in this order: the element IDs the templates define (`#create-key-form`, `#token-display-modal`, `#revoke-confirm-modal-confirm`, `#api-keys`, `#login_form_password`), then ARIA role and name, then form field names (`input[name="api_key[name]"]`).
+Use stable handles in this order: the element IDs the templates define (`#create-key-form`, `#token-display-modal`, `#revoke-confirm-modal-confirm`, `#api-keys`, `#login_form_password`), then ARIA role and name, then form field names (`input[name="api_key[name]"]`). Take a handle from a template, a feature file, or `$C browser snapshot -i`; never invent an ID.
+
+The dashboard has two menus that are easy to confuse: the sidebar's account switcher, `#account-switcher`, and the header's `Your account` menu (Settings and `Log out`), which has no template ID. Reach the header menu with `$C browser find role button click --name "Your account"`.
 
 Two things on every dev page get in the way of clicks. Both were seen in proof runs:
 
@@ -131,20 +137,24 @@ $C finish pass "one-line summary"      # or fail / partial
 
 `record` takes a feature ID (a file name in `features/`) or a sub-feature ID from a file's `Sub-features` list, and refuses any other ID. `result` takes a scenario ID of the set; evidence paths are relative to the run folder and must exist. Recording a scenario again replaces its earlier result. A feature recorded more than once is failed when any of its drives failed.
 
-`finish` writes the `verify-run-notes/1` YAML front matter at the top of `run.md`, which `goodflows cr runs upload` reads: the set's path and SHA-256, the commit, branch, dirty flag and changed files, the start and finish times, one result per scenario of the set (a scenario with no `result` is `not_run`), one entry per driven feature, and the drift. Running `finish` again rewrites the front matter and the outcome. Check the folder before uploading it:
+`finish` writes the `verify-run-notes/1` YAML front matter at the top of `run.md`, which `goodflows cr runs upload` reads: the set's path and SHA-256, the commit, branch, dirty flag and changed files, the start and finish times, one result per scenario of the set (a scenario with no `result` is `not_run`), one entry per driven feature, and the drift. Running `finish` again rewrites the front matter and the outcome. For a run that graded a scenario set, `finish` also runs `goodflows cr validate "$GF_RUN_DIR"` and fails when it reports errors; fix them and finish again, then upload:
 
 ```bash
-goodflows cr validate "$GF_RUN_DIR"
 goodflows cr runs upload "$GF_RUN_DIR"
 ```
 
+A run launched without a scenario set is local evidence only: it has no `scenarios.md`, so `goodflows cr validate` fails with `has no scenarios.md` and it cannot be uploaded. `finish` says so instead of validating. To count a run toward a change request, write the set first and launch with `--scenarios`.
+
 Keep screenshots, ARIA snapshots (`$C browser snapshot -s '<selector>' > file.aria.txt`), API responses, and `db` output in per-feature folders. `server.log` and `ecto-setup.log` are already there.
+
+`.verify/` is gitignored, so a user or another thread cannot open files there. Before you show or send a screenshot, copy it to `.amp/in/artifacts/<feature>/` and use that absolute path. Build paths from `$GF_RUN_DIR` instead of retyping the run ID, which has a literal `T` between date and time.
 
 Proof standards:
 
 - Drive the real user path: dashboard clicks, API calls, and goodflows CLI commands. Do not call context functions with `mix run`, insert rows, or mint keys yourself. The seeded people and the `verify-cli` key are setup, not proof; a proof of the API keys feature creates its keys in the UI.
 - Capture the action and the resulting state: the form before submit, the modal or flash after, and a second view (a reloaded table, an API call, or a `db` row).
 - Check side effects next to what is visible: a key that shows `Revoked` must also return 401 from the API.
+- A refusal needs a second view too: after a rejected sign-in, open a protected page and see it redirect to `/users/log-in`. An error flash and no `Log out` link look the same for any signed-out visitor.
 - The dev server sends mail to the in-memory Swoosh mailbox at `$GF_URL/dev/mailbox`. That is the production mail boundary, so magic-link and registration mail is read there, never faked. Mailed links say `localhost`; open them with `127.0.0.1` so they use the browser session's cookies.
 - Never paste full `sk_` tokens into `run.md` or the reply. The run database is dropped at cleanup, so any captured token, `verify-cli` included, is dead afterwards. `cli.env` stays in the evidence folder under `.verify/`, which is never committed or uploaded.
 
@@ -154,7 +164,7 @@ Proof standards:
 $C cleanup
 ```
 
-It closes this run's browser sessions (both people's), sends TERM and then KILL to the server's process group (the one launch started under `setsid`, never anything matched by name), and drops the run database. It then appends a `Cleaned up` line to `run.md`. It never removes `.verify/`. Run it after failed attempts too. If the shell lost `RUN_ID`, pick it from `ls .verify/goodflows/` and `export RUN_ID=<id>` before cleaning up.
+It closes this run's browser sessions (both people's), sends TERM and then KILL to the server's process group (the one launch started under `setsid`, never anything matched by name), and drops the run database. It then appends a `Cleaned up` line to `run.md`. It never removes `.verify/`. Run it after failed attempts too. If the shell lost `RUN_ID`, pick it from `ls .verify/goodflows/` and `export RUN_ID=<id>` before cleaning up. `cleanup` refuses a folder with no `instance.env`, such as one left by a launch that was killed mid-way; it started no server, so delete that folder by hand.
 
 ## Helpers
 

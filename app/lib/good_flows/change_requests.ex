@@ -1144,8 +1144,9 @@ defmodule GoodFlows.ChangeRequests do
   an input.
 
   Once the head has claims, it first carries answers from the previous
-  head when both have the same `diff.patch_id` (`GoodFlows.Review.carry/4`),
-  so the verdict counts them.
+  head when both have the same `diff.patch_id`, or when the commits since
+  the previous head touch only goodflows docs and paths `policy` ignores
+  (`GoodFlows.Review.carry/5`), so the verdict counts them.
 
   Option `head_kind:` is the kind of the Git facts row the caller just
   stored for a new head; it is recorded on a transition and on spans
@@ -1190,7 +1191,7 @@ defmodule GoodFlows.ChangeRequests do
       computed_at: DateTime.utc_now()
     }
 
-    if claims, do: Review.carry(change_request, computed, items, facts)
+    if claims, do: Review.carry(change_request, computed, items, facts, policy)
 
     {verdict_state, review} =
       Items.resolve(verdict.state, items, Review.current_answers(change_request))

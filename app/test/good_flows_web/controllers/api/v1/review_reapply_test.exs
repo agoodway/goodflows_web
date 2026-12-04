@@ -125,7 +125,7 @@ defmodule GoodFlowsWeb.Api.V1.ReviewReapplyTest do
 
       assert Enum.all?(packet(ctx.sk_conn, ctx.slug, 1)["items"], &(&1["earlier_answer"] == nil))
 
-      at_h2!(ctx, ["README.md"])
+      at_h2!(ctx, ["app/other.py"])
       packet = packet(ctx.sk_conn, ctx.slug, 1)
       current = by_id(packet)
 
@@ -155,7 +155,7 @@ defmodule GoodFlowsWeb.Api.V1.ReviewReapplyTest do
 
     test "the most recent current answer at any other head is shown", ctx do
       {[first, _second], _answers} = approved_at_h1!(ctx)
-      at_h2!(ctx, ["README.md"])
+      at_h2!(ctx, ["app/other.py"])
 
       later =
         ctx.member_sk_conn
@@ -168,11 +168,11 @@ defmodule GoodFlowsWeb.Api.V1.ReviewReapplyTest do
         |> Map.fetch!("data")
 
       doc =
-        next_facts(sha(3), sha(2), ["README.md"],
+        next_facts(sha(3), sha(2), ["app/other.py"],
           patch_id: @r,
           before: [
             %{"sha" => sha(1), "parents" => [sha(0)], "changed_files" => @h1_files},
-            %{"sha" => sha(2), "parents" => [sha(1)], "changed_files" => [file("README.md")]}
+            %{"sha" => sha(2), "parents" => [sha(1)], "changed_files" => [file("app/other.py")]}
           ]
         )
 
@@ -190,7 +190,7 @@ defmodule GoodFlowsWeb.Api.V1.ReviewReapplyTest do
       assert {:ok, _} =
                Review.withdraw(Repo.one!(ChangeRequest), member_actor(ctx), first["id"], sha(1))
 
-      at_h2!(ctx, ["README.md"])
+      at_h2!(ctx, ["app/other.py"])
       current = by_id(packet(ctx.sk_conn, ctx.slug, 1))
 
       assert current[first["id"]]["earlier_answer"] == nil
@@ -225,7 +225,12 @@ defmodule GoodFlowsWeb.Api.V1.ReviewReapplyTest do
       {[first, second], _answers} = approved_at_h1!(ctx)
       h2 = next_facts(sha(2), sha(1), ["app/a.py"])
       report!(ctx, h2)
-      report!(ctx, next_facts(sha(3), sha(2), ["README.md"], patch_id: @r, before: h2["commits"]))
+
+      report!(
+        ctx,
+        next_facts(sha(3), sha(2), ["app/other.py"], patch_id: @r, before: h2["commits"])
+      )
+
       claims!(ctx.sk_conn, ctx.slug, 1, sha(3), open_claims())
 
       current = by_id(packet(ctx.sk_conn, ctx.slug, 1))
@@ -265,7 +270,7 @@ defmodule GoodFlowsWeb.Api.V1.ReviewReapplyTest do
     test "a location that names no path in the git facts gives item_paths_changed null", ctx do
       {[first, _second], _answers} = approved_at_h1!(ctx)
       [entry, other] = @left_open
-      at_h2!(ctx, ["README.md"], [%{entry | "location" => "the payments service"}, other])
+      at_h2!(ctx, ["app/other.py"], [%{entry | "location" => "the payments service"}, other])
 
       earlier = by_id(packet(ctx.sk_conn, ctx.slug, 1))[first["id"]]["earlier_answer"]
 
@@ -293,13 +298,13 @@ defmodule GoodFlowsWeb.Api.V1.ReviewReapplyTest do
         |> answer(ctx.slug, 1, item["id"], %{"head" => sha(1), "answer" => "approve"})
         |> json_response(201)
 
-      doc = git_facts(sha(2), files: files ++ [file("README.md")], patch_id: @q)
+      doc = git_facts(sha(2), files: files ++ [file("app/other.py")], patch_id: @q)
 
       doc = %{
         doc
         | "commits" => [
             %{"sha" => sha(1), "parents" => [sha(0)], "changed_files" => files},
-            %{"sha" => sha(2), "parents" => [sha(1)], "changed_files" => [file("README.md")]}
+            %{"sha" => sha(2), "parents" => [sha(1)], "changed_files" => [file("app/other.py")]}
           ]
       }
 
@@ -360,7 +365,7 @@ defmodule GoodFlowsWeb.Api.V1.ReviewReapplyTest do
     test "item_paths_changed is false and content_changed is true", ctx do
       {[first, second], _answers} = approved_at_h1!(ctx)
       [entry, other] = @left_open
-      at_h2!(ctx, ["README.md"], [%{entry | "location" => "app/b.py:5"}, other])
+      at_h2!(ctx, ["app/other.py"], [%{entry | "location" => "app/b.py:5"}, other])
 
       current = by_id(packet(ctx.sk_conn, ctx.slug, 1))
       moved = current[first["id"]]["earlier_answer"]
@@ -378,7 +383,7 @@ defmodule GoodFlowsWeb.Api.V1.ReviewReapplyTest do
       {[first, _second], _answers} = approved_at_h1!(ctx)
       [entry, other] = @left_open
 
-      at_h2!(ctx, ["README.md"], [%{entry | "location" => "app/c.py:5-9"}, other],
+      at_h2!(ctx, ["app/other.py"], [%{entry | "location" => "app/c.py:5-9"}, other],
         extra: ["app/c.py"]
       )
 
@@ -398,7 +403,7 @@ defmodule GoodFlowsWeb.Api.V1.ReviewReapplyTest do
         "changed_files" => @h1_files ++ [file("app/c.py")]
       }
 
-      at_h2!(ctx, ["README.md"], [%{entry | "location" => "app/c.py:5"}, other],
+      at_h2!(ctx, ["app/other.py"], [%{entry | "location" => "app/c.py:5"}, other],
         before: [h1_commit]
       )
 
@@ -411,7 +416,7 @@ defmodule GoodFlowsWeb.Api.V1.ReviewReapplyTest do
     test "content_changed is null when the earlier answer has no recorded content", ctx do
       {[first, _second], _answers} = approved_at_h1!(ctx)
       Repo.update_all(Answer, set: [content_digest: nil])
-      at_h2!(ctx, ["README.md"])
+      at_h2!(ctx, ["app/other.py"])
 
       earlier = by_id(packet(ctx.sk_conn, ctx.slug, 1))[first["id"]]["earlier_answer"]
       assert earlier["content_changed"] == nil
@@ -424,7 +429,7 @@ defmodule GoodFlowsWeb.Api.V1.ReviewReapplyTest do
       {[first, _second], _answers} = approved_at_h1!(ctx)
 
       doc =
-        next_facts(sha(2), sha(0x21), ["README.md"],
+        next_facts(sha(2), sha(0x21), ["app/other.py"],
           before: [%{"sha" => sha(0x21), "parents" => [sha(0)], "changed_files" => @h1_files}]
         )
 
@@ -442,7 +447,7 @@ defmodule GoodFlowsWeb.Api.V1.ReviewReapplyTest do
     test "201 with both answers in posted order, naming T's answers, and 2 of 2 cleared",
          ctx do
       {[first, second], [first_answer, second_answer]} = approved_at_h1!(ctx)
-      at_h2!(ctx, ["README.md"])
+      at_h2!(ctx, ["app/other.py"])
 
       data =
         ctx.sk_conn
@@ -485,7 +490,7 @@ defmodule GoodFlowsWeb.Api.V1.ReviewReapplyTest do
 
     test "a retry after a stored re-apply reads as answered_at_head", ctx do
       {[first, _second], _answers} = approved_at_h1!(ctx)
-      at_h2!(ctx, ["README.md"])
+      at_h2!(ctx, ["app/other.py"])
       body = %{"head" => sha(2), "item_ids" => [first["id"]]}
       _ = ctx.sk_conn |> reapply(ctx.slug, body) |> json_response(201)
 
@@ -500,7 +505,7 @@ defmodule GoodFlowsWeb.Api.V1.ReviewReapplyTest do
     test "the feed has one answer_recorded event per answer at H2 with reapplied_from_head H1",
          ctx do
       {[first, second], _answers} = approved_at_h1!(ctx)
-      at_h2!(ctx, ["README.md"])
+      at_h2!(ctx, ["app/other.py"])
       cursor = events(ctx.sk_conn, ctx.slug)["next_cursor"]
 
       _ =
@@ -559,7 +564,7 @@ defmodule GoodFlowsWeb.Api.V1.ReviewReapplyTest do
       assert carried_answer["channel"] == "carried"
 
       doc =
-        next_facts(sha(3), sha(2), ["README.md"],
+        next_facts(sha(3), sha(2), ["app/other.py"],
           patch_id: @r,
           before: carried["commits"]
         )
@@ -593,7 +598,7 @@ defmodule GoodFlowsWeb.Api.V1.ReviewReapplyTest do
     test "a re-applied answer carries on the next identical push, and a later answer replaces it",
          ctx do
       {[first, _second], _answers} = approved_at_h1!(ctx)
-      h2 = next_facts(sha(2), sha(1), ["README.md"])
+      h2 = next_facts(sha(2), sha(1), ["app/other.py"])
       report!(ctx, h2)
       claims!(ctx.sk_conn, ctx.slug, 1, sha(2), open_claims())
 
@@ -628,7 +633,7 @@ defmodule GoodFlowsWeb.Api.V1.ReviewReapplyTest do
   describe "scenario 4: one bad id stores nothing" do
     test "the second item's request_change is not re-applicable; 422 on item_ids[1]", ctx do
       {[first, second], _answers} = approved_at_h1!(ctx, [:approve, :request_change])
-      at_h2!(ctx, ["README.md"])
+      at_h2!(ctx, ["app/other.py"])
 
       current = by_id(packet(ctx.sk_conn, ctx.slug, 1))
       assert current[second["id"]]["earlier_answer"]["reapplicable"] == false
@@ -651,7 +656,7 @@ defmodule GoodFlowsWeb.Api.V1.ReviewReapplyTest do
 
     test "an id that is not an item at the head is 422 on its index", ctx do
       {[first, _second], _answers} = approved_at_h1!(ctx)
-      at_h2!(ctx, ["README.md"])
+      at_h2!(ctx, ["app/other.py"])
 
       errors =
         ctx.sk_conn
@@ -686,7 +691,7 @@ defmodule GoodFlowsWeb.Api.V1.ReviewReapplyTest do
       from(a in Answer, where: a.id == ^first_answer["id"])
       |> Repo.update_all(set: [account_user_id: nil, api_key_id: nil])
 
-      at_h2!(ctx, ["README.md"])
+      at_h2!(ctx, ["app/other.py"])
 
       assert by_id(packet(ctx.sk_conn, ctx.slug, 1))[first["id"]]["earlier_answer"][
                "reapplicable"
@@ -731,7 +736,7 @@ defmodule GoodFlowsWeb.Api.V1.ReviewReapplyTest do
         })
         |> json_response(201)
 
-      report!(ctx, next_facts(sha(2), sha(1), ["README.md"]))
+      report!(ctx, next_facts(sha(2), sha(1), ["app/other.py"]))
       claims!(ctx.sk_conn, ctx.slug, 1, sha(2), question.(["keep", "split"]))
 
       earlier = by_id(packet(ctx.sk_conn, ctx.slug, 1))[item["id"]]["earlier_answer"]
@@ -775,7 +780,7 @@ defmodule GoodFlowsWeb.Api.V1.ReviewReapplyTest do
         })
         |> json_response(201)
 
-      report!(ctx, next_facts(sha(2), sha(1), ["README.md"]))
+      report!(ctx, next_facts(sha(2), sha(1), ["app/other.py"]))
       claims!(ctx.sk_conn, ctx.slug, 1, sha(2), claims)
 
       assert [%{"answer" => "choose", "option" => "drop", "note" => "smaller"}] =
@@ -803,7 +808,7 @@ defmodule GoodFlowsWeb.Api.V1.ReviewReapplyTest do
         |> answer(ctx.slug, 1, item["id"], %{"head" => sha(1), "answer" => "approve"})
         |> json_response(201)
 
-      report!(ctx, next_facts(sha(2), sha(1), ["README.md"]))
+      report!(ctx, next_facts(sha(2), sha(1), ["app/other.py"]))
       claims!(ctx.sk_conn, ctx.slug, 1, sha(2), %{"cr" => 1})
 
       earlier = by_id(packet(ctx.sk_conn, ctx.slug, 1))[item["id"]]["earlier_answer"]
@@ -834,7 +839,7 @@ defmodule GoodFlowsWeb.Api.V1.ReviewReapplyTest do
         })
         |> json_response(201)
 
-      report!(ctx, next_facts(sha(2), sha(1), ["README.md"]))
+      report!(ctx, next_facts(sha(2), sha(1), ["app/other.py"]))
       claims!(ctx.sk_conn, ctx.slug, 1, sha(2), %{"cr" => 1})
 
       earlier = by_id(packet(ctx.sk_conn, ctx.slug, 1))[item["id"]]["earlier_answer"]
@@ -885,7 +890,7 @@ defmodule GoodFlowsWeb.Api.V1.ReviewReapplyTest do
     test "a withdrawn re-apply shows T's approval, is not re-applicable, and can be approved",
          ctx do
       {[first, _second], [first_answer, _]} = approved_at_h1!(ctx)
-      at_h2!(ctx, ["README.md"])
+      at_h2!(ctx, ["app/other.py"])
 
       _ =
         ctx.sk_conn
@@ -915,10 +920,14 @@ defmodule GoodFlowsWeb.Api.V1.ReviewReapplyTest do
   describe "scenario 6: re-apply after the head moved stores nothing" do
     test "409 with the current head in errors.head", ctx do
       {[first, second], _answers} = approved_at_h1!(ctx)
-      h2 = next_facts(sha(2), sha(1), ["README.md"])
+      h2 = next_facts(sha(2), sha(1), ["app/other.py"])
       report!(ctx, h2)
       claims!(ctx.sk_conn, ctx.slug, 1, sha(2), open_claims())
-      report!(ctx, next_facts(sha(3), sha(2), ["README.md"], patch_id: @r, before: h2["commits"]))
+
+      report!(
+        ctx,
+        next_facts(sha(3), sha(2), ["app/other.py"], patch_id: @r, before: h2["commits"])
+      )
 
       body =
         ctx.sk_conn
@@ -932,7 +941,7 @@ defmodule GoodFlowsWeb.Api.V1.ReviewReapplyTest do
 
     test "the head check comes after body validation and before the item ids", ctx do
       {_items, _answers} = approved_at_h1!(ctx)
-      at_h2!(ctx, ["README.md"])
+      at_h2!(ctx, ["app/other.py"])
 
       assert ctx.sk_conn
              |> reapply(ctx.slug, %{"head" => sha(1), "item_ids" => ["not-an-item"]})
@@ -952,7 +961,7 @@ defmodule GoodFlowsWeb.Api.V1.ReviewReapplyTest do
   describe "the reapply body and route rules" do
     test "invalid bodies are 422 and store nothing", ctx do
       {[first, _second], _answers} = approved_at_h1!(ctx)
-      at_h2!(ctx, ["README.md"])
+      at_h2!(ctx, ["app/other.py"])
       ids = Enum.map(1..201, &"open_items:#{&1}")
 
       for {body, key} <- [
@@ -976,7 +985,7 @@ defmodule GoodFlowsWeb.Api.V1.ReviewReapplyTest do
 
     test "200 ids are accepted by the body check", ctx do
       {_items, _answers} = approved_at_h1!(ctx)
-      at_h2!(ctx, ["README.md"])
+      at_h2!(ctx, ["app/other.py"])
       ids = Enum.map(1..200, &"open_items:#{&1}")
 
       errors =
@@ -991,7 +1000,7 @@ defmodule GoodFlowsWeb.Api.V1.ReviewReapplyTest do
 
     test "an over-long id is not an item at the head", ctx do
       {[first, _second], _answers} = approved_at_h1!(ctx)
-      at_h2!(ctx, ["README.md"])
+      at_h2!(ctx, ["app/other.py"])
       long = "open_items:" <> String.duplicate("x", 2_000)
 
       errors =
@@ -1008,7 +1017,7 @@ defmodule GoodFlowsWeb.Api.V1.ReviewReapplyTest do
 
     test "a closed change request is 409 without errors.head, before body validation", ctx do
       {[first, _second], _answers} = approved_at_h1!(ctx)
-      at_h2!(ctx, ["README.md"])
+      at_h2!(ctx, ["app/other.py"])
 
       _ =
         ctx.sk_conn
@@ -1029,7 +1038,7 @@ defmodule GoodFlowsWeb.Api.V1.ReviewReapplyTest do
 
     test "public keys are 403, other accounts and unknown numbers 404", ctx do
       {[first, _second], _answers} = approved_at_h1!(ctx)
-      at_h2!(ctx, ["README.md"])
+      at_h2!(ctx, ["app/other.py"])
       body = %{"head" => sha(2), "item_ids" => [first["id"]]}
 
       assert ctx.pk_conn |> reapply(ctx.slug, body) |> json_response(403)

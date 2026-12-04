@@ -77,6 +77,9 @@ cmd_launch() {
   branch_db="verify_$(date -u +%Y%m%d%H%M%S)"
   run_dir="$evidence_root/$run_id"
   mkdir -p "$run_dir/notes"
+  # Until the server is ready, any exit undoes the launch: a failed run leaves
+  # no folder, server, or database behind.
+  trap launch_failed EXIT
   grep -qxF '/.verify/' "$repo/.gitignore" 2>/dev/null || printf '/.verify/\n' >>"$repo/.gitignore"
   # The run's copy of the set, byte for byte: its SHA-256 is the set digest.
   [[ -n $set_file ]] && cp "$set_file" "$run_dir/scenarios.md"
@@ -107,6 +110,21 @@ cmd_launch() {
     echo "| --- | --- | --- | --- |"
   } >"$run_dir/run.md"
 
+  # Written before anything starts, so cleanup can undo whatever launch got to.
+  cat >"$run_dir/instance.env" <<ENV
+GF_PORT=$port
+GF_URL=http://127.0.0.1:$port
+GF_PID=
+GF_BRANCH_DB=$branch_db
+GF_DB=good_flows_${branch_db}_dev
+GF_SHA=$sha
+GF_BRANCH=$(git -C "$repo" branch --show-current || true)
+GF_DIRTY=$([[ $tree == dirty ]] && echo true || echo false)
+GF_STARTED_AT=$started_at
+GF_SET_PATH=$set_path
+GF_BROWSER_SESSION=verify-goodflows-$run_id
+ENV
+
   # A fresh database from nothing: create, migrate, seed. Explicit env vars
   # beat the .env files, so the default good_flows_dev database is untouched.
   echo "control-goodflows: creating, migrating, and seeding good_flows_${branch_db}_dev" >&2
@@ -135,24 +153,13 @@ cmd_launch() {
   (cd "$app" && exec env -u PHX_HOST BRANCH_DB="$branch_db" PORT="$port" MIX_ENV=dev \
     setsid mix phx.server) >"$run_dir/server.log" 2>&1 &
   local pid=$!
-  cat >"$run_dir/instance.env" <<ENV
-GF_PORT=$port
-GF_URL=http://127.0.0.1:$port
-GF_PID=$pid
-GF_BRANCH_DB=$branch_db
-GF_DB=good_flows_${branch_db}_dev
-GF_SHA=$sha
-GF_BRANCH=$(git -C "$repo" branch --show-current || true)
-GF_DIRTY=$([[ $tree == dirty ]] && echo true || echo false)
-GF_STARTED_AT=$started_at
-GF_SET_PATH=$set_path
-GF_BROWSER_SESSION=verify-goodflows-$run_id
-ENV
+  echo "GF_PID=$pid" >>"$run_dir/instance.env"
 
   for _ in $(seq 180); do
     kill -0 "$pid" 2>/dev/null || { tail -30 "$run_dir/server.log" >&2; die "server exited during startup"; }
     if grep -q 'Running GoodFlowsWeb.Endpoint' "$run_dir/server.log" &&
       [[ $(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/users/log-in") == 200 ]]; then
+      trap - EXIT
       echo "export RUN_ID=$run_id GF_URL=http://127.0.0.1:$port GF_RUN_DIR=$run_dir"
       echo "control-goodflows: ready at http://127.0.0.1:$port (pid $pid)" >&2
       return 0
@@ -160,6 +167,33 @@ ENV
     sleep 1
   done
   die "server not ready after 180s; see $run_dir/server.log"
+}
+
+launch_failed() {
+  if [[ -f "$run_dir/instance.env" ]]; then
+    # shellcheck source=/dev/null
+    source "$run_dir/instance.env"
+    teardown || true
+  fi
+  rm -rf "$run_dir"
+  echo "control-goodflows: launch failed; stopped what it started and removed $run_dir" >&2
+}
+
+# Stops the run's browser sessions (both people's) and server process group and drops its
+# database. Safe to repeat, and safe before the server or database exists.
+teardown() {
+  local s
+  for s in "$GF_BROWSER_SESSION" "$GF_BROWSER_SESSION-teammate"; do
+    agent-browser --session "$s" close >/dev/null 2>&1 || true
+  done
+  if [[ -n ${GF_PID:-} ]]; then
+    # setsid made the server a session and group leader: this kills only what
+    # launch started, including children that outlive the leader.
+    kill -TERM -- "-$GF_PID" 2>/dev/null || true
+    for _ in $(seq 20); do kill -0 -- "-$GF_PID" 2>/dev/null || break; sleep 0.5; done
+    kill -KILL -- "-$GF_PID" 2>/dev/null || true
+  fi
+  dropdb --if-exists --force "$GF_DB"
 }
 
 cmd_doctor() {
@@ -366,22 +400,18 @@ cmd_finish() {
     echo; echo "## Outcome"; echo; echo "- Finished: $(date -u +%Y-%m-%dT%H:%M:%SZ)"; echo "- Outcome: $outcome${2:+ — $2}"
   } >"$run_dir/run.md.new"
   mv "$run_dir/run.md.new" "$run_dir/run.md"
+  if [[ -f "$run_dir/scenarios.md" ]]; then
+    command -v goodflows >/dev/null || die "goodflows is not on PATH, so $run_dir cannot be validated"
+    goodflows cr validate "$run_dir" || die "$run_dir does not validate; fix what it lists and finish again"
+  else
+    echo "control-goodflows: no scenario set, so this run is local evidence only and cannot be uploaded" >&2
+  fi
 }
 
 cmd_cleanup() {
   load_run
-  local s
-  for s in "$GF_BROWSER_SESSION" "$GF_BROWSER_SESSION-teammate"; do
-    agent-browser --session "$s" close >/dev/null 2>&1 || true
-  done
-  if kill -0 "$GF_PID" 2>/dev/null; then
-    # setsid made the server a session and group leader: this kills only what launch started.
-    kill -TERM -- "-$GF_PID" 2>/dev/null || true
-    for _ in $(seq 20); do kill -0 "$GF_PID" 2>/dev/null || break; sleep 0.5; done
-    kill -KILL -- "-$GF_PID" 2>/dev/null || true
-  fi
-  dropdb --if-exists --force "$GF_DB"
-  echo "- Cleaned up: $(date -u +%Y-%m-%dT%H:%M:%SZ) (server stopped, $GF_DB dropped, browser session closed)" >>"$run_dir/run.md"
+  teardown
+  echo "- Cleaned up: $(date -u +%Y-%m-%dT%H:%M:%SZ) (server stopped, $GF_DB dropped with its verify-cli key, browser sessions closed)" >>"$run_dir/run.md"
   echo "control-goodflows: cleaned up; evidence kept in $run_dir" >&2
 }
 

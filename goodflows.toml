@@ -63,3 +63,17 @@ depends_on = ["compile"]
 name = "dialyzer"
 command = "mix dialyzer"
 depends_on = ["compile"]
+
+# Tests for the orb setup and the verify skill's control script, run with stub
+# commands. They need no app build, so they are not part of ci.
+#   goodflows run tooling
+[workflows.tooling.settings]
+workdir = "."   # relative to this file, not to [settings] workdir
+
+[[workflows.tooling.jobs]]
+name = "setup"
+command = "bash .agents/tests/setup.test.sh"
+
+[[workflows.tooling.jobs]]
+name = "control-goodflows"
+command = "bash .agents/tests/control-goodflows.test.sh"

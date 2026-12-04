@@ -27,25 +27,6 @@ if ((${#missing[@]})); then
   time sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${missing[@]}"
 fi
 
-# agoodway/goodflows is private, so anonymous release requests are 404. gh is
-# not signed in during setup, so it uses the token Amp's GitHub app connection
-# hands git for that repository.
-GH_TOKEN=$(printf 'protocol=https\nhost=github.com\npath=agoodway/goodflows.git\n\n' |
-  GIT_TERMINAL_PROMPT=0 git credential fill | sed -n 's/^password=//p')
-export GH_TOKEN
-goodflows_tag=$(gh release view --repo agoodway/goodflows --json tagName --jq .tagName)
-echo "Installing goodflows $goodflows_tag"
-if [[ "$(goodflows --version 2>/dev/null)" != "goodflows ${goodflows_tag#v}" ]]; then
-  asset="goodflows-$goodflows_tag-x86_64-unknown-linux-gnu.tar.gz"
-  download=$(mktemp -d)
-  gh release download "$goodflows_tag" --repo agoodway/goodflows \
-    --pattern "$asset" --pattern "$asset.sha256" --dir "$download"
-  (cd "$download" && sha256sum -c "$asset.sha256")
-  tar -xzf "$download/$asset" -C "$download" goodflows
-  sudo install -m 755 "$download/goodflows" /usr/local/bin/goodflows
-  rm -rf "$download"
-fi
-
 echo 'Preparing Elixir 1.19.4 and OTP 28.1.1'
 # Hex's Ubuntu 22.04 builds use the same OpenSSL 3 / ncurses 6 ABI as Debian 12 and 13.
 otp_home="$toolchains/otp-28.1.1"
@@ -129,5 +110,29 @@ time mix ecto.migrate
 time mix run priv/repo/seeds.exs
 time env MIX_ENV=test mix ecto.create
 time env MIX_ENV=test mix ecto.migrate
+
+# Last and best-effort: the app works without the CLI, so a missing credential
+# must not stop setup. agoodway/goodflows is private, so anonymous release
+# requests are 404. gh is not signed in during setup, so it uses the token
+# Amp's GitHub app connection hands git for that repository, when there is one.
+echo 'Installing the goodflows CLI'
+GH_TOKEN=$(printf 'protocol=https\nhost=github.com\npath=agoodway/goodflows.git\n\n' |
+  GIT_TERMINAL_PROMPT=0 git credential fill 2>/dev/null | sed -n 's/^password=//p') || GH_TOKEN=
+export GH_TOKEN
+if [[ -z $GH_TOKEN ]]; then
+  echo 'warning: no GitHub credential for agoodway/goodflows; skipping the goodflows CLI' >&2
+elif ! goodflows_tag=$(gh release view --repo agoodway/goodflows --json tagName --jq .tagName); then
+  echo 'warning: cannot read the agoodway/goodflows release; skipping the goodflows CLI' >&2
+elif [[ "$(goodflows --version 2>/dev/null)" != "goodflows ${goodflows_tag#v}" ]]; then
+  echo "Installing goodflows $goodflows_tag"
+  asset="goodflows-$goodflows_tag-x86_64-unknown-linux-gnu.tar.gz"
+  download=$(mktemp -d)
+  gh release download "$goodflows_tag" --repo agoodway/goodflows \
+    --pattern "$asset" --pattern "$asset.sha256" --dir "$download"
+  (cd "$download" && sha256sum -c "$asset.sha256")
+  tar -xzf "$download/$asset" -C "$download" goodflows
+  sudo install -m 755 "$download/goodflows" /usr/local/bin/goodflows
+  rm -rf "$download"
+fi
 
 echo 'GoodFlows orb setup ready'

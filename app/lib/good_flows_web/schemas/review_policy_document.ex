@@ -40,7 +40,17 @@ defmodule GoodFlowsWeb.Schemas.ReviewPolicyDocument do
         additionalProperties: false,
         properties: %{
           required_workflows: %Schema{type: :array, maxItems: 32, items: %Schema{type: :string}},
-          ignore_paths: %Schema{type: :array, maxItems: 100, items: %Schema{type: :string}}
+          ignore_paths: %Schema{
+            type: :array,
+            maxItems: 100,
+            items: %Schema{type: :string},
+            description:
+              "Globs of files that need no evidence. They also decide whether review " <>
+                "answers carry to a new head: answers carry across commits that touch only " <>
+                "these paths, the built-in ignore paths, goodflows/changes/** and " <>
+                "goodflows/specs/**, unless a `paths` glob whose outcome is not `ignore` " <>
+                "matches one of the files"
+          }
         }
       },
       claims: %Schema{

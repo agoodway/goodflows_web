@@ -244,6 +244,19 @@ defmodule GoodFlowsWeb.Api.V1.ReviewPolicyControllerTest do
       assert Enum.all?(list["data"], &(&1["builtin_ignore_paths"] == @builtin))
     end
 
+    test "the OpenAPI document says ignored paths also decide whether answers carry", ctx do
+      schemas = ctx.sk_conn |> get("/api/v1/openapi") |> json_response(200)
+      schemas = schemas["components"]["schemas"]
+
+      evidence =
+        schemas["ReviewPolicyDocument"]["properties"]["evidence"]["properties"]["ignore_paths"]
+
+      builtin = schemas["ReviewPolicyVersion"]["properties"]["builtin_ignore_paths"]
+
+      assert evidence["description"] =~ "review answers carry"
+      assert builtin["description"] =~ "review answers carry"
+    end
+
     test "a policy may also list them, and they do not count toward the 100-glob limit", ctx do
       slug = ctx.project.slug
       globs = Enum.map(1..98, &"docs/#{&1}/**") ++ @builtin

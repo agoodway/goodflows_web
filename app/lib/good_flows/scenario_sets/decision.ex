@@ -4,7 +4,12 @@ defmodule GoodFlows.ScenarioSets.Decision do
   request, with the membership and key that made it, the `note` (null for
   approvals), the time and the `channel` (`cli` for every decision made
   through the API, `dashboard` for one made signed in, `mcp` for one made
-  through an MCP client). The integer id
+  through an MCP client, `change` for a change approval). A change
+  approval also stores `change_id` and `change_version`, the stored change
+  version whose approved `qa-scenarios.md` it follows, and names that
+  version's pusher and key; both are null on every other decision, and
+  are copied rather than referenced, so they outlive the stored change.
+  The integer id
   orders decisions. Intent digests take decisions through the approval
   routes, the dashboard's QA panel and `scenario_set_approval` answers; diff digests only through `diff_set_weakened` answers. The
   digest names the source, since `source` is part of the hashed bytes.
@@ -23,6 +28,8 @@ defmodule GoodFlows.ScenarioSets.Decision do
     field :decision, :string
     field :note, :string
     field :channel, :string
+    field :change_id, :string
+    field :change_version, :integer
 
     belongs_to :change_request, ChangeRequest
     belongs_to :account_user, AccountUser
