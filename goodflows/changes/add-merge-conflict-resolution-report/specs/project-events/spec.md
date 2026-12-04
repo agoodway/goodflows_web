@@ -7,8 +7,8 @@ The feed SHALL record `merge_resolution_reported` in the transaction that stores
 ## MODIFIED Requirements
 
 ### Requirement: Events have a fixed shape
-Refs: D7
-Each event SHALL have `id` (its cursor), `type`, `number` (the change request number, or null when the event concerns none), `data`, `actor` and `inserted_at`. `actor` SHALL be null for server-made events, and otherwise `user_id`, `key_id` and `channel`: `key_id` and `channel` `cli` for an event caused by an API key; `key_id` null and `channel` `dashboard` for an event caused by a signed-in member in the dashboard; `key_id` null and `channel` `mcp` for an event caused by a member through an MCP client; and `channel` `carried` for the `answer_recorded` event of an answer carried to a new head, with the `user_id` and `key_id` of the request that reported that head. `channel` SHALL be the channel of the action that recorded the event, stored with the event when it is recorded, and null for an event recorded without one, including every event recorded before this field existed. An event with a stored `channel` SHALL keep a non-null `actor` after its member or key is deleted, with `user_id` or `key_id` null for what was deleted; an event without one whose member and key are both deleted keeps `actor` null. Webhook deliveries SHALL carry `channel` as part of the event, which they carry exactly as an `sk_` key reads it. `type` MUST be one of the types listed in this requirement's scenarios.
+Refs: D7, D21
+Each event SHALL have `id` (its cursor), `type`, `number` (the change request number, or null when the event concerns none), `data`, `actor` and `inserted_at`. `actor` SHALL be null for server-made events, and otherwise `user_id`, `key_id` and `channel`: `key_id` and `channel` `cli` for an event caused by an API key; `key_id` null and `channel` `dashboard` for an event caused by a signed-in member in the dashboard; `key_id` null and `channel` `mcp` for an event caused by a member through an MCP client; `channel` `carried` for the `answer_recorded` event of an answer carried to a new head, with the `user_id` and `key_id` of the request that reported that head; and `channel` `change` for the `scenario_set_approved` event of a change approval, with the `user_id` and `key_id` of the membership and key that pushed the change version. `channel` SHALL be the channel of the action that recorded the event, stored with the event when it is recorded, and null for an event recorded without one, including every event recorded before this field existed. An event with a stored `channel` SHALL keep a non-null `actor` after its member or key is deleted, with `user_id` or `key_id` null for what was deleted; an event without one whose member and key are both deleted keeps `actor` null. Webhook deliveries SHALL carry `channel` as part of the event, which they carry exactly as an `sk_` key reads it. `type` MUST be one of the types listed in this requirement's scenarios.
 
 #### Scenario: Event fields
 - **WHEN** a client reads a `verdict_changed` event for change request 42
@@ -31,7 +31,7 @@ Each event SHALL have `id` (its cursor), `type`, `number` (the change request nu
 - **THEN** the `answer_recorded` event has `number` `42` and `actor` with M's `user_id`, `key_id` null and `channel` `dashboard`
 
 ### Requirement: Each event type carries its change
-Refs: D6, D7
+Refs: D6, D7, D21
 The `data` of each event type SHALL hold the fields in this requirement's scenarios and no others. A `verdict_changed` event SHALL be written whenever a recompute changes anything the stored verdict shows: its state, head, policy version, reasons, scenarios, coverage, counted runs or review counts. A recompute that changes none of these MUST write no `verdict_changed` event.
 
 #### Scenario: State change
@@ -69,6 +69,10 @@ The `data` of each event type SHALL hold the fields in this requirement's scenar
 #### Scenario: Scenario set approved
 - **WHEN** digest `5e1c…` of change request 42's intent set is approved
 - **THEN** a `scenario_set_approved` event has `data` with `source` `intent` and `digest` `5e1c…`
+
+#### Scenario: Scenario set approved with the change
+- **WHEN** digest `5e1c…` of change request 42's intent set is approved through version 3 of change `add-x`
+- **THEN** a `scenario_set_approved` event has `data` with `source` `intent`, `digest` `5e1c…`, `via` `change`, `change_id` `add-x` and `change_version` `3`
 
 #### Scenario: Scenario set rejected
 - **WHEN** digest `5e1c…` of change request 42's intent set is rejected with note `S2 tests the wrong path`, through the rejection call or a `reject` answer

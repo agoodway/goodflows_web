@@ -140,6 +140,12 @@ decisions:
     by: user
     why: "tbrewer on CR #34 (answer to Q4): an arbitrary key could carry a submitted value or an unbounded string into the error map."
     rejected: ["leave the requirement as written"]
+  - id: D21
+    question: What do this change's MODIFIED project-events requirements keep from add-change-approved-intent-sets, which landed on main while this change was built?
+    answer: "Its text: the change channel on scenario_set_approved and the 'Scenario set approved with the change' scenario, next to this change's additions."
+    by: agent
+    why: "Found while building: after rebasing onto 043a9c5, the MODIFIED copies of 'Events have a fixed shape' and 'Each event type carries its change' still held the older durable text, so archiving would have reverted that change's requirements. This keeps both changes' text and changes no behavior of this change."
+    rejected: []
 left_to_builder:
   - "Allowing release_reason needs_review wherever lease release reasons are constrained in storage."
   - "Storage of the resolution and how it links to the lease and change request, as long as 'applies' can be read in the verdict's recompute without a query per path."
