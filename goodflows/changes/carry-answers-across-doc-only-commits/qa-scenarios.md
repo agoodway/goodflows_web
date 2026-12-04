@@ -2,7 +2,7 @@
 format: qa-scenarios/2
 source: intent
 change: "carry-answers-across-doc-only-commits"
-specs: uncommitted
+specs: af18953
 review: null
 scenarios:
   - id: 1
