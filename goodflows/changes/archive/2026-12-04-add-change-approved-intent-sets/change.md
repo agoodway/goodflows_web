@@ -1,7 +1,7 @@
 ---
 format: goodflows-change/1
 id: add-change-approved-intent-sets
-status: approved
+status: archived
 size: project
 door: one_way
 capabilities: [qa-scenario-sets, project-events, change-request-dashboard]

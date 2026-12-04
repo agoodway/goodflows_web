@@ -22,8 +22,7 @@ files:
   "app/test/good_flows_web/controllers/api/v1/openapi_test.exs": 3ad3c12debc02dcb36c9ba847b1e86d60055e2a4549e091c35a32892b4e4dae6
   "app/test/good_flows_web/controllers/api/v1/scenario_set_controller_test.exs": 1504dc052e5037b570043729c51ec662d9be2bc5543802774c4144b37805d9b2
   "app/test/good_flows_web/live/change_request_live_test.exs": e656d133be2626ff7e81cf740377140fff56e92e2f021eb5686a76b0e5223294
-open:
-  - "A change approval follows the approved change's bytes (uploader trace) | question | .goodflows/build/add-change-approved-intent-sets/gs-review-1.md | On a duplicate upload with approval: change, no scenario_set_uploaded event is written, so nothing records which key triggered the change approval (the decision and event name only the pusher, per D3). Add the uploader's key to the change approval's scenario_set_approved event data (e.g. requested_by_key_id), a wire field? | Recommend: no for this change; the key can only approve bytes an approved change holds under the approver policy, and adding it later is additive"
+open: []
 ---
 
 # Verification: add-change-approved-intent-sets
@@ -44,3 +43,5 @@ At close, `goodflows change validate` passed with 0 errors. `goodflows run ci --
 ## Not verified
 
 No verifier reported a check as not_verified.
+
+The open uploader-trace question was settled by tbrewer on 2026-12-04: no uploader field in this change.
