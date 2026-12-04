@@ -173,9 +173,15 @@ defmodule GoodFlowsWeb.FallbackController do
   end
 
   def call(conn, {:error, {:coded_conflict, error, extra}}) when is_map(extra) do
+    detail =
+      if conn.private[:phoenix_controller] == GoodFlowsWeb.Api.V1.MergeLeaseController and
+           action_name(conn) == :resolution,
+         do: resolution_conflict_detail(error),
+         else: conflict_detail(error)
+
     conn
     |> put_status(:conflict)
-    |> json(%{errors: Map.merge(%{detail: conflict_detail(error), error: error}, extra)})
+    |> json(%{errors: Map.merge(%{detail: detail, error: error}, extra)})
   end
 
   def call(conn, {:error, :invalid_transition}) do
@@ -356,4 +362,21 @@ defmodule GoodFlowsWeb.FallbackController do
   defp conflict_detail("not_editable"), do: "Only draft and open change requests can change"
   defp conflict_detail("parent_not_merged"), do: "The parent change request is not merged"
   defp conflict_detail("lease_held"), do: "The change request holds a merge lease"
+
+  defp conflict_detail("needs_review"),
+    do:
+      "The change request's verdict needs review, so the lease was released. " <>
+        "Get its review items answered, then acquire the lease again"
+
+  defp resolution_conflict_detail("stale_head"),
+    do:
+      "The lease was acquired at an older head; acquire a lease at the current head, " <>
+        "then report the resolution again"
+
+  defp resolution_conflict_detail("lease_not_active"),
+    do:
+      "The lease is unknown, released or expired; acquire a new lease, merge again " <>
+        "and report the resolution under it"
+
+  defp resolution_conflict_detail(error), do: conflict_detail(error)
 end

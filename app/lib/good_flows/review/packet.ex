@@ -22,6 +22,7 @@ defmodule GoodFlows.Review.Packet do
   alias GoodFlows.FeatureIndex
   alias GoodFlows.FeatureIndex.Version, as: IndexVersion
   alias GoodFlows.JsonDocument
+  alias GoodFlows.MergeLeases
   alias GoodFlows.Projects.Project
   alias GoodFlows.Repo
   alias GoodFlows.Review.{Answer, Items}
@@ -488,6 +489,20 @@ defmodule GoodFlows.Review.Packet do
     %{paths: paths, feature_index_version: inputs.verdict.coverage["version"]}
   end
 
+  defp data(%{kind: "merge_conflict_resolved", subject: [scope, _key | paths]}, inputs) do
+    resolved = Map.put(resolution_data(inputs.change_request), :paths, paths)
+
+    case scope do
+      "feature:" <> id ->
+        version = index_version(inputs)
+        feature = version && Enum.find(version.features, &(&1["id"] == id))
+        Map.merge(resolved, %{id: id, title: feature && feature["title"]})
+
+      glob ->
+        Map.put(resolved, :glob, glob)
+    end
+  end
+
   defp data(%{kind: "undriven_feature", subject: [id]}, inputs) do
     feature =
       case index_version(inputs) do
@@ -517,6 +532,22 @@ defmodule GoodFlows.Review.Packet do
       end
 
     %{id: id, title: feature && feature["title"], paths: Enum.sort(paths)}
+  end
+
+  # A merged change request keeps the resolution that applied at merge on its
+  # merge record; applying_resolution/1 returns nil once it merged.
+  defp resolution_data(%{state: "merged", merged_resolution: %{} = resolution}),
+    do: %{
+      commit: resolution["commit"],
+      base: resolution["base"],
+      patch_id: resolution["patch_id"]
+    }
+
+  defp resolution_data(change_request) do
+    case MergeLeases.applying_resolution(change_request) do
+      nil -> %{commit: nil, base: nil, patch_id: nil}
+      resolution -> Map.take(resolution, [:commit, :base, :patch_id])
+    end
   end
 
   defp index_version(inputs) do

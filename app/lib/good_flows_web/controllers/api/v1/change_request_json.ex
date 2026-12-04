@@ -134,7 +134,9 @@ defmodule GoodFlowsWeb.Api.V1.ChangeRequestJSON do
       merged_without_mergeable_verdict: change_request.merged_without_mergeable_verdict,
       merged_without_lease: change_request.merged_without_lease,
       head_count: change_request.merged_head_count,
-      fix_iterations: change_request.merged_fix_iterations
+      fix_iterations: change_request.merged_fix_iterations,
+      conflict_resolved: change_request.merged_conflict_resolved,
+      resolution: change_request.merged_resolution
     }
   end
 

@@ -37,6 +37,8 @@ defmodule GoodFlowsWeb.Schemas.ReviewItem do
       `max_changed_lines`
     - `unmapped_area`: `paths`, `feature_index_version`
     - `undriven_feature`: `id`, `title`, `paths`
+    - `merge_conflict_resolved`: `glob`, or the feature's `id` and `title`, the matched
+      resolved `paths`, and the resolution's `commit`, `base` and `patch_id`
 
     Each artifact has `id`, `content_type`, `size`, `url` and `expires_at` (a GET URL
     presigned on this read, valid 15 minutes; null without object storage) and
@@ -50,7 +52,7 @@ defmodule GoodFlowsWeb.Schemas.ReviewItem do
         type: :string,
         enum: ~w(scenario_set_approval diff_only_set diff_set_weakened failed_scenario not_run
           spec_gap one_way_door unproven_claim open_item question sensitive_path size
-          unmapped_area undriven_feature)
+          unmapped_area undriven_feature merge_conflict_resolved)
       },
       rule: %Schema{type: :string},
       subject: %Schema{type: :array, items: %Schema{type: :string}},

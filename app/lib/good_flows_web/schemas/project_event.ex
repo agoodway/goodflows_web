@@ -37,7 +37,11 @@ defmodule GoodFlowsWeb.Schemas.ProjectEvent do
     - `lease_acquired`, `lease_renewed`, `lease_expired`: `lease_id`, `target_branch`,
       `expires_at` (the lease's expiry after the change; `actor` is null for expiry)
     - `lease_released`: `lease_id`, `target_branch`, `expires_at`, `release_reason`
-      (`released`, `merged` or `closed`)
+      (`released`, `merged`, `closed`, or `needs_review` for a heartbeat while the verdict
+      needs review)
+    - `merge_resolution_reported`: `lease_id`, `target_branch`, `base`, `commit`,
+      `path_count` (a lease holder reported a new or changed merge conflict resolution;
+      `base` is the lease's base, `commit` the resolution's merge commit)
     - `defect_recorded`: `defect_id`, `commit`, `attribution`, `severity`, `ticket`
       (`number` is the attributed change request, or null)
     - `workflow_run_stored`: `run_id`, `workflow`, `outcome`, `commit` (one per `draft` or
@@ -73,7 +77,7 @@ defmodule GoodFlowsWeb.Schemas.ProjectEvent do
           scenario_set_uploaded scenario_set_approved scenario_set_rejected answer_recorded
           answer_withdrawn
           task_created task_completed policy_version_created lease_acquired lease_renewed
-          lease_expired lease_released defect_recorded workflow_run_stored verify_run_stored
+          lease_expired lease_released merge_resolution_reported defect_recorded workflow_run_stored verify_run_stored
           change_pushed change_deleted)
       },
       number: %Schema{type: :integer, nullable: true, description: "Change request number"},

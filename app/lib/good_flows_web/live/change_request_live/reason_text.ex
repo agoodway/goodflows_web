@@ -11,7 +11,10 @@ defmodule GoodFlowsWeb.ChangeRequestLive.ReasonText do
   `head`, `target` (the target branch), `names` (scenario names by set
   source and id), `claims` (the claims front matter or nil), `item_ids`
   (review item ids on the page), `evidence?` (whether the QA scenarios
-  and Workflow runs panels are on the page) and `parent_path`.
+  and Workflow runs panels are on the page), `parent_path`,
+  `resolution_commit` (the merged commit of the conflict resolution that
+  applies, or applied at merge, or nil) and `leased?` (whether the change
+  request holds a merge lease).
   """
 
   alias GoodFlows.Review.Items
@@ -32,7 +35,8 @@ defmodule GoodFlowsWeb.ChangeRequestLive.ReasonText do
     "unmapped_area" => {"changed file without a feature", "changed files without a feature"},
     "undriven_feature" =>
       {"changed feature without a verification run",
-       "changed features without a verification run"}
+       "changed features without a verification run"},
+    "merge_conflict_resolved" => {"resolved merge conflict", "resolved merge conflicts"}
   }
 
   # Rules that are review items when their outcome is needs_review. When a
@@ -40,7 +44,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.ReasonText do
   # same nouns as the review items.
   @item_rules ~w(diff_only_set diff_set_weakened spec_gap one_way_door unmapped_area
                  undriven_feature should_failed should_not_run proof_below_minimum path_match
-                 max_changed_files max_changed_lines open_items)
+                 max_changed_files max_changed_lines open_items merge_conflict_resolved)
 
   @type phrase :: %{text: String.t(), href: String.t() | nil}
   @type sentence :: %{text: String.t(), link: %{label: String.t(), href: String.t()} | nil}
@@ -109,6 +113,23 @@ defmodule GoodFlowsWeb.ChangeRequestLive.ReasonText do
       for(
         [name] <- subjects(reasons),
         do: phrase("The #{name} workflow failed", workflow(name, ctx))
+      )
+
+  defp rule_phrases("merge_result_workflow_missing", reasons, ctx),
+    do:
+      for(
+        [name] <- subjects(reasons),
+        do:
+          phrase(
+            "The #{name} workflow #{t(ctx, "has", "had")} not finished on the resolved merge commit"
+          )
+      )
+
+  defp rule_phrases("merge_result_workflow_failed", reasons, _ctx),
+    do:
+      for(
+        [name] <- subjects(reasons),
+        do: phrase("The #{name} workflow failed on the resolved merge commit")
       )
 
   defp rule_phrases("scenario_results_missing", reasons, ctx),
@@ -247,6 +268,46 @@ defmodule GoodFlowsWeb.ChangeRequestLive.ReasonText do
         "Workflow runs",
         workflow(name, ctx)
       )
+
+  defp text("merge_result_workflow_missing", [name], _reason, ctx),
+    do:
+      line(
+        "The #{name} workflow #{t(ctx, "has", "had")} not finished a run on #{resolved_commit(ctx)}." <>
+          missing_workflow_next_step(name, ctx)
+      )
+
+  defp text("merge_result_workflow_failed", [name], _reason, ctx),
+    do:
+      line(
+        "The #{name} workflow failed on #{resolved_commit(ctx)}." <>
+          failed_workflow_next_step(name, ctx)
+      )
+
+  defp text("merge_conflict_resolved", [scope, _key | paths], reason, ctx) do
+    where =
+      case scope do
+        "feature:" <> id -> "in the feature #{id}, which a counted verification run drove"
+        glob -> "matching #{glob}"
+      end
+
+    next =
+      cond do
+        ctx.merged? ->
+          ""
+
+        reason["outcome"] == "blocked" ->
+          " The policy blocks a resolution there: merge #{ctx.target} into the branch " <>
+            "and push, so the conflict is resolved at a new head."
+
+        true ->
+          " A person must approve the resolution before it merges."
+      end
+
+    line(
+      "Resolving the merge conflict #{t(ctx, "changes", "changed")} files #{where}: " <>
+        "#{Enum.join(paths, ", ")}." <> next
+    )
+  end
 
   defp text("scenario_results_missing", [source], _reason, ctx),
     do:
@@ -454,6 +515,31 @@ defmodule GoodFlowsWeb.ChangeRequestLive.ReasonText do
 
   defp commit(ctx),
     do: "#{t(ctx, "the latest commit", "the merged commit")}, #{short(ctx.head)}"
+
+  defp resolved_commit(%{resolution_commit: commit}) when is_binary(commit),
+    do: "the resolved merge commit, #{short(commit)}"
+
+  defp resolved_commit(_ctx), do: "the resolved merge commit"
+
+  defp missing_workflow_next_step(_name, %{merged?: true}), do: ""
+
+  defp missing_workflow_next_step(_name, %{leased?: false}),
+    do:
+      " Acquire the merge lease again to merge afresh; " <>
+        "the resolution is dropped and must be reported again."
+
+  defp missing_workflow_next_step(name, _ctx), do: " Run #{name} on that commit, then merge."
+
+  defp failed_workflow_next_step(_name, %{merged?: true}), do: ""
+
+  defp failed_workflow_next_step(_name, %{leased?: false}),
+    do:
+      " Acquire the merge lease again, fix the resolution in a new merge commit " <>
+        "and report it again."
+
+  defp failed_workflow_next_step(name, _ctx),
+    do:
+      " Fix the resolution in a new merge commit, run #{name} on it and report the resolution again."
 
   defp short(sha), do: String.slice(sha, 0, 7)
 

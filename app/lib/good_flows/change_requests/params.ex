@@ -10,12 +10,14 @@ defmodule GoodFlows.ChangeRequests.Params do
   workflow-run `links` shape. Merge accepts only `merged_commit` (40 or 64
   lowercase hex characters), `target_branch` and an optional string
   `lease_id`. A lease acquire accepts only `head` and `base` (SHAs), a
+  merge resolution report only `commit`, `paths` and `patch_id`, a
   parent link only `number` (a positive integer), a dependencies update
   only `change_ids` (at most 50 distinct `change_id` slugs) and a
   retarget only `target_branch`. Values are never rewritten. Errors are
   rendered by `GoodFlows.DocumentErrors`.
   """
 
+  alias GoodFlows.ChangeRequests.GitFactsValidator
   alias GoodFlows.DocumentErrors
   alias GoodFlows.TestReports.Shape
   alias GoodFlows.WorkflowRuns.Validator, as: RunValidator
@@ -96,6 +98,51 @@ defmodule GoodFlows.ChangeRequests.Params do
     with :ok <- check(body, {:object, %{"head" => sha_spec(), "base" => sha_spec()}}),
          do: {:ok, %{head: body["head"], base: body["base"]}}
   end
+
+  @doc """
+  Validates a merge resolution report body: exactly `commit` (a SHA),
+  `paths` (1 to #{GitFactsValidator.max_files()} unique paths under the
+  git-facts path rule) and `patch_id` (a SHA or null). Any other key gets
+  its own error, named by the key when the key is a plain name. Returns
+  the paths sorted.
+  """
+  @spec resolution(term()) ::
+          {:ok, %{commit: String.t(), paths: [String.t()], patch_id: String.t() | nil}}
+          | {:error, {:invalid_body, DocumentErrors.errors()}}
+  def resolution(body) do
+    spec =
+      {:object,
+       %{
+         "commit" => sha_spec(),
+         "paths" =>
+           {:list, GitFactsValidator.path_spec(), max: GitFactsValidator.max_files(), min: 1},
+         "patch_id" => {:nullable, sha_spec()}
+       }}
+
+    with :ok <- check_resolution(body, spec) do
+      paths = body["paths"]
+
+      if length(Enum.uniq(paths)) == length(paths),
+        do: {:ok, %{commit: body["commit"], paths: Enum.sort(paths), patch_id: body["patch_id"]}},
+        else: {:error, {:invalid_body, %{"paths" => ["must not list a path twice"]}}}
+    end
+  end
+
+  @resolution_keys ~w(commit paths patch_id)
+
+  defp check_resolution(body, spec) when is_map(body) do
+    unknown =
+      for key <- body |> Map.keys() |> Enum.sort(),
+          key not in @resolution_keys,
+          do: {[key], "is not allowed; send only commit, paths and patch_id"}
+
+    case Shape.check(Map.take(body, @resolution_keys), spec, []) ++ unknown do
+      [] -> :ok
+      errors -> {:error, {:invalid_body, DocumentErrors.render(errors)}}
+    end
+  end
+
+  defp check_resolution(body, spec), do: check(body, spec)
 
   @doc "Validates a parent link body."
   @spec parent(term()) ::

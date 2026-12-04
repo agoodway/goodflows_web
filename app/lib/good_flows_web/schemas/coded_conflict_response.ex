@@ -18,7 +18,12 @@ defmodule GoodFlowsWeb.Schemas.CodedConflictResponse do
     - `slot_taken`: another lease holds the slot; `holder` names its change request and
       expiry, never its lease ID; it is absent when the slot kept changing during
       the acquire and its final slot has no live lease (acquire)
-    - `lease_not_active`: the lease ID is unknown, released or expired (heartbeat, release)
+    - `stale_head` also answers a resolution report whose lease head is no longer the
+      change request's head, with the current `head` (resolution)
+    - `lease_not_active`: the lease ID is unknown, released or expired (heartbeat, release,
+      resolution)
+    - `needs_review`: the verdict needs review, so the heartbeat released the lease; get the
+      review items answered, then acquire again (heartbeat)
     - `not_editable`: the change request is not `draft` or `open` (parent, retarget), or its
       parent link kept changing during the retarget (retarget)
     - `parent_not_merged`: the parent is not merged yet (retarget)
@@ -35,7 +40,7 @@ defmodule GoodFlowsWeb.Schemas.CodedConflictResponse do
           error: %Schema{
             type: :string,
             enum: ~w(not_open stale_head not_mergeable slot_taken lease_not_active
-              not_editable parent_not_merged lease_held)
+              needs_review not_editable parent_not_merged lease_held)
           },
           head: %Schema{type: :string, nullable: true},
           state: %Schema{type: :string, enum: ~w(pending blocked needs_review)},

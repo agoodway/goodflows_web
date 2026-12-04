@@ -33,12 +33,13 @@ defmodule GoodFlows.Review.Items do
     "proof_below_minimum" => "unproven_claim",
     "path_match" => "sensitive_path",
     "max_changed_files" => "size",
-    "max_changed_lines" => "size"
+    "max_changed_lines" => "size",
+    "merge_conflict_resolved" => "merge_conflict_resolved"
   }
 
   @item_kinds ~w(scenario_set_approval diff_only_set diff_set_weakened failed_scenario not_run
                  spec_gap one_way_door unproven_claim open_item question sensitive_path size
-                 unmapped_area undriven_feature)
+                 unmapped_area undriven_feature merge_conflict_resolved)
 
   @clearing ~w(approve choose)
   @requesting ~w(request_change reject)

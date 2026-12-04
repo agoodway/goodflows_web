@@ -19,11 +19,32 @@ defmodule GoodFlows.Review.ItemsTest do
           {"proof_below_minimum", "unproven_claim"},
           {"path_match", "sensitive_path"},
           {"max_changed_files", "size"},
-          {"max_changed_lines", "size"}
+          {"max_changed_lines", "size"},
+          {"merge_conflict_resolved", "merge_conflict_resolved"}
         ] do
       assert [%{kind: ^kind, rule: ^rule, answers: ["approve", "request_change"]}] =
                Items.build([reason(rule, "needs_review", ["x"])], nil)
     end
+  end
+
+  test "a resolution's reasons are items only when they need review" do
+    needs_review = reason("merge_conflict_resolved", "needs_review", ["g/**", "p", "g/a"])
+
+    reasons = [
+      needs_review,
+      reason("merge_conflict_resolved", "blocked", ["h/**", "p", "h/a"]),
+      reason("merge_result_workflow_missing", "pending", ["ci"]),
+      reason("merge_result_workflow_failed", "blocked", ["ci"])
+    ]
+
+    assert [%{kind: "merge_conflict_resolved", subject: ["g/**", "p", "g/a"]}] =
+             Items.build(reasons, nil)
+
+    assert "merge_conflict_resolved" in Items.kinds()
+    assert {[%{"rule" => "merge_result_workflow_missing"}], blocked} = Items.context(reasons)
+
+    assert Enum.map(blocked, & &1["rule"]) ==
+             ~w(merge_conflict_resolved merge_result_workflow_failed)
   end
 
   test "diff_set_weakened is one item per weakened Must, answered approve or reject" do

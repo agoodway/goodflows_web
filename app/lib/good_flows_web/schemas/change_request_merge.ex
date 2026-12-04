@@ -21,7 +21,9 @@ defmodule GoodFlowsWeb.Schemas.ChangeRequestMerge do
       :merged_without_mergeable_verdict,
       :merged_without_lease,
       :head_count,
-      :fix_iterations
+      :fix_iterations,
+      :conflict_resolved,
+      :resolution
     ],
     properties: %{
       merged_commit: %Schema{type: :string},
@@ -51,6 +53,27 @@ defmodule GoodFlowsWeb.Schemas.ChangeRequestMerge do
         description:
           "Head changes of kind fast_forward or rewrite away from a head whose verdict was " <>
             "blocked or needs_review; null when part of the history predates the count"
+      },
+      conflict_resolved: %Schema{
+        type: :boolean,
+        nullable: true,
+        description:
+          "True when a reported merge conflict resolution applied at merge, false otherwise; " <>
+            "null for a merge recorded before it existed"
+      },
+      resolution: %Schema{
+        type: :object,
+        nullable: true,
+        description:
+          "The resolution that applied at merge, or null. Its commit can differ from " <>
+            "merged_commit.",
+        required: [:commit, :base, :paths, :patch_id],
+        properties: %{
+          commit: %Schema{type: :string},
+          base: %Schema{type: :string},
+          paths: %Schema{type: :array, items: %Schema{type: :string}},
+          patch_id: %Schema{type: :string, nullable: true}
+        }
       }
     }
   })
