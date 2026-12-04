@@ -29,8 +29,8 @@ A `git-facts/1` document MUST contain only `format` (`git-facts/1`), `head`, `ta
 - **THEN** the API responds `200`, stores nothing, and `H2` still has no fingerprint
 
 ### Requirement: Git facts are reported once per head and target branch
-Refs: D5
-`POST .../change-requests/:number/git-facts` SHALL accept one `git-facts/1` document per head and `target.branch` of a `draft` or `open` change request. A first report MUST respond `201` and make its head current. An equal report (same canonical JSON digest, or differing from the stored report only by having or lacking `diff.patch_id` or `blob` on file entries, whose stored values stay) MUST respond `200`, store nothing, and make its head current again. Any other different report for a stored pair, including one whose `blob` on an entry has another value, MUST respond `409`. The verdict MUST use only the report for the current head and `target_branch`.
+Refs: D5, D10
+`POST .../change-requests/:number/git-facts` SHALL accept one `git-facts/1` document per head and `target.branch` of a `draft` or `open` change request. A first report MUST respond `201` and make its head current. An equal report (same canonical JSON digest, or differing from the stored report only by having or lacking `diff.patch_id` or `blob` on file entries, whose stored values stay) MUST respond `200`, store nothing, and make its head current again. Any other different report for a stored pair, including one whose `blob` on an entry has another value, MUST respond `409`. The verdict MUST use only the report for the current head and `target_branch`. A server without this equality rule (after a rollback) answers `409` to a re-report of a head stored with `blob`, until the rule is deployed again.
 
 #### Scenario: First report
 - **WHEN** a client reports Git facts for head `H1` on a `draft` change request
@@ -61,8 +61,8 @@ Refs: D5
 - **THEN** the API responds `409` and stores nothing
 
 ### Requirement: Git facts file entries are validated
-Refs: D1, G2, A2
-Each commit MUST contain only `sha`, `parents` (a nonempty array of SHAs) and `changed_files`. Each file entry in `changed_files` and `diff.files` MUST contain `path`, `status` (`added`, `modified`, `deleted`, `renamed`, `copied` or `type_changed`), and nonnegative integer `additions` and `deletions`, and MAY contain `blob`. `old_path` MUST be present for `renamed` and `copied` and absent otherwise. `blob`, when present, MUST be 40 or 64 lowercase hex characters, the git object id of the file at `head` for a `diff.files` entry and at that commit for a `changed_files` entry, and MUST be absent when `status` is `deleted`. Any other key on a file entry MUST return `422` with `has an unknown field` on that entry, as before. Paths MUST be 1 to 4,096 bytes, relative, without control characters, and unique within a list. The OpenAPI document SHALL describe `blob`.
+Refs: D1, G2, A2, D9
+Each commit MUST contain only `sha`, `parents` (a nonempty array of SHAs) and `changed_files`. Each file entry in `changed_files` and `diff.files` MUST contain `path`, `status` (`added`, `modified`, `deleted`, `renamed`, `copied` or `type_changed`), and nonnegative integer `additions` and `deletions`, and MAY contain `blob`. `old_path` MUST be present for `renamed` and `copied` and absent otherwise. `blob`, when present, MUST be 40 or 64 lowercase hex characters, the git object id of the file at `head` for a `diff.files` entry and at that commit for a `changed_files` entry, and MUST be absent when `status` is `deleted`. `blob` is absent for submodules, and the server does not check this. Any other key on a file entry MUST return `422` with `has an unknown field` on that entry, as before. Paths MUST be 1 to 4,096 bytes, relative, without control characters, and unique within a list. The OpenAPI document SHALL describe `blob`.
 
 #### Scenario: Rename without old path
 - **WHEN** a `diff.files` entry has `status` `renamed` and no `old_path`

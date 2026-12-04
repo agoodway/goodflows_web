@@ -1055,4 +1055,196 @@ defmodule GoodFlowsWeb.Api.V1.ReviewReapplyTest do
       assert answers_at(sha(2)) == 0
     end
   end
+
+  describe "sensitive path items keyed on file blobs" do
+    @glob "app/priv/repo/migrations/**"
+    @mig_a "app/priv/repo/migrations/20261201_a.exs"
+    @mig_b "app/priv/repo/migrations/20261202_a.exs"
+    @blob_x String.duplicate("d4", 20)
+    @blob_y String.duplicate("e5", 20)
+
+    defp migration_policy!(ctx),
+      do:
+        policy!(ctx.sk_conn, ctx.slug, %{
+          "paths" => [%{"glob" => @glob, "outcome" => "needs_review"}]
+        })
+
+    defp migration_claims(path),
+      do: %{
+        "cr" => 1,
+        "decisions" => [%{"id" => "d1", "path" => path, "hunk" => "@@ -0,0 +1 @@", "note" => "n"}]
+      }
+
+    defp migration_approved_at_h1!(ctx, status \\ "added") do
+      migration_policy!(ctx)
+      added = file(@mig_a, status: status, additions: 5, blob: @blob_x)
+      facts!(ctx.sk_conn, ctx.slug, 1, sha(1), files: [added], patch_id: @p)
+      claims!(ctx.sk_conn, ctx.slug, 1, sha(1), migration_claims(@mig_a))
+      item = item!(packet(ctx.sk_conn, ctx.slug, 1), "sensitive_path")
+
+      _ =
+        ctx.member_sk_conn
+        |> answer(ctx.slug, 1, item["id"], %{"head" => sha(1), "answer" => "approve"})
+        |> json_response(201)
+
+      assert verdict(ctx.sk_conn, ctx.slug, 1)["review"]["cleared"] == 1
+      {item, added}
+    end
+
+    defp migration_h2!(ctx, files, changed, path, patch_id \\ @q) do
+      doc = git_facts(sha(2), files: files, patch_id: patch_id)
+
+      doc = %{
+        doc
+        | "commits" => [
+            %{"sha" => sha(1), "parents" => [sha(0)], "changed_files" => [hd(files)]},
+            %{"sha" => sha(2), "parents" => [sha(1)], "changed_files" => changed}
+          ]
+      }
+
+      report!(ctx, doc)
+      claims!(ctx.sk_conn, ctx.slug, 1, sha(2), migration_claims(path))
+      item!(packet(ctx.sk_conn, ctx.slug, 1), "sensitive_path")
+    end
+
+    test "QA 1: a renamed migration with the same blob keeps its item and answer", ctx do
+      {at_h1, _added} = migration_approved_at_h1!(ctx)
+      renamed = file(@mig_b, status: "added", additions: 5, blob: @blob_x)
+
+      moved =
+        file(@mig_b,
+          status: "renamed",
+          old_path: @mig_a,
+          additions: 0,
+          deletions: 0,
+          blob: @blob_x
+        )
+
+      at_h2 = migration_h2!(ctx, [renamed], [moved], @mig_b)
+
+      assert at_h2["id"] == at_h1["id"]
+      assert at_h2["subject"] == [@glob, @mig_b]
+      assert [%{"path" => @mig_b}] = at_h2["data"]["files"]
+      refute Map.has_key?(hd(at_h2["data"]["files"]), "blob")
+
+      assert %{
+               "answer" => %{"answer" => "approve", "head" => head},
+               "reapplicable" => true,
+               "content_changed" => false
+             } = at_h2["earlier_answer"]
+
+      assert head == sha(1)
+    end
+
+    test "QA 2: an edited file gets a new item with no earlier answer", ctx do
+      {at_h1, added} = migration_approved_at_h1!(ctx)
+      edited = %{added | "blob" => @blob_y}
+      at_h2 = migration_h2!(ctx, [edited], [%{edited | "status" => "modified"}], @mig_a)
+
+      assert at_h2["id"] != at_h1["id"]
+      assert at_h2["subject"] == [@glob, @mig_a]
+      assert at_h2["earlier_answer"] == nil
+    end
+
+    test "QA 3: heads without blobs keep path ids", ctx do
+      migration_policy!(ctx)
+      added = file(@mig_a, status: "added", additions: 5)
+      facts!(ctx.sk_conn, ctx.slug, 1, sha(1), files: [added], patch_id: @p)
+      at_h1 = item!(packet(ctx.sk_conn, ctx.slug, 1), "sensitive_path")
+      at_h2 = migration_h2!(ctx, [added], [%{added | "status" => "modified"}], @mig_a)
+
+      assert at_h2["id"] == at_h1["id"]
+    end
+
+    test "a pure rename (modified, then renamed with the same blob) keeps the content", ctx do
+      {at_h1, modified} = migration_approved_at_h1!(ctx, "modified")
+
+      renamed =
+        modified |> Map.merge(%{"path" => @mig_b, "status" => "renamed", "old_path" => @mig_a})
+
+      at_h2 = migration_h2!(ctx, [renamed], [renamed], @mig_b)
+
+      assert at_h2["id"] == at_h1["id"]
+
+      assert %{"reapplicable" => true, "content_changed" => false} = at_h2["earlier_answer"]
+    end
+
+    test "a decision on one file's path and another's old_path takes the path file's blob",
+         ctx do
+      migration_policy!(ctx)
+      kept = file(@mig_a, additions: 5, blob: @blob_x)
+      copy = file(@mig_b, status: "copied", old_path: @mig_a, additions: 2, blob: @blob_y)
+      facts!(ctx.sk_conn, ctx.slug, 1, sha(1), files: [kept, copy], patch_id: @p)
+      claims!(ctx.sk_conn, ctx.slug, 1, sha(1), migration_claims(@mig_a))
+      at_h1 = item!(packet(ctx.sk_conn, ctx.slug, 1), "sensitive_path")
+
+      _ =
+        ctx.member_sk_conn
+        |> answer(ctx.slug, 1, at_h1["id"], %{"head" => sha(1), "answer" => "approve"})
+        |> json_response(201)
+
+      added = copy |> Map.delete("old_path") |> Map.put("status", "added")
+      at_h2 = migration_h2!(ctx, [kept, added], [added], @mig_a)
+
+      assert at_h2["id"] == at_h1["id"]
+      assert at_h2["earlier_answer"]["content_changed"] == false
+    end
+
+    test "withdrawing the answer to a blob-keyed item clears it", ctx do
+      {item, _added} = migration_approved_at_h1!(ctx)
+
+      assert {:ok, _} =
+               Review.withdraw(Repo.one!(ChangeRequest), member_actor(ctx), item["id"], sha(1))
+
+      assert verdict(ctx.sk_conn, ctx.slug, 1)["review"]["cleared"] == 0
+    end
+
+    test "the same blob with other line counts keeps the id and does not carry", ctx do
+      {at_h1, added} = migration_approved_at_h1!(ctx)
+      grown = %{added | "additions" => 6, "deletions" => 1}
+      at_h2 = migration_h2!(ctx, [grown], [%{grown | "status" => "modified"}], @mig_a, @p)
+
+      assert at_h2["id"] == at_h1["id"]
+      assert at_h2["answer"] == nil
+      assert at_h2["earlier_answer"]["content_changed"] == true
+      assert verdict(ctx.sk_conn, ctx.slug, 1)["review"]["cleared"] == 0
+    end
+
+    test "an item without blobs keeps the id and content digest it had before blobs", ctx do
+      migration_policy!(ctx)
+
+      files = [
+        file("app/priv/repo/migrations/2_b.exs", additions: 7, deletions: 2),
+        file("app/priv/repo/migrations/1_c.exs",
+          status: "renamed",
+          old_path: "app/priv/repo/migrations/0_a.exs",
+          additions: 3
+        )
+      ]
+
+      facts!(ctx.sk_conn, ctx.slug, 1, sha(1), files: files, patch_id: @p)
+
+      claims!(
+        ctx.sk_conn,
+        ctx.slug,
+        1,
+        sha(1),
+        migration_claims("app/priv/repo/migrations/0_a.exs")
+      )
+
+      item = item!(packet(ctx.sk_conn, ctx.slug, 1), "sensitive_path")
+
+      _ =
+        ctx.member_sk_conn
+        |> answer(ctx.slug, 1, item["id"], %{"head" => sha(1), "answer" => "approve"})
+        |> json_response(201)
+
+      digest =
+        Repo.one!(from a in Answer, where: a.item_id == ^item["id"], select: a.content_digest)
+
+      assert {item["id"], Base.encode16(digest, case: :lower)} ==
+               {"path_match:ca2e2cb928b24c536696d5516a4838b9ea4d906b32e07768df41b7311e7ba40f",
+                "326211e1281294f80965e987ae890bbbb0aadfc283a43883a8f4fd4900a84b94"}
+    end
+  end
 end

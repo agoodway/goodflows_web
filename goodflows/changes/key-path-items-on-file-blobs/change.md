@@ -29,9 +29,9 @@ decisions:
     rejected: [keep path ids and add a second lookup by blob key with a new stored column, keys per path (a renamed file present at the merge base would get a blob key and a path key and change id)]
   - id: D3
     question: What is a sensitive_path item's content?
-    answer: "An entry without a blob contributes exactly what it does today (path, old_path, additions, deletions), and its decisions keep their paths, so an item without blobs keeps today's content digest. An entry with a blob contributes its blob, additions and deletions, and the claims decisions on its matched paths take that blob in place of the path (a path that is one entry's path and another's old_path takes the key of the entry whose path it is). Entries are ordered by key, then additions and deletions. status is left out, so a pure rename (modified at one head, renamed at the next) keeps the digest."
+    answer: "An entry without a blob contributes exactly what it does today (path, old_path, additions, deletions), and its decisions keep their paths, so an item without blobs keeps today's content digest. An entry with a blob contributes its blob, additions and deletions, and the claims decisions on its matched paths take that blob in place of the path (a path that is one entry's path and another's old_path takes the key of the entry whose path it is). In an item with at least one blob, entries are ordered by key, then additions and deletions; an item with no blob keeps its entries in diff.files order (see D7). status is left out, so a pure rename (modified at one head, renamed at the next) keeps the digest."
     by: user
-    why: "Accepted recommendation, part of Q2 (\"Q2 yes\"): without it a rename would still change the content and fail the carry and re-apply checks."
+    why: "Accepted recommendation, part of Q2 (\"Q2 yes\"): without it a rename would still change the content and fail the carry and re-apply checks. Amended during the build to order only items with a blob: tbrewer answered \"yes\" to the held question in the coordinating thread (T-c80c00e3-8be8-46a7-be74-5d5ba796ada3)."
     rejected: [keep paths in the content, include status, list entries in diff.files order]
   - id: D4
     question: What happens to answers on open change requests when ids change?
@@ -51,6 +51,30 @@ decisions:
     by: user
     why: "Accepted recommendation: tbrewer said \"take the recommendations for Q2–Q9\" in the coordinating thread (T-c80c00e3-8be8-46a7-be74-5d5ba796ada3)."
     rejected: [key unmapped_area items on blobs too]
+  - id: D7
+    question: In what order does a sensitive_path item's content list its entries?
+    answer: "An item with at least one blob orders its entries by key (blob keys, encoded as the object {\"blob\": <id>}, sort before path keys), then additions and deletions. An item with no blob keeps its entries in diff.files order, as before this change."
+    by: agent
+    why: "Found while building: ordering every item by key would change the content digest of a no-blob item whose diff.files are not in path order, which D3 and D4 rule out; ordering only items with a blob keeps both. The pin test in review_reapply_test.exs uses an unsorted diff and fails if no-blob items are reordered."
+    rejected: [order every item by key]
+  - id: D8
+    question: Which key does a claims decision take when its path is one entry's path and another entry's old_path?
+    answer: "The key of the entry whose `path` it is. D3 already answers this; the requirement text now says it too."
+    by: agent
+    why: "Found while building: Packet.path_keys/2 gives the `path` entry precedence and the choice changes the content digest, so it decides whether an answer carries or can be re-applied, but the requirement did not state it. Tested in review_reapply_test.exs (\"a decision on one file's path and another's old_path takes the path file's blob\")."
+    rejected: [leave the tie-break to D3 alone]
+  - id: D9
+    question: Does the server check that a submodule entry has no blob?
+    answer: "No. `blob` is absent for submodules, as D1 says, and the server does not check this, because a git-facts/1 file entry does not say whether it is a submodule."
+    by: agent
+    why: "Found while building: D1 and the OpenAPI description say blob is absent for submodules, but the requirement did not, and the validator cannot tell a submodule entry from a file entry, so it accepts any well-formed blob there."
+    rejected: [refuse blob on submodule entries]
+  - id: D10
+    question: What happens if this deploy is rolled back?
+    answer: "It is a known rollback cost, accepted: after a rollback, a head already stored with blob gets 409 when a CLI re-reports it (the old server refuses blob, the CLI strips it and retries, and the old equality check sees a different report) until this change is deployed again. Nothing else breaks, and redeploying clears it."
+    by: user
+    why: "tbrewer answered \"yes\" to the held question (accept and document it rather than an earlier tolerant deploy or a flag) in the coordinating thread (T-c80c00e3-8be8-46a7-be74-5d5ba796ada3). Rollback is rare."
+    rejected: [ship the tolerant equality check in an earlier deploy, put blob handling behind a flag]
 left_to_builder:
   - "How a blob key is encoded in the id digest, as long as no path can produce it and path keys stay bare strings."
   - "Wording of the new 422 errors, with the bar that each error names the key at fault and what a valid value looks like."
