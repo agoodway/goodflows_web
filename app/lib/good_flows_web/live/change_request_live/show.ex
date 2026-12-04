@@ -2004,8 +2004,20 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
         <p :if={@set.decisions == []} class="text-sm text-muted">No decisions on this version.</p>
         <ul :if={@set.decisions != []} class="space-y-2">
           <li :for={decision <- @set.decisions} id={"decision-#{decision.id}"} class="text-sm">
-            {decision_verb(@source, decision.decision)} by {email(@emails, decision.account_user_id)}
-            <span class="whitespace-nowrap font-mono text-xs text-muted">
+            <span :if={decision.channel == "change" && decision.change_id}>
+              Approved with change <span class="font-mono">{decision.change_id} v{decision.change_version}</span>,
+              pushed by {email(@emails, decision.account_user_id)}
+            </span>
+            <span :if={decision.channel == "change" && !decision.change_id}>
+              Approved with the change, pushed by {email(@emails, decision.account_user_id)}
+            </span>
+            <span :if={decision.channel != "change"}>
+              {decision_verb(@source, decision.decision)} by {email(@emails, decision.account_user_id)}
+            </span>
+            <span
+              id={"decision-#{decision.id}-channel"}
+              class="whitespace-nowrap font-mono text-xs text-muted"
+            >
               · {decision.channel} · {format_time(decision.inserted_at)}
             </span>
             <span :if={decision.note} class="block break-words text-muted">“{decision.note}”</span>

@@ -18,7 +18,9 @@ defmodule GoodFlowsWeb.Schemas.ProjectEvent do
       reasons, scenarios, coverage, counted runs or review counts), so `from` may equal `to`
     - `scenario_set_uploaded`: `source`, `digest`, `version`
     - `scenario_set_approved`: `source`, `digest` (`source` `diff` when `diff_set_weakened`
-      answers accept a diff digest)
+      answers accept a diff digest); a change approval (an intent upload whose bytes an
+      approved or archived change version holds) adds `via` `change`, `change_id`,
+      `change_version`, and every other approval carries none of the three
     - `scenario_set_rejected`: `source`, `digest`, `note`
     - `answer_recorded`: `item_id`, `kind`, `head`, `answer`, `option`, `note`,
       `carried_from_head` (null unless the answer carried from that head because both
@@ -50,7 +52,10 @@ defmodule GoodFlowsWeb.Schemas.ProjectEvent do
     `channel`, the channel of the action that recorded the event: `cli` with the API key's
     `key_id`; `dashboard` (a signed-in member in the dashboard) or `mcp` (a member through an
     MCP client) with `key_id` null; `carried` for the `answer_recorded` event of an answer
-    carried to a new head, with the key that reported that head. `channel` is null for events
+    carried to a new head, with the key that reported that head; `change` for the
+    `scenario_set_approved` event of a change approval, with the member and key that pushed
+    the change version (the `scenario_set_uploaded` event of that upload keeps the uploader).
+    New channel values may be added; accept unknown ones. `channel` is null for events
     recorded before it was stored; treat a missing `channel` like null. After the member or key
     is deleted, `user_id` or `key_id` is null; an event without a `channel` whose member and key
     are both deleted has `actor` null.
@@ -85,7 +90,7 @@ defmodule GoodFlowsWeb.Schemas.ProjectEvent do
           channel: %Schema{
             type: :string,
             nullable: true,
-            enum: ["cli", "dashboard", "mcp", "carried", nil],
+            enum: ["cli", "dashboard", "mcp", "carried", "change", nil],
             description: "How the member acted; null for events recorded before it was stored"
           }
         }

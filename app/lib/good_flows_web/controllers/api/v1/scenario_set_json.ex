@@ -5,7 +5,12 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetJSON do
   Public keys (`redact?: true`) see `content`, `front_matter` and
   `sections` as null; `source`, `version`, `digest`, `inserted_at`,
   `approved`, `accepted` and each scenario's `id` and `priority`
-  (`scenarios`) are as stored. Decisions show `note` and `decided_by.user_id` as null.
+  (`scenarios`) are as stored. Decisions show `note` and `decided_by.user_id` as null;
+  a decision's `change` (`{id, version}` for a change approval, else null)
+  is as stored for every key.
+
+  An upload's response carries `change_approval` only when its body had
+  `approval`.
 
   `approved`, and `accepted` on intent versions, are left out when the
   project's policy has `scenarios.require_approved_intent` false
@@ -28,6 +33,7 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetJSON do
         assigns[:decisions] && Enum.map(assigns.decisions, &decision(&1, redact?))
       )
       |> put_present(:duplicate, assigns[:duplicate])
+      |> put_present(:change_approval, assigns[:change_approval])
 
     %{data: data}
   end
@@ -102,9 +108,13 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetJSON do
       note: if(redact?, do: nil, else: decision.note),
       decided_by: %{user_id: user_id(decision.account_user, redact?)},
       decided_at: DateTime.to_iso8601(decision.inserted_at),
-      channel: decision.channel
+      channel: decision.channel,
+      change: change(decision)
     }
   end
+
+  defp change(%Decision{change_id: nil}), do: nil
+  defp change(%Decision{change_id: id, change_version: version}), do: %{id: id, version: version}
 
   defp user_id(%AccountUser{user_id: id}, false), do: id
   defp user_id(_account_user, _redact?), do: nil

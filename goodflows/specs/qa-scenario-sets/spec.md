@@ -45,14 +45,14 @@ Uploading a set version, approving or rejecting SHALL be accepted only while the
 - **THEN** the API responds `409`, not `403`, and records no decision
 
 ### Requirement: A set is uploaded as the raw Markdown file
-`POST /api/v1/projects/:project/change-requests/:number/scenario-sets` SHALL accept a JSON object with exactly `content` (the set file as a string) and `sections` (one entry per scenario). The server MUST store `content` byte for byte and MUST NOT reformat it. A body over 1 MiB MUST get `413`, a non-JSON content type `415`, and an unknown key `422`.
+`POST /api/v1/projects/:project/change-requests/:number/scenario-sets` SHALL accept a JSON object with exactly `content` (the set file as a string) and `sections` (one entry per scenario), and optionally `approval`. The server MUST store `content` byte for byte and MUST NOT reformat it. A body over 1 MiB MUST get `413`, a non-JSON content type `415`, and an unknown key `422`.
 
 #### Scenario: Content stored as sent
 - **WHEN** a client uploads `content` with CRLF line endings and trailing spaces
 - **THEN** a later read of that version returns `content` with the same CRLF line endings and trailing spaces
 
 #### Scenario: Unknown body key
-- **WHEN** an upload body has a `digest` key besides `content` and `sections`
+- **WHEN** an upload body has a `digest` key besides `content`, `sections` and `approval`
 - **THEN** the API responds `422` with `has an unknown field` on `body` and stores nothing
 
 #### Scenario: Oversized set
@@ -302,7 +302,7 @@ Decisions SHALL be kept per change request and digest, oldest first. A digest is
 - **THEN** the version reads as `approved` true
 
 ### Requirement: Decisions record who decided and how
-Each decision SHALL store `decision` (`approve` or `reject`), the membership, the key, the digest, the `note` (null for approvals), the time, and the `channel`. A decision with the `decision` and `note` of the digest's latest decision, when that was made by the same membership, MUST respond `200` and add no row. Decision responses MUST include `decision`, `digest`, `note`, `decided_by` (with `user_id`), `decided_at` and `channel`.
+Each decision SHALL store `decision` (`approve` or `reject`), the membership, the key, the digest, the `note` (null for approvals), the time, and the `channel`. A decision with the `decision` and `note` of the digest's latest decision, when that was made by the same membership and neither of the two is a change approval, MUST respond `200` and add no row. A change approval equals the latest decision only when that is a change approval linked to the same change version; a decision that is not a change approval never equals a change approval. Decision responses MUST include `decision`, `digest`, `note`, `decided_by` (with `user_id`), `decided_at` and `channel`.
 
 #### Scenario: Approval record
 - **WHEN** membership M approves digest `d2` with key K
@@ -423,7 +423,7 @@ A diff digest's decisions SHALL be recorded only by `diff_set_weakened` answers,
 - **THEN** that version reads `approved` true and `accepted` true
 
 ### Requirement: Decisions record their channel
-A decision's `channel` SHALL be `cli` for every decision made through the API, and `dashboard`, with the key null, for a decision recorded by a review answer made in the dashboard.
+A decision's `channel` SHALL be `cli` for a decision made with an API key through the approval and rejection routes or a review answer, `dashboard`, with the key null, for a decision recorded by a review answer made in the dashboard, `mcp`, with the key null, for one made through an MCP client, and `change` for a change approval. Every decision response SHALL carry `change`: `{id, version}` of the linked stored change version for a change approval, and null otherwise, for `sk_` and `pk_` keys alike. The OpenAPI document SHALL list `change` among the channel values and describe the `change` field.
 
 #### Scenario: Approval from the dashboard
 - **WHEN** membership M approves the `scenario_set_approval` item for digest `d2` in the dashboard
@@ -435,3 +435,15 @@ The dashboard MAY split a stored version's Markdown body into scenario sections 
 #### Scenario: Body without a Scenarios heading
 - **WHEN** a client uploads a set whose body has no `## Scenarios` heading, with valid front matter and sections
 - **THEN** the API responds `201` and stores the set as sent
+
+### Requirement: An intent upload may ask for the change's approval
+A set upload body MAY carry `approval` with the value `"change"`. Any other value of `approval`, and `approval` on an upload whose front matter `source` is `diff`, MUST get `422` with an error on `approval` and store nothing. An upload without `approval` SHALL behave as it does without this field.
+
+### Requirement: A change approval follows the approved change's bytes
+For an intent upload with `"approval": "change"`, the server SHALL look for the newest version of the project's stored change named by the change request's `change_id` whose `status` is `approved` or `archived` and whose `qa-scenarios.md` equals the uploaded `content` byte for byte, whatever the status of later versions. When it finds one, and the project's current `scenarios.approver` allows that version's pushing membership, the server SHALL record an `approve` decision on the uploaded digest attributed to that membership and the key that pushed the version, with `channel` `change` and a link to the version, and the verdict the upload responds with SHALL reflect it. This SHALL hold for a duplicate upload as well as a new version. An upload that stores a new version and records a change approval SHALL write at most one `verdict_changed` event, and SHALL compute it after recording the approval. Otherwise it MUST record nothing, and the upload still succeeds. The reason is `no_approved_change_version` when no version of the change is `approved` or `archived`, `content_differs` when such versions exist but none matches, and `approver_forbidden` when the policy refuses the pushing membership, that membership was deleted, or the key that pushed the version is revoked or expired.
+
+### Requirement: A change approval respects earlier decisions on the digest
+When the uploaded digest's latest decision is `reject`, an upload with `"approval": "change"` MUST record nothing, with reason `digest_rejected`, before any other check. When the matching change version is found and the digest's latest decision is a change approval linked to that version, it SHALL record nothing and report `recorded` true, without applying `scenarios.approver` again.
+
+### Requirement: The upload says whether the change approval was recorded
+The response of an upload with `approval`, `201` or `200`, SHALL carry `change_approval` with `recorded` (boolean) and, when `recorded` is false, `reason`, one of `digest_rejected`, `no_approved_change_version`, `content_differs` or `approver_forbidden`. A response to an upload without `approval` MUST NOT carry `change_approval`. The OpenAPI document SHALL describe `approval` on the upload request and `change_approval` on the response.
