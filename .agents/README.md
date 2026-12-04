@@ -34,6 +34,11 @@ Checks:
 
 - `cd app && mix precommit` — the repository's full checks and Elixir suite.
 - `goodflows run ci` — the same checks as separate workflow jobs.
+- `goodflows run tooling` — stub tests for `.agents/setup` and the verify
+  skill's `control-goodflows` (`.agents/tests/`); run after changing either.
+
+Setup installs the goodflows CLI last and skips it with a warning when there
+is no GitHub credential for the private `agoodway/goodflows` release.
 
 ## CLI end-to-end smoke
 
