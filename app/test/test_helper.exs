@@ -14,4 +14,5 @@ Mimic.copy(Req)
 
 # :slow tests run in `mix precommit` (`mix test --include slow`).
 ExUnit.start(exclude: [:slow])
+Goodflows.ExUnitReporter.configure()
 Ecto.Adapters.SQL.Sandbox.mode(GoodFlows.Repo, :manual)

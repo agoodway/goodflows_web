@@ -140,7 +140,9 @@ defmodule GoodFlows.MixProject do
 
       # Testing
       {:lazy_html, ">= 0.1.0", only: :test},
-      {:mimic, "~> 1.10", only: :test}
+      {:mimic, "~> 1.10", only: :test},
+      {:goodflows_exunit_reporter,
+       github: "agoodway/goodflows-exunit-reporter", tag: "v0.6.0", only: :test}
     ]
   end
 
