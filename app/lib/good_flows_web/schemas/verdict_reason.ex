@@ -34,7 +34,7 @@ defmodule GoodFlowsWeb.Schemas.VerdictReason do
             "requirement, scenario]`; `parent_not_merged` and `parent_closed`: `[parent number]`; " <>
             "`dependency_not_merged`: `[change id]`; " <>
             "`merge_result_ungraded`: `[lease base]`; `merge_conflict_resolved`: " <>
-            ~s(`[glob or "feature:<id>", patch_id or "base:<base>", resolved paths...]`; ) <>
+            ~s(`[glob or "feature:<id>", patch_id or "commit:<commit>", resolved paths...]`; ) <>
             "`merge_result_workflow_missing` and `merge_result_workflow_failed`: " <>
             "`[workflow]`, on the resolved merge commit)"
       },

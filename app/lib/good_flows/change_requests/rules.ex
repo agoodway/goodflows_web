@@ -60,7 +60,7 @@ defmodule GoodFlows.ChangeRequests.Rules do
   the index a resolved path maps to that a counted run drove with
   `passed` adds `merge_conflict_resolved` (`needs_review`,
   `["feature:<id>", key, mapped paths…]`); `key` is the `patch_id`, or
-  `base:<base>` without one, and these subjects keep that order. Each
+  `commit:<commit>` without one, and these subjects keep that order. Each
   required workflow whose newest clean run on the resolution's commit is
   missing or `cancelled` adds `merge_result_workflow_missing` (`pending`),
   and one that `failed` adds `merge_result_workflow_failed` (`blocked`),
@@ -180,7 +180,7 @@ defmodule GoodFlows.ChangeRequests.Rules do
   end
 
   defp resolution_reasons(%{resolution: %{} = resolution} = inputs) do
-    key = resolution.patch_id || "base:" <> resolution.base
+    key = resolution.patch_id || "commit:" <> resolution.commit
 
     resolved_glob_reasons(resolution, key, inputs.policy.globs) ++
       resolved_feature_reasons(resolution, key, inputs) ++

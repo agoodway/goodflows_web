@@ -303,7 +303,8 @@ defmodule GoodFlowsWeb.ApiSpec do
 
         Private keys of any role write change requests. Public keys read
         them with user ids, thread links, descriptions, claims documents,
-        file lists and reason subjects and messages redacted to null.
+        file lists, reason subjects and messages, and a merge resolution's
+        paths redacted to null.
         Write bodies are strict JSON (claims: Markdown) read after
         authentication: `413`, `415`, `400` and `422` as for workflow runs.
 

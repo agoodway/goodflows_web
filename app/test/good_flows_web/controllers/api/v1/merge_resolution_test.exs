@@ -142,6 +142,9 @@ defmodule GoodFlowsWeb.Api.V1.MergeResolutionTest do
       cases = [
         {Map.put(body(["a.ex"]), "note", secret), "note"},
         {Map.put(body(["a.ex"]), "a.b-" <> secret, "x"), "body"},
+        {Map.put(body(["a.ex"]), "bad key!", secret), "body"},
+        {Map.put(body(["a.ex"]), String.duplicate("k", 65), secret), "body"},
+        {Map.put(body(["a.ex"]), String.duplicate("k", 64), secret), String.duplicate("k", 64)},
         {body([]), "paths"},
         {body(["a.ex", "a.ex"]), "paths"},
         {body(["/etc/" <> secret]), "paths[0]"},
@@ -176,6 +179,19 @@ defmodule GoodFlowsWeb.Api.V1.MergeResolutionTest do
                10_000
 
       assert resolution_count() == 1
+    end
+
+    test "a body larger than the Git facts body limit is 413 and stores nothing", ctx do
+      number = ready!(ctx)
+      lease = acquire!(ctx.sk_conn, ctx.slug, number, sha(1), sha(200))
+      huge = Jason.encode!(body([String.duplicate("a", 16 * 1024 * 1024)]))
+
+      assert %{"errors" => %{"detail" => _}} =
+               ctx.sk_conn
+               |> report(ctx.slug, lease["id"], huge)
+               |> json_response(413)
+
+      assert resolution_count() == 0
     end
 
     test "a public, cache, revoked or missing key cannot report; another member's key can",
@@ -332,7 +348,7 @@ defmodule GoodFlowsWeb.Api.V1.MergeResolutionTest do
       report!(ctx, lease["id"], [@plain, @migration], patch_id: nil)
 
       assert [%{"outcome" => "blocked", "subject" => subject}] = resolved(v(ctx, number))
-      assert subject == ["app/priv/repo/**", "base:" <> sha(200), @migration]
+      assert subject == ["app/priv/repo/**", "commit:" <> @m, @migration]
     end
 
     test "add to path_match on the same glob", ctx do
@@ -383,7 +399,7 @@ defmodule GoodFlowsWeb.Api.V1.MergeResolutionTest do
   end
 
   describe "resolved paths in a driven feature" do
-    test "need review; a mapped feature no counted run drove does not", ctx do
+    defp driven_checkout!(ctx) do
       policy!(
         ctx.sk_conn,
         ctx.slug,
@@ -424,6 +440,11 @@ defmodule GoodFlowsWeb.Api.V1.MergeResolutionTest do
       |> json_response(201)
 
       assert v(ctx, number)["state"] == "mergeable"
+      number
+    end
+
+    test "need review; a mapped feature no counted run drove does not", ctx do
+      number = driven_checkout!(ctx)
       lease = acquire!(ctx.sk_conn, ctx.slug, number, sha(1), sha(200))
       report!(ctx, lease["id"], ["app/lib/checkout/a.ex", "app/lib/billing/b.ex"])
 
@@ -441,6 +462,15 @@ defmodule GoodFlowsWeb.Api.V1.MergeResolutionTest do
                "patch_id" => @patch
              }
     end
+
+    test "key on the merge commit when the patch ID is null", ctx do
+      number = driven_checkout!(ctx)
+      lease = acquire!(ctx.sk_conn, ctx.slug, number, sha(1), sha(200))
+      report!(ctx, lease["id"], ["app/lib/checkout/a.ex"], patch_id: nil)
+
+      assert [%{"outcome" => "needs_review", "subject" => subject}] = resolved(v(ctx, number))
+      assert subject == ["feature:checkout", "commit:" <> @m, "app/lib/checkout/a.ex"]
+    end
   end
 
   describe "a merge_conflict_resolved packet item" do
@@ -454,7 +484,7 @@ defmodule GoodFlowsWeb.Api.V1.MergeResolutionTest do
       item = item!(packet, "merge_conflict_resolved")
 
       assert %{"rule" => "merge_conflict_resolved", "answer" => nil} = item
-      assert item["subject"] == ["app/priv/repo/**", "base:" <> sha(200), @migration]
+      assert item["subject"] == ["app/priv/repo/**", "commit:" <> @m, @migration]
       assert item["answers"] == ["approve", "request_change"]
 
       assert item["data"] == %{
@@ -524,9 +554,28 @@ defmodule GoodFlowsWeb.Api.V1.MergeResolutionTest do
       assert ctx.sk_conn |> release(ctx.slug, lease["id"]) |> response(204)
 
       lease = acquire!(ctx.sk_conn, ctx.slug, ctx.number, sha(1), sha(300))
-      report!(ctx, lease["id"], [@migration], patch_id: nil)
+      ci!(ctx, sha(901), "passed")
+      report!(ctx, lease["id"], [@migration], patch_id: nil, commit: sha(901))
 
       again = item!(packet(ctx.sk_conn, ctx.slug, ctx.number), "merge_conflict_resolved")
+      assert again["id"] != item["id"]
+      assert again["answer"] == nil
+      assert v(ctx, ctx.number)["state"] == "needs_review"
+    end
+
+    test "does not count for another merge commit at the same head and base when the patch ID is null",
+         ctx do
+      lease = acquire!(ctx.sk_conn, ctx.slug, ctx.number, sha(1), sha(200))
+      report!(ctx, lease["id"], [@migration], patch_id: nil)
+      item = approve_item!(ctx, ctx.number)
+      assert item["subject"] == ["app/priv/repo/**", "commit:" <> @m, @migration]
+      assert v(ctx, ctx.number)["state"] == "mergeable"
+
+      ci!(ctx, sha(901), "passed")
+      report!(ctx, lease["id"], [@migration], patch_id: nil, commit: sha(901))
+
+      again = item!(packet(ctx.sk_conn, ctx.slug, ctx.number), "merge_conflict_resolved")
+      assert again["subject"] == ["app/priv/repo/**", "commit:" <> sha(901), @migration]
       assert again["id"] != item["id"]
       assert again["answer"] == nil
       assert v(ctx, ctx.number)["state"] == "needs_review"
@@ -876,6 +925,39 @@ defmodule GoodFlowsWeb.Api.V1.MergeResolutionTest do
                "patch_id" => @patch
              }
 
+      assert shown_merge(ctx, number) == merge
+    end
+
+    test "shows a public key the resolution without its paths", ctx do
+      number = ready!(ctx)
+      ci!(ctx, @m, "passed")
+      lease = acquire!(ctx.sk_conn, ctx.slug, number, sha(1), sha(200))
+      report!(ctx, lease["id"], [@plain, @migration])
+      merge = merge!(ctx, number, sha(950), lease["id"])
+
+      shown = ctx.pk_conn |> get(cr_path(ctx.slug, number)) |> json_response(200)
+      assert_schema(shown, "ChangeRequestResponse", ApiSpec.spec())
+
+      listed =
+        ctx.pk_conn
+        |> get("/api/v1/projects/#{ctx.slug}/change-requests")
+        |> json_response(200)
+
+      assert_schema(listed, "ChangeRequestListResponse", ApiSpec.spec())
+      assert [%{"merge" => listed_merge}] = listed["data"]
+
+      for public <- [shown["data"]["merge"], listed_merge] do
+        assert public["conflict_resolved"] == true
+
+        assert public["resolution"] == %{
+                 "commit" => @m,
+                 "base" => sha(200),
+                 "paths" => nil,
+                 "patch_id" => @patch
+               }
+      end
+
+      assert shown_merge(ctx, number)["resolution"]["paths"] == Enum.sort([@plain, @migration])
       assert shown_merge(ctx, number) == merge
     end
 

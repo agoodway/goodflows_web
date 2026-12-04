@@ -66,12 +66,12 @@ defmodule GoodFlowsWeb.Schemas.ChangeRequestMerge do
         nullable: true,
         description:
           "The resolution that applied at merge, or null. Its commit can differ from " <>
-            "merged_commit.",
+            "merged_commit. paths is null for a public key.",
         required: [:commit, :base, :paths, :patch_id],
         properties: %{
           commit: %Schema{type: :string},
           base: %Schema{type: :string},
-          paths: %Schema{type: :array, items: %Schema{type: :string}},
+          paths: %Schema{type: :array, items: %Schema{type: :string}, nullable: true},
           patch_id: %Schema{type: :string, nullable: true}
         }
       }
