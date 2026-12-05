@@ -23,6 +23,15 @@ defmodule GoodFlowsWeb.Schemas.GitFactsDocument do
         minLength: 1,
         maxLength: 4096,
         description: "Required for `renamed` and `copied`, absent otherwise"
+      },
+      blob: %Schema{
+        type: :string,
+        pattern: "^([0-9a-f]{40}|[0-9a-f]{64})$",
+        description:
+          "Optional git object id of the file at `head` (a `diff.files` entry) or at the " <>
+            "commit (a `changed_files` entry). Absent for submodules, and must be absent " <>
+            "when `status` is `deleted`. A re-report that only adds or drops it is an " <>
+            "equal report and stores nothing"
       }
     }
   }

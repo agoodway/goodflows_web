@@ -927,6 +927,16 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
       patch_id = schemas["GitFactsDocument"]["properties"]["diff"]["properties"]["patch_id"]
       assert patch_id["pattern"] == "^([0-9a-f]{40}|[0-9a-f]{64})$"
       refute "patch_id" in schemas["GitFactsDocument"]["properties"]["diff"]["required"]
+
+      git_facts = schemas["GitFactsDocument"]["properties"]
+      diff_entry = git_facts["diff"]["properties"]["files"]["items"]
+      commit_entry = git_facts["commits"]["items"]["properties"]["changed_files"]["items"]
+
+      for entry <- [diff_entry, commit_entry] do
+        assert entry["properties"]["blob"]["pattern"] == "^([0-9a-f]{40}|[0-9a-f]{64})$"
+        assert entry["properties"]["blob"]["description"] =~ "deleted"
+        refute "blob" in entry["required"]
+      end
     end
 
     test "merge conflict resolution route, rules, item kind and release reason",

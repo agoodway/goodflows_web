@@ -110,6 +110,26 @@ defmodule GoodFlows.Review.ItemsTest do
     assert at_a.id == at_b.id
   end
 
+  test "sensitive_path ids key each matched file on its blob, which no path can equal" do
+    blob = String.duplicate("d4", 20)
+    glob = "app/priv/**"
+    reason = reason("path_match", "needs_review", [glob, blob, "app/priv/b.exs"])
+    with_blob = %{"path" => "app/priv/b.exs", "blob" => blob}
+
+    [as_paths] = Items.build([reason], nil, [%{"path" => blob}, %{"path" => "app/priv/b.exs"}])
+    assert as_paths.id == Items.id("path_match", [glob, "app/priv/b.exs", blob])
+
+    [as_blob] = Items.build([reason], nil, [%{"path" => blob}, with_blob])
+    assert as_blob.id == Items.id("path_match", [glob, %{"blob" => blob}, blob])
+    assert as_blob.id != as_paths.id
+    assert as_blob.subject == [glob, blob, "app/priv/b.exs"]
+
+    renamed = %{"path" => "app/priv/c.exs", "old_path" => "app/priv/b.exs", "blob" => blob}
+    moved = reason("path_match", "needs_review", [glob, "app/priv/b.exs", "app/priv/c.exs"])
+    [one_key] = Items.build([moved], nil, [renamed])
+    assert one_key.id == Items.id("path_match", [glob, %{"blob" => blob}])
+  end
+
   test "resolve clears needs_review only when every item is approved or chosen" do
     items =
       Items.build(

@@ -877,9 +877,9 @@ defmodule GoodFlows.ChangeRequests do
   `open` change request and makes its head current. Returns `{:ok,
   :created, cr}` for a new head and target branch, `{:ok, :retry, cr}` for
   an equal document (one that differs from the stored report only by
-  having or lacking `diff.patch_id` is equal, and the stored report
-  stays), or `:git_facts_conflict`, `:not_active` or `{:invalid_body,
-  errors}`.
+  having or lacking `diff.patch_id` or `blob` on file entries is equal,
+  and the stored report stays), or `:git_facts_conflict`, `:not_active`
+  or `{:invalid_body, errors}`.
   """
   @spec report_git_facts(ChangeRequest.t(), ApiKey.t(), term()) ::
           {:ok, :created | :retry, ChangeRequest.t()}
@@ -1000,18 +1000,29 @@ defmodule GoodFlows.ChangeRequests do
     end
   end
 
-  # A re-report equals the stored one when the documents are the same, or
-  # when they differ only by one having `diff.patch_id` and the other not;
-  # the stored document stays as it is.
   defp equal_report?(%{digest: digest}, digest, _document), do: true
 
   defp equal_report?(%{document: stored}, _digest, document) do
-    Map.has_key?(stored["diff"], "patch_id") != Map.has_key?(document["diff"], "patch_id") and
-      without_patch_id(stored) == without_patch_id(document)
+    without_optional(stored) == without_optional(document) and
+      Enum.all?(Enum.zip(optional_values(stored), optional_values(document)), fn {a, b} ->
+        a == nil or b == nil or a == b
+      end)
   end
 
-  defp without_patch_id(document),
-    do: Map.update!(document, "diff", &Map.delete(&1, "patch_id"))
+  defp without_optional(document) do
+    strip = fn files -> Enum.map(files, &Map.delete(&1, "blob")) end
+
+    document
+    |> Map.update!("diff", &(&1 |> Map.delete("patch_id") |> Map.update!("files", strip)))
+    |> Map.update!("commits", fn commits ->
+      Enum.map(commits, &Map.update!(&1, "changed_files", strip))
+    end)
+  end
+
+  defp optional_values(document) do
+    files = document["diff"]["files"] ++ Enum.flat_map(document["commits"], & &1["changed_files"])
+    [document["diff"]["patch_id"] | Enum.map(files, & &1["blob"])]
+  end
 
   defp put_head(%ChangeRequest{head: head} = change_request, head), do: change_request
 
@@ -1195,7 +1206,12 @@ defmodule GoodFlows.ChangeRequests do
         resolution: resolution_input(change_request, resolution, policy)
       })
 
-    items = Items.build(verdict.reasons, claims && claims.front_matter)
+    items =
+      Items.build(
+        verdict.reasons,
+        claims && claims.front_matter,
+        facts && facts.document["diff"]["files"]
+      )
 
     computed = %Verdict{
       change_request_id: change_request.id,

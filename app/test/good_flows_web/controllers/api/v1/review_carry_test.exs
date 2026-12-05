@@ -946,4 +946,79 @@ defmodule GoodFlowsWeb.Api.V1.ReviewCarryTest do
       assert verdict(ctx.sk_conn, ctx.slug, 1)["review"]["cleared"] == 1
     end
   end
+
+  describe "blob on git facts file entries" do
+    @x String.duplicate("d4", 20)
+    @y String.duplicate("e5", 20)
+
+    defp with_blobs(doc, blob) do
+      add = fn files ->
+        Enum.map(files, &if(&1["status"] == "deleted", do: &1, else: Map.put(&1, "blob", blob)))
+      end
+
+      doc
+      |> update_in(["diff", "files"], add)
+      |> update_in(["commits", Access.all(), "changed_files"], add)
+    end
+
+    defp refused!(ctx, doc) do
+      ctx.sk_conn
+      |> post_json(cr_path(ctx.slug, 1, "/git-facts"), doc)
+      |> json_response(422)
+      |> Map.fetch!("errors")
+    end
+
+    test "QA 4: blob is accepted on file entries and refused on deleted ones", ctx do
+      report!(ctx, with_blobs(git_facts(sha(1)), @x), 201)
+      report!(ctx, with_blobs(git_facts(sha(2)), String.duplicate("c3", 32)), 201)
+
+      for bad <- ["ABC", String.upcase(@x), String.duplicate("a", 41), nil, 7] do
+        doc = put_in(git_facts(sha(3)), ["diff", "files", Access.at(0), "blob"], bad)
+        assert [message] = refused!(ctx, doc)["diff.files[0].blob"]
+        assert message =~ "40 or 64 lowercase hex"
+      end
+
+      deleted = file("lib/gone.ex", status: "deleted", blob: @x)
+      doc = git_facts(sha(3), files: [file("lib/a.ex"), deleted])
+      doc = update_in(doc, ["diff", "files"], &[hd(&1)])
+      errors = refused!(ctx, doc)
+      assert [message] = errors["commits[0].changed_files[1].blob"]
+      assert message =~ "deleted"
+      assert Map.keys(errors) == ["commits[0].changed_files[1].blob"]
+
+      mode = put_in(git_facts(sha(3)), ["diff", "files", Access.at(0), "mode"], "100644")
+      assert refused!(ctx, mode) == %{"diff.files[0]" => ["has an unknown field"]}
+
+      assert Repo.one!(from c in ChangeRequest, select: c.head) == sha(2)
+      assert Repo.aggregate(GitFacts, :count) == 2
+    end
+
+    test "QA 5: a re-report that only adds or drops blobs is equal", ctx do
+      doc = git_facts(sha(1), files: [file("lib/a.ex"), file("lib/b.ex", status: "deleted")])
+      report!(ctx, doc, 201)
+      report!(ctx, with_blobs(doc, @x), 200)
+
+      stored =
+        ctx.sk_conn |> get(cr_path(ctx.slug, 1, "/git-facts/#{sha(1)}")) |> json_response(200)
+
+      assert Map.take(stored["data"], ~w(diff commits)) == Map.take(doc, ~w(diff commits))
+
+      report!(ctx, with_blobs(git_facts(sha(2), patch_id: @p), @x), 201)
+      report!(ctx, git_facts(sha(2)), 200)
+
+      stored =
+        ctx.sk_conn |> get(cr_path(ctx.slug, 1, "/git-facts/#{sha(2)}")) |> json_response(200)
+
+      assert Map.take(stored["data"], ~w(diff commits)) ==
+               Map.take(with_blobs(git_facts(sha(2), patch_id: @p), @x), ~w(diff commits))
+
+      body =
+        ctx.sk_conn
+        |> post_json(cr_path(ctx.slug, 1, "/git-facts"), with_blobs(git_facts(sha(2)), @y))
+        |> json_response(409)
+
+      assert body["errors"]["detail"] =~ "cannot change"
+      assert Repo.aggregate(GitFacts, :count) == 2
+    end
+  end
 end

@@ -8,7 +8,9 @@ defmodule GoodFlowsWeb.Schemas.ReviewItem do
     title: "ReviewItem",
     description: """
     One reason that needs a person. `id` is `<rule>:<sha256 of the subject's canonical
-    JSON>` and identifies the item only together with the head it was read at.
+    JSON>` (a `sensitive_path` item's digest covers its glob and the `blob` of each
+    matched file that has one, else the matched paths) and identifies the item only
+    together with the head it was read at.
     `data` per kind:
 
     - `scenario_set_approval`: `digest`, `version`, `approved_digest` (last approved, or

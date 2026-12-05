@@ -48,6 +48,15 @@ defmodule GoodFlows.Review.Packet do
     end
   end
 
+  @doc "The `diff.files` of the Git facts at the change request's head, or nil."
+  @spec head_files(ChangeRequest.t()) :: [map()] | nil
+  def head_files(%ChangeRequest{} = change_request) do
+    case facts(change_request) do
+      nil -> nil
+      facts -> facts["diff"]["files"]
+    end
+  end
+
   @typedoc """
   Each item's latest earlier answer, by item id: the most recently stored
   current answer to it at a head other than the packet's, and whether any
@@ -83,13 +92,14 @@ defmodule GoodFlows.Review.Packet do
     changes = changes(facts, earlier)
 
     items =
-      for item <- Items.build(verdict.reasons, inputs.claims) do
+      for item <- Items.build(verdict.reasons, inputs.claims, diff_files(inputs)) do
         data = data(item, inputs)
+        digest = content_digest_of(item, data, inputs)
 
         Map.merge(item, %{
           data: data,
           answer: Map.get(answers, item.id),
-          earlier_answer: earlier_answer(item, data, Map.get(earlier, item.id), changes)
+          earlier_answer: earlier_answer(item, data, digest, Map.get(earlier, item.id), changes)
         })
       end
 
@@ -118,6 +128,15 @@ defmodule GoodFlows.Review.Packet do
   item whose message or remaining data changes gets another digest.
   `scenario_set_approval`, `diff_set_weakened` and `diff_only_set` items
   never carry an answer, so their digest is nil.
+
+  A `sensitive_path` item whose matched files have no `blob` digests its
+  data as shown. When any has one, each file with a `blob` gives its
+  `blob`, `additions` and `deletions` instead of its paths, the
+  `decisions` on its matched paths name its blob key
+  (`GoodFlows.Review.Items.blob_key/1`) instead of the path (a path that
+  is one file's `path` and another's `old_path` takes the key of the file
+  whose `path` it is), and the files are ordered by key, then additions
+  and deletions; `status` is never part of it.
   """
   @spec content_digests(ChangeRequest.t(), Verdict.t(), [Items.item()]) ::
           %{String.t() => binary() | nil}
@@ -133,20 +152,78 @@ defmodule GoodFlows.Review.Packet do
     "unmapped_area" => [:feature_index_version]
   }
 
-  defp content_digest(item, inputs), do: content_digest_of(item, data(item, inputs))
+  defp content_digest(item, inputs), do: content_digest_of(item, data(item, inputs), inputs)
 
-  defp content_digest_of(%{kind: kind}, _data) when kind in @uncarried_kinds, do: nil
+  defp content_digest_of(%{kind: kind}, _data, _inputs) when kind in @uncarried_kinds, do: nil
 
-  defp content_digest_of(item, data) do
-    data = Map.drop(data, Map.get(@provenance, item.kind, []))
+  defp content_digest_of(item, data, inputs) do
+    data = item |> content(data, inputs) |> Map.drop(Map.get(@provenance, item.kind, []))
     JsonDocument.digest(%{"message" => item.message, "data" => data})
   end
 
+  # change-request-review "Sensitive path items are keyed on file content".
+  defp content(%{kind: "sensitive_path", subject: [_glob | matched]}, data, inputs) do
+    matched = MapSet.new(matched)
+
+    entries =
+      for file <- diff_files(inputs),
+          MapSet.member?(matched, file["path"]) or MapSet.member?(matched, file["old_path"]),
+          do: file
+
+    if Enum.any?(entries, & &1["blob"]) do
+      keys = path_keys(entries, matched)
+
+      files =
+        entries
+        |> Enum.map(&content_entry/1)
+        |> Enum.sort_by(&{entry_key(&1), &1.additions, &1.deletions})
+
+      decisions = Enum.map(data.decisions, &%{&1 | path: Map.get(keys, &1.path, &1.path)})
+      %{data | files: files, decisions: decisions}
+    else
+      data
+    end
+  end
+
+  defp content(_item, data, _inputs), do: data
+
+  defp content_entry(%{"blob" => blob} = file) when is_binary(blob),
+    do: %{blob: blob, additions: file["additions"], deletions: file["deletions"]}
+
+  defp content_entry(file),
+    do: %{
+      path: file["path"],
+      old_path: Map.get(file, "old_path"),
+      additions: file["additions"],
+      deletions: file["deletions"]
+    }
+
+  defp entry_key(%{blob: blob}), do: Items.blob_key(blob)
+  defp entry_key(%{path: path}), do: path
+
+  defp path_keys(entries, matched) do
+    key = fn file, path -> if file["blob"], do: Items.blob_key(file["blob"]), else: path end
+
+    keys_by_old_path =
+      for file <- entries,
+          path = file["old_path"],
+          MapSet.member?(matched, path),
+          into: %{},
+          do: {path, key.(file, path)}
+
+    keys_by_path = Map.new(entries, &{&1["path"], key.(&1, &1["path"])})
+
+    path_over_old_path(keys_by_old_path, keys_by_path)
+  end
+
+  defp path_over_old_path(keys_by_old_path, keys_by_path),
+    do: Map.merge(keys_by_old_path, keys_by_path)
+
   # The earlier answer of an item (change-request-review "Items show their
   # latest earlier answer"), or nil without one.
-  defp earlier_answer(_item, _data, nil, _changes), do: nil
+  defp earlier_answer(_item, _data, _digest, nil, _changes), do: nil
 
-  defp earlier_answer(item, data, {%Answer{} = answer, answered_at_head}, changes) do
+  defp earlier_answer(item, data, digest, {%Answer{} = answer, answered_at_head}, changes) do
     reason = not_reapplicable_reason(item, data, answer, answered_at_head)
 
     %{
@@ -154,8 +231,7 @@ defmodule GoodFlows.Review.Packet do
       reapplicable: reason == nil,
       not_reapplicable_reason: reason,
       changed_since: changed_since(item, data, Map.get(changes.by_head, answer.head), changes),
-      content_changed:
-        answer.content_digest && content_digest_of(item, data) != answer.content_digest
+      content_changed: answer.content_digest && digest != answer.content_digest
     }
   end
 

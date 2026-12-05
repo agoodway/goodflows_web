@@ -282,7 +282,16 @@ defmodule GoodFlows.Review do
       do: Repo.rollback({:stale_head, change_request.head})
 
     verdict = Repo.get!(Verdict, change_request.id)
-    items = Map.new(Items.build(verdict.reasons, Packet.claims(change_request)), &{&1.id, &1})
+
+    items =
+      Map.new(
+        Items.build(
+          verdict.reasons,
+          Packet.claims(change_request),
+          Packet.head_files(change_request)
+        ),
+        &{&1.id, &1}
+      )
 
     unless Enum.all?(ids, &(items[&1] && items[&1].kind in @bulk_kinds)),
       do: Repo.rollback(:not_found)
@@ -491,7 +500,14 @@ defmodule GoodFlows.Review do
     verdict = Repo.get!(Verdict, change_request.id)
 
     item =
-      Enum.find(Items.build(verdict.reasons, Packet.claims(change_request)), &(&1.id == item_id))
+      Enum.find(
+        Items.build(
+          verdict.reasons,
+          Packet.claims(change_request),
+          Packet.head_files(change_request)
+        ),
+        &(&1.id == item_id)
+      )
 
     if item == nil or item.kind in @no_withdraw_kinds, do: Repo.rollback(:not_found)
 
@@ -577,7 +593,11 @@ defmodule GoodFlows.Review do
 
     verdict = Repo.get!(Verdict, change_request.id)
     claims = Packet.claims(change_request)
-    item = Enum.find(Items.build(verdict.reasons, claims), &(&1.id == item_id))
+
+    item =
+      verdict.reasons
+      |> Items.build(claims, Packet.head_files(change_request))
+      |> Enum.find(&(&1.id == item_id))
 
     if item == nil, do: Repo.rollback(:not_found)
     check_item_answer(item, attrs, claims)
