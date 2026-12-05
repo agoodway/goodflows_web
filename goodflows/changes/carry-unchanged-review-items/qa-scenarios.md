@@ -2,7 +2,7 @@
 format: qa-scenarios/2
 source: intent
 change: "carry-unchanged-review-items"
-specs: uncommitted
+specs: 1e863f3
 review: null
 scenarios:
   - id: 1
