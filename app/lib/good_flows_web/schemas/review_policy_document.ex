@@ -109,6 +109,24 @@ defmodule GoodFlowsWeb.Schemas.ReviewPolicyDocument do
           lease_ttl: %Schema{type: :string, description: "`<n>s`, `<n>m` or `<n>h`, 1m to 1h"},
           regrade_merge_result: %Schema{type: :boolean}
         }
+      },
+      review: %Schema{
+        type: :object,
+        additionalProperties: false,
+        properties: %{
+          carry: %Schema{
+            type: :string,
+            enum: ~w(identical_diff unchanged_items),
+            description:
+              "How review answers carry to a new head. `identical_diff` (the default) carries \
+an item's `approve` or `choose` answer from the previous head when both heads have the same \
+`diff.patch_id`, or when the commits since it touch only goodflows docs and ignored paths. \
+`unchanged_items` also carries an item's latest earlier answer when the item and its files \
+did not change since that answer: the same content, and equal file `blob`s or no later \
+commit on the first-parent chain touching its paths. Switching back to `identical_diff` \
+removes no answer already carried"
+          }
+        }
       }
     }
   })

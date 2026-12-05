@@ -343,4 +343,55 @@ defmodule GoodFlowsWeb.Api.V1.ReviewPolicyControllerTest do
                put.(%{"ignore_paths" => Enum.take(too_many, 100)}) |> json_response(201)
     end
   end
+
+  describe "review.carry" do
+    test "QA 2: version 0 carries identical diffs only, and review.carry is active", ctx do
+      data = ctx.sk_conn |> get(rp_path(ctx.project.slug)) |> json_response(200)
+      assert_schema(data, "ReviewPolicyResponse", ApiSpec.spec())
+      assert data["data"]["version"] == 0
+      assert data["data"]["effective"]["review"] == %{"carry" => "identical_diff"}
+      assert "review.carry" in data["data"]["active_settings"]
+    end
+
+    test "QA 6: unchanged_items is stored; any other value is 422 on policy.review.carry",
+         ctx do
+      slug = ctx.project.slug
+      put = &(ctx.sk_conn |> put_json(rp_path(slug), body(0, %{"review" => &1})))
+
+      for bad <- ["always", nil, true, ""] do
+        assert %{"errors" => errors} = put.(%{"carry" => bad}) |> json_response(422)
+        assert [message] = errors["policy.review.carry"]
+        assert message =~ "identical_diff"
+        assert message =~ "unchanged_items"
+        assert Map.keys(errors) == ["policy.review.carry"]
+      end
+
+      assert %{"errors" => %{"policy.review" => ["has an unknown field"]}} =
+               put.(%{"carry" => "unchanged_items", "mode" => "x"}) |> json_response(422)
+
+      assert ReviewPolicies.current(ctx.project).version == 0
+
+      created = put.(%{"carry" => "unchanged_items"}) |> json_response(201)
+      assert_schema(created, "ReviewPolicyResponse", ApiSpec.spec())
+      assert created["data"]["policy"]["review"] == %{"carry" => "unchanged_items"}
+      assert created["data"]["effective"]["review"] == %{"carry" => "unchanged_items"}
+      assert "review.carry" in created["data"]["active_settings"]
+
+      partial =
+        ctx.sk_conn
+        |> put_json(rp_path(slug), body(1, %{"size" => %{"max_changed_files" => 10}}))
+        |> json_response(201)
+
+      assert partial["data"]["effective"]["review"] == %{"carry" => "identical_diff"}
+    end
+
+    test "the OpenAPI document describes review.carry", ctx do
+      schemas = ctx.sk_conn |> get("/api/v1/openapi") |> json_response(200)
+      review = schemas["components"]["schemas"]["ReviewPolicyDocument"]["properties"]["review"]
+      carry = review["properties"]["carry"]
+      assert carry["enum"] == ["identical_diff", "unchanged_items"]
+      assert carry["description"] =~ "did not change"
+      assert review["additionalProperties"] == false
+    end
+  end
 end

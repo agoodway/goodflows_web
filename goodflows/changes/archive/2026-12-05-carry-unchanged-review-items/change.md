@@ -1,7 +1,7 @@
 ---
 format: goodflows-change/1
 id: carry-unchanged-review-items
-status: approved
+status: archived
 size: small
 door: one_way
 capabilities: [review-policy, change-request-review]

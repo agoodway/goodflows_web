@@ -145,6 +145,45 @@ defmodule GoodFlows.Review.Packet do
     Map.new(items, &{&1.id, content_digest(&1, inputs)})
   end
 
+  @doc """
+  What the unchanged-items carry route (`GoodFlows.Review.carry/5`) needs
+  of each of `items` at the change request's head, as `%{item_id =>
+  %{digest, paths, options}}`: the content digest (`content_digests/3`),
+  the item's paths and the options a `question` item offers (nil for
+  other kinds).
+
+  The paths are an `open_item`'s `location` without a `:<line>` or
+  `:<line>-<line>` suffix, an `unmapped_area` item's subject paths, an
+  `undriven_feature` item's `data.paths`, and a `sensitive_path` item's
+  path keys (`GoodFlows.Review.Items.keys/2`; its blob keys are pinned by
+  its id and content, so they are left out). Every other kind has none.
+  """
+  @spec carry_inputs(ChangeRequest.t(), Verdict.t(), [Items.item()]) ::
+          %{String.t() => %{digest: binary() | nil, paths: [String.t()], options: list() | nil}}
+  def carry_inputs(%ChangeRequest{} = change_request, %Verdict{} = verdict, items) do
+    inputs = inputs(change_request, verdict)
+
+    Map.new(items, fn item ->
+      data = data(item, inputs)
+
+      {item.id,
+       %{
+         digest: content_digest_of(item, data, inputs),
+         paths: carry_paths(item, data, inputs),
+         options: data[:options]
+       }}
+    end)
+  end
+
+  defp carry_paths(%{kind: "open_item"} = item, data, _inputs), do: item_paths(item, data) || []
+
+  defp carry_paths(%{kind: "sensitive_path", subject: [_glob | matched]}, _data, inputs),
+    do: for(key <- Items.keys(matched, diff_files(inputs)), is_binary(key), do: key)
+
+  defp carry_paths(%{kind: "unmapped_area", subject: paths}, _data, _inputs), do: paths
+  defp carry_paths(%{kind: "undriven_feature"}, %{paths: paths}, _inputs), do: paths
+  defp carry_paths(_item, _data, _inputs), do: []
+
   @provenance %{
     "failed_scenario" => [:digest, :run_id, :commit, :artifacts],
     "not_run" => [:digest, :run_id],

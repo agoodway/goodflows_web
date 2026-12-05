@@ -57,6 +57,7 @@ A project with no written version SHALL have current version `0`: a default that
 - `size`: `max_changed_files` `40`, `max_changed_lines` `1500`.
 - `coverage`: `unmapped_areas` and `undriven_features` `ignore`, `ignore_paths` `["**/*.md", "**/*.txt", "**/*.toml", "**/*.yaml", "**/*.yml", "**/*.ini", "**/*.cfg", "**/*.conf", "goodflows/changes/**"]`.
 - `merge`: `lease_ttl` `10m`, `regrade_merge_result` true. The merge-result check applies only to a change request whose verdict grades a scenario set, so version 0 needs no merge-result run either.
+- `review`: `carry` `identical_diff`.
 
 #### Scenario: New project
 - **WHEN** a client reads the review policy of a project that never wrote one
@@ -108,7 +109,7 @@ The write body MUST contain `previous_version` (a nonnegative integer), `policy`
 - **THEN** the API responds `409` and the current version stays `3`
 
 ### Requirement: The policy document has fixed sections
-`policy` MUST be a JSON object with `format` `review-policy/1` and only the sections `scenarios`, `evidence`, `claims`, `paths`, `size`, `coverage` and `merge`, each holding only the keys the next requirement lists. Every section and key other than `format` MAY be omitted and then takes its version 0 value. An unknown section or key, or a null, MUST return `422` on that key. The stored document MUST be kept as given.
+`policy` MUST be a JSON object with `format` `review-policy/1` and only the sections `scenarios`, `evidence`, `claims`, `paths`, `size`, `coverage`, `merge` and `review`, each holding only the keys the next requirement lists. Every section and key other than `format` MAY be omitted and then takes its version 0 value. An unknown section or key, or a null, MUST return `422` on that key. The stored document MUST be kept as given.
 
 #### Scenario: Partial document
 - **WHEN** an admin writes `{"format": "review-policy/1", "size": {"max_changed_files": 10}}`
@@ -123,7 +124,7 @@ The write body MUST contain `previous_version` (a nonnegative integer), `policy`
 - **THEN** the API responds `422` with an error on `policy.format` and stores nothing
 
 ### Requirement: Each section holds fixed keys
-The allowed keys SHALL be: `scenarios`: `require_approved_intent`, `should_failures`, `spec_gaps`, `approver`, `diff_only`; `evidence`: `required_workflows`, `ignore_paths`; `claims`: `one_way_door`, `min_proof_level`, `open_items`; `paths`: a list of `{glob, outcome}`; `size`: `max_changed_files`, `max_changed_lines`; `coverage`: `unmapped_areas`, `undriven_features`, `ignore_paths`; `merge`: `lease_ttl`, `regrade_merge_result`. Any other key MUST return `422` on that key.
+The allowed keys SHALL be: `scenarios`: `require_approved_intent`, `should_failures`, `spec_gaps`, `approver`, `diff_only`; `evidence`: `required_workflows`, `ignore_paths`; `claims`: `one_way_door`, `min_proof_level`, `open_items`; `paths`: a list of `{glob, outcome}`; `size`: `max_changed_files`, `max_changed_lines`; `coverage`: `unmapped_areas`, `undriven_features`, `ignore_paths`; `merge`: `lease_ttl`, `regrade_merge_result`; `review`: `carry`. Any other key MUST return `422` on that key.
 
 #### Scenario: Unknown key in a section
 - **WHEN** an admin writes a policy with `claims.max_open_items` `3`
@@ -299,3 +300,6 @@ Every policy version object SHALL carry `builtin_ignore_paths`, the globs the se
 
 ### Requirement: Ignored evidence paths also decide whether review answers carry
 `evidence.ignore_paths` and the built-in ignore paths SHALL also decide whether review answers carry to a new head, as `change-request-review` "Answers carry across commits that touch only goodflows docs and ignored paths" requires. The OpenAPI descriptions of `evidence.ignore_paths` in the policy document and of `builtin_ignore_paths` in the policy version SHALL say so.
+
+### Requirement: review.carry chooses how review answers carry
+`review.carry` MUST be `identical_diff` or `unchanged_items`; any other value, or a null, MUST return `422` on `policy.review.carry` and store nothing. `identical_diff` SHALL carry answers only as `change-request-review` "Answers carry to a head with an identical diff" and "Answers carry across commits that touch only goodflows docs and ignored paths" require; `unchanged_items` SHALL also carry them as "Answers carry to a new head when the item did not change" requires. `active_settings` SHALL contain `review.carry`, and the OpenAPI document and the dashboard's review policy page SHALL describe it.

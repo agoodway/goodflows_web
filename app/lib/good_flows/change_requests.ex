@@ -1174,7 +1174,9 @@ defmodule GoodFlows.ChangeRequests do
   Once the head has claims, it first carries answers from the previous
   head when both have the same `diff.patch_id`, or when the commits since
   the previous head touch only goodflows docs and paths `policy` ignores
-  (`GoodFlows.Review.carry/5`), so the verdict counts them.
+  (`GoodFlows.Review.carry/5`), and, with `review.carry`
+  `unchanged_items`, each item's latest earlier answer when the item did
+  not change, so the verdict counts them.
 
   Option `head_kind:` is the kind of the Git facts row the caller just
   stored for a new head; it is recorded on a transition and on spans
