@@ -7,6 +7,7 @@ defmodule GoodFlowsWeb.ProjectLiveTest do
   alias GoodFlows.Accounts
   alias GoodFlows.Projects
   alias GoodFlows.SpryFixtures
+  alias GoodFlows.StoredChanges
 
   setup :register_and_log_in_user
 
@@ -102,6 +103,34 @@ defmodule GoodFlowsWeb.ProjectLiveTest do
     view |> element("#delete-confirm-modal-confirm") |> render_click()
 
     assert has_element?(view, "#flash-error", "still has recipes")
+    assert has_element?(view, "#projects-#{project.id}")
+    assert {:ok, _} = Projects.get_project(account, project.slug)
+  end
+
+  test "explains why a project with stored changes can't be deleted", %{
+    conn: conn,
+    path: path,
+    account: account,
+    account_user: account_user
+  } do
+    project = SpryFixtures.project_fixture(account)
+    {key, _token} = api_key_fixture(account_user, %{type: :private})
+
+    change = %{
+      "files" => %{
+        "change.md" =>
+          "---\nformat: goodflows-change/1\nid: add-login\nstatus: proposed\n---\nv1\n"
+      },
+      "source" => %{"commit" => nil, "branch" => nil, "dirty" => true}
+    }
+
+    assert {:ok, :created, _version, _replaced} = StoredChanges.push(project, key, change)
+    {:ok, view, _html} = live(conn, path)
+
+    view |> element("#delete-#{project.id}") |> render_click()
+    view |> element("#delete-confirm-modal-confirm") |> render_click()
+
+    assert has_element?(view, "#flash-error", "still has stored changes")
     assert has_element?(view, "#projects-#{project.id}")
     assert {:ok, _} = Projects.get_project(account, project.slug)
   end
