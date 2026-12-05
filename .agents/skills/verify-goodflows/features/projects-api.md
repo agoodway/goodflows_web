@@ -32,6 +32,7 @@ An API client authenticated with a dashboard-created key manages the account's p
 - `projects-delete` removes a project, after which reads return 404. It is refused with 409 while the project has recipes, test reports, workflow runs, change requests, verify runs, or stored changes (`The project has stored changes and cannot be deleted; delete them first`).
 - `projects-validation` rejects an invalid or duplicate slug, or an empty `default_branch`, with 422.
 - `projects-public-readonly` returns 403 to a `pk_` key on every write.
+- `api-cors-preflight` answers an `OPTIONS` request to any `/api/v1` path: a CORS preflight from an allowed origin (in dev `http://localhost:3000` and `http://localhost:4321`) gets 204 with `access-control-allow-origin` naming it and `access-control-allow-headers` including `Authorization`; a preflight from another origin gets no `access-control-allow-origin`.
 - `projects-member-readonly` returns 403 to a plain member's `sk_` key on create, update, and delete, and 200 on reads.
 
 ## How to get to it (user POV)
@@ -56,6 +57,7 @@ Preconditions:
 - **Delete.** Run `$C api project-delete DELETE /api/v1/projects/verify-proj`, then `$C api project-gone GET /api/v1/projects/verify-proj`. The delete returns 204 with an empty body and the read returns 404 `Not Found`.
 - **Public key.** With a `pk_` key exported, `$C api public-write POST /api/v1/projects '{"slug":"verify-public"}'` returns 403 `Forbidden - insufficient permissions` and `$C api public-read GET /api/v1/projects` returns 200.
 - **Member key.** Switch the dashboard to Globex Industries (see [Account dashboard](./account-dashboard.md)), create a private key there, and export it. `$C api member-me GET /api/v1/me` reports `role` `member`. `$C api member-read GET /api/v1/projects` returns 200, and lists the seeded `globex-api`. `$C api member-create POST /api/v1/projects '{"slug":"member-try"}'`, `$C api member-update PATCH /api/v1/projects/globex-api '{"default_branch":"trunk"}'`, and `$C api member-delete DELETE /api/v1/projects/globex-api` each return 403 `Forbidden - insufficient permissions`. `$C db "select slug, default_branch from projects order by slug" projects-api/db-member.txt` still shows only `globex-api|main`.
+- **CORS preflight.** Run `curl -sS -D - -o /dev/null -X OPTIONS -H 'origin: http://localhost:3000' -H 'access-control-request-method: GET' "$GF_URL/api/v1/me" | tee "$GF_RUN_DIR/projects-api/preflight-allowed.txt"`: 204 with `access-control-allow-origin: http://localhost:3000`. The same with `origin: https://evil.example` has no `access-control-allow-origin` header.
 - **Proof.** Run `$C db "select slug, default_branch from projects order by slug" projects-api/db-rows.txt` after the update and again after the delete. Keep every `api/project-*` file.
 
 ## Gotchas
