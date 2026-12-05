@@ -1,7 +1,7 @@
 ---
 format: goodflows-change/1
 id: key-path-items-on-file-blobs
-status: proposed
+status: approved
 size: small
 door: one_way
 capabilities: [change-requests, change-request-review]
