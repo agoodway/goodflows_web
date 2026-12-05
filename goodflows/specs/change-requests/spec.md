@@ -226,7 +226,7 @@ A merge report for a `merged` change request whose `merged_commit` and `target_b
 - **THEN** the API responds `409` and the stored merge still names `C1`
 
 ### Requirement: Git facts are reported once per head and target branch
-`POST .../change-requests/:number/git-facts` SHALL accept one `git-facts/1` document per head and `target.branch` of a `draft` or `open` change request. A first report MUST respond `201` and make its head current. An equal report (same canonical JSON digest, or differing from the stored report only by having or lacking `diff.patch_id`, whose stored value stays) MUST respond `200`, store nothing, and make its head current again. Any other different report for a stored pair MUST respond `409`. The verdict MUST use only the report for the current head and `target_branch`.
+`POST .../change-requests/:number/git-facts` SHALL accept one `git-facts/1` document per head and `target.branch` of a `draft` or `open` change request. A first report MUST respond `201` and make its head current. An equal report (same canonical JSON digest, or differing from the stored report only by having or lacking `diff.patch_id` or `blob` on file entries, whose stored values stay) MUST respond `200`, store nothing, and make its head current again. Any other different report for a stored pair, including one whose `blob` on an entry has another value, MUST respond `409`. The verdict MUST use only the report for the current head and `target_branch`. A server without this equality rule (after a rollback) answers `409` to a re-report of a head stored with `blob`, until the rule is deployed again.
 
 #### Scenario: First report
 - **WHEN** a client reports Git facts for head `H1` on a `draft` change request
@@ -257,7 +257,7 @@ A merge report for a `merged` change request whose `merged_commit` and `target_b
 - **THEN** the API responds `409` and stores nothing
 
 ### Requirement: Git facts documents are validated
-A `git-facts/1` document MUST contain only `format` (`git-facts/1`), `head`, `target` (only `branch` and `merge_base`), `commits` and `diff` (only `files` and an optional `patch_id`). Every SHA MUST be 40 or 64 lowercase hex characters. `diff.patch_id`, when present, MUST be 40 or 64 lowercase hex characters; it is the client's fingerprint of the diff from `target.merge_base` to `head`. A re-report that differs from the stored report for its head and target branch only by having or lacking `diff.patch_id` SHALL be treated as an equal report, and the stored value stays. `target.branch` MUST equal the change request's `target_branch`. `commits` MUST be oldest first and its last `sha` MUST equal `head`; it MAY be empty only when `head` equals `target.merge_base`. Violations MUST return `422` on the key.
+A `git-facts/1` document MUST contain only `format` (`git-facts/1`), `head`, `target` (only `branch` and `merge_base`), `commits` and `diff` (only `files` and an optional `patch_id`). Every SHA MUST be 40 or 64 lowercase hex characters. `diff.patch_id`, when present, MUST be 40 or 64 lowercase hex characters; it is the client's fingerprint of the diff from `target.merge_base` to `head`. A re-report that differs from the stored report for its head and target branch only by having or lacking `diff.patch_id`, or `blob` on file entries, SHALL be treated as an equal report, and the stored report stays. `target.branch` MUST equal the change request's `target_branch`. `commits` MUST be oldest first and its last `sha` MUST equal `head`; it MAY be empty only when `head` equals `target.merge_base`. Violations MUST return `422` on the key.
 
 #### Scenario: Wrong format
 - **WHEN** a document has `format` `git-facts/2`
@@ -284,7 +284,7 @@ A `git-facts/1` document MUST contain only `format` (`git-facts/1`), `head`, `ta
 - **THEN** the API responds `200`, stores nothing, and `H2` still has no fingerprint
 
 ### Requirement: Git facts file entries are validated
-Each commit MUST contain only `sha`, `parents` (a nonempty array of SHAs) and `changed_files`. Each file entry in `changed_files` and `diff.files` MUST contain `path`, `status` (`added`, `modified`, `deleted`, `renamed`, `copied` or `type_changed`), and nonnegative integer `additions` and `deletions`. `old_path` MUST be present for `renamed` and `copied` and absent otherwise. Paths MUST be 1 to 4,096 bytes, relative, without control characters, and unique within a list.
+Each commit MUST contain only `sha`, `parents` (a nonempty array of SHAs) and `changed_files`. Each file entry in `changed_files` and `diff.files` MUST contain `path`, `status` (`added`, `modified`, `deleted`, `renamed`, `copied` or `type_changed`), and nonnegative integer `additions` and `deletions`, and MAY contain `blob`. `old_path` MUST be present for `renamed` and `copied` and absent otherwise. `blob`, when present, MUST be 40 or 64 lowercase hex characters, the git object id of the file at `head` for a `diff.files` entry and at that commit for a `changed_files` entry, and MUST be absent when `status` is `deleted`. `blob` is absent for submodules, and the server does not check this. Any other key on a file entry MUST return `422` with `has an unknown field` on that entry, as before. Paths MUST be 1 to 4,096 bytes, relative, without control characters, and unique within a list. The OpenAPI document SHALL describe `blob`.
 
 #### Scenario: Rename without old path
 - **WHEN** a `diff.files` entry has `status` `renamed` and no `old_path`
@@ -305,6 +305,10 @@ Each commit MUST contain only `sha`, `parents` (a nonempty array of SHAs) and `c
 #### Scenario: Duplicate path
 - **WHEN** `diff.files` lists `lib/a.ex` twice
 - **THEN** the API responds `422` with an error on `diff.files`
+
+#### Scenario: Blob on a deleted file
+- **WHEN** a `changed_files` entry has `status` `deleted` and a `blob`
+- **THEN** the API responds `422` with an error on that entry's `blob` and stores nothing
 
 ### Requirement: Git facts are limited in size
 A `git-facts/1` document MUST have at most 1,000 `commits`, at most 10,000 `diff.files`, and at most 10,000 `changed_files` per commit. A document over any limit MUST return `422` on that key and store nothing.
