@@ -66,6 +66,12 @@ defmodule GoodFlowsWeb.ReviewPolicyLive.Show do
      [
        {"lease_ttl", "How long a merge lease lasts"},
        {"regrade_merge_result", "Regrade the merge result when the base moved"}
+     ]},
+    {"review", "Review",
+     [
+       {"carry",
+        "How answers carry to a new head: identical_diff only for an identical diff or " <>
+          "docs-only commits; unchanged_items also when the item and its files did not change"}
      ]}
   ]
 

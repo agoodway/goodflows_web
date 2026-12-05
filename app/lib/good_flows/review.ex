@@ -30,7 +30,9 @@ defmodule GoodFlows.Review do
   copies the previous head's `approve` and `choose` answers, as answers
   with channel `carried`, to a head whose `diff.patch_id` equals the
   previous head's or whose commits since the previous head touch only
-  goodflows docs and the policy's ignored paths.
+  goodflows docs and the policy's ignored paths. With `review.carry`
+  `unchanged_items` it then also copies each still unanswered item's
+  latest earlier answer when the item and its paths did not change.
 
   `packet/1` also gives each item its latest earlier answer: the most
   recently stored current answer to the same item id at another head,
@@ -712,6 +714,21 @@ defmodule GoodFlows.Review do
   option, note, membership, key and content digest, and `carried_from`
   (see `GoodFlows.Review.Answer`); each records `answer_recorded` with
   `carried_from_head`, its actor the key that reported `facts`.
+
+  When the policy's `review.carry` is `unchanged_items` and the row was
+  not a `retarget`, each item still unanswered at the head after that
+  ("Answers carry to a new head when the item did not change") gets a
+  copy, the same way, of its latest earlier answer (the packet's
+  `earlier_answer`) when that answer passes the checks above, no answer
+  to the item was stored after it, for `choose` its option is still
+  offered, and each of the item's paths
+  (`GoodFlows.Review.Packet.carry_inputs/3`) is unchanged: equal `blob`s
+  in both heads' `diff.files`, or, without a blob on both, the answered
+  head is an entry of the head's `commits`, the later entries follow it
+  by first parents and none names the path, and the head's facts name it
+  somewhere. A call loads the Git facts of each distinct head at most
+  once: the previous head's row the routes above loaded is reused, and
+  the other answered heads' rows come in one query.
   """
   @spec carry(ChangeRequest.t(), Verdict.t(), [Items.item()], GitFacts.t(), Rules.policy()) ::
           :ok
@@ -722,10 +739,37 @@ defmodule GoodFlows.Review do
         %GitFacts{} = facts,
         policy
       ) do
-    with true <- carry_source?(change_request, facts),
-         {:ok, %GitFacts{document: previous}} <-
-           ChangeRequests.get_git_facts(change_request, facts.previous_head),
-         true <-
+    loaded = carry_previous(change_request, verdict, items, facts, policy)
+
+    if policy.effective["review"]["carry"] == "unchanged_items",
+      do: carry_unchanged(change_request, verdict, items, facts, loaded)
+
+    :ok
+  end
+
+  # Returns the Git facts documents it loaded, `%{head => document | nil}`,
+  # for the unchanged-items route to reuse.
+  defp carry_previous(change_request, verdict, items, facts, policy) do
+    if carry_source?(change_request, facts) do
+      loaded = git_facts_documents(change_request, [facts.previous_head])
+
+      carry_from_previous(
+        change_request,
+        verdict,
+        items,
+        facts,
+        policy,
+        loaded[facts.previous_head]
+      )
+
+      loaded
+    else
+      %{}
+    end
+  end
+
+  defp carry_from_previous(change_request, verdict, items, facts, policy, %{} = previous) do
+    with true <-
            same_patch_id?(previous, facts.document) or
              docs_only_since?(previous, facts.document, policy),
          [_ | _] = candidates <- carry_candidates(change_request, facts.previous_head, items) do
@@ -736,9 +780,153 @@ defmodule GoodFlows.Review do
           digests[item.id] == earlier.content_digest,
           do: store_carried(change_request, earlier, facts)
     end
-
-    :ok
   end
+
+  defp carry_from_previous(_change_request, _verdict, _items, _facts, _policy, nil), do: :ok
+
+  # The documents of the change request's Git facts rows for its current
+  # target branch at each of `heads`, as `%{head => document | nil}`, in
+  # one query (`GoodFlows.ChangeRequests.get_git_facts/2` per head).
+  defp git_facts_documents(_change_request, []), do: %{}
+
+  defp git_facts_documents(change_request, heads) do
+    found =
+      Repo.all(
+        from f in GitFacts,
+          where:
+            f.change_request_id == ^change_request.id and f.head in ^heads and
+              f.target_branch == ^change_request.target_branch,
+          select: {f.head, f.document}
+      )
+      |> Map.new()
+
+    Map.new(heads, &{&1, found[&1]})
+  end
+
+  # change-request-review "Answers carry to a new head when the item did
+  # not change". Runs after the previous-head routes, so it sees only the
+  # items still unanswered at the head.
+  defp carry_unchanged(change_request, verdict, items, facts, loaded) do
+    with true <- facts.head == change_request.head and facts.head_kind != "retarget",
+         [_ | _] = candidates <- unchanged_candidates(change_request, items) do
+      inputs =
+        Packet.carry_inputs(change_request, verdict, Enum.map(candidates, &elem(&1, 0)))
+
+      current = facts.document
+
+      # The Git facts of each distinct answered head, loaded once: the
+      # previous head's from carry_previous, the others in one query.
+      heads = candidates |> Enum.map(&elem(&1, 1).head) |> Enum.uniq()
+
+      answered =
+        Map.merge(
+          git_facts_documents(change_request, heads -- Map.keys(loaded)),
+          Map.take(loaded, heads)
+        )
+
+      known =
+        file_paths(
+          current["diff"]["files"] ++ Enum.flat_map(current["commits"], & &1["changed_files"])
+        )
+
+      later = Map.new(answered, fn {head, _doc} -> {head, changed_after(current, head)} end)
+
+      for {item, earlier} <- candidates,
+          %{digest: digest, paths: paths, options: options} = inputs[item.id],
+          digest == earlier.content_digest,
+          earlier.answer != "choose" or earlier.option in (options || []),
+          Enum.all?(
+            paths,
+            &path_unchanged?(&1, answered[earlier.head], current, later[earlier.head], known)
+          ),
+          do: store_carried(change_request, earlier, facts)
+    end
+  end
+
+  # The items that may carry by the unchanged-items route, each with its
+  # latest earlier answer (the packet's `earlier_answer`) when that answer
+  # is `approve` or `choose` of a membership that still exists, records the
+  # item's content, is the last answer ever stored to the item and no
+  # answer to the item was ever stored at the head.
+  defp unchanged_candidates(change_request, items) do
+    items = Enum.reject(items, &(&1.kind in @uncarried_kinds))
+    ids = Enum.map(items, & &1.id)
+    earlier = earlier_answer_rows(change_request)
+    last = last_stored(change_request, ids)
+
+    for item <- items,
+        {%Answer{} = answer, false} <- [earlier[item.id]],
+        answer.kind == item.kind and answer.answer in @carried_answers,
+        answer.account_user_id != nil and answer.content_digest != nil,
+        DateTime.compare(last[item.id], answer.inserted_at) != :gt,
+        do: {item, answer}
+  end
+
+  # When each of `ids` last had an answer stored, at any head, withdrawn
+  # and replaced answers included.
+  defp last_stored(change_request, ids) do
+    Repo.all(
+      from a in Answer,
+        where: a.change_request_id == ^change_request.id and a.item_id in ^ids,
+        group_by: a.item_id,
+        select: {a.item_id, type(max(a.inserted_at), :utc_datetime_usec)}
+    )
+    |> Map.new()
+  end
+
+  # The paths the commits after `head` in the current head's `commits`
+  # changed (`path` and `old_path`, merge commits included), or nil when
+  # `head` is not an entry or a later entry's first parent is not the entry
+  # before it.
+  defp changed_after(current, head) do
+    commits = current["commits"]
+
+    with index when index != nil <- Enum.find_index(commits, &(&1["sha"] == head)),
+         later = Enum.drop(commits, index + 1),
+         true <- first_parent_chain?(head, later) do
+      file_paths(Enum.flat_map(later, & &1["changed_files"]))
+    else
+      _other -> nil
+    end
+  end
+
+  defp first_parent_chain?(_parent, []), do: true
+
+  defp first_parent_chain?(parent, [%{"sha" => sha, "parents" => [parent | _]} | rest]),
+    do: first_parent_chain?(sha, rest)
+
+  defp first_parent_chain?(_parent, _commits), do: false
+
+  # Equal blobs show a path unchanged and different blobs changed;
+  # otherwise the first-parent commits after the answered head must not
+  # name it, and some entry of the current facts must.
+  defp path_unchanged?(path, answered, current, changed, known) do
+    case {blob(answered, path), blob(current, path)} do
+      {blob, blob} when is_binary(blob) ->
+        true
+
+      {a, b} when is_binary(a) and is_binary(b) ->
+        false
+
+      _other ->
+        changed != nil and MapSet.member?(known, path) and not MapSet.member?(changed, path)
+    end
+  end
+
+  defp blob(nil, _path), do: nil
+
+  defp blob(document, path),
+    do: Enum.find_value(document["diff"]["files"], &(&1["path"] == path && &1["blob"]))
+
+  defp file_paths(files),
+    do:
+      for(
+        file <- files,
+        path <- [file["path"], file["old_path"]],
+        is_binary(path),
+        into: MapSet.new(),
+        do: path
+      )
 
   defp same_patch_id?(%{"diff" => %{"patch_id" => id}}, %{"diff" => %{"patch_id" => id}}),
     do: true

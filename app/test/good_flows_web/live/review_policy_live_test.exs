@@ -147,4 +147,16 @@ defmodule GoodFlowsWeb.ReviewPolicyLiveTest do
                "/dashboard/accounts/#{ctx.account.slug}/projects/#{other.slug}/review-policy"
              )
   end
+
+  test "the review section shows how answers carry", ctx do
+    {:ok, view, _html} = live(ctx.conn, policy_path(ctx))
+    assert has_element?(view, "#setting-review-carry .tag-badge", "identical_diff")
+    assert has_element?(view, "#setting-review-carry", "default")
+    assert has_element?(view, "#setting-review-carry", "did not change")
+
+    write!(ctx, 0, %{"review" => %{"carry" => "unchanged_items"}}, "Carry unchanged items")
+    {:ok, view, _html} = live(ctx.conn, policy_path(ctx))
+    assert has_element?(view, "#setting-review-carry .tag-badge", "unchanged_items")
+    refute has_element?(view, "#setting-review-carry", "default")
+  end
 end
