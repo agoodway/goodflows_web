@@ -80,7 +80,7 @@ defmodule GoodFlows.ChangeRequests do
   alias GoodFlows.JsonDocument
   alias GoodFlows.KeysetCursor
   alias GoodFlows.MergeLeases
-  alias GoodFlows.MergeLeases.Lease
+  alias GoodFlows.MergeLeases.{Lease, Resolution}
   alias GoodFlows.ProjectEvents
   alias GoodFlows.Projects.Project
   alias GoodFlows.Repo
@@ -373,6 +373,8 @@ defmodule GoodFlows.ChangeRequests do
         do: MergeLeases.release_held(change_request, "closed", DateTime.utc_now()),
         else: []
 
+    if to == "closed", do: MergeLeases.drop_resolution(change_request)
+
     updated = change_request |> ChangeRequest.state_changeset(to) |> Repo.update!()
     record_event(change_request.state, to, change_request, actor)
     if to == "closed", do: close_open_spans(change_request, "closed", DateTime.utc_now())
@@ -453,7 +455,9 @@ defmodule GoodFlows.ChangeRequests do
   `mergeable`. A held lease is released with `release_reason: "merged"`
   (one past its time is expired), without recomputing the verdict;
   `merged_without_lease` is false only when `lease_id` names the lease
-  released that way. On a `merged` change request the same
+  released that way. `conflict_resolved` is whether a reported resolution
+  applied at merge, and `resolution` holds its `commit`, `base`, `paths`
+  and `patch_id`, whatever `merged_commit` is. On a `merged` change request the same
   `merged_commit` and `target_branch` return the stored merge unchanged,
   whatever else the body carries; anything else is `:merge_conflict`. A
   `closed` change request is `:invalid_transition`.
@@ -481,6 +485,7 @@ defmodule GoodFlows.ChangeRequests do
        when state in @active_states do
     children = lock_children(change_request)
     now = DateTime.utc_now()
+    resolution = MergeLeases.applying_resolution(change_request)
     ended = MergeLeases.release_held(change_request, "merged", now)
 
     leased? =
@@ -502,7 +507,16 @@ defmodule GoodFlows.ChangeRequests do
       merged_without_mergeable_verdict: verdict_state != "mergeable",
       merged_without_lease: not leased?,
       fix_iterations: fix_iterations(change_request),
-      head_count: head_count(change_request)
+      head_count: head_count(change_request),
+      conflict_resolved: resolution != nil,
+      resolution:
+        resolution &&
+          %{
+            "commit" => resolution.commit,
+            "base" => resolution.base,
+            "paths" => resolution.paths,
+            "patch_id" => resolution.patch_id
+          }
     }
 
     updated = change_request |> ChangeRequest.merge_changeset(merge) |> Repo.update!()
@@ -825,6 +839,8 @@ defmodule GoodFlows.ChangeRequests do
           change_request |> ChangeRequest.target_changeset(target) |> Repo.update!()
 
         if change_request.target_branch != target do
+          MergeLeases.drop_resolution(change_request)
+
           ProjectEvents.record(
             change_request.project_id,
             change_request.number,
@@ -861,9 +877,9 @@ defmodule GoodFlows.ChangeRequests do
   `open` change request and makes its head current. Returns `{:ok,
   :created, cr}` for a new head and target branch, `{:ok, :retry, cr}` for
   an equal document (one that differs from the stored report only by
-  having or lacking `diff.patch_id` is equal, and the stored report
-  stays), or `:git_facts_conflict`, `:not_active` or `{:invalid_body,
-  errors}`.
+  having or lacking `diff.patch_id` or `blob` on file entries is equal,
+  and the stored report stays), or `:git_facts_conflict`, `:not_active`
+  or `{:invalid_body, errors}`.
   """
   @spec report_git_facts(ChangeRequest.t(), ApiKey.t(), term()) ::
           {:ok, :created | :retry, ChangeRequest.t()}
@@ -984,23 +1000,35 @@ defmodule GoodFlows.ChangeRequests do
     end
   end
 
-  # A re-report equals the stored one when the documents are the same, or
-  # when they differ only by one having `diff.patch_id` and the other not;
-  # the stored document stays as it is.
   defp equal_report?(%{digest: digest}, digest, _document), do: true
 
   defp equal_report?(%{document: stored}, _digest, document) do
-    Map.has_key?(stored["diff"], "patch_id") != Map.has_key?(document["diff"], "patch_id") and
-      without_patch_id(stored) == without_patch_id(document)
+    without_optional(stored) == without_optional(document) and
+      Enum.all?(Enum.zip(optional_values(stored), optional_values(document)), fn {a, b} ->
+        a == nil or b == nil or a == b
+      end)
   end
 
-  defp without_patch_id(document),
-    do: Map.update!(document, "diff", &Map.delete(&1, "patch_id"))
+  defp without_optional(document) do
+    strip = fn files -> Enum.map(files, &Map.delete(&1, "blob")) end
+
+    document
+    |> Map.update!("diff", &(&1 |> Map.delete("patch_id") |> Map.update!("files", strip)))
+    |> Map.update!("commits", fn commits ->
+      Enum.map(commits, &Map.update!(&1, "changed_files", strip))
+    end)
+  end
+
+  defp optional_values(document) do
+    files = document["diff"]["files"] ++ Enum.flat_map(document["commits"], & &1["changed_files"])
+    [document["diff"]["patch_id"] | Enum.map(files, & &1["blob"])]
+  end
 
   defp put_head(%ChangeRequest{head: head} = change_request, head), do: change_request
 
   defp put_head(change_request, head) do
     Review.stale_open_tasks(change_request)
+    MergeLeases.drop_resolution(change_request)
     change_request |> ChangeRequest.head_changeset(head) |> Repo.update!()
   end
 
@@ -1144,8 +1172,11 @@ defmodule GoodFlows.ChangeRequests do
   an input.
 
   Once the head has claims, it first carries answers from the previous
-  head when both have the same `diff.patch_id` (`GoodFlows.Review.carry/4`),
-  so the verdict counts them.
+  head when both have the same `diff.patch_id`, or when the commits since
+  the previous head touch only goodflows docs and paths `policy` ignores
+  (`GoodFlows.Review.carry/5`), and, with `review.carry`
+  `unchanged_items`, each item's latest earlier answer when the item did
+  not change, so the verdict counts them.
 
   Option `head_kind:` is the kind of the Git facts row the caller just
   stored for a new head; it is recorded on a transition and on spans
@@ -1161,21 +1192,28 @@ defmodule GoodFlows.ChangeRequests do
 
     grading = Grading.load(change_request, facts && facts.document, policy)
     claims = facts && current_claims(change_request)
+    resolution = MergeLeases.applying_resolution(change_request)
 
     verdict =
       Rules.evaluate(%{
         head: change_request.head,
         git_facts: facts && %{document: facts.document, digest: facts.digest},
         claims: claims,
-        workflows: required_workflows(change_request, policy),
+        workflows: required_workflows(change_request, change_request.head, policy),
         policy: policy,
         grading: grading,
         parent: parent_input(change_request),
         dependencies: dependencies_input(change_request),
-        merge_result: merge_result_input(change_request, facts, policy, grading)
+        merge_result: merge_result_input(change_request, facts, policy, grading, resolution),
+        resolution: resolution_input(change_request, resolution, policy)
       })
 
-    items = Items.build(verdict.reasons, claims && claims.front_matter)
+    items =
+      Items.build(
+        verdict.reasons,
+        claims && claims.front_matter,
+        facts && facts.document["diff"]["files"]
+      )
 
     computed = %Verdict{
       change_request_id: change_request.id,
@@ -1190,7 +1228,7 @@ defmodule GoodFlows.ChangeRequests do
       computed_at: DateTime.utc_now()
     }
 
-    if claims, do: Review.carry(change_request, computed, items, facts)
+    if claims, do: Review.carry(change_request, computed, items, facts, policy)
 
     {verdict_state, review} =
       Items.resolve(verdict.state, items, Review.current_answers(change_request))
@@ -1245,17 +1283,35 @@ defmodule GoodFlows.ChangeRequests do
 
   # The merge-result check applies while the change request holds a lease,
   # `merge.regrade_merge_result` is on, and the lease's base is not the
-  # head's `git-facts` merge base.
-  defp merge_result_input(_change_request, nil, _policy, _grading), do: nil
+  # head's `git-facts` merge base. While a resolution applies, only runs on
+  # its commit count.
+  defp merge_result_input(_change_request, nil, _policy, _grading, _resolution), do: nil
 
-  defp merge_result_input(change_request, %GitFacts{document: document}, policy, grading) do
+  defp merge_result_input(change_request, %GitFacts{} = facts, policy, grading, resolution) do
     with true <- policy.effective["merge"]["regrade_merge_result"],
          %Lease{base: base} <- MergeLeases.held(change_request),
-         true <- base != document["target"]["merge_base"] do
-      %{base: base, runs: Grading.merge_result_runs(change_request.project_id, base, grading)}
+         true <- base != facts.document["target"]["merge_base"] do
+      commit = resolution && resolution.commit
+      runs = Grading.merge_result_runs(change_request.project_id, base, grading, commit)
+      %{base: base, runs: runs}
     else
       _other -> nil
     end
+  end
+
+  # The applying resolution as the rules read it, with the newest clean run
+  # of each required workflow on its commit.
+  defp resolution_input(_change_request, nil, _policy), do: nil
+
+  defp resolution_input(change_request, %Resolution{} = resolution, policy) do
+    %{
+      base: resolution.base,
+      commit: resolution.commit,
+      paths: resolution.paths,
+      patch_id: resolution.patch_id,
+      workflows: required_workflows(change_request, resolution.commit, policy),
+      leased?: MergeLeases.held(change_request) != nil
+    }
   end
 
   @verdict_changed_fields [
@@ -1438,11 +1494,12 @@ defmodule GoodFlows.ChangeRequests do
   end
 
   # The newest run (by `started_at`, then `run_id`) of each required
-  # workflow on the head whose `source.dirty` is not true. Served by
+  # workflow on `commit` (the head, or a resolution's merged commit) whose
+  # `source.dirty` is not true. Served by
   # `workflow_runs_required_workflow_index`.
-  defp required_workflows(%ChangeRequest{head: nil}, _policy), do: %{}
+  defp required_workflows(_change_request, nil, _policy), do: %{}
 
-  defp required_workflows(change_request, policy) do
+  defp required_workflows(change_request, commit, policy) do
     names = policy.effective["evidence"]["required_workflows"]
 
     found =
@@ -1454,7 +1511,7 @@ defmodule GoodFlows.ChangeRequests do
             where:
               r.account_id == ^change_request.account_id and
                 r.project_id == ^change_request.project_id and
-                r.source_commit == ^change_request.head and r.workflow in ^names and
+                r.source_commit == ^commit and r.workflow in ^names and
                 (is_nil(r.source_dirty) or r.source_dirty == false),
             distinct: r.workflow,
             order_by: [desc: r.started_at, desc: r.run_id],
@@ -1474,7 +1531,8 @@ defmodule GoodFlows.ChangeRequests do
 
   @doc """
   Recomputes every `draft` or `open` change request of the project whose
-  head is `commit`, and records `run_event` for each. Called in the
+  head is `commit`, or whose applying merge resolution has `commit`, and
+  records `run_event` for each one whose head is `commit`. Called in the
   transaction that stores a workflow run.
   """
   @spec recompute_for_commit(Ecto.UUID.t(), String.t() | nil, run_event()) :: :ok
@@ -1483,10 +1541,17 @@ defmodule GoodFlows.ChangeRequests do
   def recompute_for_commit(project_id, commit, run_event) do
     lock_head(project_id, commit)
 
+    resolved_on_commit =
+      from r in Resolution,
+        where: r.project_id == ^project_id and r.commit == ^commit,
+        select: r.change_request_id
+
     change_requests =
       Repo.all(
         from c in ChangeRequest,
-          where: c.project_id == ^project_id and c.head == ^commit and c.state in @active_states,
+          where:
+            c.project_id == ^project_id and c.state in @active_states and
+              (c.head == ^commit or c.id in subquery(resolved_on_commit)),
           order_by: c.number,
           lock: "FOR UPDATE"
       )
@@ -1494,7 +1559,7 @@ defmodule GoodFlows.ChangeRequests do
     if change_requests != [] do
       policy = ReviewPolicies.compiled(project_id)
       Enum.each(change_requests, &recompute(&1, policy))
-      record_run_events(change_requests, run_event)
+      record_run_events(Enum.filter(change_requests, &(&1.head == commit)), run_event)
     end
 
     :ok
@@ -1506,14 +1571,18 @@ defmodule GoodFlows.ChangeRequests do
     Enum.each(change_requests, &ProjectEvents.record(&1.project_id, &1.number, type, data, actor))
   end
 
-  # Serializes a Git facts report that moves a head to `commit` with a
-  # workflow run stored on `commit`. Without it, under READ COMMITTED, the
-  # run's `recompute_for_commit/3` skips a change request whose head update
-  # is not committed yet, while the facts report cannot see the uncommitted
-  # run, and neither recomputes with both. Taken before any change request
-  # row lock in both paths, so the lock order is the same and cannot
-  # deadlock.
-  defp lock_head(project_id, commit) do
+  @doc """
+  Serializes a Git facts report that moves a head to `commit`, and a
+  merge resolution reported with `commit`, with a workflow run stored on
+  `commit`. Without it, under READ COMMITTED, the run's
+  `recompute_for_commit/3` skips a change request whose head update or
+  resolution is not committed yet, while the other write cannot see the
+  uncommitted run, and neither recomputes with both. Taken before any
+  change request row lock in every path, so the lock order is the same and
+  cannot deadlock.
+  """
+  @spec lock_head(Ecto.UUID.t(), String.t()) :: :ok
+  def lock_head(project_id, commit) do
     Repo.query!(
       "SELECT pg_advisory_xact_lock(hashtextextended('change_request_head:' || $1 || ':' || $2, 0))",
       [project_id, commit],

@@ -7,7 +7,8 @@ defmodule GoodFlows.MergeLeases.Lease do
   commit the client merges onto, 40 or 64 lowercase hex characters each),
   the holder's membership and key, `ttl_seconds`, `state` (`active`,
   `released` or `expired`), the `release_reason` of a released lease
-  (`released`, `merged` or `closed`), `acquired_at` and `expires_at`. An
+  (`released`, `merged`, `closed`, or `needs_review` for a heartbeat that
+  found the verdict needing review), `acquired_at` and `expires_at`. An
   `active` lease whose `expires_at` has passed holds no slot.
   """
   use Ecto.Schema
@@ -21,7 +22,7 @@ defmodule GoodFlows.MergeLeases.Lease do
 
   @sha ~r/\A(?:[0-9a-f]{40}|[0-9a-f]{64})\z/
   @states ~w(active released expired)
-  @release_reasons ~w(released merged closed)
+  @release_reasons ~w(released merged closed needs_review)
 
   @primary_key {:id, :binary_id, autogenerate: true}
   @foreign_key_type :binary_id

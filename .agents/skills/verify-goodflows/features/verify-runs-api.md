@@ -38,7 +38,7 @@ An agent uploads the folder a verify skill wrote after driving a scenario set, w
 
 Preconditions:
 
-- Everything [Change requests API](./change-requests-api.md) sets up, through its **Scenario set** step: an open or draft change request whose diff set is uploaded at HEAD, and `$GF` with `GOODFLOWS_URL` and `GOODFLOWS_API_KEY` exported.
+- Everything [Change requests API](./change-requests-api.md) sets up, through its **Scenario set** step: an open or draft change request whose diff set is uploaded at HEAD, and `$GF` running with `$GF_RUN_DIR/cli.env` sourced (or `GOODFLOWS_URL` and `GOODFLOWS_API_KEY` exported for a dashboard key).
 - A run folder in the scratch checkout, `R=.verify/hello/<UTC yyyymmddThhmmssZ>-<short sha>`, holding `scenarios.md` (the uploaded set, copied byte for byte) and a `run.md` that opens with `verify-run-notes/1` front matter: `set.path` and `set.sha256` of `scenarios.md`, `commit` set to HEAD, `dirty: false`, one `results` entry per scenario with `evidence: []`, and one `features` entry. `$GF cr validate $R` prints `ok`. `.verify/` and `.goodflows/` stay untracked, so `git status --porcelain` lists only them.
 
 - **Upload.** Run `$GF cr runs upload $R`. It prints `Verify run <run_id>: final  passed 1, failed 0, not run 0; 0 artifacts`, then the change request's verdict with the `diff set v1` line showing the passes and `counted runs: 1`. `scenario_results_missing` is gone.

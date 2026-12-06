@@ -26,8 +26,7 @@ Each project SHALL have at most one active merge lease per target branch. Two ac
 - **THEN** the API responds `201` for CR 3
 
 ### Requirement: Lease routes require a private key and a project
-
-`POST /api/v1/projects/:project/change-requests/:number/merge-lease`, `POST /api/v1/projects/:project/merge-leases/:lease_id/heartbeat` and `DELETE /api/v1/projects/:project/merge-leases/:lease_id` SHALL require a valid `sk_` key of the project's account. Missing, expired or revoked keys MUST return `401`, `pk_` and `ck_` keys `403`, an unknown project or change request `404`. Any `sk_` key of the account that names a lease ID MAY heartbeat or release it.
+`POST /api/v1/projects/:project/change-requests/:number/merge-lease`, `POST /api/v1/projects/:project/merge-leases/:lease_id/heartbeat`, `DELETE /api/v1/projects/:project/merge-leases/:lease_id` and `PUT /api/v1/projects/:project/merge-leases/:lease_id/resolution` SHALL require a valid `sk_` key of the project's account. Missing, expired or revoked keys MUST return `401`, `pk_` and `ck_` keys `403`, an unknown project or change request `404`. Any `sk_` key of the account that names a lease ID MAY heartbeat it, release it, or report a resolution under it.
 
 #### Scenario: Public key cannot acquire
 
@@ -55,8 +54,7 @@ Each project SHALL have at most one active merge lease per target branch. Two ac
 - **THEN** the API responds `204` and the slot is free
 
 ### Requirement: Acquiring a lease requires an open, mergeable change request at the named head
-
-An acquire body SHALL carry `head` and `base`, each a SHA of 40 or 64 lowercase hex characters; `base` is the target branch commit the client will merge onto. A missing or malformed value MUST return `422` on that field. The change request MUST be `open` (else `409` `not_open`), `head` MUST equal its last reported head (else `409` `stale_head`), and its verdict MUST be `mergeable` (else `409` `not_mergeable` with the verdict `state`).
+An acquire body SHALL carry `head` and `base`, each a SHA of 40 or 64 lowercase hex characters; `base` is the target branch commit the client will merge onto. A missing or malformed value MUST return `422` on that field. The change request MUST be `open` (else `409` `not_open`), `head` MUST equal its last reported head (else `409` `stale_head`), and its verdict MUST be `mergeable` (else `409` `not_mergeable` with the verdict `state`). When a resolution applies to the change request, the verdict checked SHALL be the one recomputed in the acquire's transaction without that resolution and without a lease, and a successful acquire ends the resolution.
 
 #### Scenario: Acquire succeeds
 
@@ -135,8 +133,7 @@ When an acquire answers from the re-read change request after losing every race,
 - **THEN** the API responds `409` with `error: "slot_taken"` and no `holder`, or `200` with that lease
 
 ### Requirement: A heartbeat extends a lease
-
-`POST /api/v1/projects/:project/merge-leases/:lease_id/heartbeat` on an active, unexpired lease SHALL set `expires_at` to the time of the heartbeat plus the lease's TTL and respond `200` with the lease. There is no overall cap on how long heartbeats keep a lease. A heartbeat naming an unknown, released or expired lease ID MUST return `409` with `error: "lease_not_active"`.
+`POST /api/v1/projects/:project/merge-leases/:lease_id/heartbeat` on an active, unexpired lease whose change request's verdict is not `needs_review` SHALL set `expires_at` to the time of the heartbeat plus the lease's TTL and respond `200` with the lease. There is no overall cap on how long heartbeats keep a lease. A heartbeat naming an unknown, released or expired lease ID MUST return `409` with `error: "lease_not_active"`.
 
 #### Scenario: Heartbeat extends
 
@@ -220,8 +217,7 @@ A lease past its `expires_at` SHALL NOT hold the slot: an acquire on that slot M
 - **THEN** `L1` is marked `expired` once and exactly one `lease_expired` event is recorded for it
 
 ### Requirement: A held lease survives a verdict change
-
-A verdict that changes away from `mergeable` while a lease is held SHALL NOT release or expire the lease. The lease stays active until heartbeats stop, it is released, the merge is reported, or the change request is closed; the client reads the changed verdict.
+A verdict that changes away from `mergeable` while a lease is held SHALL NOT release or expire the lease, except that a heartbeat while the verdict is `needs_review` releases it. The lease stays active until heartbeats stop, a heartbeat finds the verdict `needs_review`, it is released, the merge is reported, or the change request is closed; the client reads the changed verdict.
 
 #### Scenario: Required workflow fails while leased
 
@@ -258,8 +254,7 @@ While a change request holds an active lease, the current policy sets `merge.reg
 - **THEN** the verdict is recomputed without the merge-result check
 
 ### Requirement: Merge-result verify runs decide the merge-result check
-
-A verify run SHALL count for the check when it is final and clean, its `merge_result.base` equals the lease's `base`, and its scenario set digest is one the verdict grades at the head. Per Must scenario of each such set, the newest counted run's result is used. All `passed` clears the check; each `failed` or `not_run` Must adds a `blocked` reason `merge_result_failed` (`subject` `[<source>, <id>]`); no counted run keeps it `pending` with `merge_result_ungraded`.
+A verify run SHALL count for the check when it is final and clean, its `merge_result.base` equals the lease's `base`, while a reported resolution applies its `merge_result.commit` equals that resolution's `commit`, and its scenario set digest is one the verdict grades at the head. Per Must scenario of each such set, the newest counted run's result is used. All `passed` clears the check; each `failed` or `not_run` Must adds a `blocked` reason `merge_result_failed` (`subject` `[<source>, <id>]`); no counted run keeps it `pending` with `merge_result_ungraded`.
 
 #### Scenario: Passing merge-result run
 
@@ -296,10 +291,27 @@ From this phase `merge.lease_ttl` and `merge.regrade_merge_result` SHALL take ef
 - **THEN** `active_settings` includes `merge.lease_ttl` and `merge.regrade_merge_result`
 
 ### Requirement: Merge lease routes are in the OpenAPI document
-
-The OpenAPI document SHALL describe the acquire, heartbeat and release routes with their request bodies, the lease response, the `409` bodies with their `error` values (`not_open`, `stale_head`, `not_mergeable`, `slot_taken`, `lease_not_active`), and the `401`, `403`, `404` and `422` responses.
+The OpenAPI document SHALL describe the acquire, heartbeat, release and resolution routes with their request bodies, the lease and resolution responses, the `409` bodies with their `error` values (`not_open`, `stale_head`, `not_mergeable`, `slot_taken`, `lease_not_active`, `needs_review`), and the `401`, `403`, `404` and `422` responses. It SHALL also list the `merge_conflict_resolved`, `merge_result_workflow_missing` and `merge_result_workflow_failed` reason rules, the `merge_conflict_resolved` item kind, the `merge_resolution_reported` event type with its payload, `needs_review` among `release_reason` values, and the merge record's `conflict_resolved` and `resolution`.
 
 #### Scenario: OpenAPI lists the acquire conflict
 
 - **WHEN** a client fetches the OpenAPI document
 - **THEN** the acquire operation lists a `409` response whose schema includes `error` and `holder` with `change_request` and `expires_at`
+
+### Requirement: A lease holder reports a conflict resolution
+`PUT /api/v1/projects/:project/merge-leases/:lease_id/resolution` SHALL take a body with exactly `commit` (the merged commit that holds the resolution, 40 or 64 lowercase hex characters), `paths` (1 to 10,000 unique repo-relative paths of 1 to 4,096 bytes without control characters: every path where the merged commit differs from the automatic merge) and `patch_id` (40 or 64 lowercase hex characters, or null: the `git patch-id --stable` of the diff from the automatic merge result to `commit`, limited to `paths`, which the server treats as opaque). A missing or malformed key, or any other key, MUST return `422` on that key, or on `body` when the key is not 1 to 64 letters, digits or underscores, without echoing submitted values. A body larger than the Git facts body limit MUST return `413`. The lease MUST be active and unexpired (else `409` `lease_not_active`) and its `head` MUST equal the change request's head (else `409` `stale_head` with the current `head`). On success the API SHALL store the report as the change request's resolution at the lease's `head` and `base`, replacing any earlier one, and respond `200` with `lease_id`, `change_request`, `head`, `base`, `commit`, `paths`, `patch_id` and `reported_at`. A report whose `head`, `base`, `commit`, `paths` and `patch_id` equal the stored resolution's MUST change nothing, record no event, and respond with the stored `lease_id` and `reported_at`; `paths` SHALL be compared as a set and returned sorted. A report MUST be serialized with heartbeats, releases, merge reports and closes of the same change request, so a report that races a merge report either lands first or returns `409` `lease_not_active`, and with storing a workflow run whose `source.commit` is the report's `commit`, so the verdict always sees both.
+
+### Requirement: A reported resolution applies until the next acquire
+A change request's stored resolution SHALL apply while the change request is `draft` or `open`, its head equals the resolution's `head`, and no lease was acquired for it after the report. It MUST keep applying after its lease is released or expires, so a person can answer its items. A new head, a retarget, a close, or any later acquire MUST stop it applying; the client reports again under the new lease. The verdict SHALL be recomputed in the transaction that makes a resolution start or stop applying.
+
+### Requirement: Resolved paths that match a review-gated glob need review
+While a resolution applies, for each policy `paths` entry whose outcome is not `ignore` and whose glob matches at least one resolved path, the verdict SHALL add a `merge_conflict_resolved` reason with that entry's outcome and subject `[<glob>, <key>, <each matched resolved path, sorted>...]`, one flat list of strings in that order, where `<key>` is the resolution's `patch_id`, or `commit:<commit>` when `patch_id` is null. A glob SHALL match a resolved path as it matches a diff path for `path_match`. Resolved paths that match no such entry add no reason through this rule. The reason adds to the verdict's other rules, including `path_match` on the same glob, and never replaces them.
+
+### Requirement: Resolved paths in a driven feature need review
+While a resolution applies, for each feature of the current feature index that a resolved path maps to, under the feature-index rule for mapping changed files to features, and that a verify run counted for the change request at its head drove with `result` `passed`, the verdict SHALL add a `merge_conflict_resolved` reason with outcome `needs_review` and subject `["feature:<id>", <key>, <each mapped resolved path, sorted>...]`, one flat list of strings in that order, `<key>` as for the glob rule. A mapped feature that no counted run drove adds no reason through this rule.
+
+### Requirement: Required workflows gate a resolved merge commit
+While a resolution applies, for each name in `evidence.required_workflows` the server SHALL look at stored workflow runs of the project with that `workflow`, `source.commit` equal to the resolution's `commit`, and `source.dirty` not true. With no such run, or a newest run (by `started_at`, then `run_id`) that is `cancelled`, it MUST add `merge_result_workflow_missing` (`pending`, subject `[<name>]`). A newest run that `failed` MUST add `merge_result_workflow_failed` (`blocked`, subject `[<name>]`). Without an applying resolution neither rule fires, whether or not the base moved. Storing a workflow run whose `source.commit` is the `commit` of an applying resolution SHALL recompute that change request's verdict in the same transaction.
+
+### Requirement: A heartbeat while the verdict needs review releases the lease
+A heartbeat on an active, unexpired lease whose change request's verdict is `needs_review` SHALL mark the lease `released` with `release_reason: "needs_review"`, free the slot, record `lease_released`, recompute the verdict, commit those changes, and respond `409` with `error: "needs_review"`. A `pending` or `blocked` verdict MUST NOT release a lease this way. The default `merge.lease_ttl` stays 10 minutes.

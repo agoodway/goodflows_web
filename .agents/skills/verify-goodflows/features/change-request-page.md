@@ -44,7 +44,7 @@ A signed-in member opens a project's change requests from the Projects page and 
 
 Preconditions:
 
-- Baseline state, `$C login` succeeded, and a private key created in the dashboard as in [API keys](./api-keys.md), exported as `GF_API_KEY`.
+- Baseline state, `$C login` succeeded, and the run's `verify-cli` key exported as `GF_API_KEY` from `$GF_RUN_DIR/cli.env`, or a private key created in the dashboard as in [API keys](./api-keys.md). To see another member's answer on the page, such as unapproving someone else's approval, answer as the teammate (`$C login --as teammate`, or the API with `verify-cli`) and read the page as the user.
 - A project with a change request whose claims call it a one-way door, so it has one review item. With `H=$(printf '%040x' 1)` and `Z=$(printf '%040x' 0)`: `$C api project POST /api/v1/projects '{"slug":"verify-cr","default_branch":"main"}'`, `$C api cr POST /api/v1/projects/verify-cr/change-requests '{"title":"Add login","source_branch":"feat/login"}'`, a `git-facts/1` document for `$H` posted to `.../change-requests/1/git-facts`, and a `change-claims/2` file with `"door":"one_way"` for `$H` posted as `text/markdown` to `.../change-requests/1/claims`.
 
 - **Open the page.** Run `$C browser open "$GF_URL/dashboard/accounts/<account-slug>/projects/verify-cr/change-requests/1"` and `$C browser wait '#review-panel'`. The one-way door item shows `Needs an answer`, an `Approve` split button with a `…` part, and `Request change`; `#review-cleared` reads `0 of 1 cleared`.

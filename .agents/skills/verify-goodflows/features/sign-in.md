@@ -44,7 +44,7 @@ Preconditions:
 - Baseline state. The browser session is signed out (fresh after launch, or after `$C browser close`).
 
 - **Protected redirect.** Run `$C browser open "$GF_URL/dashboard"`, `$C browser set viewport 1280 800 2`, and `$C browser wait --url '**/users/log-in'`. The login page shows two forms: `#login_form_magic` and `#login_form_password`, and `$C browser get text '#flash-error'` reads `You must log in to access this page.`
-- **Wrong password.** Run `$C browser fill '#login_form_password input[type=email]' "user@example.com"`, `$C browser fill '#login_form_password input[type=password]' "wrong-password-123"`, and `$C browser find role button click --name "Log in only this time"`. The URL stays `/users/log-in`, `$C browser get text '#flash-error'` reads `Invalid email or password`, and the page has no `a[href="/users/log-out"]`.
+- **Wrong password.** Run `$C browser fill '#login_form_password input[type=email]' "user@example.com"`, `$C browser fill '#login_form_password input[type=password]' "wrong-password-123"`, and `$C browser find role button click --name "Log in only this time"`. The URL stays `/users/log-in`, `$C browser get text '#flash-error'` reads `Invalid email or password`, and the page has no `a[href="/users/log-out"]`. Then run `$C browser open "$GF_URL/dashboard"` and check that it lands on `/users/log-in` again, which shows no session was created.
 - **Password login.** Run `$C login`. It prints the landing URL: `$GF_URL/` from a fresh session, or `/dashboard/accounts/<account-slug>` when `/dashboard` bounced the user to log in first. On `/`, `$C browser snapshot -i` lists the links `Dashboard`, `Settings`, and `Log out`.
 - **Session reaches protected pages.** Run `$C browser open "$GF_URL/users/settings"`. The settings page loads with `#email_form` and `#password_form` instead of redirecting.
 - **Sign out from `/`.** Run `$C browser open "$GF_URL/"`, dismiss any flash with `$C browser click '#flash-info'`, and run `$C browser find role link click --name "Log out"`. The header shows `Log in` and `Register`, and `$C browser open "$GF_URL/dashboard"` lands on `/users/log-in` again.
@@ -65,4 +65,5 @@ Preconditions:
 - `$C browser set viewport` fails before the first `open` in a new session. `$C login` already orders them correctly.
 - Mailed links use `http://localhost:<port>`, but the browser session's cookies belong to `127.0.0.1`. Opening the link unchanged starts a separate, signed-out session. Replace the host before opening it.
 - The mailbox at `/dev/mailbox` is in memory and resets when the server restarts. Read it in the same run that sent the mail.
+- The `_good_flows_key` cookie exists before anyone signs in (it carries the return path and CSRF token), so its presence is not a session. Prove a session, or its absence, with a protected page.
 - A link token is single-use. The invalid or expired message on a second use is correct behavior, not a failure.

@@ -122,6 +122,7 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
     {"/api/v1/projects/{project}/change-requests/{number}/merge-lease", "post"},
     {"/api/v1/projects/{project}/merge-leases/{lease_id}/heartbeat", "post"},
     {"/api/v1/projects/{project}/merge-leases/{lease_id}", "delete"},
+    {"/api/v1/projects/{project}/merge-leases/{lease_id}/resolution", "put"},
     {"/api/v1/projects/{project}/defects", "get"},
     {"/api/v1/projects/{project}/defects", "post"},
     {"/api/v1/projects/{project}/calibration", "get"},
@@ -678,6 +679,8 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
        ~w(200 401 403 404 406 409 422)},
       {"/api/v1/projects/{project}/merge-leases/{lease_id}", "delete",
        ~w(204 401 403 404 406 409 422)},
+      {"/api/v1/projects/{project}/merge-leases/{lease_id}/resolution", "put",
+       ~w(200 400 401 403 404 406 409 413 415 422)},
       {"/api/v1/projects/{project}/defects", "post", ~w(201 400 401 403 404 406 413 415 422)},
       {"/api/v1/projects/{project}/defects", "get", ~w(200 401 403 404 406 422)},
       {"/api/v1/projects/{project}/calibration", "get", ~w(200 401 403 404 406 422)},
@@ -714,6 +717,8 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
             {@cr <> "/{number}/dependencies", "put", "ChangeRequestDependenciesRequest"},
             {@cr <> "/{number}/retarget", "post", "ChangeRequestRetargetRequest"},
             {@cr <> "/{number}/merge-lease", "post", "MergeLeaseRequest"},
+            {"/api/v1/projects/{project}/merge-leases/{lease_id}/resolution", "put",
+             "MergeResolutionRequest"},
             {"/api/v1/projects/{project}/defects", "post", "DefectRequest"}
           ] do
         assert get_in(paths, [
@@ -763,10 +768,24 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
       assert actor["description"] =~ "without a channel whose member and key were deleted"
       channel = actor["properties"]["channel"]
       assert channel["nullable"]
-      assert Enum.sort(channel["enum"] -- [nil]) == ~w(carried cli dashboard mcp)
+      assert Enum.sort(channel["enum"] -- [nil]) == ~w(carried change cli dashboard mcp)
+
+      assert schemas["ProjectEvent"]["description"] =~
+               ~r/`scenario_set_approved`: `source`, `digest`.*`via` `change`, `change_id`,\s+`change_version`/s
+
+      assert schemas["ProjectEvent"]["description"] =~
+               ~r/`change` for the\s+`scenario_set_approved` event of a change approval/
 
       assert schemas["ProjectEvent"]["description"] =~
                ~r/`answer_recorded`: `item_id`, `kind`, `head`, `answer`, `option`, `note`,\s+`carried_from_head`.*`reapplied_from_head` \(null unless/s
+
+      assert "merge_resolution_reported" in schemas["ProjectEvent"]["properties"]["type"]["enum"]
+
+      assert schemas["ProjectEvent"]["description"] =~
+               ~r/`merge_resolution_reported`: `lease_id`, `target_branch`, `base`, `commit`,\s+`path_count`/
+
+      assert schemas["ProjectEvent"]["description"] =~
+               ~r/`lease_released`: .*`release_reason`\s+\([^)]*`needs_review`/s
     end
 
     test "the webhook routes, the WEBHOOK object and the delivery body", %{conn: conn} do
@@ -908,6 +927,62 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
       patch_id = schemas["GitFactsDocument"]["properties"]["diff"]["properties"]["patch_id"]
       assert patch_id["pattern"] == "^([0-9a-f]{40}|[0-9a-f]{64})$"
       refute "patch_id" in schemas["GitFactsDocument"]["properties"]["diff"]["required"]
+
+      git_facts = schemas["GitFactsDocument"]["properties"]
+      diff_entry = git_facts["diff"]["properties"]["files"]["items"]
+      commit_entry = git_facts["commits"]["items"]["properties"]["changed_files"]["items"]
+
+      for entry <- [diff_entry, commit_entry] do
+        assert entry["properties"]["blob"]["pattern"] == "^([0-9a-f]{40}|[0-9a-f]{64})$"
+        assert entry["properties"]["blob"]["description"] =~ "deleted"
+        refute "blob" in entry["required"]
+      end
+    end
+
+    test "merge conflict resolution route, rules, item kind and release reason",
+         %{conn: conn} do
+      doc = conn |> get(~p"/api/v1/openapi") |> json_response(200)
+      schemas = doc["components"]["schemas"]
+      request = schemas["MergeResolutionRequest"]
+
+      assert Enum.sort(request["required"]) == ~w(commit patch_id paths)
+      assert request["additionalProperties"] == false
+      assert request["properties"]["paths"]["maxItems"] == 10_000
+
+      assert Enum.sort(
+               Map.keys(schemas["MergeResolutionResponse"]["properties"]["data"]["properties"])
+             ) ==
+               ~w(base change_request commit head lease_id patch_id paths reported_at)
+
+      heartbeat =
+        get_in(doc, [
+          "paths",
+          "/api/v1/projects/{project}/merge-leases/{lease_id}/heartbeat",
+          "post",
+          "responses",
+          "409",
+          "description"
+        ])
+
+      assert heartbeat =~ "needs_review"
+
+      rules = schemas["VerdictReason"]["properties"]["rule"]["enum"]
+
+      for rule <- ~w(merge_conflict_resolved merge_result_workflow_missing
+                     merge_result_workflow_failed),
+          do: assert(rule in rules)
+
+      assert "merge_conflict_resolved" in schemas["ReviewItem"]["properties"]["kind"]["enum"]
+      assert schemas["ReviewItem"]["description"] =~ "`merge_conflict_resolved`"
+      assert "needs_review" in schemas["MergeLease"]["properties"]["release_reason"]["enum"]
+
+      merge = schemas["ChangeRequestMerge"]
+      assert "conflict_resolved" in merge["required"]
+      assert "resolution" in merge["required"]
+      assert merge["properties"]["conflict_resolved"]["nullable"] == true
+
+      assert Enum.sort(merge["properties"]["resolution"]["required"]) ==
+               ~w(base commit patch_id paths)
     end
 
     test "merge coordination and calibration schemas", %{conn: conn} do
@@ -932,7 +1007,7 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
 
       assert Enum.sort(errors["properties"]["error"]["enum"]) ==
                Enum.sort(~w(not_open stale_head not_mergeable slot_taken lease_not_active
-                 not_editable parent_not_merged lease_held))
+                 needs_review not_editable parent_not_merged lease_held))
 
       assert Map.keys(errors["properties"]["holder"]["properties"]) ==
                ["change_request", "expires_at"]

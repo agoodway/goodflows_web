@@ -75,7 +75,7 @@ The packet SHALL hold one item per `needs_review` reason of the verdict, plus th
 - **THEN** the packet has two `size` items, one with rule `max_changed_files` and one with rule `max_changed_lines`
 
 ### Requirement: Each kind comes from fixed rules
-Each item kind SHALL come only from fixed reasons. `scenario_set_approval`, `diff_only_set`, `diff_set_weakened`, `spec_gap`, `one_way_door`, `unmapped_area` and `undriven_feature` come from the rule of the same name; `failed_scenario` from `should_failed`; `not_run` from `should_not_run`; `unproven_claim` from `proof_below_minimum`; `question` and `open_item` from `open_items`; `sensitive_path` from `path_match`; `size` from `max_changed_files` or `max_changed_lines`.
+Each item kind SHALL come only from fixed reasons. `scenario_set_approval`, `diff_only_set`, `diff_set_weakened`, `spec_gap`, `one_way_door`, `unmapped_area`, `undriven_feature` and `merge_conflict_resolved` come from the rule of the same name; `failed_scenario` from `should_failed`; `not_run` from `should_not_run`; `unproven_claim` from `proof_below_minimum`; `question` and `open_item` from `open_items`; `sensitive_path` from `path_match`; `size` from `max_changed_files` or `max_changed_lines`.
 
 #### Scenario: Spec gap item
 - **WHEN** `scenarios.spec_gaps` is `needs_review` and the graded intent set has a `no_check` row
@@ -86,14 +86,14 @@ Each item kind SHALL come only from fixed reasons. `scenario_set_approval`, `dif
 - **THEN** the packet has two `diff_set_weakened` items, with subjects `["diff", "S3"]` and `["diff", "S5"]`
 
 ### Requirement: Item IDs are rule plus subject digest
-An item's `id` SHALL be `<rule>:<digest>`, where `<digest>` is the lowercase hex SHA-256 of the canonical JSON of the item's subject. A split `question` item's subject is `[<question id>]` and a split `open_item`'s is `[<index>, <risk>]`, with `<index>` its zero-based position in `left_open` as a decimal string; other items use their reason's subject. The same rule and subject MUST give the same `id` at every head. An `id` identifies an item only together with the head it was read at.
+An item's `id` SHALL be `<rule>:<digest>`, where `<digest>` is the lowercase hex SHA-256 of the canonical JSON of the item's subject. A split `question` item's subject is `[<question id>]` and a split `open_item`'s is `[<index>, <risk>]`, with `<index>` its zero-based position in `left_open` as a decimal string; other items use their reason's subject, except `sensitive_path` items, whose digest input "Sensitive path items are keyed on file content" defines. The same rule and subject MUST give the same `id` at every head, except for `sensitive_path` items. An `id` identifies an item only together with the head it was read at.
 
 #### Scenario: Stable ID across reads
 - **WHEN** a client reads the packet twice at the same head
 - **THEN** every item has the same `id` in both reads
 
 #### Scenario: Same subject at a new head
-- **WHEN** a `path_match` reason with the same glob and matched paths fires at head `a1b2c3d…` and at a later head `d4e5f6a…` whose `diff.patch_id` differs
+- **WHEN** a `path_match` reason with the same glob and matched paths fires at head `a1b2c3d…` and at a later head `d4e5f6a…` whose `diff.patch_id` differs, and neither head reports `blob`
 - **THEN** both packets have an item with the same `id`, and an answer given at `a1b2c3d…` does not appear on the item at `d4e5f6a…`
 
 ### Requirement: Item data per kind
@@ -154,6 +154,10 @@ Each item's `data` SHALL carry what a reviewer needs for its kind, from stored i
 #### Scenario: Undriven feature item
 - **WHEN** the item kind is `undriven_feature`
 - **THEN** `data` has the feature `id`, `title`, and the changed paths that map to it
+
+#### Scenario: Merge conflict resolution item data
+- **WHEN** the item kind is `merge_conflict_resolved`
+- **THEN** `data` has the policy `glob`, or the feature's `id` and `title`, the matched resolved `paths`, and the resolution's `commit`, `base` and `patch_id`
 
 ### Requirement: Artifact URLs are presigned per read
 Each artifact in an item's `data` SHALL have `id`, `content_type`, `size`, `url` and `expires_at`. `url` MUST be a presigned GET URL created on that packet read and valid for 15 minutes. An artifact whose object was deleted by retention MUST have `url` and `expires_at` null and `expired` `true`. A project without object storage MUST return `url` null.
@@ -231,10 +235,10 @@ Each answer SHALL store the item `id`, `kind`, `rule`, the head it was given at,
 - **THEN** the stored answer has the item `id`, the head, `choose`, `keep`, `fine for v1`, the key's membership and key, and channel `cli`
 
 ### Requirement: A new head starts a full review
-When a `git-facts` report sets a new head, every item of the new head's packet SHALL have `answer` null, except answers carried as "Answers carry to a head with an identical diff" requires. Answers at other heads MUST be kept but MUST NOT count. Answers MUST NOT carry to a new head even when an item's `id` is unchanged, except by that requirement. When a re-report makes an earlier head current again, the answers given at that head SHALL count again.
+When a `git-facts` report sets a new head, every item of the new head's packet SHALL have `answer` null, except answers carried as "Answers carry to a head with an identical diff", "Answers carry across commits that touch only goodflows docs and ignored paths" or "Answers carry to a new head when the item did not change" requires. Answers at other heads MUST be kept but MUST NOT count. Answers MUST NOT carry to a new head even when an item's `id` is unchanged, except by those requirements. When a re-report makes an earlier head current again, the answers given at that head SHALL count again.
 
 #### Scenario: Push after approval
-- **WHEN** every item of change request 42 is approved at head `a1b2c3d…` and the client reports head `d4e5f6a…` with the same reasons and a different `diff.patch_id`
+- **WHEN** every item of change request 42 is approved at head `a1b2c3d…` and the client reports head `d4e5f6a…` with the same reasons, a different `diff.patch_id`, and a commit after `a1b2c3d…` that changes `app/lib/x.ex`
 - **THEN** every item of the new packet has `answer` null and the verdict is `needs_review`
 
 #### Scenario: Earlier head reported again
@@ -375,7 +379,7 @@ When an `approve` answer leaves every `diff_set_weakened` item answered `approve
 - **THEN** both answers respond `201` and one `reject` decision row exists on `d2`
 
 ### Requirement: Answers record their channel
-The channel MUST be `cli` for an answer made through the API, where the key is the request's key, `dashboard` for an answer made in the dashboard, where the key is null and the membership is the signed-in member's, and `carried` for an answer stored by "Answers carry to a head with an identical diff", where the membership and key are those of the answer it carried.
+The channel MUST be `cli` for an answer made through the API, where the key is the request's key, `dashboard` for an answer made in the dashboard, where the key is null and the membership is the signed-in member's, and `carried` for an answer stored by "Answers carry to a head with an identical diff", "Answers carry across commits that touch only goodflows docs and ignored paths" or "Answers carry to a new head when the item did not change", where the membership and key are those of the answer it carried.
 
 #### Scenario: Dashboard answer in the packet
 - **WHEN** member M approves an item at the current head in the dashboard and an `sk_` client then reads the packet
@@ -434,7 +438,7 @@ When the git facts of a change request's current head, for its current target br
 - **THEN** the item still has no answer at `H2`
 
 ### Requirement: Carried answers name their source
-Every answer SHALL have `carried_from`, null for an answer not carried. A carried answer's `carried_from` SHALL be `{"answer_id", "head", "answered_at", "push_key_id"}`: the answer it copied, that answer's head, the time the original answer was given by a person (the same through repeated carries), and the key that reported the current head's git facts. `push_key_id` is null when that key no longer exists; the `answer_recorded` event's `actor` is then built from what remains of the reporting membership and key. A carried answer SHALL otherwise behave as an answer at its head: it counts, a later answer replaces it, a member may withdraw it, and it carries again only under "Answers carry to a head with an identical diff". The OpenAPI document SHALL describe `carried_from`, `channel` `carried` and `diff.patch_id`.
+Every answer SHALL have `carried_from`, null for an answer not carried. A carried answer's `carried_from` SHALL be `{"answer_id", "head", "answered_at", "push_key_id"}`: the answer it copied, that answer's head, the time the original answer was given by a person (the same through repeated carries), and the key that reported the current head's git facts. `push_key_id` is null when that key no longer exists; the `answer_recorded` event's `actor` is then built from what remains of the reporting membership and key. A carried answer SHALL otherwise behave as an answer at its head: it counts, a later answer replaces it, a member may withdraw it, and it carries again only under "Answers carry to a head with an identical diff", "Answers carry across commits that touch only goodflows docs and ignored paths" or "Answers carry to a new head when the item did not change". The OpenAPI document SHALL describe `carried_from`, `channel` `carried` and `diff.patch_id`.
 
 #### Scenario: Carried twice
 - **WHEN** T approved an item at `H1` at time `t`, it carried to `H2`, and `H3` is reported with the same fingerprint as `H2`
@@ -476,3 +480,24 @@ Every answer SHALL have `reapplied_from`, null for an answer not re-applied. A r
 #### Scenario: Re-applying a carried answer
 - **WHEN** T approved an item at `H1` at time `t`, it carried to `H2`, `H3` changed the diff, and M re-applies it at `H3`
 - **THEN** the answer at `H3` is answered by M, and its `reapplied_from` has `head` `H2`, T as `answered_by` and `answered_at` `t`
+
+### Requirement: Answers carry across commits that touch only goodflows docs and ignored paths
+Answers SHALL also carry, under the same per-item conditions, at the same recomputes and stored the same way as "Answers carry to a head with an identical diff" requires, when the git facts of the change request's current head, for its current target branch and not reported as a retarget, and the git facts of their stored `previous_head` for the same target branch have the same `target.merge_base`, `previous_head` is the `sha` of an entry of the current head's `commits`, at least one entry follows it, and the entries after it form a chain from it, each with exactly one parent that is the `sha` of the entry before it (for the first, `previous_head`), no `path` or `old_path` in their `changed_files` matches a policy `paths` glob whose outcome is not `ignore`, and every `changed_files` entry's `path`, and `old_path` when present, matches `goodflows/changes/**`, `goodflows/specs/**`, or a glob of the effective `evidence.ignore_paths` or the built-in ignore paths of the policy the verdict is computed with. This SHALL hold whether or not either head's git facts have `diff.patch_id`.
+
+#### Scenario: Archive commit
+- **WHEN** both items of a change request are approved at `H1`, and `H2` adds one commit on top of `H1` that moves `goodflows/changes/x/change.md` to `goodflows/changes/archive/2026-12-04-x/change.md` and edits `goodflows/specs/cap/spec.md`, with a different `diff.patch_id`
+- **THEN** after the claims for `H2` are uploaded, both items have a `carried` `approve` at `H2`
+
+### Requirement: Sensitive path items are keyed on file content
+Each `diff.files` entry of the head whose `path` or `old_path` matches a `sensitive_path` item's glob SHALL give keys: its `blob` when it has one, whichever of its paths matched, and otherwise its matched paths. The item's `id` SHALL be the digest of `[<glob> | <distinct keys, sorted>]`, where a path key is the path string, so an item with no blob has the same `id` as before this change, and a blob key MUST be encoded so that no path can equal it. The item's content, as carried answers and `content_changed` compare it, SHALL be unchanged for an entry without a `blob`; an entry with a `blob` SHALL contribute its blob, `additions` and `deletions` instead of its paths, and the claims `decisions` on its matched paths SHALL name that blob instead of the path. A path that is one entry's `path` and another entry's `old_path` takes the key of the entry whose `path` it is. In an item with at least one `blob`, entries SHALL be ordered by key (blob keys before paths), then `additions` and `deletions`; an item with no `blob` keeps its entries in `diff.files` order, as before this change. `status` SHALL NOT be part of the content, so a rename that keeps a file's blob keeps the item's content. The verdict reason's `subject`, and the item's `subject` and `data` in the packet, SHALL still name the paths. Answers stored under an item id from before this change MUST NOT be rewritten.
+
+#### Scenario: Renamed migration keeps its item
+- **WHEN** an item for glob `app/priv/repo/migrations/**` matched `app/priv/repo/migrations/20261201_a.exs` with `blob` `X` at `H1`, and at `H2` the file is `app/priv/repo/migrations/20261202_a.exs` with `blob` `X`
+- **THEN** the items at `H1` and `H2` have the same `id`, and the packet at `H2` shows the new path
+
+#### Scenario: Edited file gets a new item
+- **WHEN** the matched file's `blob` is `X` at `H1` and `Y` at `H2`
+- **THEN** the item at `H2` has another `id` and no `earlier_answer`
+
+### Requirement: Answers carry to a new head when the item did not change
+When the current policy's `review.carry` is `unchanged_items` and the git facts of the change request's current head, for its current target branch, were not stored as a retarget, each item at the current head SHALL get a copy of its latest earlier answer, the one its packet `earlier_answer` names, as a `carried` answer at the current head when all of these hold: that answer is `approve` or `choose`, and for `choose` its `option` is still offered; its membership still exists; the item's kind is none of `scenario_set_approval`, `diff_set_weakened` and `diff_only_set`; the item's content is the same as when that answer was given (an answer without recorded content never carries); no answer to the item was stored at any head after that answer, and none was ever stored at the current head; and the item's paths are unchanged. An `open_item`'s paths are its `location` without a `:<line>` or `:<line>-<line>` suffix, an `unmapped_area` item's are its subject paths, an `undriven_feature` item's are its `data.paths`, and a `sensitive_path` item is checked by its keys instead: a blob key counts as unchanged and a path key goes through the path check. Every other kind has none and carries on its content alone. A path has a `blob` only as the `path` of a `diff.files` entry. A path is unchanged when the answered head's git facts for the same target branch and the current head's both give it a `blob` and the blobs are equal; when both give it a `blob` and they differ, it changed. Otherwise it is unchanged when the answered head is the `sha` of an entry of the current head's `commits`, each later entry's first parent is the `sha` of the entry before it (for the first, the answered head), no later entry, merge commits included, names the path as a `path` or `old_path` in its `changed_files`, and the path is a `path` or `old_path` in the head's `diff.files` or some listed commit's `changed_files`. A path that is neither SHALL count as changed. The other carry routes SHALL run first, and this one SHALL consider only items still unanswered at the head. It SHALL apply in the recompute after a policy write that sets `unchanged_items`, and switching back to `identical_diff` MUST NOT remove a stored carried answer. The check SHALL run in the same recomputes as the other carries, and the copy SHALL be stored and recorded as they store theirs.

@@ -5,8 +5,8 @@ defmodule GoodFlows.ReviewPolicies.Document do
   version, and the validator for write bodies.
 
   A policy has `format` `review-policy/1` and the optional sections
-  `scenarios`, `evidence`, `claims`, `paths`, `size`, `coverage` and
-  `merge`, each with fixed optional keys (design D5). An omitted section or
+  `scenarios`, `evidence`, `claims`, `paths`, `size`, `coverage`, `merge`
+  and `review`, each with fixed optional keys (design D5). An omitted section or
   key takes its version 0 value in `effective/1`; `paths` is replaced as a
   whole. An unknown section or key, or a null, is an error on that key. The
   stored document is kept as given.
@@ -32,6 +32,7 @@ defmodule GoodFlows.ReviewPolicies.Document do
   @outcomes ~w(needs_review blocked ignore)
   @review_outcomes ~w(needs_review ignore)
   @diff_only_outcomes ~w(needs_review weakening ignore)
+  @carry_modes ~w(identical_diff unchanged_items)
   @approvers ~w(any other_member admin)
   @proof_levels ~w(stated pointed walked ran)
   @max_required_workflows 32
@@ -64,7 +65,8 @@ defmodule GoodFlows.ReviewPolicies.Document do
       "ignore_paths" =>
         ~w(**/*.md **/*.txt **/*.toml **/*.yaml **/*.yml **/*.ini **/*.cfg **/*.conf goodflows/changes/**)
     },
-    "merge" => %{"lease_ttl" => "10m", "regrade_merge_result" => true}
+    "merge" => %{"lease_ttl" => "10m", "regrade_merge_result" => true},
+    "review" => %{"carry" => "identical_diff"}
   }
 
   @active_settings ~w(
@@ -86,6 +88,7 @@ defmodule GoodFlows.ReviewPolicies.Document do
     coverage.ignore_paths
     merge.lease_ttl
     merge.regrade_merge_result
+    review.carry
   )
 
   @builtin_ignore_paths ["goodflows/specs/**/*.md", "goodflows/changes/**/*.md"]
@@ -194,9 +197,18 @@ defmodule GoodFlows.ReviewPolicies.Document do
          section(%{
            "lease_ttl" => {:fun, &lease_ttl_errors/2, :lease_ttl},
            "regrade_merge_result" => :boolean
-         })
+         }),
+       "review" =>
+         {:omit, {:object, %{"carry" => {:optional, {:fun, &carry_errors/2, :review_carry}}}}}
      }}
   end
+
+  # A null is refused here too, with the same message, so the error names
+  # the allowed values.
+  defp carry_errors(value, _path) when value in @carry_modes, do: []
+
+  defp carry_errors(_value, path),
+    do: [{path, "must be #{Enum.join(@carry_modes, " or ")}"}]
 
   defp section(fields), do: {:omit, {:object, Map.new(fields, fn {k, v} -> {k, {:omit, v}} end)}}
 

@@ -31,8 +31,11 @@ defmodule GoodFlowsWeb.Schemas.MergeLease do
       release_reason: %Schema{
         type: :string,
         nullable: true,
-        enum: ~w(released merged closed),
-        description: "Set when `state` is `released`"
+        enum: ~w(released merged closed needs_review),
+        description:
+          "Set when `state` is `released`: `released` by the release route, `merged` by a " <>
+            "merge report, `closed` by a close, `needs_review` by a heartbeat that found the " <>
+            "verdict needing review"
       },
       acquired_at: %Schema{type: :string, format: :"date-time"},
       expires_at: %Schema{type: :string, format: :"date-time"}

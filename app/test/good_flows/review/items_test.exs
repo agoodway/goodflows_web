@@ -19,11 +19,32 @@ defmodule GoodFlows.Review.ItemsTest do
           {"proof_below_minimum", "unproven_claim"},
           {"path_match", "sensitive_path"},
           {"max_changed_files", "size"},
-          {"max_changed_lines", "size"}
+          {"max_changed_lines", "size"},
+          {"merge_conflict_resolved", "merge_conflict_resolved"}
         ] do
       assert [%{kind: ^kind, rule: ^rule, answers: ["approve", "request_change"]}] =
                Items.build([reason(rule, "needs_review", ["x"])], nil)
     end
+  end
+
+  test "a resolution's reasons are items only when they need review" do
+    needs_review = reason("merge_conflict_resolved", "needs_review", ["g/**", "p", "g/a"])
+
+    reasons = [
+      needs_review,
+      reason("merge_conflict_resolved", "blocked", ["h/**", "p", "h/a"]),
+      reason("merge_result_workflow_missing", "pending", ["ci"]),
+      reason("merge_result_workflow_failed", "blocked", ["ci"])
+    ]
+
+    assert [%{kind: "merge_conflict_resolved", subject: ["g/**", "p", "g/a"]}] =
+             Items.build(reasons, nil)
+
+    assert "merge_conflict_resolved" in Items.kinds()
+    assert {[%{"rule" => "merge_result_workflow_missing"}], blocked} = Items.context(reasons)
+
+    assert Enum.map(blocked, & &1["rule"]) ==
+             ~w(merge_conflict_resolved merge_result_workflow_failed)
   end
 
   test "diff_set_weakened is one item per weakened Must, answered approve or reject" do
@@ -87,6 +108,26 @@ defmodule GoodFlows.Review.ItemsTest do
     [at_a] = Items.build([reason("path_match", "needs_review", subject)], nil)
     [at_b] = Items.build([reason("path_match", "needs_review", subject)], %{"questions" => []})
     assert at_a.id == at_b.id
+  end
+
+  test "sensitive_path ids key each matched file on its blob, which no path can equal" do
+    blob = String.duplicate("d4", 20)
+    glob = "app/priv/**"
+    reason = reason("path_match", "needs_review", [glob, blob, "app/priv/b.exs"])
+    with_blob = %{"path" => "app/priv/b.exs", "blob" => blob}
+
+    [as_paths] = Items.build([reason], nil, [%{"path" => blob}, %{"path" => "app/priv/b.exs"}])
+    assert as_paths.id == Items.id("path_match", [glob, "app/priv/b.exs", blob])
+
+    [as_blob] = Items.build([reason], nil, [%{"path" => blob}, with_blob])
+    assert as_blob.id == Items.id("path_match", [glob, %{"blob" => blob}, blob])
+    assert as_blob.id != as_paths.id
+    assert as_blob.subject == [glob, blob, "app/priv/b.exs"]
+
+    renamed = %{"path" => "app/priv/c.exs", "old_path" => "app/priv/b.exs", "blob" => blob}
+    moved = reason("path_match", "needs_review", [glob, "app/priv/b.exs", "app/priv/c.exs"])
+    [one_key] = Items.build([moved], nil, [renamed])
+    assert one_key.id == Items.id("path_match", [glob, %{"blob" => blob}])
   end
 
   test "resolve clears needs_review only when every item is approved or chosen" do

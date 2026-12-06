@@ -16,6 +16,10 @@
 #   to verify them, so they skip the unmapped-area check. Unlike
 #   evidence.ignore_paths, this leaves them counted as evidence and still
 #   matched by [[paths]].
+# - review.carry: "unchanged_items" so an approve or choose answer carries to a
+#   new head when the item's content and its files did not change, instead of
+#   resetting on every rebase, merge of main or fix elsewhere (bottleneck a1).
+#   Approved by tbrewer.
 format = "review-policy/1"
 
 [coverage]
@@ -43,6 +47,9 @@ ignore_paths = [
 [size]
 max_changed_files = 80
 max_changed_lines = 7000
+
+[review]
+carry = "unchanged_items"
 
 [[paths]]
 glob = "goodflows/review-policy.toml"

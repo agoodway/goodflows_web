@@ -10,7 +10,9 @@ defmodule GoodFlows.ChangeRequests.GitFactsValidator do
   SHAs and `diff.patch_id` are 40 or 64 lowercase hex characters. File
   entries have `path`, `status`, nonnegative `additions` and
   `deletions`, and `old_path` exactly when `status` is `renamed` or
-  `copied`. Paths are 1 to 4,096 bytes, relative, without control
+  `copied`, and an optional `blob` (40 or 64 lowercase hex, the file's
+  git object id at `head` or at the commit), absent when `status` is
+  `deleted`. Paths are 1 to 4,096 bytes, relative, without control
   characters, and unique within their list. There are at most 1,000
   commits, 10,000 `diff.files` and 10,000 `changed_files` per commit.
 
@@ -90,11 +92,20 @@ defmodule GoodFlows.ChangeRequests.GitFactsValidator do
        "status" => {:enum, @statuses},
        "additions" => {:int, 0},
        "deletions" => {:int, 0},
-       "old_path" => {:omit, path_spec()}
+       "old_path" => {:omit, path_spec()},
+       "blob" => {:optional, {:fun, &blob_errors/2, :blob}}
      }}
   end
 
-  defp path_spec, do: {:fun, &path_errors/2, :path}
+  defp blob_errors(value, path) do
+    if Params.sha?(value),
+      do: [],
+      else: [{path, "must be 40 or 64 lowercase hex characters (the file's git object id)"}]
+  end
+
+  @doc "The Shape spec of a repo-relative path: 1 to 4,096 bytes, relative, no control characters."
+  @spec path_spec() :: Shape.spec()
+  def path_spec, do: {:fun, &path_errors/2, :path}
 
   defp parents_errors([_ | _] = parents, path) do
     if Enum.all?(parents, &Params.sha?/1),
@@ -120,10 +131,20 @@ defmodule GoodFlows.ChangeRequests.GitFactsValidator do
   # Errors carry reversed paths here, as `Shape` funs must return.
   defp files_errors(value, path) do
     case Shape.check_into(value, {:list, file_spec(), max: @max_files}, path, []) do
-      [] -> old_path_errors(value, path) ++ duplicate_errors(value, path)
-      errors -> errors ++ old_path_errors(value, path)
+      [] -> entry_errors(value, path) ++ duplicate_errors(value, path)
+      errors -> errors ++ entry_errors(value, path)
     end
   end
+
+  defp entry_errors(files, path),
+    do: old_path_errors(files, path) ++ deleted_blob_errors(files, path)
+
+  defp deleted_blob_errors(files, path) when is_list(files) do
+    for {%{"status" => "deleted", "blob" => _}, index} <- Enum.with_index(files),
+        do: {["blob", index | path], "must be absent for a deleted file"}
+  end
+
+  defp deleted_blob_errors(_files, _path), do: []
 
   defp old_path_errors(files, path) when is_list(files) do
     files

@@ -357,10 +357,12 @@ defmodule GoodFlows.ChangeRequests.Grading do
   The verify runs that decide the merge-result check for a lease `base`:
   `final`, clean runs with a `merge_result` whose `base` is `base`, on a
   set the verdict grades at the head (`grading`'s graded intent and diff
-  sets), on any commit. Each has the run shape of `t:run/0`.
+  sets), on any commit. With a `commit` (the merged commit of an applying
+  merge resolution), only runs whose `merge_result.commit` is `commit`.
+  Each has the run shape of `t:run/0`.
   """
-  @spec merge_result_runs(Ecto.UUID.t(), String.t(), t()) :: [run()]
-  def merge_result_runs(project_id, base, grading) do
+  @spec merge_result_runs(Ecto.UUID.t(), String.t(), t(), String.t() | nil) :: [run()]
+  def merge_result_runs(project_id, base, grading, commit \\ nil) do
     graded =
       [{"intent", grading.intent}, {"diff", grading.diff}]
       |> Enum.filter(fn {_source, set} -> set && set.graded end)
@@ -376,6 +378,7 @@ defmodule GoodFlows.ChangeRequests.Grading do
               r.merge_result == true and
               fragment("?->'merge_result'->>'base'", r.document) == ^base,
           where: ^digest_match(graded),
+          where: ^merge_commit_match(commit),
           select: %{
             id: r.id,
             run_id: type(r.run_id, :string),
@@ -391,6 +394,11 @@ defmodule GoodFlows.ChangeRequests.Grading do
       end)
     end
   end
+
+  defp merge_commit_match(nil), do: dynamic(true)
+
+  defp merge_commit_match(commit),
+    do: dynamic([r], fragment("?->'merge_result'->>'commit'", r.document) == ^commit)
 
   @doc """
   Whether a run on `commit` counts at `head`, given the head's

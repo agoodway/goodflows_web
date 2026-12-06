@@ -52,6 +52,20 @@ defmodule GoodFlows.ChangeRequests.Rules do
   merge-result run it cannot have. Merge-result runs never grade the
   branch.
 
+  Merge conflict resolutions (`add-merge-conflict-resolution-report`)
+  read `inputs.resolution` (the applying resolution, or nil). With one,
+  each `paths` policy entry whose outcome is not `ignore` and whose glob
+  matches a resolved path adds `merge_conflict_resolved` with that
+  outcome and subject `[glob, key, matched paths…]`, and each feature of
+  the index a resolved path maps to that a counted run drove with
+  `passed` adds `merge_conflict_resolved` (`needs_review`,
+  `["feature:<id>", key, mapped paths…]`); `key` is the `patch_id`, or
+  `commit:<commit>` without one, and these subjects keep that order. Each
+  required workflow whose newest clean run on the resolution's commit is
+  missing or `cancelled` adds `merge_result_workflow_missing` (`pending`),
+  and one that `failed` adds `merge_result_workflow_failed` (`blocked`),
+  both with subject `[name]`.
+
   Change dependencies (`add-change-request-dependencies`) read
   `inputs.dependencies`: one entry per change id the change request
   depends on, with the other change requests of the project that link it
@@ -96,7 +110,23 @@ defmodule GoodFlows.ChangeRequests.Rules do
           optional(:grading) => Grading.t(),
           optional(:parent) => %{number: pos_integer(), state: String.t()} | nil,
           optional(:merge_result) => %{base: String.t(), runs: [Grading.run()]} | nil,
+          optional(:resolution) => resolution() | nil,
           optional(:dependencies) => [dependency()]
+        }
+
+  @typedoc """
+  An applying merge conflict resolution: its lease's `base`, the merged
+  `commit`, the resolved `paths`, the client's `patch_id` (or nil), the
+  newest clean run of each required workflow on `commit`, and whether the
+  change request holds a lease (`leased?`, true when absent).
+  """
+  @type resolution :: %{
+          optional(:leased?) => boolean(),
+          base: String.t(),
+          commit: String.t(),
+          paths: [String.t()],
+          patch_id: String.t() | nil,
+          workflows: %{String.t() => workflow_result()}
         }
 
   @typedoc "A change id the change request depends on, and the change requests linking it."
@@ -145,8 +175,106 @@ defmodule GoodFlows.ChangeRequests.Rules do
       set_presence_reasons(inputs) ++
       parent_reasons(inputs[:parent]) ++
       Enum.flat_map(Map.get(inputs, :dependencies, []), &dependency_reasons/1) ++
-      if(facts?, do: grading_reasons(inputs) ++ merge_result_reasons(inputs), else: [])
+      if(facts?, do: grading_reasons(inputs) ++ merge_result_reasons(inputs), else: []) ++
+      resolution_reasons(inputs)
   end
+
+  defp resolution_reasons(%{resolution: %{} = resolution} = inputs) do
+    key = resolution.patch_id || "commit:" <> resolution.commit
+
+    resolved_glob_reasons(resolution, key, inputs.policy.globs) ++
+      resolved_feature_reasons(resolution, key, inputs) ++
+      merge_commit_workflow_reasons(resolution, inputs.policy)
+  end
+
+  defp resolution_reasons(_inputs), do: []
+
+  defp resolved_glob_reasons(resolution, key, globs) do
+    for {glob, outcome, regex} <- globs,
+        outcome != "ignore",
+        matched = Enum.filter(resolution.paths, &Glob.match?(regex, &1)),
+        matched != [],
+        do:
+          reason(
+            "merge_conflict_resolved",
+            outcome,
+            [glob, key | Enum.sort(matched)],
+            "The merge conflict resolution changes #{Enum.join(Enum.sort(matched), ", ")}, " <>
+              "which match #{glob}. Review the resolution in commit #{resolution.commit} " <>
+              "before merging"
+          )
+  end
+
+  defp resolved_feature_reasons(_resolution, _key, %{grading: %{index: nil}}), do: []
+
+  defp resolved_feature_reasons(resolution, key, %{grading: grading, policy: policy}) do
+    driven = driven_features(grading.runs)
+    ignore = Map.get(policy, :ignore, []) ++ Map.get(policy, :coverage_ignore, [])
+
+    resolution.paths
+    |> Enum.flat_map(fn path ->
+      %{features: ids} =
+        FeatureIndex.map_files([%{"path" => path}], grading.index.features, ignore)
+
+      for id <- ids, MapSet.member?(driven, id), do: {id, path}
+    end)
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Enum.map(fn {id, paths} ->
+      paths = Enum.sort(paths)
+
+      reason(
+        "merge_conflict_resolved",
+        "needs_review",
+        ["feature:" <> id, key | paths],
+        "The merge conflict resolution changes #{Enum.join(paths, ", ")} in feature #{id}, " <>
+          "which a verification run drove. Review the resolution in commit " <>
+          "#{resolution.commit} before merging"
+      )
+    end)
+  end
+
+  defp merge_commit_workflow_reasons(resolution, policy) do
+    for name <- policy.effective["evidence"]["required_workflows"],
+        reason =
+          merge_commit_workflow_reason(name, resolution, Map.get(resolution.workflows, name)),
+        do: reason
+  end
+
+  defp merge_commit_workflow_reason(_name, _resolution, %{outcome: "passed"}), do: nil
+
+  defp merge_commit_workflow_reason(name, resolution, %{outcome: "failed"}),
+    do:
+      reason(
+        "merge_result_workflow_failed",
+        "blocked",
+        [name],
+        "Required workflow #{name} failed on the resolved merge commit " <>
+          "#{resolution.commit}. " <> failed_workflow_next_step(resolution)
+      )
+
+  defp merge_commit_workflow_reason(name, resolution, _missing_or_cancelled),
+    do:
+      reason(
+        "merge_result_workflow_missing",
+        "pending",
+        [name],
+        "Required workflow #{name} has no clean, finished run on the resolved merge commit " <>
+          "#{resolution.commit}. " <> missing_workflow_next_step(resolution)
+      )
+
+  defp missing_workflow_next_step(%{leased?: false}),
+    do:
+      "Acquire the merge lease again to merge afresh; " <>
+        "the resolution is dropped and must be reported again"
+
+  defp missing_workflow_next_step(_resolution), do: "Run it on that commit"
+
+  defp failed_workflow_next_step(%{leased?: false}),
+    do:
+      "Acquire the merge lease again, fix the resolution in a new merge commit " <>
+        "and report it again"
+
+  defp failed_workflow_next_step(_resolution), do: "Fix the resolution and report it again"
 
   defp parent_reasons(%{number: number, state: state}) when state in ~w(draft open),
     do: [

@@ -3,7 +3,7 @@ defmodule GoodFlows.ProjectEvents.Event do
   One row of a project's event feed: the bigint `id` (the feed cursor),
   the change request `number` it concerns (or nil), the `type`, the type's
   own `data`, the membership and key that caused it and the channel of
-  that action (`cli`, `dashboard`, `mcp` or `carried`; all nil for
+  that action (`cli`, `dashboard`, `mcp`, `carried` or `change`; all nil for
   server-made events, and the channel nil for events recorded before it
   was stored) and the time. Rows are inserted once and never updated.
   """

@@ -43,7 +43,8 @@ defmodule GoodFlowsWeb.Schemas.ReviewPolicyVersion do
         description:
           "Globs the server always leaves out of evidence and coverage, on top of " <>
             "`effective.evidence.ignore_paths`. A policy cannot remove them, and they are " <>
-            "not part of `policy` or `effective`"
+            "not part of `policy` or `effective`. Like `evidence.ignore_paths`, they also " <>
+            "decide whether review answers carry across commits that touch only them"
       }
     }
   })

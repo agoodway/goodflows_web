@@ -120,10 +120,13 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
     "sensitive_path" => "Sensitive path",
     "size" => "Size",
     "unmapped_area" => "No feature for changed files",
-    "undriven_feature" => "No verification run for changed features"
+    "undriven_feature" => "No verification run for changed features",
+    "merge_conflict_resolved" => "Resolved merge conflict"
   }
 
   @kind_explainers %{
+    "merge_conflict_resolved" =>
+      "The merge resolved a conflict in files that need a person: they match a review pattern or sit in a feature a counted verification run drove. Read these files in the resolved merge commit, then approve the resolution or request a change.",
     "unmapped_area" =>
       "No feature's paths match these files, so no verification run covers them. Approve a file that needs no feature, or add it to a feature's paths and sync the feature index.",
     "undriven_feature" =>
@@ -259,6 +262,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
       packet: packet,
       tasks: tasks,
       lease: lease && Repo.preload(lease, :api_key),
+      resolution_commit: resolution_commit(change_request),
       claims: Packet.claims(change_request),
       emails: Accounts.member_emails(account),
       user_emails: Accounts.member_emails_by_user(account),
@@ -390,6 +394,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
             assigns.packet,
             Map.merge(assigns.subject_context, %{
               merged?: assigns.change_request.state == "merged",
+              leased?: assigns.lease != nil,
               head: assigns.shown && assigns.shown.head,
               target: assigns.change_request.target_branch,
               claims: assigns.claims,
@@ -2004,8 +2009,20 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
         <p :if={@set.decisions == []} class="text-sm text-muted">No decisions on this version.</p>
         <ul :if={@set.decisions != []} class="space-y-2">
           <li :for={decision <- @set.decisions} id={"decision-#{decision.id}"} class="text-sm">
-            {decision_verb(@source, decision.decision)} by {email(@emails, decision.account_user_id)}
-            <span class="whitespace-nowrap font-mono text-xs text-muted">
+            <span :if={decision.channel == "change" && decision.change_id}>
+              Approved with change <span class="font-mono">{decision.change_id} v{decision.change_version}</span>,
+              pushed by {email(@emails, decision.account_user_id)}
+            </span>
+            <span :if={decision.channel == "change" && !decision.change_id}>
+              Approved with the change, pushed by {email(@emails, decision.account_user_id)}
+            </span>
+            <span :if={decision.channel != "change"}>
+              {decision_verb(@source, decision.decision)} by {email(@emails, decision.account_user_id)}
+            </span>
+            <span
+              id={"decision-#{decision.id}-channel"}
+              class="whitespace-nowrap font-mono text-xs text-muted"
+            >
               · {decision.channel} · {format_time(decision.inserted_at)}
             </span>
             <span :if={decision.note} class="block break-words text-muted">“{decision.note}”</span>
@@ -2386,8 +2403,21 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
     %{
       names: Map.new((assigns.evidence && assigns.evidence.sets) || [], &{&1.source, &1.names}),
       item_ids: MapSet.new((assigns.packet && assigns.packet.items) || [], & &1.id),
-      parent_path: &show_path(assigns.current_account, assigns.project, &1)
+      parent_path: &show_path(assigns.current_account, assigns.project, &1),
+      resolution_commit: assigns.resolution_commit
     }
+  end
+
+  # The merged commit of the conflict resolution that applies now, or that
+  # applied when the change request merged.
+  defp resolution_commit(%{state: "merged", merged_resolution: %{"commit" => commit}}),
+    do: commit
+
+  defp resolution_commit(change_request) do
+    case MergeLeases.applying_resolution(change_request) do
+      nil -> nil
+      resolution -> resolution.commit
+    end
   end
 
   defp plural_count(1, one, _many), do: "1 #{one}"
@@ -2683,6 +2713,28 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
         <span class="whitespace-nowrap font-mono text-xs text-muted">
           +{file.additions} −{file.deletions}
         </span>
+      </p>
+    </div>
+    """
+  end
+
+  defp item_subject(%{item: %{kind: "merge_conflict_resolved"}} = assigns) do
+    ~H"""
+    <div id={"#{item_dom_id(@item)}-subject"} class="space-y-1 text-sm">
+      <p :if={@item.data[:glob]}>
+        Pattern
+        <.tag>{@item.data[:glob]}</.tag>
+      </p>
+      <p :if={!@item.data[:glob]} class="break-words font-medium">
+        {@item.data[:title] || @item.data[:id]}
+        <.tag>{@item.data[:id]}</.tag>
+      </p>
+      <p :for={path <- @item.data[:paths] || []} class="break-words font-mono text-xs">
+        <.path_text path={path} />
+      </p>
+      <p :if={@item.data[:commit]} class="text-xs text-muted">
+        Resolved in merge commit
+        <.tag>{short_sha(@item.data[:commit])}</.tag>
       </p>
     </div>
     """

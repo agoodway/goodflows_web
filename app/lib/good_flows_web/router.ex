@@ -275,6 +275,7 @@ defmodule GoodFlowsWeb.Router do
     post "/change-requests/:number/merge-lease", MergeLeaseController, :acquire
     post "/merge-leases/:lease_id/heartbeat", MergeLeaseController, :heartbeat
     delete "/merge-leases/:lease_id", MergeLeaseController, :release
+    put "/merge-leases/:lease_id/resolution", MergeLeaseController, :resolution
     post "/defects", DefectController, :create
     post "/webhooks", WebhookController, :create
     delete "/webhooks/:id", WebhookController, :delete

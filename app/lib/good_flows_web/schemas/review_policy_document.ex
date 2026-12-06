@@ -40,7 +40,17 @@ defmodule GoodFlowsWeb.Schemas.ReviewPolicyDocument do
         additionalProperties: false,
         properties: %{
           required_workflows: %Schema{type: :array, maxItems: 32, items: %Schema{type: :string}},
-          ignore_paths: %Schema{type: :array, maxItems: 100, items: %Schema{type: :string}}
+          ignore_paths: %Schema{
+            type: :array,
+            maxItems: 100,
+            items: %Schema{type: :string},
+            description:
+              "Globs of files that need no evidence. They also decide whether review " <>
+                "answers carry to a new head: answers carry across commits that touch only " <>
+                "these paths, the built-in ignore paths, goodflows/changes/** and " <>
+                "goodflows/specs/**, unless a `paths` glob whose outcome is not `ignore` " <>
+                "matches one of the files"
+          }
         }
       },
       claims: %Schema{
@@ -98,6 +108,24 @@ defmodule GoodFlowsWeb.Schemas.ReviewPolicyDocument do
         properties: %{
           lease_ttl: %Schema{type: :string, description: "`<n>s`, `<n>m` or `<n>h`, 1m to 1h"},
           regrade_merge_result: %Schema{type: :boolean}
+        }
+      },
+      review: %Schema{
+        type: :object,
+        additionalProperties: false,
+        properties: %{
+          carry: %Schema{
+            type: :string,
+            enum: ~w(identical_diff unchanged_items),
+            description:
+              "How review answers carry to a new head. `identical_diff` (the default) carries \
+an item's `approve` or `choose` answer from the previous head when both heads have the same \
+`diff.patch_id`, or when the commits since it touch only goodflows docs and ignored paths. \
+`unchanged_items` also carries an item's latest earlier answer when the item and its files \
+did not change since that answer: the same content, and equal file `blob`s or no later \
+commit on the first-parent chain touching its paths. Switching back to `identical_diff` \
+removes no answer already carried"
+          }
         }
       }
     }

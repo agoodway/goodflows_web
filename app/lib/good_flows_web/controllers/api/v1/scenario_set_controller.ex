@@ -84,6 +84,15 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetController do
     request's linked change (`change_id`). A file carrying run results is `422`:
     results belong in a verification run. Only `draft` and `open` change requests
     accept uploads (`409`). Strict JSON, 1 MiB.
+
+    An intent upload with `"approval": "change"` also asks for the change's
+    approval: when the newest `approved` or `archived` version of the linked
+    stored change whose `qa-scenarios.md` equals `content` byte for byte is
+    found, an `approve` decision with channel `change` is recorded on the
+    digest, attributed to the membership and key that pushed that version,
+    under the current `scenarios.approver`. The upload succeeds either way;
+    `change_approval` says whether the approval stands and, when not, why.
+    Any other `approval` value, or `approval` on a diff set, is `422`.
     """,
     parameters: ApiParams.project() ++ @number_param,
     request_body: {"Scenario set", "application/json", ScenarioSetUploadRequest, required: true},
@@ -108,8 +117,10 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetController do
   def create(conn, _params) do
     %{change_request: change_request, current_api_key: api_key} = conn.assigns
 
-    with {:ok, status, version} <-
-           ScenarioSets.upload(change_request, api_key, conn.private.json_body) do
+    with {:ok, status, version, change_approval} <-
+           change_request
+           |> ScenarioSets.upload(api_key, conn.private.json_body)
+           |> with_change_approval() do
       approved_digests = ScenarioSets.approved_digests(change_request)
 
       conn
@@ -120,10 +131,14 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetController do
         accepted: ScenarioSets.accepted?(version, approved_digests),
         approval?: approval?(change_request),
         duplicate: status == :duplicate,
+        change_approval: change_approval,
         redact?: false
       )
     end
   end
+
+  defp with_change_approval({:ok, status, version}), do: {:ok, status, version, nil}
+  defp with_change_approval(result), do: result
 
   operation(:index,
     summary: "List scenario sets",

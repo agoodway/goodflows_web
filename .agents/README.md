@@ -20,7 +20,8 @@ PostgreSQL's durability is disabled only in the disposable orb cluster.
 Setup temporarily starts the database for migrations; `.agents/resume`
 restores it under Amp's supervisor after activation or wake, without installs.
 The setup's seeded development account is `user@example.com` with password
-`password1234password1234` (see `app/priv/repo/seeds.exs`).
+`password1234password1234`, and `teammate@example.com` (same password) is a
+second member, an admin of Acme Corp (see `app/priv/repo/seeds.exs`).
 
 From the repository root, run `amp orb services ensure` to start the declared
 PostgreSQL and Phoenix services and obtain the current orb's portal URL.
@@ -34,6 +35,11 @@ Checks:
 
 - `cd app && mix precommit` — the repository's full checks and Elixir suite.
 - `goodflows run ci` — the same checks as separate workflow jobs.
+- `goodflows run tooling` — stub tests for `.agents/setup` and the verify
+  skill's `control-goodflows` (`.agents/tests/`); run after changing either.
+
+Setup installs the goodflows CLI last and skips it with a warning when there
+is no GitHub credential for the private `agoodway/goodflows` release.
 
 ## CLI end-to-end smoke
 

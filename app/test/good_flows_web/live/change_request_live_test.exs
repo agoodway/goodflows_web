@@ -1465,6 +1465,46 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
       assert has_element?(view, decisions, "Check Retry-After")
     end
 
+    test "an approval with the change names the change version and its pusher", ctx do
+      policy!(ctx.sk_conn, ctx.slug, %{"scenarios" => %{"require_approved_intent" => true}})
+      {_key, token} = api_key_fixture(ctx.membership, %{type: :private})
+      body = set_body(intent_fm("add-export", [scenario("S1")]))
+
+      api_conn(token)
+      |> post_json("/api/v1/projects/#{ctx.slug}/changes", %{
+        "files" => %{
+          "change.md" =>
+            "---\nformat: goodflows-change/1\nid: add-export\nstatus: approved\n---\n",
+          "qa-scenarios.md" => body["content"]
+        },
+        "source" => %{"commit" => nil, "branch" => nil, "dirty" => false}
+      })
+      |> json_response(201)
+
+      cr = head!(ctx, %{"change_id" => "add-export"})
+      digest = set!(ctx, cr.number, Map.put(body, "approval", "change"))
+      assert [decision] = ScenarioSets.decisions(cr, digest)
+      assert decision.channel == "change"
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+
+      line = "#qa-set-intent-decisions #decision-#{decision.id}"
+      assert has_element?(view, line, "Approved with change add-export v1")
+      assert has_element?(view, line, "pushed by #{ctx.user.email}")
+      assert has_element?(view, "#decision-#{decision.id}-channel", "· change ·")
+      refute has_element?(view, "#qa-set-intent-decisions", "Approved by")
+      assert has_element?(view, "#qa-set-intent-status", "Approved")
+
+      Repo.update_all(
+        from(d in ScenarioSets.Decision, where: d.id == ^decision.id),
+        set: [change_id: nil, change_version: nil]
+      )
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+      assert has_element?(view, line, "Approved with the change, pushed by #{ctx.user.email}")
+      refute has_element?(view, "#qa-set-intent-decisions", "Approved by")
+    end
+
     test "without require_approved_intent, the intent set shows no approval state", ctx do
       cr = head!(ctx, %{"change_id" => "add-export"})
       _v1 = set!(ctx, cr.number, set_body(intent_fm("add-export", [scenario("S1")])))
@@ -2706,7 +2746,7 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
     test "QA 1: each item shows T's earlier answer apart from the current answer, counting 0",
          ctx do
       {cr, t, first, second} = approved_at_h1!(ctx)
-      at_h2!(ctx, cr, ["README.md"])
+      at_h2!(ctx, cr, ["app/other.py"])
       {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
 
       assert has_element?(view, "#review-cleared", "0 of 2 cleared")
@@ -2784,7 +2824,7 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
 
     test "QA 6: a re-apply after the head moved stores nothing and says why", ctx do
       {cr, _t, first, _second} = approved_at_h1!(ctx)
-      at_h2!(ctx, cr, ["README.md"])
+      at_h2!(ctx, cr, ["app/other.py"])
       {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
 
       view |> element("##{dom(first)}-reapply") |> render_click()
@@ -2792,12 +2832,12 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
       assert has_element?(view, "#reapply-dialog", "d4e5f6a")
 
       doc =
-        next_facts(@h3, ["README.md"],
+        next_facts(@h3, ["app/other.py"],
           from: @h2,
           patch_id: @patch3,
           before: [
             %{"sha" => @h1, "parents" => [sha(0)], "changed_files" => @h1_files},
-            %{"sha" => @h2, "parents" => [@h1], "changed_files" => [file("README.md")]}
+            %{"sha" => @h2, "parents" => [@h1], "changed_files" => [file("app/other.py")]}
           ]
         )
 
@@ -2813,7 +2853,7 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
     test "the listed items stay fixed while the dialog is open and a stale item stores nothing",
          ctx do
       {cr, t, first, second} = approved_at_h1!(ctx)
-      at_h2!(ctx, cr, ["README.md"])
+      at_h2!(ctx, cr, ["app/other.py"])
       {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
 
       view |> element("#bulk-reapply", "2") |> render_click()
@@ -2838,7 +2878,7 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
 
     test "a re-apply on a closed change request stores nothing and says why", ctx do
       {cr, _t, first, _second} = approved_at_h1!(ctx)
-      at_h2!(ctx, cr, ["README.md"])
+      at_h2!(ctx, cr, ["app/other.py"])
       {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
 
       view |> element("##{dom(first)}-reapply") |> render_click()
@@ -2889,7 +2929,7 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
         })
         |> json_response(201)
 
-      report!(ctx, cr, next_facts(@h2, ["README.md"], []))
+      report!(ctx, cr, next_facts(@h2, ["app/other.py"], []))
       claims!(ctx.sk_conn, ctx.slug, cr.number, @h2, claims.(open_claims(cr.number)))
 
       earlier = item!(packet(ctx.sk_conn, ctx.slug, cr.number), "question")["earlier_answer"]
@@ -2914,7 +2954,7 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
         set: [content_digest: nil]
       )
 
-      at_h2!(ctx, cr, ["README.md"])
+      at_h2!(ctx, cr, ["app/other.py"])
 
       assert %{"content_changed" => nil, "changed_since" => %{"item_paths_changed" => false}} =
                packet(ctx.sk_conn, ctx.slug, cr.number)["items"]
@@ -2941,7 +2981,7 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
         "changed_files" => @h1_files ++ [file("app/c.py")]
       }
 
-      at_h2!(ctx, cr, ["README.md"], [%{entry | "location" => "app/c.py:5"}, other],
+      at_h2!(ctx, cr, ["app/other.py"], [%{entry | "location" => "app/c.py:5"}, other],
         before: [h1_commit]
       )
 
@@ -2963,7 +3003,7 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
       rebased = "e0e0e0e" <> String.duplicate("4", 33)
 
       doc =
-        next_facts(@h2, ["README.md"],
+        next_facts(@h2, ["app/other.py"],
           from: rebased,
           before: [%{"sha" => rebased, "parents" => [sha(0)], "changed_files" => @h1_files}]
         )
@@ -2994,7 +3034,7 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
     test "QA 10: a withdrawn re-apply offers no re-apply, and the item can still be approved",
          ctx do
       {cr, _t, first, _second} = approved_at_h1!(ctx)
-      at_h2!(ctx, cr, ["README.md"])
+      at_h2!(ctx, cr, ["app/other.py"])
       {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
 
       view |> element("##{dom(first)}-reapply") |> render_click()
@@ -3008,6 +3048,222 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
 
       view |> element("##{dom(first)}-approve") |> render_click()
       assert %Answer{answer: "approve", reapplied_from: nil} = current_answer(first)
+    end
+  end
+
+  describe "merge conflict resolutions" do
+    @migration "app/priv/repo/migrations/1_x.exs"
+    @plain "app/lib/y.ex"
+
+    defp resolution_ci!(ctx, commit, outcome) do
+      ctx.sk_conn
+      |> post_json("/api/v1/projects/#{ctx.slug}/workflow-runs", run_document(commit, outcome))
+      |> json_response(201)
+    end
+
+    defp resolved!(ctx, paths, glob_outcome \\ "needs_review") do
+      policy!(ctx.sk_conn, ctx.slug, %{
+        "paths" => [%{"glob" => "app/priv/repo/**", "outcome" => glob_outcome}],
+        "evidence" => %{"required_workflows" => ["ci"]}
+      })
+
+      number = mergeable!(ctx.sk_conn, ctx.slug, sha(1))
+      resolution_ci!(ctx, sha(1), "passed")
+      lease = acquire!(ctx.sk_conn, ctx.slug, number, sha(1), sha(200))
+
+      ctx.sk_conn
+      |> put_json(lease_path(ctx.slug, lease["id"], "/resolution"), %{
+        "commit" => sha(900),
+        "paths" => paths,
+        "patch_id" => sha(77)
+      })
+      |> json_response(200)
+
+      number
+    end
+
+    test "QA 3: a resolved migration path is a review item with its glob, path and commit",
+         ctx do
+      number = resolved!(ctx, [@migration, @plain])
+      resolution_ci!(ctx, sha(900), "passed")
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, number))
+
+      assert has_element?(view, "#header-verdict", "Needs review")
+
+      assert has_element?(
+               view,
+               "#summary-merge_conflict_resolved[href='#review-group-merge_conflict_resolved']",
+               "1 resolved merge conflict"
+             )
+
+      group = "#review-group-merge_conflict_resolved"
+      assert has_element?(view, "#{group} h3", "Resolved merge conflict")
+      assert has_element?(view, "#{group}-cleared", "0 of 1 cleared")
+      assert has_element?(view, "#{group}-explainer", "request a change")
+
+      dom = item_id(ctx, number, "merge_conflict_resolved")
+      subject = "#{group} ##{dom}-subject"
+      assert has_element?(view, subject, "app/priv/repo/**")
+      assert has_element?(view, subject, @migration)
+      assert has_element?(view, subject, String.slice(sha(900), 0, 7))
+      refute has_element?(view, subject, @plain)
+      refute has_element?(view, "#verdict-panel", @plain)
+
+      assert has_element?(view, "##{dom}-approve")
+      assert has_element?(view, "##{dom}-request_change")
+
+      view |> element("##{dom}-approve") |> render_click()
+      assert has_element?(view, "#{group}-cleared", "1 of 1 cleared")
+    end
+
+    test "a resolved path in a driven feature shows the feature and its resolved paths", ctx do
+      policy!(ctx.sk_conn, ctx.slug, %{
+        "evidence" => %{"required_workflows" => []},
+        "coverage" => %{"unmapped_areas" => "ignore", "undriven_features" => "ignore"}
+      })
+
+      number = mergeable!(ctx.sk_conn, ctx.slug, sha(1), attrs: %{"change_id" => "add-export"})
+
+      ctx.sk_conn
+      |> post_json("/api/v1/projects/#{ctx.slug}/feature-index", %{
+        "features" => [feature("checkout", ["app/lib/checkout/**"])]
+      })
+      |> json_response(201)
+
+      digest =
+        ctx.sk_conn
+        |> post_json(
+          cr_path(ctx.slug, number, "/scenario-sets"),
+          set_body(intent_fm("add-export"))
+        )
+        |> json_response(201)
+        |> get_in(["data", "digest"])
+
+      ctx.sk_conn
+      |> post_json(
+        "/api/v1/projects/#{ctx.slug}/verify-runs",
+        run_doc(digest, "intent", sha(1), [result("S1"), result("S2")],
+          features: [%{"id" => "checkout", "entry_point" => nil, "result" => "passed"}]
+        )
+      )
+      |> json_response(201)
+
+      lease = acquire!(ctx.sk_conn, ctx.slug, number, sha(1), sha(200))
+
+      ctx.sk_conn
+      |> put_json(lease_path(ctx.slug, lease["id"], "/resolution"), %{
+        "commit" => sha(900),
+        "paths" => ["app/lib/checkout/a.ex"],
+        "patch_id" => nil
+      })
+      |> json_response(200)
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, number))
+
+      subject = "##{item_id(ctx, number, "merge_conflict_resolved")}-subject"
+      assert has_element?(view, subject, "Feature checkout")
+      assert has_element?(view, subject, "checkout")
+      assert has_element?(view, subject, "app/lib/checkout/a.ex")
+      assert has_element?(view, subject, String.slice(sha(900), 0, 7))
+    end
+
+    test "merge-result workflow reasons name the workflow and the merge commit", ctx do
+      number = resolved!(ctx, [@plain])
+      short = String.slice(sha(900), 0, 7)
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, number))
+
+      assert has_element?(view, "#header-verdict", "Pending")
+
+      assert has_element?(
+               view,
+               "#verdict-line-pending",
+               "The ci workflow has not finished on the resolved merge commit"
+             )
+
+      assert has_element?(
+               view,
+               "#reasons li[data-rule=merge_result_workflow_missing]",
+               "The ci workflow has not finished a run on the resolved merge commit, #{short}."
+             )
+
+      assert has_element?(
+               view,
+               "#reasons li[data-rule=merge_result_workflow_missing]",
+               "Run ci on that commit"
+             )
+
+      refute has_element?(view, "#verdict-panel", "merge_result_workflow_missing")
+
+      lease = Repo.get_by!(GoodFlows.MergeLeases.Lease, state: "active")
+      assert ctx.sk_conn |> release(ctx.slug, lease.id) |> response(204)
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, number))
+
+      assert has_element?(
+               view,
+               "#reasons li[data-rule=merge_result_workflow_missing]",
+               "Acquire the merge lease again to merge afresh; the resolution is dropped and must be reported again."
+             )
+
+      refute has_element?(view, "#reasons", "Run ci on that commit")
+
+      lease = acquire!(ctx.sk_conn, ctx.slug, number, sha(1), sha(200))
+
+      ctx.sk_conn
+      |> put_json(lease_path(ctx.slug, lease["id"], "/resolution"), %{
+        "commit" => sha(900),
+        "paths" => [@plain],
+        "patch_id" => sha(77)
+      })
+      |> json_response(200)
+
+      resolution_ci!(ctx, sha(900), "failed")
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, number))
+
+      assert has_element?(
+               view,
+               "#verdict-line-blocked",
+               "The ci workflow failed on the resolved merge commit"
+             )
+
+      assert has_element?(
+               view,
+               "#reasons li[data-rule=merge_result_workflow_failed]",
+               "The ci workflow failed on the resolved merge commit, #{short}."
+             )
+
+      assert has_element?(
+               view,
+               "#reasons li[data-rule=merge_result_workflow_failed]",
+               "Fix the resolution"
+             )
+
+      refute has_element?(view, "#reasons", "Acquire the merge lease again")
+
+      assert ctx.sk_conn |> release(ctx.slug, lease["id"]) |> response(204)
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, number))
+
+      assert has_element?(
+               view,
+               "#reasons li[data-rule=merge_result_workflow_failed]",
+               "Acquire the merge lease again, fix the resolution in a new merge commit and report it again."
+             )
+
+      refute has_element?(view, "#reasons", "run ci on it and report the resolution again")
+    end
+
+    test "a resolution on a blocked glob names the glob, the paths and the next step", ctx do
+      number = resolved!(ctx, [@migration], "blocked")
+      resolution_ci!(ctx, sha(900), "passed")
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, number))
+
+      assert has_element?(view, "#header-verdict", "Blocked")
+      assert has_element?(view, "#verdict-line-blocked", "1 resolved merge conflict")
+
+      line = "#reasons li[data-rule=merge_conflict_resolved]"
+      assert has_element?(view, line, "app/priv/repo/**")
+      assert has_element?(view, line, @migration)
+      assert has_element?(view, line, "merge main into the branch and push")
+      refute has_element?(view, "#review-group-merge_conflict_resolved")
     end
   end
 end

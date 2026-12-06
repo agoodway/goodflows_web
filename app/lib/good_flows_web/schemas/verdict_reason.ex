@@ -20,7 +20,8 @@ defmodule GoodFlowsWeb.Schemas.VerdictReason do
           diff_only_set diff_set_weakened diff_set_revision scenario_results_missing must_failed should_failed
           should_not_run spec_gap unmapped_area undriven_feature feature_index_missing
           parent_not_merged parent_closed dependency_not_merged merge_result_ungraded
-          merge_result_failed)
+          merge_result_failed merge_conflict_resolved merge_result_workflow_missing
+          merge_result_workflow_failed)
       },
       outcome: %Schema{type: :string, enum: ~w(pending blocked needs_review)},
       subject: %Schema{
@@ -32,7 +33,10 @@ defmodule GoodFlowsWeb.Schemas.VerdictReason do
             "rules and `merge_result_failed`: `[source, id]`; `spec_gap`: `[capability, " <>
             "requirement, scenario]`; `parent_not_merged` and `parent_closed`: `[parent number]`; " <>
             "`dependency_not_merged`: `[change id]`; " <>
-            "`merge_result_ungraded`: `[lease base]`)"
+            "`merge_result_ungraded`: `[lease base]`; `merge_conflict_resolved`: " <>
+            ~s(`[glob or "feature:<id>", patch_id or "commit:<commit>", resolved paths...]`; ) <>
+            "`merge_result_workflow_missing` and `merge_result_workflow_failed`: " <>
+            "`[workflow]`, on the resolved merge commit)"
       },
       message: %Schema{type: :string, nullable: true}
     }

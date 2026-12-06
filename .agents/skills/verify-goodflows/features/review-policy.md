@@ -41,7 +41,7 @@ An owner or admin writes a project's review policy, the `review-policy/1` docume
 
 Preconditions:
 
-- Baseline state, `$C login` succeeded, and a private key created in the dashboard while it showed Acme Corp, as in [API keys](./api-keys.md), exported as `GF_API_KEY`.
+- Baseline state, `$C login` succeeded, and an admin's private key in Acme Corp exported as `GF_API_KEY`: the run's `verify-cli` key from `$GF_RUN_DIR/cli.env` (the teammate is an admin), or one created in the dashboard while it showed Acme Corp, as in [API keys](./api-keys.md).
 - A project: `$C api project POST /api/v1/projects '{"slug":"verify-policy"}'` returns 201.
 
 - **Default.** Run `$C api policy-v0 GET /api/v1/projects/verify-policy/review-policy`. It returns 200 with `data.version` `0`, `data.written_by` null, `data.effective.coverage.unmapped_areas` `ignore`, and `data.effective.coverage.ignore_paths` exactly `["**/*.md", "**/*.txt", "**/*.toml", "**/*.yaml", "**/*.yml", "**/*.ini", "**/*.cfg", "**/*.conf", "goodflows/changes/**"]`. `$C api policy-list-empty GET /api/v1/projects/verify-policy/review-policy/versions` returns `{"data":[],"next_cursor":null}`.
