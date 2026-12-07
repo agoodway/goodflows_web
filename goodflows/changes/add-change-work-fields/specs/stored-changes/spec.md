@@ -1,0 +1,43 @@
+## ADDED Requirements
+
+### Requirement: A change's work fields are edited without a content version
+Refs: D1, D11, D23, D25, D27, D33, A1, G1
+`PATCH /api/v1/projects/:project/changes/:change_id` SHALL take a JSON body with one or more of `title`, `assignee`, `priority`, `tags` and `rank` and no other key, require an `sk_` key of the account, and set exactly the fields it sends, in every state. It SHALL NOT create a content version, record a move, or change the state or `approved_version`. `title` SHALL follow the rules of creation, 1 to 200 characters after trimming with no control characters, stored trimmed. Any other body SHALL be `422` on the field at fault, changing nothing. A PATCH that changes no field SHALL answer `200` and record nothing. A PATCH SHALL answer `200` with the change as the change read returns it, without its files. A PATCH SHALL be decided in this order: `403` for a `pk_` key, `404` for an unknown id, `422` on the body shape, `unknown_assignee`, `unknown_tag` naming every unknown name, then `unknown_neighbor`. An unknown id SHALL be `404`. A change created before this change, or created without these fields, SHALL have no assignee, priority `none`, no tags, a board place at the bottom in creation order, and `updated_at` equal to the latest of its creation time, latest push time and newest recorded move. `updated_at` SHALL be set by a field edit that changes a field, a push, a move, and the server unassigning the change's departed assignee, and by nothing else.
+
+### Requirement: A change is assigned to a member by email
+Refs: D2, D17, D18, D24, D32, D36
+`assignee` SHALL be the email of a membership of the project's account, matched ignoring case, or `null` to unassign; any other email SHALL be `422` with `errors.error` `unknown_assignee`, changing nothing. When a membership is removed from the account, every change of the account assigned to it SHALL be unassigned in the same transaction. A PATCH assigning a member and that member's removal SHALL take effect one after the other, so no change is ever assigned to a removed member.
+
+### Requirement: A change has a priority
+Refs: D3, D23
+`priority` SHALL be one of `none`, `low`, `medium`, `high` and `urgent`; any other value is `422`. Sorting by priority SHALL order `urgent`, `high`, `medium`, `low`, then `none`, with ties broken by `updated_at` newest first and then by id.
+
+### Requirement: A project's changes have one board order
+Refs: D4, D14, D15, D17, D22, D28
+Each project's changes SHALL have one board order. `rank` SHALL hold exactly one of `before` and `after`, each the id of another change of the project, and SHALL place the change directly before or after that change in the order. A `before` or `after` that names no change of the project, or the change itself, SHALL be `422` with `errors.error` `unknown_neighbor`, changing nothing. A placement that leaves the order as it is SHALL change nothing, answering `200` and recording nothing. A new change SHALL be placed last. A move to another state, a push and any other field edit SHALL keep a change's place. Placements in one project SHALL take effect one at a time, so concurrent placements never leave two changes in one place or a change without one, and each lands next to the neighbour it named as that neighbour stands when it takes effect. No response SHALL expose the stored position, and the order SHALL keep working through any number of placements without a limit: after 1,000 placements at the same spot in a project of 10,000 changes, a placement SHALL take under 100 ms as the API's median response time over 5 calls on the isolated server the verify skill launches.
+
+### Requirement: A change's tags are set by name
+Refs: D8, D17, D18, A2, A3
+`tags` SHALL be the full list of the change's tag names, matched ignoring case against the project's tags, and SHALL replace the change's tags. A name the project has no tag for SHALL be `422` with `errors.error` `unknown_tag` naming it, changing nothing and creating no tag. A list of more than 20 distinct tags SHALL be `422`. A PATCH setting a tag and a delete of that tag SHALL take effect one after the other, so no change is ever linked to a deleted tag.
+
+### Requirement: Concurrent field edits keep every field sent
+Refs: D14
+When PATCHes of one change are accepted concurrently, each SHALL set exactly the fields it sends, so edits of different fields all stick and, for one field, the edit that takes effect last wins. A field edit SHALL be serialized with pushes and moves of the same change and SHALL NOT be refused because another edit, push or move happened first.
+
+## MODIFIED Requirements
+
+### Requirement: Changes are listed page by page
+Refs: D9, D12, D20, D23, D26, D31, D33, G2
+`GET /api/v1/projects/:project/changes` SHALL list the project's stored changes, taking `limit` (1 to 200, default 50), `cursor`, `state` (one or more comma-separated states of `backlog`, `ready_for_human`, `ready_for_agent`, `in_progress`, `in_review`, `done` and `abandoned`), `assignee` (a member email, or `none` for unassigned changes), `tag` (one or more comma-separated tag names, matched ignoring case; a change must have every one), `priority` (one or more comma-separated priorities) and `sort`: `updated` (the default, `updated_at` newest first, then id), `rank` (the board order) or `priority` (as *A change has a priority* orders it). It SHALL return `next_cursor`, null on the last page; a cursor SHALL only be accepted with the `sort` it was made for. Each row SHALL carry `state`, `title`, `approved_version` (null when none stands), `assignee` (`{user_id, email}` or null), `priority`, `tags` (each with `name` and `color`, ordered by name ignoring case), `updated_at`, the latest version's listing fields (null for a change with no version), and `change_requests`: every change request of the project whose `change_id` equals the row's id, as number and state ordered by number, and `[]` when there is none, for `sk_` and `pk_` keys alike. Rows SHALL NOT carry `status`. A malformed parameter, an unknown state, priority or sort, an assignee email that is not a member, a tag name the project does not have, a cursor of another sort, and a `status` parameter SHALL be `422`. A `pk_` request with an `assignee` email SHALL be `403`, before any `422`; `assignee=none` SHALL be allowed to `pk_` keys. Every cursor SHALL be opaque, exposing no position; the next page SHALL continue after the place the cursor's change held when its page was read, and SHALL NOT fail because that change moved.
+
+### Requirement: Reading a change returns its latest version and linked change requests
+Refs: D12
+`GET /api/v1/projects/:project/changes/:change_id` SHALL return the change's `state`, `title`, `approved_version`, `assignee` (`{user_id, email}` or null), `priority`, `tags` (each with `name` and `color`, ordered by name ignoring case) and `updated_at`, and its latest version: the id, its version number, `archived`, `approved`, size, door, capabilities, depends_on, `pushed_at`, `source`, the pusher, each file's path and text, and every change request of the project whose `change_id` equals the id, as number and state. A change with no version SHALL return its id, the change fields above, its change requests, `links` null, no artifacts, no files, and every other version field null. No read SHALL carry `status`. An unknown id SHALL be `404`.
+
+### Requirement: Key access to stored changes
+Refs: D19, D2
+Any `sk_` key of the account SHALL create, push, move, edit the fields of, read and delete the project's stored changes and see each version's pusher and each assignee's email, and SHALL make the approving move only as *Only a member the approver policy allows approves a change* allows. A `pk_` key SHALL list changes and list versions, with the pusher null and the assignee's email null. In the versions list a `pk_` key SHALL see only each version's number, `archived`, `approved`, `pushed_at`, `source` and `latest`, with the pusher null. A `pk_` request for the change, for one version, or for the change's moves SHALL be `403`, whether or not the id exists, and a `pk_` create, push, move or field edit SHALL be `403`. `ck_` keys and other accounts' keys SHALL be refused as on the other project routes.
+
+### Requirement: The filtered change list stays fast
+Refs: D16
+Listing 50 changes from a project with 10,000 stored changes, with any one of the `state`, `assignee`, `tag` and `priority` filters and with each `sort`, SHALL take under 100 ms as the API's median response time over 5 calls on the isolated server the verify skill launches, and each filter and sort SHALL use an index.
