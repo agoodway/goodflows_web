@@ -2,7 +2,7 @@
 format: qa-scenarios/2
 source: intent
 change: "add-server-change-validation"
-specs: uncommitted
+specs: "eea93593ef78de3e578fdad2e358e9e1d59a281e"
 review: null
 scenarios:
   - id: 1
