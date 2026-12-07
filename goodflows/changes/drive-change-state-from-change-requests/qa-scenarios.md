@@ -2,7 +2,7 @@
 format: qa-scenarios/2
 source: intent
 change: "drive-change-state-from-change-requests"
-specs: uncommitted
+specs: "404be2dc812b2ec8cc43e3db852a60b5fb5390bc"
 review: null
 scenarios:
   - id: 1
