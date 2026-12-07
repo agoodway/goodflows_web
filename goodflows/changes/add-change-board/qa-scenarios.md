@@ -2,7 +2,7 @@
 format: qa-scenarios/2
 source: intent
 change: "add-change-board"
-specs: uncommitted
+specs: "ee54f3c3026c17ea1713acee12e66a9aeaf230b3"
 review: null
 scenarios:
   - id: 1
