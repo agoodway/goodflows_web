@@ -2,7 +2,7 @@
 format: qa-scenarios/2
 source: intent
 change: "add-change-work-fields"
-specs: uncommitted
+specs: "5abc4e43e9856a5bb499b02434659a8038ef8035"
 review: null
 scenarios:
   - id: 1
