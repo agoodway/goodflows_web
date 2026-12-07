@@ -1,0 +1,13 @@
+## MODIFIED Requirements
+
+### Requirement: The Changes list filters and pages changes
+Refs: D13, D29
+The list SHALL show the project's stored changes by `updated_at` newest first, then id, 50 per page, with a Load more button while more exist. A filter SHALL select Open (state `backlog`, `ready_for_human`, `ready_for_agent`, `in_progress` or `in_review`, the default), Done, Abandoned or All, kept in the URL as `?state=open|done|abandoned|all`; any other value SHALL be treated as Open. Filters for tags (a change must have every selected tag), assignee (a member, or unassigned) and priority SHALL narrow the list together with the state filter and SHALL be kept in the URL, so a reload or a shared link shows the same rows; a tag, assignee or priority the project does not have SHALL be ignored.
+
+### Requirement: List rows show each change and its linked change requests
+Refs: D13, D34
+Each row SHALL link to the change's detail page and show the change id, its title as escaped plain text, its state, its assignee's email or that it is unassigned, its priority, its tags each in its color with the name as escaped plain text, size, door, capabilities, latest version number, latest push time, updated time, and every change request of the project with that `change_id`, as number and state, each linking to its change request page. A change with no version SHALL show its id, title, state, assignee, priority and tags and say it has no content yet.
+
+### Requirement: The detail page shows the version it opens
+Refs: D13
+The detail page SHALL show the change id, its title as escaped plain text, its state, its assignee's email or that it is unassigned, its priority, its tags each in its color with the name as escaped plain text, and the approval that stands: the `approved_version`, the membership that made the approving move and its time, or that no approval stands. For the version it opens it SHALL show the version number, whether it is archived and whether it is approved, size, door, capabilities, depends_on, the source commit, the source branch, whether the checkout was dirty, the pusher's email and the push time. A field stored as null SHALL be shown as not given, a capabilities or depends_on list stored empty as none, a null commit as no commit and a null branch as a detached HEAD. Each depends_on id SHALL link to that stored change when the project has it. A version that is not the latest SHALL say so and link to the latest. A change with no version SHALL show its id, title, state, assignee, priority and tags, say it has no content yet, and show no file or History panel.
