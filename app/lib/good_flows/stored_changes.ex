@@ -77,15 +77,19 @@ defmodule GoodFlows.StoredChanges do
   @max_note_chars 4_000
   @control ~r/[\x{0000}-\x{001F}\x{007F}-\x{009F}]/u
 
-  # The moves a person makes, other than staying put.
+  # The moves a person makes, other than staying put. `ready_for_agent` to
+  # `in_progress` is the start move.
   @moves %{
     "backlog" => ~w(ready_for_human ready_for_agent abandoned),
     "ready_for_human" => ~w(backlog ready_for_agent abandoned),
-    "ready_for_agent" => ~w(backlog ready_for_human abandoned),
+    "ready_for_agent" => ~w(backlog ready_for_human in_progress abandoned),
+    "in_progress" => ~w(abandoned),
+    "in_review" => ~w(abandoned),
     "abandoned" => ~w(backlog)
   }
   @locked ~w(in_progress in_review done abandoned)
   @building ~w(in_progress in_review)
+  @approved ~w(ready_for_agent in_progress in_review)
 
   @typedoc "A change request linking a stored change."
   @type link :: %{number: pos_integer(), state: String.t()}
@@ -267,11 +271,18 @@ defmodule GoodFlows.StoredChanges do
     if Repo.one(query) == nil, do: Repo.rollback(:not_found)
   end
 
-  # The change `change_id` and its latest version (nil when it has none),
-  # with `stored_change` set, read under the id's lock; rolls back
-  # `:not_found` when the change is gone.
+  # The change `change_id`, locked `FOR UPDATE` after the id's lock (the
+  # order change request transactions take too, see
+  # `GoodFlows.StoredChanges.Follow`), and its latest version (nil when it
+  # has none), with `stored_change` set; rolls back `:not_found` when the
+  # change is gone.
   defp locked_change(project, change_id) do
-    case Repo.get_by(Change, project_id: project.id, change_id: change_id) do
+    query =
+      from c in Change,
+        where: c.project_id == ^project.id and c.change_id == ^change_id,
+        lock: "FOR UPDATE"
+
+    case Repo.one(query) do
       nil ->
         Repo.rollback(:not_found)
 
@@ -287,19 +298,32 @@ defmodule GoodFlows.StoredChanges do
   end
 
   # What a push does to the change, in the order the stored-changes spec
-  # sets: `:duplicate`, `:store` or `{:error, reason}`.
+  # sets: `:duplicate`, `:store` or `{:error, reason}`. The change's
+  # archived version is its latest version when an archive push stored it;
+  # it freezes the change only once the change is `done`.
   defp decide_push(change, latest, push) do
     cond do
-      duplicate?(latest, push) -> :duplicate
-      latest != nil and latest.archived -> {:error, {:stored_change_archived, change.change_id}}
-      true -> check_lock(change, push) || check_base(change, latest, push) || :store
+      duplicate?(latest, push) ->
+        :duplicate
+
+      change.state == "done" and archived?(latest) ->
+        {:error, {:stored_change_archived, change.change_id}}
+
+      true ->
+        check_lock(change, push) || check_base(change, latest, push) || :store
     end
   end
+
+  defp archived?(latest), do: latest != nil and latest.archived
 
   defp duplicate?(nil, _push), do: false
 
   defp duplicate?(latest, push),
     do: latest.digest == push.digest and latest.archived == push.archive
+
+  # `decide_push/3` has already refused a `done` change whose latest
+  # version is archived, so an archive push to a `done` change stores.
+  defp check_lock(%Change{state: "done"}, %{archive: true}), do: nil
 
   defp check_lock(change, %{archive: true}) do
     if change.state not in @building, do: {:error, {:archive_not_allowed, change.state}}
@@ -342,7 +366,7 @@ defmodule GoodFlows.StoredChanges do
 
   # Stores the push as the change's next version. A push to a change in
   # `ready_for_agent` (never an archive push, which `decide_push/3` only
-  # lets through in `in_progress` or `in_review`) moves it to
+  # lets through in `in_progress`, `in_review` or `done`) moves it to
   # `ready_for_human` and clears the approval.
   defp store(change, latest, api_key, push, objects \\ %{}) do
     now = DateTime.utc_now()
@@ -504,12 +528,40 @@ defmodule GoodFlows.StoredChanges do
   defp decide_move(project, api_key, change, latest, move) do
     %{state: from} = change
     %{to: to, version: version} = move
-    latest_number = change.latest_version || 0
 
     cond do
-      not allowed?(change, from, to, version) -> {:error, {:transition_not_allowed, from, to}}
-      from == to -> :stay
-      true -> check_approval(project, api_key, latest, move, latest_number) || :move
+      from == "done" ->
+        {:error, {:transition_not_allowed, from, to}}
+
+      not allowed?(change, from, to, version) ->
+        refused(from, to)
+
+      from == to ->
+        :stay
+
+      true ->
+        check_active(project, change, to) ||
+          check_approval(project, api_key, latest, move, change.latest_version || 0)
+    end
+  end
+
+  defp refused(from, to) do
+    if derived?(from, to),
+      do: {:error, {:state_derived, from, to}},
+      else: {:error, {:transition_not_allowed, from, to}}
+  end
+
+  # Moves only change requests make: into in_review or done, and back from
+  # in_review to in_progress.
+  defp derived?(from, to),
+    do: to in ~w(in_review done) or {from, to} == {"in_review", "in_progress"}
+
+  defp check_active(_project, _change, to) when to != "abandoned", do: nil
+
+  defp check_active(project, change, "abandoned") do
+    case Enum.filter(links(project.id, change.change_id), &(&1.state in ~w(draft open))) do
+      [] -> nil
+      active -> {:error, {:change_request_active, active}}
     end
   end
 
@@ -534,13 +586,14 @@ defmodule GoodFlows.StoredChanges do
           }}}
 
       true ->
-        nil
+        :move
     end
   end
 
   defp allowed?(change, "ready_for_agent", "ready_for_agent", version),
     do: version == change.approved_version
 
+  defp allowed?(_change, "in_review", "in_review", _version), do: false
   defp allowed?(_change, from, from, _version), do: Map.has_key?(@moves, from)
 
   defp allowed?(change, "backlog", "ready_for_human", _version), do: change.latest_version != nil
@@ -566,7 +619,7 @@ defmodule GoodFlows.StoredChanges do
     approved =
       cond do
         move.to == "ready_for_agent" -> move.version
-        from == "ready_for_agent" -> nil
+        from in @approved and move.to in ~w(backlog ready_for_human abandoned) -> nil
         true -> change.approved_version
       end
 
@@ -579,10 +632,25 @@ defmodule GoodFlows.StoredChanges do
     change
   end
 
+  @doc """
+  Moves `change`, locked by the caller, to `to` as the change request
+  `number` implies (`GoodFlows.StoredChanges.Follow`), keeping
+  `approved_version`, and records the move with cause `change_request`,
+  that number and `verdict_state`, and no actor.
+  """
+  @spec follow_move(Change.t(), String.t(), pos_integer(), String.t() | nil) :: Change.t()
+  def follow_move(%Change{state: from} = change, to, number, verdict_state) do
+    change = change |> Ecto.Changeset.change(state: to) |> Repo.update!()
+    moved(change, nil, from, "change_request", nil, nil, {number, verdict_state})
+    change
+  end
+
   # Records a move of `change` (already in its new state) from `from`,
-  # with its `change_state_changed` event.
-  defp moved(change, actor, from, cause, version, note) do
-    record_move(change, actor, from, cause, version, note)
+  # with its `change_state_changed` event. `by_change_request` is the
+  # `{number, verdict_state}` of a move a change request made.
+  defp moved(change, actor, from, cause, version, note, by_change_request \\ {nil, nil}) do
+    {number, verdict_state} = by_change_request
+    record_move(change, actor, from, cause, version, note, by_change_request)
 
     ProjectEvents.record(
       change.project_id,
@@ -593,13 +661,23 @@ defmodule GoodFlows.StoredChanges do
         "from" => from,
         "to" => change.state,
         "cause" => cause,
-        "version" => version
+        "version" => version,
+        "change_request_number" => number,
+        "verdict_state" => verdict_state
       },
       actor
     )
   end
 
-  defp record_move(change, actor, from, cause, version, note) do
+  defp record_move(
+         change,
+         actor,
+         from,
+         cause,
+         version,
+         note,
+         {number, verdict_state} \\ {nil, nil}
+       ) do
     Repo.insert!(%Transition{
       stored_change_id: change.id,
       from_state: from,
@@ -607,8 +685,10 @@ defmodule GoodFlows.StoredChanges do
       cause: cause,
       version: version,
       note: note,
-      account_user_id: actor.account_user.id,
-      api_key_id: actor.api_key.id,
+      change_request_number: number,
+      verdict_state: verdict_state,
+      account_user_id: actor && actor.account_user.id,
+      api_key_id: actor && actor.api_key.id,
       inserted_at: DateTime.utc_now()
     })
   end

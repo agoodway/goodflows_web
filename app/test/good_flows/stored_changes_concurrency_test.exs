@@ -272,6 +272,16 @@ defmodule GoodFlows.StoredChangesConcurrencyTest do
     end
   end
 
+  # A change request opens only for an approved change.
+  defp approve!(ctx) do
+    unboxed(fn ->
+      Repo.update_all(
+        from(c in Change, where: c.project_id == ^ctx.project.id and c.change_id == "add-login"),
+        set: [state: "ready_for_agent", approved_version: 1]
+      )
+    end)
+  end
+
   defp stored?(ctx) do
     unboxed(fn -> Repo.exists?(from c in Change, where: c.project_id == ^ctx.project.id) end)
   end
@@ -279,6 +289,7 @@ defmodule GoodFlows.StoredChangesConcurrencyTest do
   test "a change request open waits for a delete that has checked the links", ctx do
     create!(ctx)
     {:ok, :created, _version, nil} = unboxed(fn -> push(ctx, body("add-login", "v1")) end)
+    approve!(ctx)
 
     # A row lock stops the delete after its link check, before it commits.
     row =
@@ -293,18 +304,21 @@ defmodule GoodFlows.StoredChangesConcurrencyTest do
 
     # Without the per-id lock the open would commit now, before the delete,
     # and the delete would still succeed with a change request linking it.
+    # With it, the open runs after the delete and finds no stored change.
     open = start(fn -> open_change_request(ctx) end)
     assert blocked?(open), "the change request committed while the delete held the id"
 
     release(row)
     assert Task.await(elem(delete, 0), 15_000) == :ok
-    assert {:ok, %ChangeRequest{change_id: "add-login"}} = Task.await(elem(open, 0), 15_000)
+    assert {:error, {:change_not_found, "add-login"}} = Task.await(elem(open, 0), 15_000)
     refute stored?(ctx)
+    refute unboxed(fn -> Repo.exists?(where(ChangeRequest, project_id: ^ctx.project.id)) end)
   end
 
   test "a change request committed before the delete commits makes it 409", ctx do
     create!(ctx)
     {:ok, :created, _version, nil} = unboxed(fn -> push(ctx, body("add-login", "v1")) end)
+    approve!(ctx)
 
     # Postgres grants a held advisory lock to its waiters in queue order,
     # so the open, queued first, commits before the delete runs.

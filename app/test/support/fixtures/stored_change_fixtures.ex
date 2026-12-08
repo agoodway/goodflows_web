@@ -75,6 +75,21 @@ defmodule GoodFlows.StoredChangeFixtures do
     version
   end
 
+  @doc """
+  Stores the change `id` in `project` in `ready_for_agent`, its first
+  version approved (`store_change!/4`), unless the project already has it,
+  so a change request can link it.
+  """
+  def approved_change!(project, api_key, id) do
+    unless GoodFlows.Repo.get_by(GoodFlows.StoredChanges.Change,
+             project_id: project.id,
+             change_id: id
+           ),
+           do: store_change!(project, api_key, id, state: "ready_for_agent", approved: true)
+
+    :ok
+  end
+
   @doc "A `goodflows-change/2` `change.md` for `id`, with `extra` front matter lines."
   def change_md(id, extra \\ ""),
     do: "---\nformat: goodflows-change/2\nid: #{id}\n#{extra}---\n\n## Why\n\nBecause.\n"

@@ -13,8 +13,8 @@ Refs: D11, D12, D13, A2, G3
 The server SHALL set the state of *A change's state follows its change requests* in the same transaction as every change request create, state change (`ready`, `draft`, `close`, `reopen`), merge report and verdict recompute of a change request with a `change_id`, so that once that transaction commits the change's state is the one its change requests imply. When that state equals the change's state, the server SHALL record no move and no event. No other action SHALL move a change into `in_progress`, `in_review` or `done`, except the start move. Changes linked before this change SHALL keep their state until the next such transaction on one of their change requests.
 
 ### Requirement: A move made by a change request is recorded
-Refs: D10, D24, D34, D35
-Each move the server makes under *A change's state follows its change requests* SHALL be recorded with cause `change_request`, `change_request_number` the number of the change request whose create, state change, merge report or recompute made it, `verdict_state` that change request's verdict state after that action (its verdict at merge for a merge report), or null when it has none, `version` null, `note` null, and no membership or key.
+Refs: D10, D24, D34, D35, D39
+Each move the server makes under *A change's state follows its change requests* SHALL be recorded with cause `change_request`, `change_request_number` the number of the change request whose create, state change, merge report or recompute made it, `verdict_state` that change request's verdict state after that action (its verdict at merge for a merge report), or null when it has none, `version` null, `note` null, and no membership or key. When a transaction recomputes several change requests that link the change and none of them was created, changed state or merged in it, `change_request_number` SHALL be the lowest-numbered of them. A change request whose create, state change or merge report ran in that transaction SHALL be chosen over recomputed ones.
 
 ### Requirement: Concurrent change request events leave the implied state
 Refs: D14, D33, A1, A2

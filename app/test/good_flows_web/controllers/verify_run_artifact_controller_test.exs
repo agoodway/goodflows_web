@@ -21,6 +21,8 @@ defmodule GoodFlowsWeb.VerifyRunArtifactControllerTest do
     _membership = account_user_fixture(account, user, :member)
     project = project_fixture(account, %{slug: "web"})
 
+    GoodFlows.StoredChangeFixtures.approved_change!(project, key, "add-export")
+
     {:ok, cr} =
       ChangeRequests.create(account, project, key, %{
         "title" => "Export",

@@ -113,6 +113,8 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeJSON do
             cause: transition.cause,
             version: transition.version,
             note: transition.note,
+            change_request_number: transition.change_request_number,
+            verdict_state: transition.verdict_state,
             member: member(transition.account_user),
             key_id: transition.api_key_id,
             moved_at: DateTime.to_iso8601(transition.inserted_at)

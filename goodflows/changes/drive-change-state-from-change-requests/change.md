@@ -241,6 +241,12 @@ decisions:
     by: user
     why: "Accepted recommendation (Q22, answered by number): greenfield, as add-change-states did for its own break"
     rejected: ["a compatibility mode that lets unstored changes link"]
+  - id: D39
+    question: Which change request does a move name when one transaction touches several that link the change?
+    answer: "One whose create, state change or merge report ran in the transaction, over any that were only recomputed; among several of the same kind, the lowest-numbered"
+    by: agent
+    why: "Found while building: a lease or policy write recomputes several change requests in one transaction and records one move, and the requirement did not say which number it stores. The code picks it this way, as D24 says"
+    rejected: []
 links:
   threads: ["https://ampcode.com/threads/T-01a247d3-57a7-72de-aed3-6517c67221e3"]
 left_to_builder:

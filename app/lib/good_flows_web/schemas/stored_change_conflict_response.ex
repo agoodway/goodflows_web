@@ -20,6 +20,9 @@ defmodule GoodFlowsWeb.Schemas.StoredChangeConflictResponse do
     - `change_archived`: the change has an archived version and takes no further pushes.
     - `change_exists`: the id is taken, by the change with `state` and `title`.
     - `transition_not_allowed`: no one moves a change `from` that state `to` that one.
+    - `state_derived`: the change's change requests make that move, not a person.
+    - `change_request_active`: `change_requests` (number and state) are `draft` or `open`, so
+      the change cannot be abandoned.
     """,
     type: :object,
     required: [:errors],
@@ -31,7 +34,7 @@ defmodule GoodFlowsWeb.Schemas.StoredChangeConflictResponse do
           error: %Schema{
             type: :string,
             enum: ~w(version_conflict change_locked archive_not_allowed change_archived
-                     change_exists transition_not_allowed)
+                     change_exists transition_not_allowed state_derived change_request_active)
           },
           detail: %Schema{type: :string},
           latest_version: %Schema{type: :integer, minimum: 0},
@@ -40,7 +43,18 @@ defmodule GoodFlowsWeb.Schemas.StoredChangeConflictResponse do
           state: StoredChangeState,
           title: %Schema{type: :string},
           from: StoredChangeState,
-          to: StoredChangeState
+          to: StoredChangeState,
+          change_requests: %Schema{
+            type: :array,
+            items: %Schema{
+              type: :object,
+              required: [:number, :state],
+              properties: %{
+                number: %Schema{type: :integer, minimum: 1},
+                state: %Schema{type: :string, enum: ~w(draft open)}
+              }
+            }
+          }
         }
       }
     },

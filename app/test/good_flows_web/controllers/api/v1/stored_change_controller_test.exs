@@ -426,6 +426,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeControllerTest do
                )
                |> json_response(201)
 
+      Repo.update_all(Change, set: [state: "done"])
       refused = ctx.sk_conn |> push_change(ctx, files()) |> json_response(409)
       assert_schema(refused, "StoredChangeConflictResponse", ApiSpec.spec())
       assert %{"errors" => %{"error" => "change_archived", "detail" => detail}} = refused
@@ -499,16 +500,12 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeControllerTest do
       [a1, a2] =
         for branch <- ~w(feat/a1 feat/a2),
             do:
-              create_cr(ctx.sk_conn, ctx.project.slug, %{
-                "change_id" => "a",
+              create_cr_linked_before!(ctx.sk_conn, ctx.project, "a", %{
                 "source_branch" => branch
               })
 
       b1 =
-        create_cr(ctx.sk_conn, ctx.project.slug, %{
-          "change_id" => "b",
-          "source_branch" => "feat/b"
-        })
+        create_cr_linked_before!(ctx.sk_conn, ctx.project, "b", %{"source_branch" => "feat/b"})
 
       ctx.sk_conn |> post_json(cr_path(ctx.project.slug, b1["number"], "/close"), %{})
 
@@ -571,7 +568,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeControllerTest do
     end
 
     test "a change is read with its files and linked change requests", ctx do
-      cr = create_cr(ctx.sk_conn, ctx.project.slug, %{"change_id" => "add-login"})
+      cr = create_cr_linked_before!(ctx.sk_conn, ctx.project, "add-login")
       ctx.sk_conn |> push_change(ctx, files()) |> json_response(201)
 
       shown = ctx.sk_conn |> get(changes_path(ctx, "/add-login")) |> json_response(200)
@@ -806,7 +803,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeControllerTest do
   describe "delete" do
     test "is refused while a change request links the change", ctx do
       ctx.sk_conn |> push_change(ctx, files()) |> json_response(201)
-      cr = create_cr(ctx.sk_conn, ctx.project.slug, %{"change_id" => "add-login"})
+      cr = create_cr_linked_before!(ctx.sk_conn, ctx.project, "add-login")
       ctx.sk_conn |> post_json(cr_path(ctx.project.slug, cr["number"], "/close"), %{})
 
       refused = ctx.sk_conn |> delete(changes_path(ctx, "/add-login")) |> json_response(409)

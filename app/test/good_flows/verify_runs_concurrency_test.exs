@@ -33,6 +33,15 @@ defmodule GoodFlows.VerifyRunsConcurrencyTest do
         {key, _} = api_key_fixture(owner, %{type: :private})
         project = project_fixture(account)
 
+        # A change request opens only for an approved change; a change with
+        # no version stores no objects to clean up.
+        {:ok, _change} =
+          GoodFlows.StoredChanges.create(project, key, %{"id" => "add-export", "title" => "t"})
+
+        Repo.update_all(where(GoodFlows.StoredChanges.Change, project_id: ^project.id),
+          set: [state: "ready_for_agent"]
+        )
+
         {:ok, cr} =
           ChangeRequests.create(account, project, key, %{
             "title" => "t",
@@ -50,6 +59,11 @@ defmodule GoodFlows.VerifyRunsConcurrencyTest do
       unboxed(fn ->
         Repo.delete_all(from r in Run, where: r.account_id == ^ctx.account.id)
         Repo.delete_all(from c in ChangeRequest, where: c.account_id == ^ctx.account.id)
+
+        Repo.delete_all(
+          from c in GoodFlows.StoredChanges.Change, where: c.project_id == ^ctx.project.id
+        )
+
         Repo.delete_all(from a in Account, where: a.id == ^ctx.account.id)
         Repo.delete_all(from u in User, where: u.id == ^ctx.user.id)
       end)

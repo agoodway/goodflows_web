@@ -3,9 +3,11 @@ defmodule GoodFlows.StoredChanges.Transition do
   One recorded move of a stored change: `from_state` (nil for the
   creation) to `to_state`, its `cause` (`person` for a move made through
   the state route or a creation, `push` for the move a push makes in
-  `ready_for_agent`), the `version` it named (nil when none), an optional
-  `note`, and the membership and key that made it. Moves are deleted with
-  their change.
+  `ready_for_agent`, `change_request` for a move a change request made),
+  the `version` it named (nil when none), an optional `note`, the
+  `change_request_number` and `verdict_state` of a `change_request` move
+  (nil otherwise), and the membership and key that made it (nil for a
+  `change_request` move). Moves are deleted with their change.
   """
   use Ecto.Schema
 
@@ -22,6 +24,8 @@ defmodule GoodFlows.StoredChanges.Transition do
     field :cause, :string
     field :version, :integer
     field :note, :string
+    field :change_request_number, :integer
+    field :verdict_state, :string
 
     belongs_to :stored_change, Change
     belongs_to :account_user, AccountUser
