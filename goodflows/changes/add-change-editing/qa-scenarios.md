@@ -2,7 +2,7 @@
 format: qa-scenarios/2
 source: intent
 change: "add-change-editing"
-specs: uncommitted
+specs: "48c36b9a875de3d0789dae71e74c9d84c99ba6d6"
 review: null
 scenarios:
   - id: 1
