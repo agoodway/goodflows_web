@@ -4,14 +4,27 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeJSON do
   the version read carry `links`; push results and both lists do not.
   Public keys (`redact?:
   true`) see `pushed_by` null and, in the versions list, only the
-  version number, status, `pushed_at`, `source` and `latest`; they never
-  reach a render with files.
+  version number, `archived`, `approved`, `pushed_at`, `source` and
+  `latest`; they never reach a render with files. No render carries
+  `status`.
   """
 
   alias GoodFlows.Accounts.AccountUser
   alias GoodFlows.StoredChanges.{Change, Version}
 
-  @public_version_fields [:version, :status, :pushed_at, :source, :pushed_by]
+  @public_version_fields [:version, :archived, :approved, :pushed_at, :source, :pushed_by]
+  @version_fields [
+    :version,
+    :archived,
+    :approved,
+    :size,
+    :door,
+    :capabilities,
+    :depends_on,
+    :pushed_at,
+    :source,
+    :pushed_by
+  ]
 
   @doc "Renders a push result."
   def push(%{version: %Version{} = version, duplicate: duplicate, replaced: replaced}) do
@@ -20,6 +33,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeJSON do
         version
         |> data(false)
         |> Map.merge(%{duplicate: duplicate, replaced_version: replaced})
+        |> Map.merge(change_state(version.stored_change))
     }
   end
 
@@ -45,20 +59,74 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeJSON do
     }
   end
 
-  @doc "Renders a change's latest version with its files and linked change requests."
-  def show(%{version: %Version{} = version, change_requests: change_requests}) do
+  @doc """
+  Renders a change's state, title and approval, its latest version with
+  its files, and its linked change requests. A change with no version has
+  every version field null and no files.
+  """
+  def show(%{change: %Change{} = change, version: nil, change_requests: change_requests}) do
     %{
       data:
-        version
-        |> data(false)
+        @version_fields
+        |> Map.new(&{&1, nil})
+        |> Map.merge(change_state(change))
         |> Map.merge(%{
-          links: version.links,
-          files: files(version),
-          artifacts: artifacts(version),
+          change_id: change.change_id,
+          title: change.title,
+          links: nil,
+          files: [],
+          artifacts: [],
           change_requests: change_requests
         })
     }
   end
+
+  def show(%{change: %Change{} = change, version: %Version{} = version} = assigns) do
+    %{
+      data:
+        version
+        |> data(false)
+        |> Map.merge(change_state(change))
+        |> Map.merge(%{
+          title: change.title,
+          links: version.links,
+          files: files(version),
+          artifacts: artifacts(version),
+          change_requests: assigns.change_requests
+        })
+    }
+  end
+
+  @doc "Renders the change after a move, or the change a create made."
+  def change(%{change: %Change{} = change}) do
+    %{data: Map.merge(change_state(change), %{change_id: change.change_id, title: change.title})}
+  end
+
+  @doc "Renders one page of a change's recorded moves."
+  def transitions(%{transitions: transitions, next_cursor: next_cursor}) do
+    %{
+      data:
+        Enum.map(transitions, fn transition ->
+          %{
+            from: transition.from_state,
+            to: transition.to_state,
+            cause: transition.cause,
+            version: transition.version,
+            note: transition.note,
+            member: member(transition.account_user),
+            key_id: transition.api_key_id,
+            moved_at: DateTime.to_iso8601(transition.inserted_at)
+          }
+        end),
+      next_cursor: next_cursor
+    }
+  end
+
+  defp member(%AccountUser{user_id: id}), do: %{user_id: id}
+  defp member(_account_user), do: nil
+
+  defp change_state(%Change{} = change),
+    do: %{state: change.state, approved_version: change.approved_version}
 
   @doc "Renders one page of versions."
   def versions(%{versions: versions, next_cursor: next_cursor, redact?: redact?}) do
@@ -74,7 +142,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeJSON do
     }
   end
 
-  @doc "Renders one version with its files and the change's latest status."
+  @doc "Renders one version with its files and the change's state."
   def show_version(%{version: %Version{} = version}) do
     %{
       data:
@@ -84,7 +152,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeJSON do
           links: version.links,
           files: files(version),
           artifacts: artifacts(version),
-          latest_status: version.stored_change.status
+          state: version.stored_change.state
         })
     }
   end
@@ -92,13 +160,15 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeJSON do
   defp listed(%Change{} = change) do
     %{
       change_id: change.change_id,
+      state: change.state,
+      title: change.title,
+      approved_version: change.approved_version,
       version: change.latest_version,
-      status: change.status,
       size: change.size,
       door: change.door,
       capabilities: change.capabilities,
       depends_on: change.depends_on,
-      last_pushed_at: DateTime.to_iso8601(change.last_pushed_at)
+      last_pushed_at: change.last_pushed_at && DateTime.to_iso8601(change.last_pushed_at)
     }
   end
 
@@ -106,7 +176,8 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeJSON do
     %{
       change_id: version.stored_change.change_id,
       version: version.version,
-      status: version.status,
+      archived: version.archived,
+      approved: version.version == version.stored_change.approved_version,
       size: version.size,
       door: version.door,
       capabilities: version.capabilities,

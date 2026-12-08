@@ -31,6 +31,8 @@ defmodule GoodFlows.Migrations.CreateProjectsMigrationTest do
   @cache_migrations [
     {20_261_208_160_000, GoodFlows.Repo.Migrations.CreateDeployments, "create_deployments"},
     {20_261_208_133_307, GoodFlows.Repo.Migrations.CreateReleases, "create_releases"},
+    {20_261_208_100_000, GoodFlows.Repo.Migrations.AddStatesToStoredChanges,
+     "add_states_to_stored_changes"},
     {20_261_204_130_000, GoodFlows.Repo.Migrations.AddMergedResolutionToChangeRequests,
      "add_merged_resolution_to_change_requests"},
     {20_261_204_111_334, GoodFlows.Repo.Migrations.CreateMergeResolutions,

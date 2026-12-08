@@ -10,10 +10,12 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
   folded as the run list folds called runs, each saying how many runs it
   called (design D6).
 
-  The Changes card, between them, counts the stored changes whose latest
-  status is `proposed` and `approved` and lists the 5 most recently
-  pushed of them; a project with no stored change shows how to push one,
-  and one whose changes are all archived says that no change is active.
+  The Changes card, between them, counts the stored changes in
+  `backlog`, `ready_for_human` and `ready_for_agent` and lists the 5 most
+  recently pushed or created of them, each with its title, state and
+  latest version or that it has no content yet; a project with no stored
+  change shows how to create and push one, and one with none in those
+  states says that no change waits to be built.
 
   The Environments card lists every environment the project has a
   deployment for, with its current release (latest succeeded deployment)
@@ -96,7 +98,7 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
       children: children,
       counts: ChangeRequests.verdict_counts(project),
       change_requests: ChangeRequests.recent_active(project, @recent),
-      change_counts: StoredChanges.status_counts(project),
+      change_counts: StoredChanges.state_counts(project),
       active_changes: active_changes(project),
       environments: Deployments.environments(project)
     )
@@ -199,9 +201,9 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
         <%= if @change_counts |> Map.values() |> Enum.sum() == 0 do %>
           <.push_empty_state id="changes-card-empty" account={@current_account} />
         <% else %>
-          <dl id="change-counts" class="grid grid-cols-2 gap-3">
+          <dl id="change-counts" class="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div
-              :for={status <- ~w(proposed approved)}
+              :for={status <- ~w(backlog ready_for_human ready_for_agent)}
               id={"changes-count-#{status}"}
               class="rounded-sm border border-base-300 p-3"
             >
@@ -210,7 +212,7 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
             </div>
           </dl>
           <p :if={@active_changes == []} id="no-active-changes" class="mt-4 text-sm text-muted">
-            No change is active: every stored change is archived.
+            No change waits to be built: none is in Backlog, Ready for human or Ready for agent.
           </p>
           <ul :if={@active_changes != []} id="active-changes" class="mt-4 list-table">
             <li
@@ -228,11 +230,15 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
                 >
                   {change.change_id}
                 </.link>
-                <span class="font-mono text-xs text-muted">v{change.latest_version}</span>
+                <span :if={change.latest_version} class="font-mono text-xs text-muted">
+                  v{change.latest_version}
+                </span>
+                <span :if={!change.latest_version} class="text-xs text-muted">No content yet</span>
+                <span class="basis-full break-words text-sm">{change.title}</span>
               </span>
               <span class="flex flex-col items-end gap-1">
-                <.change_status_badge status={change.status} />
-                <span class="font-mono text-xs text-muted">{format_time(change.last_pushed_at)}</span>
+                <.change_status_badge status={change.state} />
+                <span class="font-mono text-xs text-muted">{format_time(change.listed_at)}</span>
               </span>
             </li>
           </ul>
@@ -380,7 +386,9 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
 
   defp active_changes(project) do
     {:ok, %{changes: changes}} =
-      StoredChanges.list(project, %{"limit" => @recent}, statuses: ~w(proposed approved))
+      StoredChanges.list(project, %{"limit" => @recent},
+        states: ~w(backlog ready_for_human ready_for_agent)
+      )
 
     changes
   end

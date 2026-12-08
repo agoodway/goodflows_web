@@ -18,7 +18,7 @@ defmodule GoodFlowsWeb.StoredChangeArtifactHygieneTest do
 
   @source %{"commit" => nil, "branch" => nil, "dirty" => true}
 
-  defp changes_path(ctx, suffix \\ ""),
+  defp changes_path(ctx, suffix),
     do: "/api/v1/projects/#{ctx.project.slug}/changes#{suffix}"
 
   defp sha(bytes), do: :sha256 |> :crypto.hash(bytes) |> Base.encode16(case: :lower)
@@ -32,12 +32,12 @@ defmodule GoodFlowsWeb.StoredChangeArtifactHygieneTest do
     }
 
   defp files(id),
-    do: %{"change.md" => "---\nformat: goodflows-change/1\nid: #{id}\nstatus: approved\n---\n"}
+    do: %{"change.md" => "---\nformat: goodflows-change/2\nid: #{id}\n---\n"}
 
   defp push(conn, ctx, id, artifacts) do
     body = %{"files" => files(id), "source" => @source}
     body = if artifacts, do: Map.put(body, "artifacts", artifacts), else: body
-    post_json(conn, changes_path(ctx), body)
+    GoodFlows.StoredChangeFixtures.push_stored_change(conn, ctx.project.slug, body, id: id)
   end
 
   defp pushes_count, do: Repo.aggregate(from(p in "stored_change_pushes"), :count)
@@ -98,7 +98,7 @@ defmodule GoodFlowsWeb.StoredChangeArtifactHygieneTest do
       assert detail =~ ~r/artifacts/i
       assert detail =~ "push the change without artifacts"
       assert detail =~ "operator to configure"
-      assert Repo.aggregate(Change, :count) == 0
+      assert Repo.aggregate(Version, :count) == 0
       assert pushes_count() == 0
 
       assert ctx.sk_conn
@@ -140,7 +140,7 @@ defmodule GoodFlowsWeb.StoredChangeArtifactHygieneTest do
       assert detail =~ "operator to configure it and commit again"
       assert detail =~ "push the change without artifacts"
       assert Repo.aggregate(Version, :count) == 1
-      refute Repo.get_by(Change, change_id: "add-logout")
+      assert %Change{latest_version: nil} = Repo.get_by(Change, change_id: "add-logout")
 
       download_path = changes_path(ctx, "/add-login/versions/1/artifacts/login.png")
 
@@ -203,24 +203,10 @@ defmodule GoodFlowsWeb.StoredChangeArtifactHygieneTest do
         Application.put_env(:good_flows, ObjectStore, original)
       end
 
-      archived =
-        String.replace(files("add-done")["change.md"], "status: approved", "status: archived")
-
-      assert ctx.sk_conn
-             |> post_json(changes_path(ctx), %{
-               "files" => %{"change.md" => archived},
-               "source" => @source
-             })
-             |> json_response(201)
+      assert ctx.sk_conn |> push(ctx, "add-done", nil) |> json_response(201)
 
       assert %{"errors" => %{"detail" => detail}} =
-               ctx.sk_conn
-               |> post_json(changes_path(ctx), %{
-                 "files" => %{"change.md" => archived},
-                 "source" => @source,
-                 "artifacts" => [eleven]
-               })
-               |> json_response(507)
+               ctx.sk_conn |> push(ctx, "add-done", [eleven]) |> json_response(507)
 
       assert detail =~ "10485760"
       assert pushes_count() == 0

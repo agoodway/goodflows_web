@@ -132,6 +132,76 @@ defmodule GoodFlowsWeb.FallbackController do
     })
   end
 
+  def call(conn, {:error, {:change_locked, state}}) do
+    conflict(conn, %{
+      error: "change_locked",
+      state: state,
+      detail: "The change is #{state} and takes no ordinary push; " <> locked_detail(state)
+    })
+  end
+
+  def call(conn, {:error, {:archive_not_allowed, state}}) do
+    conflict(conn, %{
+      error: "archive_not_allowed",
+      state: state,
+      detail:
+        "An archive push is accepted only while the change is in_progress or in_review; " <>
+          "this change is #{state}, so push without archive"
+    })
+  end
+
+  def call(conn, {:error, {:version_conflict, latest}}) do
+    {number, files, artifacts} =
+      case latest do
+        nil -> {0, [], []}
+        n when is_integer(n) -> {n, nil, nil}
+        version -> {version.version, version_files(version), version_artifacts(version)}
+      end
+
+    errors =
+      %{
+        error: "version_conflict",
+        latest_version: number,
+        detail: version_conflict_detail(latest, number)
+      }
+      |> then(&if files, do: Map.merge(&1, %{files: files, artifacts: artifacts}), else: &1)
+
+    conflict(conn, errors)
+  end
+
+  def call(conn, {:error, {:change_exists, change}}) do
+    conflict(conn, %{
+      error: "change_exists",
+      state: change.state,
+      title: change.title,
+      detail:
+        "The project already has a change #{change.change_id}; push to it, or create the " <>
+          "new change with another id"
+    })
+  end
+
+  def call(conn, {:error, {:transition_not_allowed, from, to}}) do
+    conflict(conn, %{
+      error: "transition_not_allowed",
+      from: from,
+      to: to,
+      detail: transition_detail(from, to)
+    })
+  end
+
+  def call(conn, {:error, :approver_forbidden}) do
+    conn
+    |> put_status(:forbidden)
+    |> json(%{
+      errors: %{
+        error: "approver_forbidden",
+        detail:
+          "The project's scenarios.approver does not let this key's member approve this " <>
+            "version; ask a member it allows to move the change to ready_for_agent"
+      }
+    })
+  end
+
   def call(conn, {:error, {:uploads_missing, paths}}) do
     conn
     |> put_status(:conflict)
@@ -440,4 +510,78 @@ defmodule GoodFlowsWeb.FallbackController do
         "and report the resolution under it"
 
   defp resolution_conflict_detail(error), do: conflict_detail(error)
+
+  defp conflict(conn, errors),
+    do: conn |> put_status(:conflict) |> json(%{errors: errors})
+
+  defp transition_detail(from, to)
+       when from in ~w(in_progress in_review done) or
+              to in ~w(in_progress in_review done),
+       do:
+         "No one moves a change from #{from} to #{to}; in_progress, in_review and done follow " <>
+           "the change's change requests"
+
+  defp transition_detail("ready_for_agent", "ready_for_agent"),
+    do:
+      "The change is already in ready_for_agent and stands approved at its " <>
+        "approved_version; move it back to ready_for_human, then move it to " <>
+        "ready_for_agent naming the version to approve"
+
+  defp transition_detail("backlog", "ready_for_human"),
+    do: "A change with no version cannot move to ready_for_human; push its files first"
+
+  defp transition_detail("abandoned", to),
+    do:
+      "An abandoned change cannot move to #{to}; restore it to backlog first, then move it " <>
+        "from there"
+
+  defp transition_detail(from, to),
+    do:
+      "A change cannot move from #{from} to #{to}; read its state and move it only to a " <>
+        "state its current one allows"
+
+  defp locked_detail("abandoned"), do: "restore it to backlog first, then push"
+
+  defp locked_detail("done"),
+    do: "the change is finished, so create a new change with a new id for further work"
+
+  defp locked_detail(_in_build),
+    do:
+      "only the build's archive push is accepted, and the state follows the change's " <>
+        "change requests"
+
+  # A move answers with the latest number only; a push with the version.
+  # Reached only from backlog (to abandoned or ready_for_agent) and from
+  # abandoned (to backlog): leaving version out works for the first and
+  # last, and approving needs a pushed version, which backlog accepts.
+  defp version_conflict_detail(0, _number),
+    do:
+      "The change has no version yet; leave version out, or, to approve it, push its " <>
+        "files to it in backlog first"
+
+  defp version_conflict_detail(latest, number) when is_integer(latest),
+    do:
+      "The latest version is #{number}, not the one named; review version #{number}, " <>
+        "then move the change again naming version #{number}"
+
+  defp version_conflict_detail(_latest, number),
+    do:
+      "The latest version is #{number}, not the one named; read version #{number}, " <>
+        "merge your edit into it and send it again with #{number}"
+
+  defp version_files(version),
+    do: version.files |> Enum.sort() |> Enum.map(fn {path, text} -> %{path: path, text: text} end)
+
+  defp version_artifacts(version) do
+    version.artifacts
+    |> Enum.sort_by(& &1.path)
+    |> Enum.map(fn artifact ->
+      %{
+        path: artifact.path,
+        size: artifact.object.size,
+        content_type: artifact.object.content_type,
+        sha256: artifact.object.sha256
+      }
+    end)
+  end
 end

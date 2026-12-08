@@ -16,9 +16,10 @@ defmodule GoodFlowsWeb.Schemas.ScenarioSetUploadRequest do
         type: :string,
         enum: ["change"],
         description:
-          "Intent sets only: ask for the change's approval. The set is approved when an " <>
-            "`approved` or `archived` version of the linked stored change holds the same " <>
-            "`qa-scenarios.md` bytes; the response's `change_approval` says whether it was"
+          "Intent sets only: ask for the change's approval. The set is approved, credited " <>
+            "to the approving move, when the version that approves the linked stored " <>
+            "change holds the same `qa-scenarios.md` bytes; the response's " <>
+            "`change_approval` says whether it was"
       },
       content: %Schema{
         type: :string,
