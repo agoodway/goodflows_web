@@ -190,34 +190,10 @@ defmodule GoodFlows.VerifyRuns do
     %{run: %{run | artifacts: artifacts}, duplicate: false, uploads: presign(artifacts)}
   end
 
-  # Signs each upload, then records an `upload_expires_at` no earlier than
-  # the URL's expiry (the deletion queue waits for it).
   defp presign(artifacts) do
-    ttl = Caches.setting(:cache_upload_url_ttl_seconds)
+    {expires_at, signed} = Caches.presign_uploads(Artifact, artifacts)
 
-    uploads =
-      Enum.map(artifacts, fn artifact ->
-        {url, headers} =
-          ObjectStore.presign_put(artifact.object_key, %{
-            size: artifact.size,
-            sha256: artifact.sha256,
-            content_type: artifact.content_type,
-            expires_in: ttl
-          })
-
-        {artifact, url, headers}
-      end)
-
-    expires_at = DateTime.add(DateTime.utc_now(), ttl, :second)
-    ids = Enum.map(artifacts, & &1.id)
-
-    if ids != [] do
-      Artifact
-      |> where([a], a.id in ^ids)
-      |> Repo.update_all(set: [upload_expires_at: expires_at])
-    end
-
-    Enum.map(uploads, fn {artifact, url, headers} ->
+    Enum.map(signed, fn {artifact, url, headers} ->
       %{
         artifact_id: artifact.artifact_id,
         upload_url: url,

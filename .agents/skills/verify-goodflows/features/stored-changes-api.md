@@ -6,13 +6,17 @@ paths:
   - "app/lib/good_flows_web/schemas/stored_change_*.ex"
   - "app/priv/repo/migrations/*_create_stored_changes.exs"
   - "app/priv/repo/migrations/*_create_stored_change_artifacts.exs"
+  - "app/priv/repo/migrations/*_add_states_to_stored_changes.exs"
   - "app/lib/good_flows/caches/object_store.ex"
   - "app/lib/good_flows/caches/sweep_job.ex"
   - "app/lib/good_flows_web/api_spec.ex"
   - "app/test/good_flows/stored_changes*.exs"
   - "app/test/good_flows_web/controllers/api/v1/stored_change_controller_test.exs"
+  - "app/test/good_flows_web/controllers/api/v1/stored_change_state_test.exs"
   - "app/test/good_flows_web/controllers/api/v1/stored_change_artifact_test.exs"
   - "app/test/good_flows_web/stored_change_artifact_hygiene_test.exs"
+  - "app/test/good_flows/migrations/add_states_to_stored_changes_migration_test.exs"
+  - "app/test/support/fixtures/stored_change_fixtures.ex"
   - "app/test/support/object_store_fake.ex"
   - "app/lib/good_flows_web/router.ex"
   - "app/lib/good_flows_web/controllers/fallback_controller.ex"
@@ -22,29 +26,38 @@ paths:
   - "app/lib/good_flows/project_events.ex"
   - "app/test/good_flows/migrations/create_projects_migration_test.exs"
   - ".agents/skills/verify-goodflows/features/stored-changes-api.md"
+  - ".agents/skills/verify-goodflows/scripts/object-store"
   - "goodflows/specs/stored-changes/**"
   - "goodflows/changes/add-stored-changes/**"
   - "goodflows/changes/archive/*-add-stored-changes/**"
   - "goodflows/specs/change-artifacts/**"
   - "goodflows/changes/add-change-artifacts/**"
   - "goodflows/changes/archive/*-add-change-artifacts/**"
+  - "goodflows/changes/add-change-states/**"
+  - "goodflows/changes/archive/*-add-change-states/**"
 ---
 
 # Stored changes API
 
-An API client stores the files of a goodflows change (`change.md`, `qa-scenarios.md`, `verification.md` and `specs/<capability>/spec.md`) under a project before any change request exists for it, through `/api/v1/projects/<slug>/changes`. Every push that changes a file is kept as a new version, so the change's history can be listed and read, and an identical push stores nothing. Private keys push, read and delete; public keys list changes and versions but cannot read a change or a version. A change that a change request links cannot be deleted.
+An API client creates a goodflows change under a project with an id and a title, pushes its files (`change.md`, `qa-scenarios.md`, `verification.md` and `specs/<capability>/spec.md`) as versions written against the version it last read, and moves it among the states a person owns: `backlog`, `ready_for_human`, `ready_for_agent` (the approval of one version) and `abandoned`. The server owns each change's `state`, `title` and `approved_version`, keeps every move, and refuses ordinary pushes once a change is `in_progress` or later or abandoned. Private keys create, push, move, read and delete; public keys list changes and versions but cannot read a change, a version or its moves. A change that a change request links cannot be deleted.
 
 ## Sub-features
 
-- `changes-push` stores a new change as version 1 (`201`, `replaced_version` null), a changed push as the next version (`201`, `replaced_version` the previous number), and an identical push as nothing new (`200`, `duplicate` true).
-- `changes-push-refused` refuses a push with a bad path, a bad `change.md` or `source`, or an extra key with `422` naming the field, and a push over an archived change with `409`, storing nothing.
-- `changes-list` lists the project's changes, newest push first, each row with its linked change requests as number and state, with `limit`, `cursor`, `next_cursor` and `status`.
-- `changes-show` reads a change's latest version with its files and linked change requests, and one version with its files and the change's `latest_status`.
-- `changes-versions` lists a change's versions newest first, with `latest` true only for the newest.
-- `changes-public-key` lets a public key list changes and versions, the versions list showing only `version`, `status`, `pushed_at`, `source`, `latest` and `pushed_by` null, and answers `403` with a detail naming the private key for a change or version read, known id or not.
-- `changes-delete` deletes a change and every version (`204`), refuses it with `409` listing the linking change requests, and answers `404` naming the id once it is gone.
+- `changes-create` creates a change in `backlog` with no version (`201`, `version` null, `files` `[]`, `approved_version` null, and the change requests already linking the id), from a body of exactly `id` and `title` (title trimmed, 1 to 200 characters, no control characters); a second create of the id is `409` `change_exists` with its `state` and `title`; a bad id, title or extra key is `422`.
+- `changes-push` stores the first push of a created change as version 1 with `base_version` 0 (`201`, `replaced_version` null), a changed push named against the latest version as the next version (`201`, `replaced_version` the previous number), and an identical push as nothing new (`200`, `duplicate` true). Every answer carries the change's `state` and `approved_version`.
+- `changes-push-refused` answers `404` for an id never created, `422` for a `change.md` whose id differs from the URL's, a `goodflows-change/1` format, a `status` key, a missing `base_version`, a bad path or `source`, or an extra key, and `409` `version_conflict` with `latest_version` and the latest `files` and `artifacts` for a stale `base_version`, storing nothing.
+- `changes-move` moves a change with `POST …/changes/<id>/state` `{to, version?, note?}`: `backlog` and `ready_for_human` (only with a version) to each other, any of `backlog`, `ready_for_human`, `ready_for_agent` to `abandoned`, `abandoned` to `backlog`, and `ready_for_agent` back to `backlog` or `ready_for_human`, which clears `approved_version`. Any other move, including into or out of `in_progress`, `in_review` and `done`, is `409` `transition_not_allowed` naming `from` and `to`. A move to the state the change is in answers `200` and records nothing. A body other than `to`, a positive-integer `version` and a 1 to 4,000 character `note` is `422`.
+- `changes-approve` moves a change to `ready_for_agent` naming its latest `version`, which sets `approved_version` and marks that version `approved` true: no `version` is `422`, another number is `409` `version_conflict`, a version with no `qa-scenarios.md` is `422` on `files.qa-scenarios.md`, and a member the project's `scenarios.approver` refuses gets `403` `approver_forbidden` (`other_member`: the pusher of that version may not approve it).
+- `changes-push-unapproves` stores a push to a change in `ready_for_agent` and moves it to `ready_for_human` with `approved_version` null, recording a move with cause `push`.
+- `changes-locked` refuses an ordinary push to a change in `in_progress`, `in_review`, `done` or `abandoned` with `409` `change_locked` naming the state, and an archive push (`"archive": true`) outside `in_progress` and `in_review` with `409` `archive_not_allowed`; a change with an archived version answers `409` `change_archived`.
+- `changes-transitions` lists a change's moves newest first at `GET …/changes/<id>/transitions`, each with `from`, `to`, `cause` (`person` or `push`), `version`, `note`, `member`, `key_id` and `moved_at`; creation is the oldest, from null to `backlog`.
+- `changes-list` lists the project's changes, newest push (or creation, for a change with no version) first, each row with `state`, `title`, `approved_version`, its version fields (null with no version) and its linked change requests, with `limit`, `cursor`, `next_cursor` and `state` (comma-separated); an unknown state or a `status` parameter is `422`.
+- `changes-show` reads a change's `state`, `title`, `approved_version`, latest version with its files and linked change requests (version fields null, `links` null and no files for a change with no version), and one version with its files, `archived`, `approved` and the change's `state`.
+- `changes-versions` lists a change's versions newest first, each with `archived`, `approved`, and `latest` true only for the newest.
+- `changes-public-key` lets a public key list changes and versions, the versions list showing only `version`, `archived`, `approved`, `pushed_at`, `source`, `latest` and `pushed_by` null, and answers `403` naming the private key for a change, version or moves read, known id or not, and for a create, push or move.
+- `changes-delete` deletes a change, every version and every move (`204`), refuses it with `409` listing the linking change requests, and answers `404` naming the id once it is gone; the id can then be created again with only its creation move.
 - `artifacts-push` takes a push that declares `artifacts` (path under `artifacts/`, `size`, `content_type`, `sha256`): new digests answer `202` with a `push_id`, `expires_at` and one presigned upload per new digest; digests the project already stores answer `201` at once, with no upload; a known digest with another `size` is `422` `artifact_size_mismatch`; bad declarations and citations of undeclared or mismatched artifacts are `422` naming the artifact; an identical push compares artifact digests too (`200` `duplicate`).
-- `artifacts-commit` commits a pending push once every object is uploaded (`201` with the version, its `artifacts` listed), answers a repeated commit with the same body, refuses a commit before every upload with `409` `uploads_missing` naming the missing paths, and answers `404` for another key's push or an expired one; a resend of the same push returns the same `push_id` with uploads for the missing objects only.
+- `artifacts-commit` commits a pending push once every object is uploaded (`201` with the version, its `artifacts` listed), answers a repeated commit with the same version, refuses a commit before every upload with `409` `uploads_missing` naming the missing paths, and answers `404` for another key's push or an expired one; a resend of the same push returns the same `push_id` with uploads for the missing objects only. A commit checks the push again: a `version_conflict`, `change_locked`, `archive_not_allowed` or `change_archived` `409` ends the pending push, so a later commit is `404`.
 - `artifacts-download` redirects an `sk_` key's `GET …/versions/<n>/artifacts/<path>` (`302`) to a download with the declared bytes and the stored content type, answers `404` for a path the version does not list, and `403` for a `pk_` key.
 - `artifacts-cleanup` keeps an object while any version or unexpired pending push uses it, and deletes it from the store on the sweep after its last user is gone.
 - `artifacts-cap` refuses with `507` a push whose new artifacts would take the project's artifact bytes, counting unexpired pending pushes, over `STORED_CHANGE_ARTIFACT_QUOTA_BYTES`, storing and reserving nothing; a push of already-counted digests is not refused.
@@ -52,55 +65,77 @@ An API client stores the files of a goodflows change (`change.md`, `qa-scenarios
 
 ## How to get to it (user POV)
 
-- `POST $GF_URL/api/v1/projects/<slug>/changes` with `{"files": {<path>: <text>}, "source": {"commit", "branch", "dirty"}}`, or `goodflows change push` from a checkout once the CLI ships it.
-- `GET …/changes`, `GET …/changes/<id>`, `GET …/changes/<id>/versions`, `GET …/changes/<id>/versions/<n>` and `DELETE …/changes/<id>`.
-- With artifacts: the same `POST …/changes` with an `artifacts` list, a `PUT` of each object to the presigned upload URL the `202` gives, then `POST …/changes/pushes/<push_id>/commit`. A stored artifact downloads from `GET …/changes/<id>/versions/<n>/artifacts/<path>`.
+- `POST $GF_URL/api/v1/projects/<slug>/changes` with `{"id", "title"}` creates a change.
+- `POST …/changes/<id>/versions` with `{"files": {<path>: <text>}, "source": {"commit", "branch", "dirty"}, "base_version": <n>}`, plus `"archive": true` for a build's final push and an `artifacts` list when the version cites artifacts, pushes a version.
+- `POST …/changes/<id>/state` with `{"to", "version", "note"}` moves a change, and `GET …/changes/<id>/transitions` lists its moves.
+- `GET …/changes` (with `?state=`), `GET …/changes/<id>`, `GET …/changes/<id>/versions`, `GET …/changes/<id>/versions/<n>` and `DELETE …/changes/<id>`.
+- With artifacts: a `PUT` of each object to the presigned upload URL the `202` gives, then `POST …/changes/pushes/<push_id>/commit`. A stored artifact downloads from `GET …/changes/<id>/versions/<n>/artifacts/<path>`.
 - Swagger UI at `$GF_URL/api/v1/docs`, under `Stored changes`.
 
 ## Driving it with control-goodflows
 
 Preconditions:
 
-- Baseline state. A private key (`verify-private`) and a public key (`verify-public`) of Acme Corp created on the API keys page, as in [API keys](./api-keys.md). Keep each token in a file outside the run folder and export the one a step needs as `GF_API_KEY`.
+- Baseline state. A private key (`verify-private`) and a public key (`verify-public`) of Acme Corp created by `user@example.com` on the API keys page, as in [API keys](./api-keys.md). Keep each token in a file outside the run folder and export the one a step needs as `GF_API_KEY`. The run's `verify-cli` key (the teammate's) is a second private key of another member, for the approver steps.
 - A project `verify-changes` created with the private key: `$C api changes-project POST /api/v1/projects '{"slug":"verify-changes"}'` returns 201.
-- A push body in a file: `change.md` with front matter `format: goodflows-change/1`, `id: add-login`, `status: proposed`, and `source` `{"commit": "<40 hex>", "branch": "feat/login", "dirty": false}`.
+- Push bodies built with `jq -n` into files: `change.md` with front matter `format: goodflows-change/2`, `id: add-login`, `size: small`, `door: two_way` (no `status`), a `qa-scenarios.md` that opens with `qa-scenarios/2` front matter (`format`, `source: intent`, `change` set to the change id, `specs`, `review` and at least one scenario; a file without it is 422 on `files.qa-scenarios.md`), `source` `{"commit": "<40 hex>", "branch": "feat/login", "dirty": false}` and `base_version`. A minimal `qa-scenarios.md`:
 
-- **Push.** With the private key, run `$C api changes-push1 POST /api/v1/projects/verify-changes/changes "$(cat push1.json)"`. It returns 201 with `version` 1, `replaced_version` null and `duplicate` false. Push it again: 200 with `duplicate` true and `version` 1. Change one line of `change.md` and push: 201 with `version` 2 and `replaced_version` 1.
-- **Refused push.** Push a body with a `notes.txt` file: 422 naming `files.notes.txt`. Push `change.md` without `format`: 422 naming `files.change.md.format`. Push with `source.branch` holding a tab: 422 naming `source.branch`. `$C db "select count(*) from stored_change_versions" stored-changes/db-versions.txt` still shows 2.
-- **List.** Open a change request with `change_id` `add-login` (`$C api changes-cr POST /api/v1/projects/verify-changes/change-requests '{"title":"Login","source_branch":"feat/login","change_id":"add-login"}'`), then run `$C api changes-list GET /api/v1/projects/verify-changes/changes`. It returns 200 with one row: `change_id` `add-login`, `version` 2, `status` `proposed`, `change_requests` `[{"number": 1, "state": "draft"}]`, and `next_cursor` null.
-- **Show.** `$C api changes-show GET /api/v1/projects/verify-changes/changes/add-login` returns version 2 with every file's `path` and `text` and the same `change_requests`. `…/versions/1` returns version 1's files with `latest_status` `proposed`. `…/versions/9` returns 404 with `add-login has no version 9`.
-- **Versions.** `$C api changes-versions GET /api/v1/projects/verify-changes/changes/add-login/versions` returns versions 2 and 1, with `latest` true only on 2 and `pushed_by.user_id` set.
-- **Public key.** With the public key, the list returns the same row with its `change_requests`, and the versions list returns rows holding only `version`, `status`, `pushed_at`, `source`, `latest` and `pushed_by` null. `GET …/changes/add-login` and `GET …/changes/unknown` both return 403 with `Public (pk_) keys cannot read a stored change or one of its versions; use a private (sk_) key, …`. A push or a delete returns 403.
-- **Delete.** With the private key, `$C api changes-delete-refused DELETE /api/v1/projects/verify-changes/changes/add-login` returns 409 whose `change_requests` lists number 1. Push a second change `add-logout`, delete it: 204 with no body. Delete it again: 404 with `No stored change add-logout in this project`. The event feed at `GET /api/v1/projects/verify-changes/events` holds one `change_deleted` event naming `add-logout`.
+  ```markdown
+  ---
+  format: qa-scenarios/2
+  source: intent
+  change: "add-login"
+  specs: uncommitted
+  review: null
+  scenarios:
+    - id: 1
+      name: "Log in"
+      priority: must
+  ---
+
+  ### 1. Log in (Must)
+  ```
+
+- **Create.** Run `$C api changes-create POST /api/v1/projects/verify-changes/changes '{"id":"add-login","title":"Sign in with a magic link"}'`: 201 with `state` `backlog`, `version` null, `files` `[]` and `approved_version` null. Create it again: 409 `change_exists` with `state` `backlog` and the first title. `{"id":"Bad_Id","title":"t"}`, a blank title and an extra key each answer 422.
+- **Push.** Push `add-login` to `…/changes/add-login/versions` with `base_version` 0: 201 with `version` 1, `replaced_version` null, `duplicate` false and `state` `backlog`. Push it again: 200 with `duplicate` true. Change one line of `change.md` and push with `base_version` 1: 201 with `version` 2 and `replaced_version` 1.
+- **Refused push.** Push to `…/changes/never-made/versions`: 404 `No stored change never-made in this project; …`. A `change.md` with `id: other`, with `format: goodflows-change/1`, or with a `status:` line, a body without `base_version`, a `notes.txt` file, and `source.branch` holding a tab each answer 422 naming the field. Push a new edit with `base_version` 1: 409 `version_conflict` with `latest_version` 2 and version 2's `files`. `$C db "select count(*) from stored_change_versions" stored-changes/db-versions.txt` still shows 2.
+- **Moves.** Move `add-login` with `{"to":"ready_for_human","note":"ready for review"}`: 200 with `state` `ready_for_human`. Move it the same way again: 200, and the transitions list does not grow. `{"to":"in_progress"}`, `{"to":"done"}` and `{"to":"bogus"}` answer 409 `transition_not_allowed` (with `from` and `to`), 409, and 422. Create `empty-one` and move it to `ready_for_human`: 409 `transition_not_allowed` from `backlog`. Move `empty-one` to `abandoned`, push to it: 409 `change_locked` naming `abandoned`; move it to `backlog`: 200.
+- **Approve.** Move `add-login` with `{"to":"ready_for_agent"}`: 422 on `version`. With `"version":1`: 409 `version_conflict` with `latest_version` 2. With `"version":2`: 200 with `approved_version` 2, and `GET …/changes/add-login/versions` shows `approved` true only on 2. Push a third version with `base_version` 2: 201 with `state` `ready_for_human` and `approved_version` null.
+- **Approver policy.** Set `scenarios.approver` to `other_member` (`goodflows policy set`, as in [Review policy](./review-policy.md)), push a version of a new change with the private key and move it to `ready_for_agent` with the same key: 403 `approver_forbidden`, the state unchanged. The same move with the `verify-cli` key: 200.
+- **Archive refused.** Push `add-login` with `"archive": true` and a `verification.md`: 409 `archive_not_allowed` naming its state.
+- **Transitions.** `$C api changes-moves GET /api/v1/projects/verify-changes/changes/add-login/transitions` lists the moves newest first: the push move (cause `push`, `version` 3), the approving move, the move to `ready_for_human` with its note, and the creation from null to `backlog`, each with `member`, `key_id` and `moved_at`.
+- **List.** Open a change request with `change_id` `add-login` (`$C api changes-cr POST /api/v1/projects/verify-changes/change-requests '{"title":"Login","source_branch":"feat/login","change_id":"add-login"}'`), then run `$C api changes-list GET '/api/v1/projects/verify-changes/changes?state=ready_for_human,backlog'`. It returns 200 with rows carrying `state`, `title` and `approved_version`, `add-login`'s with `change_requests` `[{"number": <n>, "state": "draft"}]`, `empty-one`'s with `version` null. `?state=bogus` and `?status=active` answer 422.
+- **Show.** `GET …/changes/add-login` returns the latest version with every file's `path` and `text`, the change's `state`, `title`, `approved_version` and the same `change_requests`, and no `status`. `…/versions/1` returns version 1's files with `archived`, `approved` and `state`. `…/versions/9` returns 404 with `add-login has no version 9; …`. `GET …/changes/empty-one` returns `version` null, `links` null and `files` `[]`.
+- **Public key.** With the public key, the list returns the same rows, and the versions list returns rows holding only `version`, `archived`, `approved`, `pushed_at`, `source`, `latest` and `pushed_by` null. `GET …/changes/add-login`, `…/changes/unknown` and `…/changes/add-login/transitions` return 403 naming the private key. A create, push, move or delete returns 403.
+- **Delete.** With the private key, `$C api changes-delete-refused DELETE /api/v1/projects/verify-changes/changes/add-login` returns 409 whose `change_requests` lists the change request. Delete `empty-one`: 204 with no body, and `…/empty-one/transitions` is 404. Delete it again: 404 `No stored change empty-one in this project; …`. Create it again: 201, and its transitions hold only the creation. The event feed at `GET /api/v1/projects/verify-changes/events` holds `change_created`, `change_pushed`, `change_state_changed` and one `change_deleted` naming `empty-one`.
 - **Proof.** Keep the `api/changes-*` files, the `db` output, and the event feed read.
 
-### Artifacts: object store first
+### Artifacts: the run's object store
 
-Launch gives the server no object store, so every artifact sub-feature except `artifacts-no-store` needs one supplied through the `CACHE_S3_*` environment before launch. Use versitygw 1.11.0 with its posix backend. MinIO's download is gone (its download URL answers 410), and moto's `HEAD` after a presigned `PUT` has no `x-amz-checksum-sha256`, so every commit answers `409` `uploads_missing`.
+Launch starts a local S3-compatible object store for the run (`scripts/object-store`, bucket `verify`) and points the server at it, so the artifact sub-features need no setup. Its port is `GF_STORE_PORT` in `$GF_RUN_DIR/instance.env`; it checks no signatures, so a `curl -I http://127.0.0.1:$GF_STORE_PORT/verify/<key>` needs no credentials. For a pending push that expires within a run and a 10 MiB cap, export `CACHE_RESERVATION_TTL_SECONDS=150`, `CACHE_UPLOAD_URL_TTL_SECONDS=60` and `STORED_CHANGE_ARTIFACT_QUOTA_BYTES=10485760` before `eval "$($C launch)"` in the same shell.
 
-1. Download and unpack `https://github.com/versity/versitygw/releases/download/v1.11.0/versitygw_v1.11.0_Linux_x86_64.tar.gz` into a directory of its own, such as `/tmp/vgw-dl/`.
-2. Pick a free port (`9198` below) and an empty data dir, make throwaway credentials (`VGW_KEY`, `VGW_SECRET`, local only, never in the run folder), and start it as an orb service so it survives a CLI restart: `amp orb service start vgw-verify --command "/tmp/vgw-dl/versitygw_v1.11.0_Linux_x86_64/versitygw --access $VGW_KEY --secret $VGW_SECRET --port 127.0.0.1:9198 posix /tmp/vgw-data"`.
-3. Create the bucket: `curl -s -o /dev/null -w '%{http_code}\n' --aws-sigv4 aws:amz:us-east-1:s3 --user "$VGW_KEY:$VGW_SECRET" -X PUT http://127.0.0.1:9198/gfbucket` prints 200.
-4. Export `CACHE_S3_BUCKET=gfbucket CACHE_S3_ENDPOINT=http://127.0.0.1:9198 CACHE_S3_REGION=us-east-1 CACHE_S3_ACCESS_KEY_ID=$VGW_KEY CACHE_S3_SECRET_ACCESS_KEY=$VGW_SECRET`, plus `CACHE_RESERVATION_TTL_SECONDS=150` and `CACHE_UPLOAD_URL_TTL_SECONDS=60` so a pending push expires within a run, and `STORED_CHANGE_ARTIFACT_QUOTA_BYTES=10485760` for a 10 MiB cap. Then `eval "$($C launch …)"` in the same shell. Write the non-secret settings to `STORE.txt` in the run folder.
-5. At teardown, after `$C cleanup`: `amp orb service stop vgw-verify` and delete the data dir.
+For `artifacts-no-store`, launch a second instance with `VERIFY_OBJECT_STORE=none` (and `VERIFY_PORT=4401`) from a shell with every `CACHE_S3_*` unset, make its keys in its own UI, and clean it up on its own.
 
-For `artifacts-no-store`, launch a second instance (`VERIFY_PORT=4401`) from a shell with every `CACHE_S3_*` unset, make its keys in its own UI, and clean it up on its own.
-
-- **Artifact push and commit.** Write two files, compute each `sha256sum` and size, and push `add-login` with `"artifacts": [{"path": "artifacts/login.png", "size": …, "content_type": "image/png", "sha256": "…"}, …]`: 202 with `push_id`, `expires_at` and two `uploads`; `GET …/changes/add-login` is still 404. `PUT` each file with `curl --upload-file` to its upload `url`, sending exactly the `headers` the upload lists (`content-length`, `content-type`, `x-amz-checksum-sha256` are signed): 200 each. `$C api artifacts-commit POST /api/v1/projects/verify-changes/changes/pushes/<push_id>/commit` (no body) returns 201 with version 1; commit again: the same 201 body. Before the uploads, a commit answers 409 `uploads_missing`; with a second `sk_` key, 404; after `expires_at`, 404.
-- **Known digests.** Push `add-logout` declaring `login.png`'s digest: 201 with no `push_id`. The same digest with another `size`: 422 `artifact_size_mismatch`. The same digest as `artifacts/shot.bin` with `application/octet-stream`: the version lists it as `image/png`.
-- **Download.** With the private key, `curl -s -D - -o /dev/null -H "authorization: Bearer $GF_API_KEY" $GF_URL/api/v1/projects/verify-changes/changes/add-login/versions/1/artifacts/login.png` shows 302; following the `location` returns bytes whose `sha256sum` is the declared one. A path the version does not list is 404; the public key gets 403 for both.
-- **Cleanup.** Delete `add-logout`: `login.png` still downloads for `add-login`. Delete `add-login` too, wait for the sweep (`Caches.SweepJob` runs every 5 minutes; the object goes once its last upload URL has expired), then `curl --aws-sigv4 … -I http://127.0.0.1:9198/gfbucket/<key>` answers 404. The key is the path of the download `location` after `/gfbucket/`.
+- **Artifact push and commit.** Write two files, compute each `sha256sum` and size, create `art-one`, and push it with `base_version` 0 and `"artifacts": [{"path": "artifacts/login.png", "size": …, "content_type": "image/png", "sha256": "…"}, …]`: 202 with `push_id`, `expires_at` and two `uploads`; `GET …/changes/art-one` still has `version` null. `PUT` each file with `curl --upload-file` to its upload `url`, sending exactly the `headers` the upload lists (`content-length`, `content-type`, `x-amz-checksum-sha256` are signed): 200 each. `$C api artifacts-commit POST /api/v1/projects/verify-changes/changes/pushes/<push_id>/commit` (no body) returns 201 with version 1; commit again: 201 with the same version. Before the uploads, a commit answers 409 `uploads_missing`; with a second `sk_` key, 404; after `expires_at`, 404.
+- **Commit rechecked.** Push a new artifact to `art-one` with `base_version` 1 and leave it pending (202), push a change without artifacts with `base_version` 1 (201, version 2), upload the object and commit: 409 `version_conflict` with `latest_version` 2; commit again: 404. The versions list shows only 2 and 1.
+- **Known digests.** Create `art-two` and push it declaring `login.png`'s digest: 201 with no `push_id`. The same digest with another `size`: 422 `artifact_size_mismatch`. The same digest as `artifacts/shot.bin` with `application/octet-stream`: the version lists it as `image/png`.
+- **Download.** With the private key, `curl -s -D - -o /dev/null -H "authorization: Bearer $GF_API_KEY" $GF_URL/api/v1/projects/verify-changes/changes/art-one/versions/1/artifacts/login.png` shows 302; following the `location` returns bytes whose `sha256sum` is the declared one. A path the version does not list is 404; the public key gets 403 for both.
+- **Cleanup.** Delete `art-two`: `login.png` still downloads for `art-one`. Delete `art-one` too, wait for the sweep (`Caches.SweepJob` runs every 5 minutes; the object goes once its last upload URL has expired), then `curl -I http://127.0.0.1:$GF_STORE_PORT/verify/<key>` answers 404. The key is the path of the download `location` after `/verify/`.
 - **Cap.** In a project of its own, push an 8 MiB artifact and leave it pending (202), then push a new 3 MiB artifact: 507, and `$C db "select count(*) from stored_change_objects"` shows only the 8 MiB digest. A push declaring only the 8 MiB digest is not refused.
 - **No store.** On the store-less instance, a push with an artifact answers 503 naming the next step, and `stored_change_versions` and `stored_change_pushes` stay empty; a push without artifacts answers 201.
 - **Proof.** Keep the `api/` files, the `PUT` and download transcripts (status and headers, never the presigned query string in `run.md`), the `db` output and the store `HEAD` answers.
 
 ## Gotchas
 
-- The id comes only from `change.md`'s front matter, never from the URL, so a push to `…/changes` with another id in the path does not exist as a route.
-- A duplicate is decided by the set of paths and every file's bytes. Adding or removing a trailing newline is a new version.
-- Once the latest version's status is `archived`, every push of that id except an identical one is 409. Use a new id for a new change in the same run.
+- A push goes to `…/changes/<id>/versions` of a change created first; `POST …/changes` with `files` is the create route and answers 422. The id in `change.md` must equal the URL's.
+- Every push names `base_version`: 0 for a change with no version, otherwise the latest version number. Read it from the last push answer or `GET …/changes/<id>` before each push; a stale one is 409 and stores nothing.
+- A duplicate is decided by the set of paths, every file's bytes, the artifacts and the archive flag, and is answered before any lock or base check. Adding or removing a trailing newline is a new version.
+- No route moves a change into `in_progress`, `in_review` or `done`, and `$C db` is read-only, so the accepted archive push and the pushes refused in those states cannot be reached from the API in this change; drive the refusals that `backlog`, `ready_for_human` and `abandoned` give instead.
+- A push to a change in `ready_for_agent` un-approves it. Approve after the last push a step needs.
+- Under `other_member` the key that pushed the latest version cannot approve it; use the other member's key (the run's `verify-cli` key is the teammate's).
 - A change request links a change by `change_id` alone, and a closed or merged one still blocks the delete. A run that needs to delete a linked change must use another id; change requests cannot be deleted.
 - The artifact cap is server-wide (`STORED_CHANGE_ARTIFACT_QUOTA_BYTES`), applied to each project, so drive `artifacts-cap` in a project no other step fills.
 - A commit right before `expires_at` still answers 409 for a push with missing uploads; read `expires_at` from the 202 and commit after it to see the 404.
+- The run's object store answers 501 to multipart uploads; stored change artifacts never need them.
 - Presigned upload and download URLs are bearer credentials. Keep them out of `run.md` and the reply; `server.log` must have no `X-Amz-Signature` match.
 - `$C api` takes the body as one argument. Build bodies with `jq -n` into a file and pass `"$(cat file)"`, since `change.md` text holds newlines and quotes.

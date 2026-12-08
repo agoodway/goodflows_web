@@ -1,22 +1,36 @@
 defmodule GoodFlows.StoredChanges do
   @moduledoc """
-  Goodflows changes stored per project (the `stored-changes` capability):
-  a mirror of each `goodflows/changes/<id>/` directory the CLI pushes,
-  with every pushed version kept until the change is deleted.
+  Goodflows changes stored per project (the `stored-changes` capability).
+  The server owns each change's `state`, from `backlog` to `done`, its
+  `title` and the `approved_version` an approving move set; pushes store
+  every version of the change's files until the change is deleted.
 
-  `push/3` validates a body (`GoodFlows.StoredChanges.Push`) and stores
-  the change's next version, or answers `:duplicate` when the paths and
-  every file's bytes equal the latest version's. A change whose latest
-  version is `archived` takes no other push. A push that stores a version
-  records a `change_pushed` project event, and a delete a
-  `change_deleted` event.
+  `create/3` starts a change in `backlog` with no version. `push/5` stores
+  the change's next version when the push names the latest version as its
+  `base_version`, or answers `:duplicate` when the paths, every file's
+  bytes, the artifacts and the `archive` flag equal the latest version's.
+  A push is decided in this order: the id exists, the body
+  (`GoodFlows.StoredChanges.Push`), a duplicate, a change with an archived
+  version (`change_archived`), the lock of `in_progress`, `in_review`,
+  `done` and `abandoned` (`change_locked`) or, for an archive push, a
+  state other than `in_progress` or `in_review` (`archive_not_allowed`),
+  a stale base (`version_conflict`), and an archive push's
+  `qa-scenarios.md` against the approved version's. A push to a change in
+  `ready_for_agent` moves it to `ready_for_human` and clears the approval.
 
-  Pushes and deletes of an id take the change request lock of that
-  (project, change id) (`GoodFlows.ChangeRequests.lock_change_id/2`), so
-  concurrent pushes get consecutive versions and a delete sees every
-  change request linking the id that committed before it. A delete is
-  refused while any change request of the project links the id, and ends
-  the change's pending pushes.
+  `move/4` moves a change among the states before `in_progress`; moving it
+  into `ready_for_agent` approves the latest version under the project's
+  `scenarios.approver`. Every move other than a retry is recorded
+  (`list_transitions/3`) with a `change_state_changed` project event;
+  creations, pushes and deletes record `change_created`, `change_pushed`
+  and `change_deleted`.
+
+  Creates, pushes, commits, moves and deletes of an id take the change
+  request lock of that (project, change id)
+  (`GoodFlows.ChangeRequests.lock_change_id/2`), so they take effect one
+  at a time with change request opens. A delete is refused while any
+  change request of the project links the id, and ends the change's
+  pending pushes.
 
   Artifacts (the `change-artifacts` capability): a push may declare
   `artifacts`, each stored once per project and SHA-256 as an
@@ -24,8 +38,9 @@ defmodule GoodFlows.StoredChanges do
   digests are all stored answers as above; otherwise it is kept as a
   `GoodFlows.StoredChanges.PendingPush` with one presigned upload per
   missing digest, and `commit/3` stores its version once every object is
-  in the store with its size and SHA-256, deciding the archived check, the
-  duplicate check and the version number at that moment. Pushes, commits
+  in the store with its size and SHA-256, deciding the push's checks and
+  the version number again at that moment; a commit refused with a `409`
+  ends the pending push. Pushes, commits
   and `GoodFlows.StoredChanges.Sweep` of one project's objects take the
   project's object lock (`lock_objects/1`), so the sweep never deletes an
   object a version or an unexpired pending push uses and the storage cap
@@ -34,7 +49,7 @@ defmodule GoodFlows.StoredChanges do
   """
   import Ecto.Query
 
-  alias GoodFlows.Accounts.ApiKey
+  alias GoodFlows.Accounts.{AccountUser, ApiKey}
   alias GoodFlows.Caches
   alias GoodFlows.Caches.ObjectStore
   alias GoodFlows.ChangeRequests
@@ -46,7 +61,10 @@ defmodule GoodFlows.StoredChanges do
   alias GoodFlows.Projects.Project
   alias GoodFlows.Repo
   alias GoodFlows.Review
-  alias GoodFlows.StoredChanges.{Change, Object, PendingPush, Push, Version, VersionArtifact}
+  alias GoodFlows.ReviewPolicies
+  alias GoodFlows.StoredChanges.{Change, Object, PendingPush, Push, Transition, Version}
+  alias GoodFlows.StoredChanges.VersionArtifact
+  alias GoodFlows.TestReports.Shape
   alias GoodFlows.WorkflowRuns.Validator, as: RunValidator
 
   @default_page_size 50
@@ -55,6 +73,19 @@ defmodule GoodFlows.StoredChanges do
   @default_artifact_quota_bytes 53_687_091_200
   @store_timeout_ms 30_000
   @store_concurrency 16
+  @max_title_chars 200
+  @max_note_chars 4_000
+  @control ~r/[\x{0000}-\x{001F}\x{007F}-\x{009F}]/u
+
+  # The moves a person makes, other than staying put.
+  @moves %{
+    "backlog" => ~w(ready_for_human ready_for_agent abandoned),
+    "ready_for_human" => ~w(backlog ready_for_agent abandoned),
+    "ready_for_agent" => ~w(backlog ready_for_human abandoned),
+    "abandoned" => ~w(backlog)
+  }
+  @locked ~w(in_progress in_review done abandoned)
+  @building ~w(in_progress in_review)
 
   @typedoc "A change request linking a stored change."
   @type link :: %{number: pos_integer(), state: String.t()}
@@ -79,12 +110,113 @@ defmodule GoodFlows.StoredChanges do
           | {:artifact_quota_exceeded, pos_integer()}
           | {:uploads_missing, [String.t()]}
 
+  @typedoc "The `409`s a push or commit is refused with, storing nothing."
+  @type push_conflict ::
+          {:stored_change_archived, String.t()}
+          | {:change_locked, String.t()}
+          | {:archive_not_allowed, String.t()}
+          | {:version_conflict, Version.t() | nil}
+
+  @doc "Every change state, in board order."
+  @spec states() :: [String.t()]
+  def states, do: Change.states()
+
   @doc """
-  Stores a push from a normalized body. Returns `{:ok, :created, version,
-  replaced}` with `replaced` the previous latest version number (nil for
-  a new change), `{:ok, :duplicate, latest, latest_number}`, or an error:
-  `{:invalid_body, errors}`, `{:stored_change_archived, change_id}` or
-  `:not_found` (the project was deleted).
+  Creates the change `id` with `title` in `backlog`, with no version, from
+  a body of exactly `id` (the change id rule) and `title` (1 to
+  #{@max_title_chars} characters after trimming, no control characters,
+  stored trimmed). Records the creation as a move from nil to `backlog`
+  and a `change_created` event. Errors: `{:invalid_body, errors}`,
+  `{:change_exists, change}` for an id the project has, and `:not_found`
+  (the project was deleted).
+  """
+  @spec create(Project.t(), ApiKey.t(), term()) ::
+          {:ok, Change.t()}
+          | {:error,
+             :not_found | {:invalid_body, DocumentErrors.errors()} | {:change_exists, Change.t()}}
+  def create(%Project{} = project, %ApiKey{} = api_key, body) do
+    with {:ok, %{id: id, title: title}} <- create_params(body) do
+      Repo.transaction(fn -> create_locked(project, api_key, id, title) end)
+    end
+  end
+
+  defp create_locked(project, api_key, id, title) do
+    ChangeRequests.lock_change_id(project.id, id)
+    lock_project(project)
+
+    if existing = Repo.get_by(Change, project_id: project.id, change_id: id),
+      do: Repo.rollback({:change_exists, existing})
+
+    now = DateTime.utc_now()
+    actor = Review.cli_actor(api_key)
+
+    change =
+      Repo.insert!(%Change{
+        project_id: project.id,
+        change_id: id,
+        title: title,
+        state: "backlog",
+        listed_at: now,
+        inserted_at: now
+      })
+
+    record_move(change, actor, nil, "person", nil, nil)
+
+    ProjectEvents.record(
+      project.id,
+      nil,
+      "change_created",
+      %{"change_id" => id, "title" => title},
+      actor
+    )
+
+    change
+  end
+
+  defp create_params(body) do
+    spec =
+      {:object,
+       %{"id" => {:fun, &id_shape/2, :change_id}, "title" => {:fun, &title_shape/2, :title}}}
+
+    case Shape.check(body, spec, []) do
+      [] -> {:ok, %{id: body["id"], title: String.trim(body["title"])}}
+      errors -> {:error, {:invalid_body, DocumentErrors.render(errors)}}
+    end
+  end
+
+  defp id_shape(id, path) do
+    if Push.change_id?(id),
+      do: [],
+      else: [{path, "must be 1 to 64 bytes matching [a-z0-9][a-z0-9-]*"}]
+  end
+
+  defp title_shape(title, path) when is_binary(title) do
+    trimmed = String.trim(title)
+
+    cond do
+      trimmed == "" ->
+        [{path, "can't be blank; give the change a title"}]
+
+      String.length(trimmed) > @max_title_chars ->
+        [{path, "must be at most #{@max_title_chars} characters; shorten the title"}]
+
+      Regex.match?(@control, trimmed) ->
+        [{path, "must not contain control characters such as tabs or line breaks"}]
+
+      true ->
+        []
+    end
+  end
+
+  defp title_shape(_title, path), do: [{path, "must be a string"}]
+
+  @doc """
+  Stores a push to the change `change_id` from a normalized body. Returns
+  `{:ok, :created, version, replaced}` with `replaced` the previous latest
+  version number (nil for a change with none), `{:ok, :duplicate, latest,
+  latest_number}`, or an error: `:not_found` for an id never created,
+  `{:invalid_body, errors}`, or a `t:push_conflict/0`. The returned
+  version's `stored_change` is the change after the push.
 
   A push declaring an artifact digest the project does not store returns
   `{:ok, :pending, pending}` instead (commit it with `commit/3`), or one
@@ -92,16 +224,17 @@ defmodule GoodFlows.StoredChanges do
   of the raw body, identifies the same push sent again (default: the
   canonical JSON digest of `body`).
   """
-  @spec push(Project.t(), ApiKey.t(), term(), keyword()) ::
+  @spec push(Project.t(), ApiKey.t(), String.t(), term(), keyword()) ::
           {:ok, :created | :duplicate, Version.t(), pos_integer() | nil}
           | {:ok, :pending, pending()}
           | {:error,
              :not_found
              | {:invalid_body, DocumentErrors.errors()}
-             | {:stored_change_archived, String.t()}
+             | push_conflict()
              | artifact_error()}
-  def push(%Project{} = project, %ApiKey{} = api_key, body, opts \\ []) do
-    with {:ok, push} <- Push.validate(body) do
+  def push(%Project{} = project, %ApiKey{} = api_key, change_id, body, opts \\ []) do
+    with {:ok, _change} <- fetch(project, change_id),
+         {:ok, push} <- Push.validate(body, change_id) do
       if push.artifacts == [] do
         push_files(project, api_key, push)
       else
@@ -112,36 +245,20 @@ defmodule GoodFlows.StoredChanges do
   end
 
   defp push_files(project, api_key, push) do
-    Repo.transaction(fn -> push_locked(project, api_key, push) end)
+    Repo.transaction(fn ->
+      ChangeRequests.lock_change_id(project.id, push.change_id)
+      lock_project(project)
+      {change, latest} = locked_change(project, push.change_id)
+
+      case decide_push(change, latest, push) do
+        :duplicate -> {:duplicate, preload(latest), latest.version}
+        :store -> store(change, latest, api_key, push)
+        {:error, reason} -> Repo.rollback(reason)
+      end
+    end)
     |> case do
       {:ok, {status, version, replaced}} -> {:ok, status, version, replaced}
       {:error, reason} -> {:error, reason}
-    end
-  end
-
-  defp push_locked(project, api_key, push) do
-    ChangeRequests.lock_change_id(project.id, push.change_id)
-    lock_project(project)
-
-    case Repo.get_by(Change, project_id: project.id, change_id: push.change_id) do
-      nil ->
-        change = %Change{project_id: project.id, change_id: push.change_id, latest_version: 0}
-        {:created, insert_version(change, api_key, push), nil}
-
-      %Change{} = change ->
-        latest =
-          Repo.get_by!(Version, stored_change_id: change.id, version: change.latest_version)
-
-        cond do
-          latest.digest == push.digest ->
-            {:duplicate, preload(%{latest | stored_change: change}), latest.version}
-
-          change.status == "archived" ->
-            Repo.rollback({:stored_change_archived, change.change_id})
-
-          true ->
-            {:created, insert_version(change, api_key, push), latest.version}
-        end
     end
   end
 
@@ -150,31 +267,113 @@ defmodule GoodFlows.StoredChanges do
     if Repo.one(query) == nil, do: Repo.rollback(:not_found)
   end
 
-  defp insert_version(change, api_key, push, objects \\ %{}) do
+  # The change `change_id` and its latest version (nil when it has none),
+  # with `stored_change` set, read under the id's lock; rolls back
+  # `:not_found` when the change is gone.
+  defp locked_change(project, change_id) do
+    case Repo.get_by(Change, project_id: project.id, change_id: change_id) do
+      nil ->
+        Repo.rollback(:not_found)
+
+      %Change{latest_version: nil} = change ->
+        {change, nil}
+
+      change ->
+        latest =
+          Repo.get_by!(Version, stored_change_id: change.id, version: change.latest_version)
+
+        {change, %{latest | stored_change: change}}
+    end
+  end
+
+  # What a push does to the change, in the order the stored-changes spec
+  # sets: `:duplicate`, `:store` or `{:error, reason}`.
+  defp decide_push(change, latest, push) do
+    cond do
+      duplicate?(latest, push) -> :duplicate
+      latest != nil and latest.archived -> {:error, {:stored_change_archived, change.change_id}}
+      true -> check_lock(change, push) || check_base(change, latest, push) || :store
+    end
+  end
+
+  defp duplicate?(nil, _push), do: false
+
+  defp duplicate?(latest, push),
+    do: latest.digest == push.digest and latest.archived == push.archive
+
+  defp check_lock(change, %{archive: true}) do
+    if change.state not in @building, do: {:error, {:archive_not_allowed, change.state}}
+  end
+
+  defp check_lock(change, _push) do
+    if change.state in @locked, do: {:error, {:change_locked, change.state}}
+  end
+
+  defp check_base(change, latest, push) do
+    cond do
+      push.base_version != (change.latest_version || 0) ->
+        {:error, {:version_conflict, latest && preload(latest)}}
+
+      push.archive and not approved_scenarios?(change, push.files["qa-scenarios.md"]) ->
+        {:error,
+         {:invalid_body,
+          %{
+            "files.qa-scenarios.md" => [
+              "must equal the qa-scenarios.md of the approved version byte for byte; " <>
+                "push the approved scenarios unchanged with the archive"
+            ]
+          }}}
+
+      true ->
+        nil
+    end
+  end
+
+  defp approved_scenarios?(%Change{approved_version: nil}, _text), do: false
+  defp approved_scenarios?(_change, nil), do: false
+
+  defp approved_scenarios?(change, text) do
+    Repo.exists?(
+      from v in Version,
+        where: v.stored_change_id == ^change.id and v.version == ^change.approved_version,
+        where: fragment("? ->> 'qa-scenarios.md'", v.files) == ^text
+    )
+  end
+
+  # Stores the push as the change's next version. A push to a change in
+  # `ready_for_agent` (never an archive push, which `decide_push/3` only
+  # lets through in `in_progress` or `in_review`) moves it to
+  # `ready_for_human` and clears the approval.
+  defp store(change, latest, api_key, push, objects \\ %{}) do
     now = DateTime.utc_now()
-    number = change.latest_version + 1
+    number = (change.latest_version || 0) + 1
+    actor = Review.cli_actor(api_key)
+    sent_back? = change.state == "ready_for_agent"
 
     listed = %{
       latest_version: number,
-      status: push.status,
       size: push.size,
       door: push.door,
       capabilities: push.capabilities,
       depends_on: push.depends_on,
-      last_pushed_at: now
+      last_pushed_at: now,
+      listed_at: now
     }
 
-    change =
-      if change.id,
-        do: change |> Ecto.Changeset.change(listed) |> Repo.update!(),
-        else: change |> struct(listed) |> Map.put(:inserted_at, now) |> Repo.insert!()
+    listed =
+      if sent_back?,
+        do: Map.merge(listed, %{state: "ready_for_human", approved_version: nil}),
+        else: listed
+
+    from_state = change.state
+    change = change |> Ecto.Changeset.change(listed) |> Repo.update!()
 
     version =
       Repo.insert!(
         %Version{
           stored_change_id: change.id,
           version: number,
-          status: push.status,
+          archived: push.archive,
           size: push.size,
           door: push.door,
           capabilities: push.capabilities,
@@ -205,25 +404,269 @@ defmodule GoodFlows.StoredChanges do
       change.project_id,
       nil,
       "change_pushed",
-      %{"change_id" => change.change_id, "version" => number},
-      Review.cli_actor(api_key)
+      %{"change_id" => change.change_id, "version" => number, "archived" => push.archive},
+      actor
     )
 
-    preload(%{version | stored_change: change})
+    if sent_back?, do: moved(change, actor, from_state, "push", number, nil)
+
+    {:created, preload(%{version | stored_change: change}), latest && latest.version}
   end
 
   defp preload(version), do: Repo.preload(version, [:account_user, artifacts: :object])
 
   @doc """
-  One page of the project's stored changes, newest latest push first and
-  then by id. Params: `"limit"` (1 to #{@max_page_size}, default
-  #{@default_page_size}), `"cursor"` and `"status"` (matched against the
-  latest version). `change_requests` maps each listed id to its linked
-  change requests, by number; an id with none is absent.
+  Moves the change `change_id` from a body of `to` (a state), an optional
+  `version` (a positive integer, required for `ready_for_agent`) and an
+  optional `note` (1 to #{@max_note_chars} characters). Returns the change
+  after the move, or unchanged for a move to the state it is in (with the
+  same `version` as `approved_version` for `ready_for_agent`), which
+  records nothing. Errors, in this order: `:not_found`, `{:invalid_body,
+  errors}`, `{:transition_not_allowed, from, to}`, `:approver_forbidden`
+  for an approving move the project's `scenarios.approver` refuses,
+  `{:version_conflict, latest_number}` (0 for a change with no version),
+  and `{:invalid_body, errors}` for an approving move of a version
+  without `qa-scenarios.md`.
+  """
+  @spec move(Project.t(), ApiKey.t(), String.t(), term()) ::
+          {:ok, Change.t()}
+          | {:error,
+             :not_found
+             | :approver_forbidden
+             | {:invalid_body, DocumentErrors.errors()}
+             | {:transition_not_allowed, String.t(), String.t()}
+             | {:version_conflict, non_neg_integer()}}
+  def move(%Project{} = project, %ApiKey{} = api_key, change_id, body) do
+    with {:ok, _change} <- fetch(project, change_id),
+         {:ok, move} <- move_params(body) do
+      Repo.transaction(fn -> move_locked(project, api_key, change_id, move) end)
+    end
+  end
 
-  The option `statuses:`, which the API never sets, keeps only changes
-  whose latest status is one of the given (the dashboard's Active filter
-  passes `~w(proposed approved)`).
+  defp move_locked(project, api_key, change_id, move) do
+    ChangeRequests.lock_change_id(project.id, change_id)
+    {change, latest} = locked_change(project, change_id)
+
+    case decide_move(project, api_key, change, latest, move) do
+      :stay -> change
+      :move -> apply_move(change, api_key, move)
+      {:error, reason} -> Repo.rollback(reason)
+    end
+  end
+
+  defp move_params(body) do
+    spec =
+      {:object,
+       %{
+         "to" => {:enum, Change.states()},
+         "version" => {:optional, {:int, 1}},
+         "note" => {:optional, {:fun, &note_shape/2, :note}}
+       }}
+
+    case Shape.check(body, spec, []) do
+      [] ->
+        move = %{to: body["to"], version: body["version"], note: body["note"]}
+
+        if move.to == "ready_for_agent" and move.version == nil,
+          do:
+            {:error,
+             {:invalid_body,
+              %{
+                "version" => [
+                  "is required to move a change to ready_for_agent; name the latest version you approve"
+                ]
+              }}},
+          else: {:ok, move}
+
+      errors ->
+        {:error, {:invalid_body, DocumentErrors.render(errors)}}
+    end
+  end
+
+  defp note_shape(note, path) when is_binary(note) do
+    cond do
+      note == "" ->
+        [{path, "can't be empty; leave note out or write one"}]
+
+      String.length(note) > @max_note_chars ->
+        [{path, "must be at most #{@max_note_chars} characters"}]
+
+      String.contains?(note, <<0>>) ->
+        [{path, "must not contain U+0000"}]
+
+      true ->
+        []
+    end
+  end
+
+  defp note_shape(_note, path), do: [{path, "must be a string"}]
+
+  defp decide_move(project, api_key, change, latest, move) do
+    %{state: from} = change
+    %{to: to, version: version} = move
+    latest_number = change.latest_version || 0
+
+    cond do
+      not allowed?(change, from, to, version) -> {:error, {:transition_not_allowed, from, to}}
+      from == to -> :stay
+      true -> check_approval(project, api_key, latest, move, latest_number) || :move
+    end
+  end
+
+  defp check_approval(project, api_key, latest, %{to: to, version: version}, latest_number) do
+    approving? = to == "ready_for_agent"
+
+    cond do
+      approving? and not approver?(project, api_key, latest) ->
+        {:error, :approver_forbidden}
+
+      version != nil and version != latest_number ->
+        {:error, {:version_conflict, latest_number}}
+
+      approving? and not Map.has_key?(latest.files, "qa-scenarios.md") ->
+        {:error,
+         {:invalid_body,
+          %{
+            "files.qa-scenarios.md" => [
+              "is missing from version #{version}; push the change with its " <>
+                "qa-scenarios.md, then approve that version"
+            ]
+          }}}
+
+      true ->
+        nil
+    end
+  end
+
+  defp allowed?(change, "ready_for_agent", "ready_for_agent", version),
+    do: version == change.approved_version
+
+  defp allowed?(_change, from, from, _version), do: Map.has_key?(@moves, from)
+
+  defp allowed?(change, "backlog", "ready_for_human", _version), do: change.latest_version != nil
+
+  defp allowed?(_change, from, to, _version), do: to in Map.get(@moves, from, [])
+
+  # The project's current `scenarios.approver` applied to the key's
+  # membership; under `other_member` the pusher of the version being
+  # approved may not approve it (a deleted pusher is someone else).
+  defp approver?(project, api_key, latest) do
+    %{account_user: account_user} = Review.cli_actor(api_key)
+
+    case ReviewPolicies.compiled(project.id).effective["scenarios"]["approver"] do
+      "any" -> true
+      "admin" -> AccountUser.admin?(account_user)
+      "other_member" -> latest == nil or latest.account_user_id != account_user.id
+    end
+  end
+
+  defp apply_move(change, api_key, move) do
+    from = change.state
+
+    approved =
+      cond do
+        move.to == "ready_for_agent" -> move.version
+        from == "ready_for_agent" -> nil
+        true -> change.approved_version
+      end
+
+    change =
+      change
+      |> Ecto.Changeset.change(state: move.to, approved_version: approved)
+      |> Repo.update!()
+
+    moved(change, Review.cli_actor(api_key), from, "person", move.version, move.note)
+    change
+  end
+
+  # Records a move of `change` (already in its new state) from `from`,
+  # with its `change_state_changed` event.
+  defp moved(change, actor, from, cause, version, note) do
+    record_move(change, actor, from, cause, version, note)
+
+    ProjectEvents.record(
+      change.project_id,
+      nil,
+      "change_state_changed",
+      %{
+        "change_id" => change.change_id,
+        "from" => from,
+        "to" => change.state,
+        "cause" => cause,
+        "version" => version
+      },
+      actor
+    )
+  end
+
+  defp record_move(change, actor, from, cause, version, note) do
+    Repo.insert!(%Transition{
+      stored_change_id: change.id,
+      from_state: from,
+      to_state: change.state,
+      cause: cause,
+      version: version,
+      note: note,
+      account_user_id: actor.account_user.id,
+      api_key_id: actor.api_key.id,
+      inserted_at: DateTime.utc_now()
+    })
+  end
+
+  @doc """
+  One page of the change's recorded moves, newest first, each with its
+  `account_user`. Params: `"limit"` (1 to #{@max_page_size}, default
+  #{@default_page_size}) and `"cursor"`.
+  """
+  @spec list_transitions(Project.t(), String.t(), map()) ::
+          {:ok, %{transitions: [Transition.t()], next_cursor: String.t() | nil}}
+          | {:error, :not_found | Ecto.Changeset.t()}
+  def list_transitions(%Project{} = project, change_id, params) do
+    with {:ok, change} <- fetch(project, change_id),
+         {:ok, %{limit: limit, cursor: cursor}} <-
+           KeysetCursor.integer_page_params(params, @default_page_size, @max_page_size) do
+      transitions =
+        Transition
+        |> where(stored_change_id: ^change.id)
+        |> then(&if cursor, do: where(&1, [t], t.id < ^cursor), else: &1)
+        |> order_by(desc: :id)
+        |> limit(^(limit + 1))
+        |> preload(:account_user)
+        |> Repo.all()
+
+      {page, rest} = Enum.split(transitions, limit)
+      next = if rest != [], do: KeysetCursor.encode_integer(List.last(page).id)
+      {:ok, %{transitions: page, next_cursor: next}}
+    end
+  end
+
+  @doc """
+  The recorded move that made the change's standing approval: the newest
+  move into `ready_for_agent` naming `approved_version`. Nil when no
+  approval stands, or when none was recorded for it.
+  """
+  @spec approval(Change.t()) :: Transition.t() | nil
+  def approval(%Change{approved_version: nil}), do: nil
+
+  def approval(%Change{id: id, approved_version: version}) do
+    Transition
+    |> where(stored_change_id: ^id, to_state: "ready_for_agent", version: ^version)
+    |> order_by(desc: :id)
+    |> limit(1)
+    |> Repo.one()
+  end
+
+  @doc """
+  One page of the project's stored changes, newest first by `listed_at`
+  (the latest push time, or the creation time of a change with no
+  version), then by id. Params: `"limit"` (1 to #{@max_page_size}, default
+  #{@default_page_size}), `"cursor"` and `"state"`, one or more
+  comma-separated states; `"status"` is refused. `change_requests` maps
+  each listed id to its linked change requests, by number; an id with
+  none is absent.
+
+  The option `states:`, which the API never sets, keeps only changes in
+  one of the given states (the dashboard's filters pass it).
   """
   @spec list(Project.t(), map(), keyword()) ::
           {:ok,
@@ -233,20 +676,9 @@ defmodule GoodFlows.StoredChanges do
              next_cursor: String.t() | nil
            }}
           | {:error, Ecto.Changeset.t()}
-  def list(%Project{id: project_id}, params, opts \\ []) do
+  def list(%Project{id: project_id} = project, params, opts \\ []) do
     with {:ok, params} <- list_params(params) do
-      statuses = Keyword.get(opts, :statuses)
-
-      changes =
-        Change
-        |> where(project_id: ^project_id)
-        |> then(&if params.status, do: where(&1, status: ^params.status), else: &1)
-        |> then(&if statuses, do: where(&1, [c], c.status in ^statuses), else: &1)
-        |> after_cursor(params.cursor)
-        |> order_by([c], desc: c.last_pushed_at, asc: c.change_id)
-        |> limit(^(params.limit + 1))
-        |> Repo.all()
-
+      changes = project |> page_query(params, opts) |> Repo.all()
       {page, rest} = Enum.split(changes, params.limit)
       next = if rest != [], do: encode_cursor(List.last(page))
       {:ok, %{changes: page, change_requests: page_links(project_id, page), next_cursor: next}}
@@ -254,21 +686,42 @@ defmodule GoodFlows.StoredChanges do
   end
 
   @doc """
-  How many of the project's stored changes have each latest status: every
-  status of `GoodFlows.StoredChanges.Push.statuses/0` is a key, zero when
-  none.
+  The SQL and parameters of the list query `list/3` runs for `params`,
+  so a test can check its plan uses an index.
   """
-  @spec status_counts(Project.t()) :: %{String.t() => non_neg_integer()}
-  def status_counts(%Project{id: project_id}) do
+  @spec list_query(Project.t(), map()) :: {String.t(), list()}
+  def list_query(%Project{} = project, params) do
+    {:ok, params} = list_params(params)
+    Repo.to_sql(:all, page_query(project, params, []))
+  end
+
+  defp page_query(%Project{id: project_id}, params, opts) do
+    states = Keyword.get(opts, :states)
+
+    Change
+    |> where(project_id: ^project_id)
+    |> then(&if params.state, do: where(&1, [c], c.state in ^params.state), else: &1)
+    |> then(&if states, do: where(&1, [c], c.state in ^states), else: &1)
+    |> after_cursor(params.cursor)
+    |> order_by([c], desc: c.listed_at, asc: c.change_id)
+    |> limit(^(params.limit + 1))
+  end
+
+  @doc """
+  How many of the project's stored changes are in each state: every state
+  of `states/0` is a key, zero when none.
+  """
+  @spec state_counts(Project.t()) :: %{String.t() => non_neg_integer()}
+  def state_counts(%Project{id: project_id}) do
     counts =
       Repo.all(
         from c in Change,
           where: c.project_id == ^project_id,
-          group_by: c.status,
-          select: {c.status, count(c.id)}
+          group_by: c.state,
+          select: {c.state, count(c.id)}
       )
 
-    Map.merge(Map.new(Push.statuses(), &{&1, 0}), Map.new(counts))
+    Map.merge(Map.new(Change.states(), &{&1, 0}), Map.new(counts))
   end
 
   @doc "The ids among `change_ids` that name a stored change of the project."
@@ -284,17 +737,48 @@ defmodule GoodFlows.StoredChanges do
   end
 
   defp list_params(params) do
-    types = %{limit: :integer, cursor: :string, status: :string}
+    types = %{limit: :integer, cursor: :string, state: :string, status: :string}
 
-    {%{limit: @default_page_size, cursor: nil, status: nil}, types}
+    {%{limit: @default_page_size, cursor: nil, state: nil, status: nil}, types}
     |> Ecto.Changeset.cast(params, Map.keys(types), empty_values: [])
     |> Ecto.Changeset.validate_number(:limit,
       greater_than_or_equal_to: 1,
       less_than_or_equal_to: @max_page_size
     )
-    |> Ecto.Changeset.validate_inclusion(:status, Push.statuses())
+    |> refuse_status()
+    |> cast_states()
     |> KeysetCursor.put_cursor(&decode_cursor/1)
     |> Ecto.Changeset.apply_action(:list)
+  end
+
+  defp refuse_status(changeset) do
+    if Ecto.Changeset.get_change(changeset, :status) != nil,
+      do:
+        Ecto.Changeset.add_error(
+          changeset,
+          :status,
+          "is no longer a filter; filter by state (#{Enum.join(Change.states(), ", ")})"
+        ),
+      else: changeset
+  end
+
+  defp cast_states(changeset) do
+    case Ecto.Changeset.get_change(changeset, :state) do
+      nil ->
+        changeset
+
+      text ->
+        states = String.split(text, ",")
+
+        if Enum.all?(states, &(&1 in Change.states())),
+          do: Ecto.Changeset.put_change(changeset, :state, Enum.uniq(states)),
+          else:
+            Ecto.Changeset.add_error(
+              changeset,
+              :state,
+              "must be one or more comma-separated states of #{Enum.join(Change.states(), ", ")}"
+            )
+    end
   end
 
   defp after_cursor(query, nil), do: query
@@ -303,11 +787,11 @@ defmodule GoodFlows.StoredChanges do
     where(
       query,
       [c],
-      c.last_pushed_at < ^at or (c.last_pushed_at == ^at and c.change_id > ^change_id)
+      c.listed_at < ^at or (c.listed_at == ^at and c.change_id > ^change_id)
     )
   end
 
-  defp encode_cursor(%Change{last_pushed_at: at, change_id: change_id}),
+  defp encode_cursor(%Change{listed_at: at, change_id: change_id}),
     do: Base.url_encode64("v1:#{DateTime.to_unix(at, :microsecond)}:#{change_id}", padding: false)
 
   defp decode_cursor(cursor) do
@@ -321,20 +805,24 @@ defmodule GoodFlows.StoredChanges do
   end
 
   @doc """
-  The stored change `change_id` with its latest version and the change
-  requests of the project linking it, or `:not_found`.
+  The stored change `change_id`, its latest version (nil for a change with
+  no version) and the change requests of the project linking it, or
+  `:not_found`.
   """
   @spec get(Project.t(), String.t()) ::
-          {:ok, %{version: Version.t(), change_requests: [link()]}} | {:error, :not_found}
+          {:ok, %{change: Change.t(), version: Version.t() | nil, change_requests: [link()]}}
+          | {:error, :not_found}
   def get(%Project{} = project, change_id) do
     with {:ok, change} <- fetch(project, change_id) do
       version =
-        Version
-        |> Repo.get_by!(stored_change_id: change.id, version: change.latest_version)
-        |> Map.put(:stored_change, change)
-        |> preload()
+        if change.latest_version do
+          Version
+          |> Repo.get_by!(stored_change_id: change.id, version: change.latest_version)
+          |> Map.put(:stored_change, change)
+          |> preload()
+        end
 
-      {:ok, %{version: version, change_requests: links(project.id, change_id)}}
+      {:ok, %{change: change, version: version, change_requests: links(project.id, change_id)}}
     end
   end
 
@@ -382,9 +870,10 @@ defmodule GoodFlows.StoredChanges do
   end
 
   @doc """
-  Deletes the stored change `change_id` and every version. Returns `:ok`,
-  `{:error, :not_found}`, or `{:error, {:stored_change_linked, links}}`
-  while any change request of the project, in any state, links the id.
+  Deletes the stored change `change_id`, every version and every recorded
+  move. Returns `:ok`, `{:error, :not_found}`, or `{:error,
+  {:stored_change_linked, links}}` while any change request of the
+  project, in any state, links the id.
   """
   @spec delete(Project.t(), ApiKey.t(), String.t()) ::
           :ok | {:error, :not_found | {:stored_change_linked, [link()]}}
@@ -451,8 +940,7 @@ defmodule GoodFlows.StoredChanges do
 
   ## Artifacts
 
-  @doc false
-  # Serializes pushes, commits and the sweep over one project's artifact objects.
+  @doc "Serializes pushes, commits and the sweep over one project's artifact objects."
   @spec lock_objects(Ecto.UUID.t()) :: :ok
   def lock_objects(project_id) do
     Repo.query!(
@@ -602,26 +1090,28 @@ defmodule GoodFlows.StoredChanges do
     end
 
     missing = Enum.reject(shas, &match?({%Object{verified: true}, true}, objects[&1]))
+    {change, latest} = locked_change(project, push.change_id)
 
-    case latest(project, push.change_id) do
-      {_change, latest} when latest.digest == push.digest ->
+    case decide_push(change, latest, push) do
+      :duplicate ->
         finish_resent(project, api_key, body_sha256, preload(latest), :duplicate, latest.version)
 
-      {%Change{status: "archived"} = change, _latest} ->
-        Repo.rollback({:stored_change_archived, change.change_id})
+      {:error, reason} ->
+        Repo.rollback(reason)
 
-      found when missing == [] ->
+      :store when missing == [] ->
         objects = Map.new(objects, fn {sha, {o, _}} -> {sha, o} end)
-        {:created, version, replaced} = create(project, api_key, push, found, objects)
+        {:created, version, replaced} = store(change, latest, api_key, push, objects)
         finish_resent(project, api_key, body_sha256, version, :created, replaced)
 
-      _found ->
+      :store ->
         {:pending, open_push(project, api_key, push, body, body_sha256, objects, missing)}
     end
   end
 
   # A resend of a pending push's body that stores or matches a version
-  # commits that push with this answer, so a later commit answers the same.
+  # commits that push with this answer, so a later commit answers with its
+  # status, version and replaced version and the change's current state.
   defp finish_resent(project, api_key, body_sha256, version, status, replaced) do
     case resendable_push(project, api_key, body_sha256) do
       nil -> :ok
@@ -643,28 +1133,6 @@ defmodule GoodFlows.StoredChanges do
         lock: "FOR UPDATE"
     )
   end
-
-  # The change's latest version with `stored_change` set, or nil.
-  defp latest(project, change_id) do
-    case Repo.get_by(Change, project_id: project.id, change_id: change_id) do
-      nil ->
-        nil
-
-      change ->
-        latest =
-          Repo.get_by!(Version, stored_change_id: change.id, version: change.latest_version)
-
-        {change, %{latest | stored_change: change}}
-    end
-  end
-
-  defp create(project, api_key, push, nil, objects) do
-    change = %Change{project_id: project.id, change_id: push.change_id, latest_version: 0}
-    {:created, insert_version(change, api_key, push, objects), nil}
-  end
-
-  defp create(_project, api_key, push, {change, latest}, objects),
-    do: {:created, insert_version(change, api_key, push, objects), latest.version}
 
   # New digests (not used by a stored version or unexpired pending push)
   # may not bring the project's distinct artifact bytes over the cap.
@@ -849,15 +1317,22 @@ defmodule GoodFlows.StoredChanges do
   @doc """
   Commits pending push `push_id` of the key that made it, answering as a
   push does: `{:ok, :created | :duplicate, version, replaced}`. A push
-  already committed answers as its first successful commit did. Errors:
+  already committed answers with its first successful commit's status,
+  version and replaced version, the version carrying the change's current
+  state and approved version, and stores nothing new. Errors:
   `:not_found` (unknown, expired or ended push, or another key's),
   `{:uploads_missing, paths}` (the push stays committable),
-  `{:stored_change_archived, change_id}` (the push ends),
+  a `t:push_conflict/0` (the push ends), `{:invalid_body, errors}` for an
+  archive push whose `qa-scenarios.md` no longer matches the approval,
   `:object_store_unconfigured` and `:object_store_unavailable`.
   """
   @spec commit(Project.t(), ApiKey.t(), String.t()) ::
           {:ok, :created | :duplicate, Version.t(), pos_integer() | nil}
-          | {:error, :not_found | {:stored_change_archived, String.t()} | artifact_error()}
+          | {:error,
+             :not_found
+             | push_conflict()
+             | {:invalid_body, DocumentErrors.errors()}
+             | artifact_error()}
   def commit(%Project{} = project, %ApiKey{} = api_key, push_id) do
     with {:ok, pending} <- fetch_push(project, api_key, push_id) do
       case pending.status do
@@ -930,7 +1405,7 @@ defmodule GoodFlows.StoredChanges do
   defp store_commit(project, api_key, pending) do
     Repo.transaction(fn -> commit_locked(project, api_key, pending) end)
     |> case do
-      {:ok, {:archived, change_id}} -> {:error, {:stored_change_archived, change_id}}
+      {:ok, {:ended, reason}} -> {:error, reason}
       {:ok, {:committed, again}} -> {:ok, committed(again)}
       {:ok, result} -> {:ok, result}
       {:error, reason} -> {:error, reason}
@@ -964,20 +1439,24 @@ defmodule GoodFlows.StoredChanges do
       missing -> Repo.rollback({:uploads_missing, Enum.sort(missing)})
     end
 
-    {:ok, push} = Push.validate(pending.body)
+    {:ok, push} = Push.validate(pending.body, pending.change_id)
     objects = Map.new(artifacts, fn {_path, object} -> {object.sha256, object} end)
+    {change, latest} = locked_change(project, push.change_id)
 
-    case latest(project, push.change_id) do
-      {_change, latest} when latest.digest == push.digest ->
+    case decide_push(change, latest, push) do
+      :duplicate ->
         finish(pending, latest, "duplicate", latest.version)
         {:duplicate, preload(latest), latest.version}
 
-      {%Change{status: "archived"} = change, _latest} ->
-        Repo.delete!(pending)
-        {:archived, change.change_id}
+      {:error, {:invalid_body, _errors} = reason} ->
+        Repo.rollback(reason)
 
-      found ->
-        {:created, version, replaced} = create(project, api_key, push, found, objects)
+      {:error, reason} ->
+        Repo.delete!(pending)
+        {:ended, reason}
+
+      :store ->
+        {:created, version, replaced} = store(change, latest, api_key, push, objects)
         finish(pending, version, "created", replaced)
         {:created, version, replaced}
     end

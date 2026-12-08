@@ -215,6 +215,20 @@ scenarios:
       - capability: "qa-scenario-sets"
         requirement: "A change approval follows the approved change's bytes"
         implied: true
+  - id: 19
+    name: "The change request page names the member who moved the change to Ready for agent"
+    priority: must
+    covers:
+      - capability: "change-request-dashboard"
+        requirement: "The detail page lists decisions on each set"
+        implied: true
+  - id: 20
+    name: "A repeated commit answers with the first commit's version and the change's current state"
+    priority: must
+    covers:
+      - capability: "change-artifacts"
+        requirement: "Missing artifacts upload before the version exists"
+        implied: true
 ---
 
 # QA: add-change-states
@@ -414,3 +428,17 @@ This is a Should because it revokes a member's own key partway through and depen
 
 1. Revoke the `user@example.com` key that made `approve-me`'s approving move. Open a second change request linked to `approve-me` and upload version 1's `qa-scenarios.md` with `"approval": "change"`.
    - Expect: `change_approval` has `recorded` false and `reason` `approver_forbidden`; `approve-me` stays in `ready_for_agent`.
+
+### 19. The change request page names the member who moved the change to Ready for agent (Must)
+
+1. Signed in as `user@example.com`, open the page of the change request linked to `approve-me` from scenario 12.
+   - Expect: the intent set lists an approval with change `approve-me` v1, moved to Ready for agent by `user@example.com`, with channel `change`; it does not say the teammate, who pushed version 1, approved it or pushed it.
+
+### 20. A repeated commit answers with the first commit's version and the change's current state (Must)
+
+1. Create `shot-two` and push version 1 with a `qa-scenarios.md`. Push with base 1 a version that declares one new artifact under `artifacts/`.
+   - Expect: `202` with a `push_id` and one upload.
+2. Upload the artifact and commit the pending push.
+   - Expect: `201` with version 2, `replaced_version` 1, `state` `backlog` and `approved_version` null.
+3. Move `shot-two` to `ready_for_human` with `version` 2, then commit the same `push_id` again.
+   - Expect: `201` with version 2 and `replaced_version` 1, carrying `state` `ready_for_human` and `approved_version` null; the versions list still holds only versions 1 and 2.

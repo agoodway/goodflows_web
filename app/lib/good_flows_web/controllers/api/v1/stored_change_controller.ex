@@ -2,11 +2,14 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
   @moduledoc """
   Stored goodflows changes under `/api/v1/projects/:project/changes`.
 
-  Any `sk_` key of the account pushes, reads and deletes (project write
-  pipeline for push and delete). `pk_` keys list changes and versions,
+  Any `sk_` key of the account creates, pushes, moves, reads and deletes
+  (project write pipeline for create, push, move and delete); the
+  approving move to `ready_for_agent` also passes the project's
+  `scenarios.approver`. `pk_` keys list changes and versions,
   with the pusher null; a `pk_` read of a change or a version is `403`
-  whether or not the id exists. `ck_` keys are `403`. The push body is
-  strict JSON read after the project is resolved, up to 16 MiB.
+  whether or not the id exists, as is a read of its moves. `ck_` keys are
+  `403`. Create, push and move bodies are strict JSON read after the
+  project is resolved, up to 16 MiB.
 
   A push declaring artifact digests the project does not store answers
   `202` with a pending push, which only the pushing key commits under
@@ -26,14 +29,18 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
 
   alias GoodFlowsWeb.Schemas.{
     ErrorResponse,
-    StoredChangeArchivedResponse,
     StoredChangeArtifactSizeMismatchResponse,
+    StoredChangeConflictResponse,
+    StoredChangeCreateRequest,
     StoredChangeLinkedResponse,
     StoredChangeListResponse,
+    StoredChangeMoveRequest,
     StoredChangePendingPushResponse,
     StoredChangePushRequest,
     StoredChangePushResponse,
     StoredChangeResponse,
+    StoredChangeStateResponse,
+    StoredChangeTransitionListResponse,
     StoredChangeUploadsMissingResponse,
     StoredChangeVersionListResponse,
     StoredChangeVersionResponse,
@@ -48,7 +55,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
          default: 16_777_216,
          errors: {Push, :json_errors}
        ]
-       when action in [:create]
+       when action in [:create, :push, :move]
 
   action_fallback GoodFlowsWeb.FallbackController
 
@@ -64,21 +71,157 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
   ]
 
   operation(:create,
-    summary: "Push a stored change",
+    summary: "Create a stored change",
     description: """
-    Stores the files of a goodflows change as its next version (`201`), taking the id from
-    `change.md`'s front matter. A push whose paths and every file's bytes equal the latest
-    version stores nothing and answers `200` with `duplicate` true and that version, whose
-    `source` is the push that created it. `replaced_version` is the version that was latest
-    before the push: null for a new change, the latest version for a duplicate.
+    Creates the change `id` with `title` in `backlog`, with no version and no approval
+    (`201`), and records the creation as a move from null to `backlog`. Push its files with
+    `POST /changes/{change_id}/versions` and `base_version` 0. An id the project already has,
+    in any state, is `409` `change_exists` with that change's `state` and `title`, creating
+    nothing. A body other than exactly `id` (1 to 64 bytes matching `[a-z0-9][a-z0-9-]*`)
+    and `title` (1 to 200 characters after trimming, no control characters) is `422`.
+    """,
+    parameters: ApiParams.project(),
+    request_body: {"Id and title", "application/json", StoredChangeCreateRequest, required: true},
+    responses: [
+      created: {"The new change", "application/json", StoredChangeResponse},
+      bad_request: {"Malformed JSON or unreadable body", "application/json", ErrorResponse},
+      unauthorized: @unauthorized,
+      forbidden: {"Public or cache keys", "application/json", ErrorResponse},
+      not_found: {"No such project in this account", "application/json", ErrorResponse},
+      not_acceptable: @not_acceptable,
+      request_timeout: {"Body was not received in time", "application/json", ErrorResponse},
+      conflict: {"`change_exists`", "application/json", StoredChangeConflictResponse},
+      request_entity_too_large: {"Body exceeds 16 MiB", "application/json", ErrorResponse},
+      unsupported_media_type:
+        {"Not `application/json`, or a `Content-Encoding` other than `identity`",
+         "application/json", ErrorResponse},
+      unprocessable_entity:
+        {"Invalid id, title, body or project slug", "application/json", ValidationErrorResponse}
+    ]
+  )
+
+  @doc "Creates a stored change."
+  def create(conn, _params) do
+    %{project: project, current_api_key: api_key} = conn.assigns
+
+    with {:ok, change} <- StoredChanges.create(project, api_key, conn.private.json_body),
+         {:ok, found} <- StoredChanges.get(project, change.change_id) do
+      conn
+      |> put_status(:created)
+      |> render(:show, change: change, version: nil, change_requests: found.change_requests)
+    end
+  end
+
+  operation(:move,
+    summary: "Move a stored change to another state",
+    description: """
+    A person's moves: `backlog` to `ready_for_human` (only with a version) and back;
+    `ready_for_agent` to `backlog` or `ready_for_human`; `backlog`, `ready_for_human` or
+    `ready_for_agent` to `abandoned`; `abandoned` to `backlog`; and the approving move to
+    `ready_for_agent` from `backlog` or `ready_for_human`, which names `version`, the latest
+    version, and sets `approved_version` to it. Moving out of `ready_for_agent` clears
+    `approved_version`. Any other move, including any into or out of `in_progress`,
+    `in_review` or `done`, is `409` `transition_not_allowed`. A move to the state the change
+    is in (with the same `version` for `ready_for_agent`) answers `200` and records nothing.
+
+    Decided in this order: `404`; `422` on the body; `transition_not_allowed`; the `200` that
+    records nothing; `403` `approver_forbidden` when the project's `scenarios.approver`
+    refuses the approving move (`other_member`: the member who pushed the version may not
+    approve it); `409` `version_conflict` when `version` is not the latest; `422` when the
+    approved version has no `qa-scenarios.md`. Answers with the change's `state`, `title` and
+    `approved_version`.
+    """,
+    parameters: ApiParams.project() ++ @change_id,
+    request_body: {"The move", "application/json", StoredChangeMoveRequest, required: true},
+    responses: [
+      ok: {"The change after the move", "application/json", StoredChangeStateResponse},
+      bad_request: {"Malformed JSON or unreadable body", "application/json", ErrorResponse},
+      unauthorized: @unauthorized,
+      forbidden:
+        {"Public or cache keys, or `approver_forbidden`", "application/json", ErrorResponse},
+      not_found: {"No such project or change", "application/json", ErrorResponse},
+      not_acceptable: @not_acceptable,
+      request_timeout: {"Body was not received in time", "application/json", ErrorResponse},
+      conflict:
+        {"`transition_not_allowed` or `version_conflict`", "application/json",
+         StoredChangeConflictResponse},
+      request_entity_too_large: {"Body exceeds 16 MiB", "application/json", ErrorResponse},
+      unsupported_media_type:
+        {"Not `application/json`, or a `Content-Encoding` other than `identity`",
+         "application/json", ErrorResponse},
+      unprocessable_entity:
+        {"Invalid to, version or note, a version without qa-scenarios.md, or project slug",
+         "application/json", ValidationErrorResponse}
+    ]
+  )
+
+  @doc "Moves a stored change."
+  def move(conn, %{"change_id" => change_id}) do
+    %{project: project, current_api_key: api_key} = conn.assigns
+
+    with {:ok, change} <-
+           project
+           |> StoredChanges.move(api_key, change_id, conn.private.json_body)
+           |> named(change_id) do
+      render(conn, :change, change: change)
+    end
+  end
+
+  operation(:transitions,
+    summary: "List a stored change's moves",
+    description:
+      "The change's recorded moves, newest first, with the member and key that made each. " <>
+        "Private keys only; a public key is `403` whether or not the id exists.",
+    parameters: ApiParams.project() ++ @change_id ++ ApiParams.version_page(),
+    responses: [
+      ok: {"One page of moves", "application/json", StoredChangeTransitionListResponse},
+      unauthorized: @unauthorized,
+      forbidden: @content_forbidden,
+      not_found: {"No such project or change", "application/json", ErrorResponse},
+      not_acceptable: @not_acceptable,
+      unprocessable_entity:
+        {"Invalid limit, cursor or project slug", "application/json", ValidationErrorResponse}
+    ]
+  )
+
+  @doc "Lists a stored change's moves."
+  def transitions(conn, %{"change_id" => change_id} = params) do
+    with :ok <- require_private(conn),
+         {:ok, page} <-
+           conn.assigns.project
+           |> StoredChanges.list_transitions(change_id, Map.take(params, ~w(limit cursor)))
+           |> named(change_id) do
+      render(conn, :transitions, transitions: page.transitions, next_cursor: page.next_cursor)
+    end
+  end
+
+  operation(:push,
+    summary: "Push a version of a stored change",
+    description: """
+    Stores the files of a created goodflows change as its next version (`201`). An id never
+    created is `404`. A push whose paths, every file's bytes, artifacts and `archive` flag
+    equal the latest version stores nothing and answers `200` with `duplicate` true and that
+    version, whose `source` is the push that created it. `replaced_version` is the version
+    that was latest before the push: null for a change with no version, the latest version
+    for a duplicate. Every answer carries the change's `state` and `approved_version` after
+    the push: a push to a change in `ready_for_agent` moves it to `ready_for_human` and
+    clears the approval.
+
+    `base_version` names the latest version the push was written against (0 for none); any
+    other is `409` `version_conflict` with the latest version's number, files and artifacts.
+    A change in `in_progress`, `in_review`, `done` or `abandoned` takes no ordinary push
+    (`409` `change_locked`). An archive push (`archive` true) is accepted only in
+    `in_progress` or `in_review` (`409` `archive_not_allowed` otherwise), must carry
+    `verification.md` and the approved version's `qa-scenarios.md` byte for byte (`422`),
+    and stores the version marked archived; after it every other push is `409`
+    `change_archived`.
 
     Only what the server relies on is checked (`422`, storing nothing): the body has
-    `files`, `source` and optionally `artifacts`, nothing else; every path is a file of a goodflows change; at most 100 files and
-    2,097,152 bytes of text; no U+0000; `change.md` has `format` `goodflows-change/1`, an
-    `id` of 1 to 64 bytes matching `[a-z0-9][a-z0-9-]*` and a `status` of `proposed`,
-    `approved` or `archived`; and `qa-scenarios.md`, when present, passes the scenario-set
-    front matter check with `source` `intent` and `change` equal to the id. A change whose
-    latest version is `archived` takes no other push (`409`).
+    `files`, `source`, `base_version` and optionally `archive` and `artifacts`, nothing else;
+    every path is a file of a goodflows change; at most 100 files and 2,097,152 bytes of
+    text; no U+0000; `change.md` has `format` `goodflows-change/2`, no `status`, and an `id`
+    equal to the URL's; and `qa-scenarios.md`, when present, passes the scenario-set front
+    matter check with `source` `intent` and `change` equal to the id.
 
     `artifacts` declares the files under the change's `artifacts/` folder, each `path`,
     `size`, `content_type` and `sha256`, at most 200, not counted toward the text limits.
@@ -92,13 +235,17 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
     expiry; once none is missing it answers as a push whose digests are all stored. An
     identical push compares artifact paths and digests too.
 
-    Refusals are answered in the order `413`, `422`,
-    `503` (artifacts declared without an object store; or, with `retry-after: 1`, a store that
-    cannot answer), `507` (new artifacts over the project's storage cap), `409`. Any private key may push. Presigned URLs are bearer credentials.
+    Refusals are answered in the order `413`, `415`, `400`, `404`, `422`, `503` (artifacts
+    declared without an object store; or, with `retry-after: 1`, a store that cannot answer),
+    `507` (new artifacts over the project's storage cap), then the duplicate `200`,
+    `change_archived`, `change_locked` or `archive_not_allowed`, `version_conflict`, and the
+    archive push's `qa-scenarios.md` (`422`). Any private key may push. Presigned URLs are
+    bearer credentials.
     """,
-    parameters: ApiParams.project(),
+    parameters: ApiParams.project() ++ @change_id,
     request_body:
-      {"Files and source", "application/json", StoredChangePushRequest, required: true},
+      {"Files, source and base version", "application/json", StoredChangePushRequest,
+       required: true},
     responses: [
       created: {"New version", "application/json", StoredChangePushResponse},
       ok: {"Identical to the latest version", "application/json", StoredChangePushResponse},
@@ -108,12 +255,12 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
       bad_request: {"Malformed JSON or unreadable body", "application/json", ErrorResponse},
       unauthorized: @unauthorized,
       forbidden: {"Public or cache keys", "application/json", ErrorResponse},
-      not_found: {"No such project in this account", "application/json", ErrorResponse},
+      not_found: {"No such project or change", "application/json", ErrorResponse},
       not_acceptable: @not_acceptable,
       request_timeout: {"Body was not received in time", "application/json", ErrorResponse},
       conflict:
-        {"The change's latest version is archived", "application/json",
-         StoredChangeArchivedResponse},
+        {"`version_conflict`, `change_locked`, `archive_not_allowed` or `change_archived`",
+         "application/json", StoredChangeConflictResponse},
       request_entity_too_large: {"Body exceeds 16 MiB", "application/json", ErrorResponse},
       unsupported_media_type:
         {"Not `application/json`, or a `Content-Encoding` other than `identity`",
@@ -131,12 +278,14 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
     ]
   )
 
-  @doc "Pushes a stored change."
-  def create(conn, _params) do
+  @doc "Pushes a version of a stored change."
+  def push(conn, %{"change_id" => change_id}) do
     %{project: project, current_api_key: api_key} = conn.assigns
     opts = [body_sha256: conn.private.json_body_sha256]
 
-    case StoredChanges.push(project, api_key, conn.private.json_body, opts) do
+    case project
+         |> StoredChanges.push(api_key, change_id, conn.private.json_body, opts)
+         |> named(change_id) do
       {:ok, :pending, pending} ->
         conn |> put_status(:accepted) |> render(:pending, pending: pending)
 
@@ -164,11 +313,15 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
     description: """
     Stores the pending push's version once every artifact object is in the store with its
     declared size and SHA-256, answering as a push does: `201`, or `200` with `duplicate` true
-    when the latest version became identical meanwhile. The archived check, the duplicate check
-    and the version number are decided now. A commit before every upload is `409` with `error`
-    `uploads_missing` naming the missing paths, and the push stays committable; an archived
-    change is `409` `change_archived` and ends the push. A commit after the first successful one
-    answers the same until the push expires. An unknown, expired or ended push, or one another
+    when the latest version became identical meanwhile. The duplicate check, the base version,
+    the lock, the archive rules, the move a push makes in `ready_for_agent` and the version
+    number are decided now. A commit before every upload is `409` with `error`
+    `uploads_missing` naming the missing paths, and the push stays committable; a
+    `version_conflict`, `change_locked`, `archive_not_allowed` or `change_archived` `409` ends
+    the push, and a later commit of it is `404`. Until the push expires, a commit after the
+    first successful one, or after a resend that stored or matched a version, answers with
+    that answer's status, `version` and `replaced_version`, carrying the change's current
+    `state` and `approved_version`, and stores nothing new. An unknown, expired or ended push, or one another
     key made, is `404`. No object store configured, or a store that cannot answer, is `503`
     with `retry-after: 1`, storing nothing and leaving the push committable.
     """,
@@ -184,9 +337,11 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
         {"No such project, or no pending push of this key", "application/json", ErrorResponse},
       not_acceptable: @not_acceptable,
       conflict:
-        {"Uploads missing, or the change's latest version is archived", "application/json",
-         %Schema{oneOf: [StoredChangeUploadsMissingResponse, StoredChangeArchivedResponse]}},
-      unprocessable_entity: @slug,
+        {"Uploads missing, or a push conflict that ends the push", "application/json",
+         %Schema{oneOf: [StoredChangeUploadsMissingResponse, StoredChangeConflictResponse]}},
+      unprocessable_entity:
+        {"An archive push's qa-scenarios.md no longer matches the approval, or project slug",
+         "application/json", ValidationErrorResponse},
       service_unavailable:
         {"No object store configured, or the store cannot answer; retry after `retry-after`",
          "application/json", ErrorResponse}
@@ -231,16 +386,20 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
   operation(:index,
     summary: "List stored changes",
     description:
-      "By latest version, newest latest push first, ties by id. Each row lists the project's " <>
-        "change requests whose `change_id` is the row's id, by number. Public keys may list.",
+      "Newest first by latest push time, or creation time for a change with no version, ties " <>
+        "by id. Each row has the change's `state`, `title` and `approved_version` and lists the " <>
+        "project's change requests whose `change_id` is the row's id, by number. `state` " <>
+        "filters by one or more comma-separated states; `status` is `422`. Public keys may list.",
     parameters:
       ApiParams.project() ++
         ApiParams.version_page() ++
         [
-          status: [
+          state: [
             in: :query,
-            schema: %OpenApiSpex.Schema{type: :string, enum: Push.statuses()},
-            description: "Matched against the latest version",
+            schema: %OpenApiSpex.Schema{type: :string},
+            description:
+              "One or more comma-separated states of " <>
+                Enum.join(StoredChanges.states(), ", "),
             required: false
           ]
         ],
@@ -251,15 +410,18 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
       not_found: {"No such project in this account", "application/json", ErrorResponse},
       not_acceptable: @not_acceptable,
       unprocessable_entity:
-        {"Invalid limit, cursor, status or project slug", "application/json",
-         ValidationErrorResponse}
+        {"Invalid limit, cursor or state, a status parameter, or project slug",
+         "application/json", ValidationErrorResponse}
     ]
   )
 
   @doc "Lists stored changes."
   def index(conn, params) do
     with {:ok, page} <-
-           StoredChanges.list(conn.assigns.project, Map.take(params, ~w(limit cursor status))) do
+           StoredChanges.list(
+             conn.assigns.project,
+             Map.take(params, ~w(limit cursor state status))
+           ) do
       render(conn, :index,
         changes: page.changes,
         change_requests: page.change_requests,
@@ -271,8 +433,9 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
   operation(:show,
     summary: "Show a stored change",
     description:
-      "The latest version with every file and the project's change requests whose " <>
-        "`change_id` is the id. Private keys only.",
+      "The change's `state`, `title` and `approved_version`, its latest version with every " <>
+        "file (every version field null for a change with no version), and the project's " <>
+        "change requests whose `change_id` is the id. Private keys only.",
     parameters: ApiParams.project() ++ @change_id,
     responses: [
       ok: {"The latest version", "application/json", StoredChangeResponse},
@@ -288,15 +451,19 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
   def show(conn, %{"change_id" => change_id}) do
     with :ok <- require_private(conn),
          {:ok, found} <- conn.assigns.project |> StoredChanges.get(change_id) |> named(change_id) do
-      render(conn, :show, version: found.version, change_requests: found.change_requests)
+      render(conn, :show,
+        change: found.change,
+        version: found.version,
+        change_requests: found.change_requests
+      )
     end
   end
 
   operation(:versions,
     summary: "List a stored change's versions",
     description:
-      "Newest first, without files. Public keys may list, and see only `version`, `status`, " <>
-        "`pushed_at`, `source`, `latest` and `pushed_by` null.",
+      "Newest first, without files. Public keys may list, and see only `version`, `archived`, " <>
+        "`approved`, `pushed_at`, `source`, `latest` and `pushed_by` null.",
     parameters: ApiParams.project() ++ @change_id ++ ApiParams.version_page(),
     responses: [
       ok: {"One page of versions", "application/json", StoredChangeVersionListResponse},
@@ -325,8 +492,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
 
   operation(:show_version,
     summary: "Show a stored change version",
-    description:
-      "Version `n` with its files and the change's `latest_status`. Private keys only.",
+    description: "Version `n` with its files and the change's `state`. Private keys only.",
     parameters:
       ApiParams.project() ++
         @change_id ++
@@ -418,7 +584,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
   operation(:delete,
     summary: "Delete a stored change",
     description:
-      "Deletes the change and every version (`204`). Refused with `409`, listing them, " <>
+      "Deletes the change, every version and every recorded move (`204`). Refused with `409`, listing them, " <>
         "while any change request of the project, in any state, has the id as `change_id`.",
     parameters: ApiParams.project() ++ @change_id,
     responses: [
@@ -448,7 +614,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
     else
       {:error,
        {:forbidden,
-        "Public (pk_) keys cannot read a stored change or one of its versions; " <>
+        "Public (pk_) keys cannot read a stored change, one of its versions or its moves; " <>
           "use a private (sk_) key, or list the changes and their versions"}}
     end
   end

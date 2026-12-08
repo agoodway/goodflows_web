@@ -412,22 +412,105 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetControllerTest do
     setup ctx do
       owner = Repo.preload(ctx.sk_key, :account_user).account_user
       {k2, k2_token} = GoodFlows.AccountsFixtures.api_key_fixture(owner, %{type: :private})
-      %{owner: owner, k2: k2, k2_conn: api_conn(k2_token), f: set_body(intent_fm("add-export"))}
+      mate = GoodFlows.AccountsFixtures.user_fixture()
+      mate_au = GoodFlows.AccountsFixtures.account_user_fixture(ctx.account, mate, :member)
+
+      {mate_key, mate_token} =
+        GoodFlows.AccountsFixtures.api_key_fixture(mate_au, %{type: :private})
+
+      %{
+        owner: owner,
+        k2: k2,
+        k2_conn: api_conn(k2_token),
+        mate: mate,
+        mate_au: mate_au,
+        mate_key: mate_key,
+        mate_conn: api_conn(mate_token),
+        f: set_body(intent_fm("add-export"))
+      }
     end
 
-    defp push_change!(conn, ctx, qa, status \\ "approved", body \\ "") do
-      files = %{
-        "change.md" =>
-          "---\nformat: goodflows-change/1\nid: add-export\nstatus: #{status}\n---\n" <> body,
-        "qa-scenarios.md" => qa
-      }
+    defp changes_path(ctx, suffix),
+      do: "/api/v1/projects/#{ctx.project.slug}/changes/add-export" <> suffix
+
+    # Pushes a version of add-export with `conn`'s key. "approved" then
+    # makes the approving move of that version with `mover` (default the
+    # pusher's conn); "proposed" leaves the change where the push left it.
+    defp push_change!(conn, ctx, qa, status \\ "approved", mover \\ nil) do
+      pushed =
+        conn
+        |> GoodFlows.StoredChangeFixtures.push_stored_change(
+          ctx.project.slug,
+          %{"files" => change_files(qa), "source" => source()},
+          []
+        )
+        |> json_response(201)
+
+      if status == "approved", do: move!(mover || conn, ctx, "ready_for_agent", pushed)
+      pushed
+    end
+
+    defp change_files(qa, extra \\ %{}) do
+      Map.merge(
+        %{
+          "change.md" => GoodFlows.StoredChangeFixtures.change_md("add-export"),
+          "qa-scenarios.md" => qa
+        },
+        extra
+      )
+    end
+
+    defp source, do: %{"commit" => nil, "branch" => nil, "dirty" => false}
+
+    defp move!(conn, ctx, to, pushed) do
+      conn
+      |> post_json(changes_path(ctx, "/state"), %{
+        "to" => to,
+        "version" => pushed["data"]["version"]
+      })
+      |> json_response(200)
+    end
+
+    # Puts add-export in in_progress, as change 3's moves will, and stores
+    # an archive push of `qa` with `conn`'s key.
+    defp archive_change!(conn, ctx, qa) do
+      Repo.update_all(
+        from(c in GoodFlows.StoredChanges.Change,
+          where: c.project_id == ^ctx.project.id and c.change_id == "add-export"
+        ),
+        set: [state: "in_progress"]
+      )
+
+      latest =
+        GoodFlows.StoredChangeFixtures.latest(conn, changes_path(ctx, ""))
 
       conn
-      |> post_json("/api/v1/projects/#{ctx.project.slug}/changes", %{
-        "files" => files,
-        "source" => %{"commit" => nil, "branch" => nil, "dirty" => false}
+      |> post_json(changes_path(ctx, "/versions"), %{
+        "files" => change_files(qa, %{"verification.md" => "# Verified\n"}),
+        "source" => source(),
+        "base_version" => latest,
+        "archive" => true
       })
       |> json_response(201)
+    end
+
+    defp change_state(ctx) do
+      Repo.one!(
+        from c in GoodFlows.StoredChanges.Change,
+          where: c.project_id == ^ctx.project.id and c.change_id == "add-export",
+          select: {c.state, c.approved_version}
+      )
+    end
+
+    defp approver!(ctx, approver, previous) do
+      {:ok, :created, _} =
+        GoodFlows.ReviewPolicies.write(ctx.project, ctx.owner, ctx.sk_key, %{
+          "previous_version" => previous,
+          "policy" => %{
+            "format" => "review-policy/1",
+            "scenarios" => %{"require_approved_intent" => true, "approver" => approver}
+          }
+        })
     end
 
     defp verdict_rules(ctx) do
@@ -451,8 +534,59 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetControllerTest do
             order_by: e.id
         )
 
-    test "an upload matching an approved change version is approved through the change", ctx do
-      push_change!(ctx.sk_conn, ctx, ctx.f["content"])
+    defp refused?(response, reason),
+      do: response["data"]["change_approval"] == %{"recorded" => false, "reason" => reason}
+
+    test "scenario 12: the approving move approves the intent set, credited to the mover", ctx do
+      approver!(ctx, "other_member", 1)
+      push_change!(ctx.mate_conn, ctx, ctx.f["content"], "approved", ctx.sk_conn)
+      assert change_state(ctx) == {"ready_for_agent", 1}
+
+      created = ctx.sk_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(201)
+      assert created["data"]["change_approval"] == %{"recorded" => true}
+      assert created["data"]["approved"] == true
+      refute "scenario_set_approval" in verdict_rules(ctx)
+
+      digest = digest_of(ctx.f)
+      assert [row] = decisions_on(digest)
+
+      assert {row.account_user_id, row.api_key_id, row.channel, row.change_id, row.change_version} ==
+               {ctx.owner.id, ctx.sk_key.id, "change", "add-export", 1}
+
+      feed =
+        ctx.sk_conn
+        |> get("/api/v1/projects/#{ctx.project.slug}/events?limit=200")
+        |> json_response(200)
+
+      assert [approved] = Enum.filter(feed["data"], &(&1["type"] == "scenario_set_approved"))
+
+      assert approved["data"] == %{
+               "source" => "intent",
+               "digest" => digest,
+               "via" => "change",
+               "change_id" => "add-export",
+               "change_version" => 1
+             }
+
+      assert approved["actor"] == %{
+               "user_id" => ctx.owner.user_id,
+               "key_id" => ctx.sk_key.id,
+               "channel" => "change"
+             }
+
+      again = ctx.sk_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(200)
+      assert again["data"]["change_approval"] == %{"recorded" => true}
+      assert [_one] = events_of(ctx, "scenario_set_approved")
+
+      edited = Map.update!(ctx.f, "content", &(&1 <> "One more line.\n"))
+      differs = ctx.sk_conn |> upload(ctx, with_approval(edited)) |> json_response(201)
+      assert refused?(differs, "content_differs")
+      assert differs["data"]["approved"] == false
+      assert decisions_on(digest_of(edited)) == []
+    end
+
+    test "an upload matching the approved version is approved, credited to the mover", ctx do
+      push_change!(ctx.mate_conn, ctx, ctx.f["content"], "approved", ctx.sk_conn)
       verdicts_before = length(events_of(ctx, "verdict_changed"))
 
       created = ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(201)
@@ -477,21 +611,12 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetControllerTest do
 
       digest = digest_of(ctx.f)
       assert [row] = decisions_on(digest)
-      assert row.api_key_id == ctx.sk_key.id
-      assert row.account_user_id == ctx.owner.id
+      assert {row.account_user_id, row.api_key_id} == {ctx.owner.id, ctx.sk_key.id}
 
       pk = ctx.pk_conn |> get(sets_path(ctx, "/intent/versions/1")) |> json_response(200)
       assert [%{"change" => %{"id" => "add-export", "version" => 1}}] = pk["data"]["decisions"]
 
       assert [approved] = events_of(ctx, "scenario_set_approved")
-
-      assert approved.data == %{
-               "source" => "intent",
-               "digest" => digest,
-               "via" => "change",
-               "change_id" => "add-export",
-               "change_version" => 1
-             }
 
       assert {approved.actor_membership_id, approved.actor_key_id, approved.actor_channel} ==
                {ctx.owner.id, ctx.sk_key.id, "change"}
@@ -501,7 +626,7 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetControllerTest do
     end
 
     test "the feed shows the approval came from the change", ctx do
-      push_change!(ctx.sk_conn, ctx, ctx.f["content"])
+      push_change!(ctx.mate_conn, ctx, ctx.f["content"], "approved", ctx.sk_conn)
       ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(201)
 
       other = create_cr(ctx.sk_conn, ctx.project.slug, %{"change_id" => "add-other"})
@@ -615,102 +740,141 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetControllerTest do
       extra = Map.update!(ctx.f, "content", &(&1 <> "\n"))
 
       created = ctx.k2_conn |> upload(ctx, with_approval(extra)) |> json_response(201)
-
-      assert created["data"]["change_approval"] == %{
-               "recorded" => false,
-               "reason" => "content_differs"
-             }
-
+      assert refused?(created, "content_differs")
       assert decisions_on(digest_of(extra)) == []
     end
 
-    test "a change with no approved version, or no stored change, approves nothing", ctx do
+    test "no stored change, or a version with no approving move, approves nothing", ctx do
       created = ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(201)
-
-      assert created["data"]["change_approval"] == %{
-               "recorded" => false,
-               "reason" => "no_approved_change_version"
-             }
+      assert refused?(created, "no_approved_change_version")
 
       push_change!(ctx.sk_conn, ctx, ctx.f["content"], "proposed")
       dup = ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(200)
-
-      assert dup["data"]["change_approval"] == %{
-               "recorded" => false,
-               "reason" => "no_approved_change_version"
-             }
+      assert refused?(dup, "no_approved_change_version")
 
       assert count(Decision) == 0
     end
 
-    test "the approver policy refuses the pusher", ctx do
-      {:ok, :created, _} =
-        GoodFlows.ReviewPolicies.write(ctx.project, ctx.owner, ctx.sk_key, %{
-          "previous_version" => 1,
-          "policy" => %{
-            "format" => "review-policy/1",
-            "scenarios" => %{"approver" => "other_member"}
-          }
-        })
+    test "an approval withdrawn by a move or a push approves nothing new", ctx do
+      pushed = push_change!(ctx.sk_conn, ctx, ctx.f["content"])
+      move!(ctx.sk_conn, ctx, "ready_for_human", pushed)
 
-      push_change!(ctx.sk_conn, ctx, ctx.f["content"])
       created = ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(201)
+      assert refused?(created, "no_approved_change_version")
 
-      assert created["data"]["change_approval"] == %{
-               "recorded" => false,
-               "reason" => "approver_forbidden"
-             }
+      move!(ctx.sk_conn, ctx, "ready_for_agent", pushed)
+      push_change!(ctx.sk_conn, ctx, ctx.f["content"] <> "\n", "proposed")
+      assert change_state(ctx) == {"ready_for_human", nil}
 
+      dup = ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(200)
+      assert refused?(dup, "no_approved_change_version")
       assert count(Decision) == 0
     end
 
-    test "a version pushed with a revoked key approves nothing", ctx do
+    test "a migrated archived change, with no approving move, approves nothing", ctx do
+      GoodFlows.StoredChangeFixtures.store_change!(ctx.project, ctx.sk_key, "add-export",
+        files: change_files(ctx.f["content"]),
+        state: "done",
+        archived: true
+      )
+
+      created = ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(201)
+      assert refused?(created, "no_approved_change_version")
+      assert count(Decision) == 0
+    end
+
+    test "only the version the approving move named counts", ctx do
+      push_change!(ctx.sk_conn, ctx, ctx.f["content"], "proposed")
+      push_change!(ctx.sk_conn, ctx, ctx.f["content"] <> "\n")
+      assert change_state(ctx) == {"ready_for_agent", 2}
+
+      created = ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(201)
+      assert refused?(created, "content_differs")
+      assert count(Decision) == 0
+    end
+
+    test "under other_member the mover may approve a version another member pushed", ctx do
+      approver!(ctx, "other_member", 1)
+      push_change!(ctx.sk_conn, ctx, ctx.f["content"], "approved", ctx.mate_conn)
+
+      created = ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(201)
+      assert created["data"]["change_approval"] == %{"recorded" => true}
+
+      assert [row] = decisions_on(digest_of(ctx.f))
+      assert {row.account_user_id, row.api_key_id} == {ctx.mate_au.id, ctx.mate_key.id}
+
+      assert [approved] = events_of(ctx, "scenario_set_approved")
+
+      assert {approved.actor_membership_id, approved.actor_key_id, approved.actor_channel} ==
+               {ctx.mate_au.id, ctx.mate_key.id, "change"}
+    end
+
+    test "the current policy refusing the mover approves nothing and keeps the state", ctx do
+      push_change!(ctx.sk_conn, ctx, ctx.f["content"])
+      approver!(ctx, "other_member", 1)
+
+      created = ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(201)
+      assert refused?(created, "approver_forbidden")
+      assert count(Decision) == 0
+      assert change_state(ctx) == {"ready_for_agent", 1}
+    end
+
+    test "the approver policy is applied to the mover, not the pusher or uploader", ctx do
+      push_change!(ctx.sk_conn, ctx, ctx.f["content"], "approved", ctx.mate_conn)
+      approver!(ctx, "admin", 1)
+
+      created = ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(201)
+      assert refused?(created, "approver_forbidden")
+      assert count(Decision) == 0
+    end
+
+    test "a pusher whose membership was deleted does not stop the mover", ctx do
+      approver!(ctx, "other_member", 1)
+      push_change!(ctx.mate_conn, ctx, ctx.f["content"], "approved", ctx.sk_conn)
+      Repo.delete!(ctx.mate_au)
+
+      created = ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(201)
+      assert created["data"]["change_approval"] == %{"recorded" => true}
+    end
+
+    test "a mover's revoked key approves nothing; a pusher's revoked key does not matter", ctx do
       {k, k_token} = GoodFlows.AccountsFixtures.api_key_fixture(ctx.owner, %{type: :private})
-      push_change!(api_conn(k_token), ctx, ctx.f["content"])
+      push_change!(ctx.sk_conn, ctx, ctx.f["content"], "approved", api_conn(k_token))
       {:ok, _} = GoodFlows.Accounts.revoke_api_key(k)
 
       created = ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(201)
-
-      assert created["data"]["change_approval"] == %{
-               "recorded" => false,
-               "reason" => "approver_forbidden"
-             }
-
+      assert refused?(created, "approver_forbidden")
       assert count(Decision) == 0
+      assert change_state(ctx) == {"ready_for_agent", 1}
+
+      {p, p_token} = GoodFlows.AccountsFixtures.api_key_fixture(ctx.owner, %{type: :private})
+      push_change!(api_conn(p_token), ctx, ctx.f["content"] <> "\n", "approved", ctx.sk_conn)
+      {:ok, _} = GoodFlows.Accounts.revoke_api_key(p)
+
+      edited = Map.update!(ctx.f, "content", &(&1 <> "\n"))
+      ok = ctx.k2_conn |> upload(ctx, with_approval(edited)) |> json_response(201)
+      assert ok["data"]["change_approval"] == %{"recorded" => true}
     end
 
-    test "a version pushed with an expired key approves nothing", ctx do
+    test "a mover's expired key approves nothing", ctx do
       {k, k_token} = GoodFlows.AccountsFixtures.api_key_fixture(ctx.owner, %{type: :private})
-      push_change!(api_conn(k_token), ctx, ctx.f["content"])
+      push_change!(ctx.sk_conn, ctx, ctx.f["content"], "approved", api_conn(k_token))
 
       k
       |> Ecto.Changeset.change(expires_at: DateTime.add(DateTime.utc_now(:second), -60))
       |> Repo.update!()
 
       created = ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(201)
-
-      assert created["data"]["change_approval"] == %{
-               "recorded" => false,
-               "reason" => "approver_forbidden"
-             }
-
+      assert refused?(created, "approver_forbidden")
       assert count(Decision) == 0
     end
 
-    test "a version whose pusher membership was deleted approves nothing", ctx do
-      member = GoodFlows.AccountsFixtures.user_fixture()
-      member_au = GoodFlows.AccountsFixtures.account_user_fixture(ctx.account, member, :member)
-      {_key, token} = GoodFlows.AccountsFixtures.api_key_fixture(member_au, %{type: :private})
-      push_change!(api_conn(token), ctx, ctx.f["content"])
-      Repo.delete!(member_au)
+    test "a mover whose membership was deleted approves nothing", ctx do
+      push_change!(ctx.sk_conn, ctx, ctx.f["content"], "approved", ctx.mate_conn)
+      Repo.delete!(ctx.mate_au)
 
       created = ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(201)
-
-      assert created["data"]["change_approval"] == %{
-               "recorded" => false,
-               "reason" => "approver_forbidden"
-             }
-
+      assert refused?(created, "approver_forbidden")
       assert count(Decision) == 0
     end
 
@@ -723,12 +887,7 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetControllerTest do
       |> json_response(201)
 
       dup = ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(200)
-
-      assert dup["data"]["change_approval"] == %{
-               "recorded" => false,
-               "reason" => "digest_rejected"
-             }
-
+      assert refused?(dup, "digest_rejected")
       assert [%Decision{decision: "reject"}] = decisions_on(d1)
       assert events_of(ctx, "scenario_set_approved") == []
     end
@@ -741,109 +900,42 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetControllerTest do
       |> json_response(201)
 
       none = ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(200)
-
-      assert none["data"]["change_approval"] == %{
-               "recorded" => false,
-               "reason" => "digest_rejected"
-             }
+      assert refused?(none, "digest_rejected")
 
       push_change!(ctx.sk_conn, ctx, ctx.f["content"] <> "\n")
       differs = ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(200)
-
-      assert differs["data"]["change_approval"] == %{
-               "recorded" => false,
-               "reason" => "digest_rejected"
-             }
+      assert refused?(differs, "digest_rejected")
 
       assert [%Decision{decision: "reject"}] = decisions_on(d1)
     end
 
-    test "the decision and its approver check use the pusher, not the uploader", ctx do
-      {:ok, :created, _} =
-        GoodFlows.ReviewPolicies.write(ctx.project, ctx.owner, ctx.sk_key, %{
-          "previous_version" => 1,
-          "policy" => %{
-            "format" => "review-policy/1",
-            "scenarios" => %{"require_approved_intent" => true, "approver" => "other_member"}
-          }
-        })
-
-      member = GoodFlows.AccountsFixtures.user_fixture()
-      member_au = GoodFlows.AccountsFixtures.account_user_fixture(ctx.account, member, :member)
-
-      {member_key, token} =
-        GoodFlows.AccountsFixtures.api_key_fixture(member_au, %{type: :private})
-
-      push_change!(api_conn(token), ctx, ctx.f["content"])
-
-      created = ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(201)
-      assert created["data"]["change_approval"] == %{"recorded" => true}
-
-      shown = ctx.sk_conn |> get(sets_path(ctx, "/intent/versions/1")) |> json_response(200)
-      member_id = member.id
-      assert [%{"decided_by" => %{"user_id" => ^member_id}}] = shown["data"]["decisions"]
-
-      assert [row] = decisions_on(digest_of(ctx.f))
-      assert {row.account_user_id, row.api_key_id} == {member_au.id, member_key.id}
-
-      assert [approved] = events_of(ctx, "scenario_set_approved")
-
-      assert {approved.actor_membership_id, approved.actor_key_id, approved.actor_channel} ==
-               {member_au.id, member_key.id, "change"}
-
-      feed =
-        ctx.sk_conn
-        |> get("/api/v1/projects/#{ctx.project.slug}/events?limit=200")
-        |> json_response(200)
-
-      assert [%{"actor" => %{"user_id" => ^member_id}}] =
-               Enum.filter(feed["data"], &(&1["type"] == "scenario_set_approved"))
-    end
-
-    test "the approver policy is applied to the pusher, not the uploader", ctx do
-      {:ok, :created, _} =
-        GoodFlows.ReviewPolicies.write(ctx.project, ctx.owner, ctx.sk_key, %{
-          "previous_version" => 1,
-          "policy" => %{
-            "format" => "review-policy/1",
-            "scenarios" => %{"require_approved_intent" => true, "approver" => "admin"}
-          }
-        })
-
-      push_change!(ctx.member_sk_conn, ctx, ctx.f["content"])
-      created = ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(201)
-
-      assert created["data"]["change_approval"] == %{
-               "recorded" => false,
-               "reason" => "approver_forbidden"
-             }
-
-      assert count(Decision) == 0
-    end
-
-    test "another project's matching version, or another change's approved one, approves nothing",
-         ctx do
+    test "another project's approved change, or another change's, approves nothing", ctx do
       other_project = project_fixture(ctx.account)
       push_change!(ctx.sk_conn, %{ctx | project: other_project}, ctx.f["content"])
 
       ctx.sk_conn
-      |> post_json("/api/v1/projects/#{ctx.project.slug}/changes", %{
-        "files" => %{
-          "change.md" =>
-            "---\nformat: goodflows-change/1\nid: add-other\nstatus: approved\n---\n",
-          "qa-scenarios.md" => set_body(intent_fm("add-other"))["content"]
+      |> GoodFlows.StoredChangeFixtures.push_stored_change(
+        ctx.project.slug,
+        %{
+          "files" => %{
+            "change.md" => GoodFlows.StoredChangeFixtures.change_md("add-other"),
+            "qa-scenarios.md" => set_body(intent_fm("add-other"))["content"]
+          },
+          "source" => source()
         },
-        "source" => %{"commit" => nil, "branch" => nil, "dirty" => false}
-      })
+        []
+      )
       |> json_response(201)
 
+      ctx.sk_conn
+      |> post_json("/api/v1/projects/#{ctx.project.slug}/changes/add-other/state", %{
+        "to" => "ready_for_agent",
+        "version" => 1
+      })
+      |> json_response(200)
+
       created = ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(201)
-
-      assert created["data"]["change_approval"] == %{
-               "recorded" => false,
-               "reason" => "no_approved_change_version"
-             }
-
+      assert refused?(created, "no_approved_change_version")
       assert count(Decision) == 0
     end
 
@@ -872,19 +964,55 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetControllerTest do
     test "a policy change does not undo a standing change approval on repeat", ctx do
       push_change!(ctx.sk_conn, ctx, ctx.f["content"])
       ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(201)
-
-      {:ok, :created, _} =
-        GoodFlows.ReviewPolicies.write(ctx.project, ctx.owner, ctx.sk_key, %{
-          "previous_version" => 1,
-          "policy" => %{
-            "format" => "review-policy/1",
-            "scenarios" => %{"require_approved_intent" => true, "approver" => "other_member"}
-          }
-        })
+      approver!(ctx, "other_member", 1)
 
       again = ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(200)
       assert again["data"]["change_approval"] == %{"recorded" => true}
       assert count(Decision) == 1
+    end
+
+    test "moving the change out of ready_for_agent keeps the recorded decision", ctx do
+      pushed = push_change!(ctx.sk_conn, ctx, ctx.f["content"])
+      ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(201)
+
+      move!(ctx.sk_conn, ctx, "backlog", pushed)
+      assert change_state(ctx) == {"backlog", nil}
+
+      shown = ctx.sk_conn |> get(sets_path(ctx, "/intent/versions/1")) |> json_response(200)
+      assert shown["data"]["approved"] == true
+
+      again = ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(200)
+      assert again["data"]["change_approval"] == %{"recorded" => true}
+      assert count(Decision) == 1
+    end
+
+    test "a later approval of the same change does not record the digest again", ctx do
+      push_change!(ctx.sk_conn, ctx, ctx.f["content"])
+      ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(201)
+
+      assert change_state(ctx) == {"ready_for_agent", 1}
+
+      ctx.sk_conn
+      |> GoodFlows.StoredChangeFixtures.push_stored_change(
+        ctx.project.slug,
+        %{
+          "files" =>
+            change_files(ctx.f["content"], %{
+              "change.md" =>
+                GoodFlows.StoredChangeFixtures.change_md("add-export", "size: small\n")
+            }),
+          "source" => source()
+        },
+        []
+      )
+      |> json_response(201)
+
+      move!(ctx.sk_conn, ctx, "ready_for_agent", %{"data" => %{"version" => 2}})
+      assert change_state(ctx) == {"ready_for_agent", 2}
+
+      again = ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(200)
+      assert again["data"]["change_approval"] == %{"recorded" => true}
+      assert [%{change_version: 1}] = decisions_on(digest_of(ctx.f))
     end
 
     test "bad approval values and approval on a diff set are refused", ctx do
@@ -932,25 +1060,40 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetControllerTest do
       refute Map.has_key?(dup["data"], "change_approval")
     end
 
-    test "an older approved version counts when a newer one is proposed", ctx do
-      push_change!(ctx.sk_conn, ctx, ctx.f["content"])
-      push_change!(ctx.sk_conn, ctx, ctx.f["content"] <> "\n", "proposed")
-      push_change!(ctx.sk_conn, ctx, ctx.f["content"], "proposed")
+    test "an archived change approves through the approved version it still holds", ctx do
+      push_change!(ctx.mate_conn, ctx, ctx.f["content"], "approved", ctx.sk_conn)
+      archive_change!(ctx.mate_conn, ctx, ctx.f["content"])
+      assert change_state(ctx) == {"in_progress", 1}
 
       created = ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(201)
       assert created["data"]["change_approval"] == %{"recorded" => true}
+      assert [row] = decisions_on(digest_of(ctx.f))
 
-      shown = ctx.sk_conn |> get(sets_path(ctx, "/intent/versions/1")) |> json_response(200)
-      assert [%{"change" => %{"id" => "add-export", "version" => 1}}] = shown["data"]["decisions"]
+      assert {row.account_user_id, row.api_key_id, row.change_version} ==
+               {ctx.owner.id, ctx.sk_key.id, 1}
     end
 
-    test "the newest of several matching approved versions counts", ctx do
-      push_change!(ctx.sk_conn, ctx, ctx.f["content"])
-      push_change!(ctx.sk_conn, ctx, ctx.f["content"], "archived", "Archived.\n")
+    test "an archived version with no approved_version approves through the move before it",
+         ctx do
+      approver!(ctx, "other_member", 1)
+      push_change!(ctx.mate_conn, ctx, ctx.f["content"], "approved", ctx.sk_conn)
+      archive_change!(ctx.sk_conn, ctx, ctx.f["content"])
 
-      ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(201)
+      Repo.update_all(
+        from(c in GoodFlows.StoredChanges.Change, where: c.change_id == "add-export"),
+        set: [approved_version: nil, state: "done"]
+      )
 
-      assert [%{change_id: "add-export", change_version: 2}] = decisions_on(digest_of(ctx.f))
+      created = ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(201)
+      assert created["data"]["change_approval"] == %{"recorded" => true}
+      assert [row] = decisions_on(digest_of(ctx.f))
+
+      assert {row.account_user_id, row.api_key_id, row.change_version} ==
+               {ctx.owner.id, ctx.sk_key.id, 2}
+
+      edited = Map.update!(ctx.f, "content", &(&1 <> "\n"))
+      differs = ctx.k2_conn |> upload(ctx, with_approval(edited)) |> json_response(201)
+      assert refused?(differs, "content_differs")
     end
 
     test "the change approval keeps its link after the stored change is deleted", ctx do

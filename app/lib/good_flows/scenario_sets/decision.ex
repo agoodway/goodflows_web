@@ -6,8 +6,8 @@ defmodule GoodFlows.ScenarioSets.Decision do
   through the API, `dashboard` for one made signed in, `mcp` for one made
   through an MCP client, `change` for a change approval). A change
   approval also stores `change_id` and `change_version`, the stored change
-  version whose approved `qa-scenarios.md` it follows, and names that
-  version's pusher and key; both are null on every other decision, and
+  version whose approved `qa-scenarios.md` it follows, and names the
+  membership and key that made the change's approving move; both are null on every other decision, and
   are copied rather than referenced, so they outlive the stored change.
   The integer id
   orders decisions. Intent digests take decisions through the approval
