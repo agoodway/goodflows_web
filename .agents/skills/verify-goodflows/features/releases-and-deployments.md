@@ -28,6 +28,7 @@ paths:
   - "app/test/good_flows_web/live/release_live_test.exs"
   - "app/test/good_flows_web/release_hygiene_test.exs"
   - "app/test/good_flows_web/controllers/api/v1/openapi_test.exs"
+  - ".agents/skills/verify-goodflows/scripts/object-store"
   - ".agents/skills/verify-goodflows/features/releases-and-deployments.md"
   - "goodflows/specs/releases/**"
   - "goodflows/specs/deployments/**"
@@ -60,7 +61,7 @@ A release script stores a project's versioned releases in GoodFlows instead of G
 
 Preconditions:
 
-- Object storage. Launch gives the server none, so start MinIO first: `MINIO_PORT=9100 MINIO_CONSOLE_PORT=9101 setsid app/scripts/minio.sh >/tmp/minio.log 2>&1 &`. The first run builds `minio` and `mc` from source with Go, which takes several minutes; later runs reuse them. Wait for `/tmp/minio.log` to print the `CACHE_S3_*` settings, export them in the shell, then `eval "$($C launch)"` in that same shell.
+- Object storage needs no setup: launch starts the run's local store (`scripts/object-store`, bucket `verify`) and points the server at it. Its port is `GF_STORE_PORT` in `$GF_RUN_DIR/instance.env`.
 - `export GF_API_KEY="$(. "$GF_RUN_DIR/cli.env"; echo "$GOODFLOWS_API_KEY")"` (an `sk_` key of Acme Corp). For `releases-keys`, create a public key `verify-public` on Acme Corp's API keys page and a public key on Globex Industries' page, as in [API keys](./api-keys.md).
 - A project: `$C api rel-project POST /api/v1/projects '{"slug":"rel"}'` returns 201.
 - Build each release body with `jq -n` into a file: `{"version", "commit": "<40 hex>", "notes", "files": [{"name", "size", "sha256", "content_type"}]}`, with `size` and `sha256` from `stat -c %s` and `sha256sum` of a local file.
@@ -73,7 +74,7 @@ Preconditions:
 - **Events.** `GET …/events` holds one `release_published` per publish and one `deployment_status_changed` per start and finish, all with `number` null and `actor.channel` `cli`.
 - **Dashboard.** `$C login`, open `/dashboard/accounts/acme-corp/projects/rel/releases` and the release page, take screenshots and an ARIA snapshot, follow a download link, and open the project page for the Environments card.
 - **Proof.** Keep the `api/rel-*` and `api/dep-*` files, the `PUT` and download transcripts (status and headers only), the `db` output, screenshots and snapshots.
-- **Teardown.** After `$C cleanup`, stop MinIO (the `minio` process started by `minio.sh`).
+- **Teardown.** `$C cleanup` stops the server and the run's store and drops their data.
 
 ## Gotchas
 
