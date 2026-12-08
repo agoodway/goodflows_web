@@ -15,6 +15,12 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
   pushed of them; a project with no stored change shows how to push one,
   and one whose changes are all archived says that no change is active.
 
+  The Environments card lists every environment the project has a
+  deployment for, with its current release (latest succeeded deployment)
+  and when it was deployed, or none when no deployment there succeeded.
+
+  The header links to the project's Releases and review policy.
+
   The cards reload 500 ms after a run of the project is stored
   (`GoodFlows.WorkflowRuns.topic/1`) or a project event is recorded
   (`GoodFlows.ProjectEvents.topic/1`).
@@ -24,10 +30,12 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
   alias GoodFlowsWeb.Breadcrumbs
 
   import GoodFlowsWeb.ChangeRequestComponents
+  import GoodFlowsWeb.ReleaseComponents, only: [environment_dom_id: 1]
   import GoodFlowsWeb.StoredChangeComponents
   import GoodFlowsWeb.WorkflowRunComponents
 
   alias GoodFlows.ChangeRequests
+  alias GoodFlows.Deployments
   alias GoodFlows.ProjectEvents
   alias GoodFlows.Projects
   alias GoodFlows.StoredChanges
@@ -89,7 +97,8 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
       counts: ChangeRequests.verdict_counts(project),
       change_requests: ChangeRequests.recent_active(project, @recent),
       change_counts: StoredChanges.status_counts(project),
-      active_changes: active_changes(project)
+      active_changes: active_changes(project),
+      environments: Deployments.environments(project)
     )
   end
 
@@ -103,6 +112,17 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
           Default branch <code id="project-default-branch">{@project.default_branch}</code>
         </:subtitle>
         <:actions>
+          <.button
+            id="releases-link"
+            variant="outline"
+            size="sm"
+            icon="hero-archive-box"
+            navigate={
+              ~p"/dashboard/accounts/#{@current_account.slug}/projects/#{@project.slug}/releases"
+            }
+          >
+            Releases
+          </.button>
           <.button
             id="review-policy-link"
             variant="outline"
@@ -217,6 +237,53 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
             </li>
           </ul>
         <% end %>
+      </.panel>
+
+      <.panel id="environments-card" title="Environments" icon="hero-rocket-launch">
+        <p :if={@environments == []} id="environments-empty" class="text-sm text-muted">
+          No deployment recorded yet. A deploy script records one with <code>POST /api/v1/projects/{@project.slug}/deployments</code>.
+        </p>
+        <ul :if={@environments != []} id="environments" class="list-table">
+          <li
+            :for={env <- @environments}
+            id={"environment-#{environment_dom_id(env.name)}"}
+            class="run-row grid-cols-[1fr_auto] items-center"
+          >
+            <span
+              id={"environment-name-#{environment_dom_id(env.name)}"}
+              class="min-w-0 break-all font-mono text-sm font-medium"
+            >
+              {env.name}
+            </span>
+            <span class="flex flex-col items-end gap-1">
+              <%= if env.current do %>
+                <.link
+                  id={"environment-version-#{environment_dom_id(env.name)}"}
+                  navigate={
+                    ~p"/dashboard/accounts/#{@current_account.slug}/projects/#{@project.slug}/releases/#{env.current.version}"
+                  }
+                  class="font-mono text-sm hover:underline"
+                >
+                  {env.current.version}
+                </.link>
+                <span
+                  id={"environment-deployed-at-#{environment_dom_id(env.name)}"}
+                  class="font-mono text-xs text-muted"
+                >
+                  {format_time(env.current.deployed_at)}
+                </span>
+              <% else %>
+                <span
+                  id={"environment-version-#{environment_dom_id(env.name)}"}
+                  class="text-sm text-muted"
+                >
+                  None
+                </span>
+                <span class="text-xs text-muted">No deployment here succeeded</span>
+              <% end %>
+            </span>
+          </li>
+        </ul>
       </.panel>
 
       <.panel id="runs-card" title="Runs" icon="hero-play-circle">

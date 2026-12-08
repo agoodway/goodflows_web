@@ -63,12 +63,14 @@ defmodule GoodFlows.Projects do
     workflow_runs: :has_workflow_runs,
     change_requests: :has_change_requests,
     verify_runs: :has_verify_runs,
-    stored_changes: :has_stored_changes
+    stored_changes: :has_stored_changes,
+    releases: :has_releases,
+    deployments: :has_deployments
   ]
 
   @doc """
   Deletes a project that has no recipes, test reports, workflow runs,
-  change requests, verify runs, or stored changes. Its cache entries, cache keys, review
+  change requests, verify runs, stored changes, releases or deployments. Its cache entries, cache keys, review
   policy versions and feature index versions never block the delete: the
   database deletes them with the project and queues cache objects for
   deletion.
@@ -77,7 +79,9 @@ defmodule GoodFlows.Projects do
   `{:error, :has_workflow_runs}` while any workflow run does,
   `{:error, :has_change_requests}` while any change request in any state
   does, `{:error, :has_verify_runs}` while any verify run in any status
-  does, and `{:error, :has_stored_changes}` while any stored change does, including rows committed concurrently (the foreign key violation
+  does, `{:error, :has_stored_changes}` while any stored change does,
+  `{:error, :has_releases}` while any release in any status does, and
+  `{:error, :has_deployments}` while any deployment does, including rows committed concurrently (the foreign key violation
   maps through `no_assoc_constraint/3`). They are reported in that order.
   The project and its rows are kept.
   """
@@ -90,7 +94,9 @@ defmodule GoodFlows.Projects do
              | :has_workflow_runs
              | :has_change_requests
              | :has_verify_runs
-             | :has_stored_changes}
+             | :has_stored_changes
+             | :has_releases
+             | :has_deployments}
   def delete_project(%Account{id: account_id}, %Project{account_id: account_id} = project) do
     case project |> Project.delete_changeset() |> Repo.delete(stale_error_field: :id) do
       {:ok, _project} ->

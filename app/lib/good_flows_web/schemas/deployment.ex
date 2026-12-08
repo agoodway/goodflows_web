@@ -1,0 +1,24 @@
+defmodule GoodFlowsWeb.Schemas.Deployment do
+  @moduledoc "OpenAPI schema: one deployment."
+  require OpenApiSpex
+
+  alias OpenApiSpex.Schema
+
+  OpenApiSpex.schema(%{
+    title: "Deployment",
+    description:
+      "A deployment of a published release to an environment. `status` starts " <>
+        "`in_progress` and is set once to `succeeded` or `failed`, with `finished_at`.",
+    type: :object,
+    required: [:id, :version, :environment, :status, :url, :started_at, :finished_at],
+    properties: %{
+      id: %Schema{type: :string, format: :uuid},
+      version: %Schema{type: :string, description: "The deployed release's version"},
+      environment: %Schema{type: :string},
+      status: %Schema{type: :string, enum: ~w(in_progress succeeded failed)},
+      url: %Schema{type: :string, nullable: true},
+      started_at: %Schema{type: :string, format: :"date-time"},
+      finished_at: %Schema{type: :string, format: :"date-time", nullable: true}
+    }
+  })
+end

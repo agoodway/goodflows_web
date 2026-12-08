@@ -60,6 +60,67 @@ defmodule GoodFlowsWeb.FallbackController do
     })
   end
 
+  def call(conn, {:error, :has_releases}) do
+    conn
+    |> put_status(:conflict)
+    |> json(%{
+      errors: %{
+        detail:
+          "The project has releases and cannot be deleted; delete them first. A release " <>
+            "that a deployment names cannot be deleted: deployments are kept as history, " <>
+            "so a project with deployments stays"
+      }
+    })
+  end
+
+  def call(conn, {:error, :has_deployments}) do
+    conn
+    |> put_status(:conflict)
+    |> json(%{
+      errors: %{
+        detail:
+          "The project has deployments and cannot be deleted; deployments are kept as " <>
+            "history and cannot be removed, so the project stays"
+      }
+    })
+  end
+
+  def call(conn, {:error, {:deployment_finished, status}}) do
+    conn
+    |> put_status(:conflict)
+    |> json(%{
+      errors: %{
+        detail:
+          "The deployment already finished with status #{status}, which cannot change; " <>
+            "start a new deployment to record another outcome"
+      }
+    })
+  end
+
+  def call(conn, {:error, :release_conflict}) do
+    conn
+    |> put_status(:conflict)
+    |> json(%{
+      errors: %{
+        detail:
+          "A release with a different commit, notes or files is already stored under this " <>
+            "version; send the stored body again, or use a new version"
+      }
+    })
+  end
+
+  def call(conn, {:error, :release_deployed}) do
+    conn
+    |> put_status(:conflict)
+    |> json(%{
+      errors: %{
+        detail:
+          "Deployments name this release, so it cannot be deleted; deployments are kept as " <>
+            "history, so the release stays. Publish a new version instead"
+      }
+    })
+  end
+
   def call(conn, {:error, {:stored_change_archived, change_id}}) do
     conn
     |> put_status(:conflict)

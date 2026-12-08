@@ -1,11 +1,11 @@
 ## MODIFIED Requirements
 
 ### Requirement: Recipes, test reports, and workflow runs protect a project from deletion
-Refs: D17
+Refs: D17, D19
 Deleting a project that has any recipe, test report, workflow run, change request in any state, verify run in any status, stored change, release in any status, or deployment MUST respond `409` and keep all of them. Otherwise it MUST respond `204`, and a later show MUST respond `404`. Scenario set versions go with their change requests. Review policy versions, feature index versions, cache entries, reservations and keys MUST NOT block deletion: they are deleted with the project and their objects queued for deletion.
 
 #### Scenario: Delete an empty project
-- **WHEN** a client deletes a project that has no recipes, test reports, workflow runs, change requests, verify runs, or stored changes
+- **WHEN** a client deletes a project that has no recipes, test reports, workflow runs, change requests, verify runs, stored changes, releases, or deployments
 - **THEN** the API responds `204` and a later show of that slug responds `404`
 
 #### Scenario: Delete a project that has a recipe

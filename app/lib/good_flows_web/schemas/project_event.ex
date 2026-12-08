@@ -51,6 +51,11 @@ defmodule GoodFlowsWeb.Schemas.ProjectEvent do
     - `change_pushed`: `change_id`, `version` (a push that stored a new version of a stored
       change; `number` is null)
     - `change_deleted`: `change_id` (a stored change and every version deleted; `number` is null)
+    - `release_published`: `version`, `commit`, `file_count` (a draft release was published;
+      `number` is null)
+    - `deployment_status_changed`: `deployment_id`, `version`, `environment`, `from`, `to` (a
+      deployment started, with `from` null and `to` `in_progress`, or finished, with `from`
+      `in_progress` and `to` `succeeded` or `failed`; `number` is null)
 
     `actor` is null for server-made events. Otherwise it has `user_id`, `key_id` and
     `channel`, the channel of the action that recorded the event: `cli` with the API key's
@@ -78,7 +83,7 @@ defmodule GoodFlowsWeb.Schemas.ProjectEvent do
           answer_withdrawn
           task_created task_completed policy_version_created lease_acquired lease_renewed
           lease_expired lease_released merge_resolution_reported defect_recorded workflow_run_stored verify_run_stored
-          change_pushed change_deleted)
+          change_pushed change_deleted release_published deployment_status_changed)
       },
       number: %Schema{type: :integer, nullable: true, description: "Change request number"},
       data: %Schema{type: :object},

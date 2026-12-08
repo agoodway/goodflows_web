@@ -131,6 +131,18 @@ decisions:
     by: user
     why: "Accepted recommendation: tbrewer approved the plan as written in this thread."
     rejected: []
+  - id: D18
+    question: Which succeeded deployment is an environment's latest, and so its current release?
+    answer: "The succeeded deployment there that finished last (latest finished_at, ties broken by the larger id), not the one that started last."
+    by: agent
+    why: "Found while building: two deployments to one environment can overlap, and the spec said only \"latest\". The one that finished last is what the environment runs, and its finished_at is the deployed_at the response already reports."
+    rejected: [latest started_at]
+  - id: D19
+    question: What is an empty project in the "Delete an empty project" scenario?
+    answer: "A project with no recipes, test reports, workflow runs, change requests, verify runs, stored changes, releases, or deployments."
+    by: agent
+    why: "Found while building: the scenario still defined empty without releases and deployments, which the requirement text (D17) now lists as blockers, so its WHEN line now names them too."
+    rejected: []
 left_to_builder:
   - "Wording of every error a person reads, as long as each names the field or state at fault and what to do next"
   - "How each requirement is tested, as long as breaking the behavior of any Must scenario fails an automated test"

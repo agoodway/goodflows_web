@@ -194,6 +194,11 @@ defmodule GoodFlowsWeb.Router do
     get "/webhooks", WebhookController, :index
     get "/defects", DefectController, :index
     get "/calibration", CalibrationController, :show
+    get "/releases", ReleaseController, :index
+    get "/releases/:version", ReleaseController, :show
+    get "/releases/:version/files/:name", ReleaseController, :download
+    get "/deployments", DeploymentController, :index
+    get "/environments", DeploymentController, :environments
   end
 
   # Cache lookup, reserve and commit: `sk_` and `ck_` keys. The per-scope
@@ -267,6 +272,11 @@ defmodule GoodFlowsWeb.Router do
     post "/changes", StoredChangeController, :create
     post "/changes/pushes/:push_id/commit", StoredChangeController, :commit
     delete "/changes/:change_id", StoredChangeController, :delete
+    post "/releases", ReleaseController, :create
+    post "/releases/:version/publish", ReleaseController, :publish
+    delete "/releases/:version", ReleaseController, :delete
+    post "/deployments", DeploymentController, :create
+    post "/deployments/:id/status", DeploymentController, :status
 
     put "/change-requests/:number/parent", ChangeRequestController, :set_parent
     delete "/change-requests/:number/parent", ChangeRequestController, :clear_parent
@@ -345,6 +355,8 @@ defmodule GoodFlowsWeb.Router do
       live "/projects/:slug/changes", StoredChangeLive.Index, :index
       live "/projects/:slug/changes/:change_id", StoredChangeLive.Show, :show
       live "/projects/:slug/review-policy", ReviewPolicyLive.Show, :show
+      live "/projects/:slug/releases", ReleaseLive.Index, :index
+      live "/projects/:slug/releases/:version", ReleaseLive.Show, :show
       live "/how-to", HowToLive, :index
       live "/api-keys", ApiKeyLive.Index, :index
     end
@@ -352,6 +364,8 @@ defmodule GoodFlowsWeb.Router do
     get "/projects/:slug/verify-runs/:run_id/artifacts/:artifact_id",
         VerifyRunArtifactController,
         :show
+
+    get "/projects/:slug/releases/:version/files/:name", ReleaseFileController, :show
   end
 
   scope "/", GoodFlowsWeb do

@@ -17,8 +17,8 @@ Refs: G2
 `GET /api/v1/projects/:project/deployments` SHALL return the project's deployments newest first, keyset-paged, each with `id`, `version`, `environment`, `status`, `url`, `started_at` and `finished_at`, filtered exactly by optional `environment`, `version` and `status`.
 
 ### Requirement: Each environment shows its current release
-Refs: D6, D15, A3, G2
-`GET /api/v1/projects/:project/environments` SHALL list every environment the project has a deployment for, sorted by name, each with `current`: the `version`, `deployment_id` and `deployed_at` (its `finished_at`) of the environment's latest succeeded deployment, or null when none succeeded. An `in_progress` or `failed` deployment MUST NOT become `current`.
+Refs: D6, D15, D18, A3, G2
+`GET /api/v1/projects/:project/environments` SHALL list every environment the project has a deployment for, sorted by name, each with `current`: the `version`, `deployment_id` and `deployed_at` (its `finished_at`) of the environment's latest succeeded deployment, the one that finished last, or null when none succeeded. An `in_progress` or `failed` deployment MUST NOT become `current`.
 
 ### Requirement: Environments and deployment history in the dashboard
 Refs: G3

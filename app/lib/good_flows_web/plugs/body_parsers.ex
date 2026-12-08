@@ -57,12 +57,12 @@ defmodule GoodFlowsWeb.Plugs.BodyParsers do
   facts or claims, writing a review policy version, uploading, approving
   or rejecting a scenario set, uploading or committing a verify run,
   syncing a feature index, pushing a stored change or committing its
-  pending push, answering a review
+  pending push, creating a release, starting or finishing a deployment, answering a review
   item, re-applying earlier review answers, setting a parent or dependencies, retargeting, acquiring a merge
   lease, reporting a merge conflict resolution, recording a defect and registering a webhook (whose URL is a
   credential, so it never becomes request params). The state
   changes (`ready`, `draft`, `close`, `reopen`), marking a review task
-  done, a merge lease heartbeat and rotating a webhook's signing secret
+  done, a merge lease heartbeat, publishing a release and rotating a webhook's signing secret
   take no body and are left unparsed
   too, so no body is read before authentication; whatever is sent is
   ignored.
@@ -141,7 +141,15 @@ defmodule GoodFlowsWeb.Plugs.BodyParsers do
         method: "POST",
         path_info: ["api", "v1", "projects", _project, resource]
       })
-      when resource in ["verify-runs", "feature-index", "defects", "changes", "webhooks"],
+      when resource in [
+             "verify-runs",
+             "feature-index",
+             "defects",
+             "changes",
+             "webhooks",
+             "releases",
+             "deployments"
+           ],
       do: true
 
   def strict_json_route?(%Plug.Conn{
@@ -153,6 +161,18 @@ defmodule GoodFlowsWeb.Plugs.BodyParsers do
   def strict_json_route?(%Plug.Conn{
         method: "POST",
         path_info: ["api", "v1", "projects", _project, "webhooks", _id, "rotate_secret"]
+      }),
+      do: true
+
+  def strict_json_route?(%Plug.Conn{
+        method: "POST",
+        path_info: ["api", "v1", "projects", _project, "releases", _version, "publish"]
+      }),
+      do: true
+
+  def strict_json_route?(%Plug.Conn{
+        method: "POST",
+        path_info: ["api", "v1", "projects", _project, "deployments", _id, "status"]
       }),
       do: true
 
