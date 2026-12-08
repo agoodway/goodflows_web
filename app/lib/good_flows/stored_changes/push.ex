@@ -1,7 +1,9 @@
 defmodule GoodFlows.StoredChanges.Push do
   @moduledoc """
-  Validates a stored change push: a JSON body of `files` (path to file
-  text), `source` (exactly `commit`, `branch` and `dirty`) and optional
+  Validates a stored change push to the change id in the URL: a JSON body
+  of `files` (path to file text), `source` (exactly `commit`, `branch` and
+  `dirty`), `base_version` (the latest version number the writer started
+  from, `0` for none), optional `archive` (a boolean) and optional
   `artifacts`, declarations checked by `GoodFlows.StoredChanges.Artifacts`.
 
   Checks, in order, each answered `422` with errors keyed by what is at
@@ -9,7 +11,8 @@ defmodule GoodFlows.StoredChanges.Push do
 
     * the body shape: `commit` 7 to 64 lowercase hex characters or null,
       `branch` 1 to 256 bytes without control characters or null, `dirty`
-      a boolean, every file a string
+      a boolean, `base_version` a non-negative integer, `archive` a
+      boolean when given, every file a string
     * every path is `change.md`, `qa-scenarios.md`, `verification.md` or
       `specs/<capability>/spec.md` (`<capability>` one or more
       `/`-separated `[a-z0-9][a-z0-9-]*` segments), at most 512 bytes, and
@@ -19,9 +22,9 @@ defmodule GoodFlows.StoredChanges.Push do
     * every citation in `qa-scenarios.md`'s text names a declared artifact
       with its SHA-256
     * `change.md` is present with front matter `format`
-      `goodflows-change/1`, an `id` of 1 to 64 bytes matching
-      `[a-z0-9][a-z0-9-]*` and a `status` of `proposed`, `approved` or
-      `archived`
+      `goodflows-change/2`, no `status` key, and an `id` equal to the URL's
+      change id
+    * an archive push carries `verification.md`
     * `qa-scenarios.md`, when present, passes the scenario-set upload's
       front matter check with `source` `intent` and `change` equal to the
       id
@@ -49,8 +52,7 @@ defmodule GoodFlows.StoredChanges.Push do
   @spec_path Regex.compile!("\\Aspecs/#{@segment}(?:/#{@segment})*/spec\\.md\\z")
   @named_paths ~w(change.md qa-scenarios.md verification.md)
   @commit ~r/\A[0-9a-f]{7,64}\z/
-  @format "goodflows-change/1"
-  @statuses ~w(proposed approved archived)
+  @format "goodflows-change/2"
   @sizes ~w(small project)
   @doors ~w(one_way two_way)
   @max_files 100
@@ -62,7 +64,8 @@ defmodule GoodFlows.StoredChanges.Push do
   @typedoc "A validated push."
   @type t :: %{
           change_id: String.t(),
-          status: String.t(),
+          base_version: non_neg_integer(),
+          archive: boolean(),
           size: String.t() | nil,
           door: String.t() | nil,
           capabilities: [String.t()] | nil,
@@ -73,10 +76,6 @@ defmodule GoodFlows.StoredChanges.Push do
           digest: binary(),
           source: %{commit: String.t() | nil, branch: String.t() | nil, dirty: boolean()}
         }
-
-  @doc "The accepted change statuses."
-  @spec statuses() :: [String.t()]
-  def statuses, do: @statuses
 
   @doc "The most files a push may carry."
   @spec max_files() :: pos_integer()
@@ -91,20 +90,24 @@ defmodule GoodFlows.StoredChanges.Push do
   def change_id?(value),
     do: is_binary(value) and byte_size(value) in 1..64 and Regex.match?(@slug, value)
 
-  @doc "Validates a normalized push body."
-  @spec validate(term()) :: {:ok, t()} | {:error, {:invalid_body, DocumentErrors.errors()}}
-  def validate(body) do
+  @doc "Validates a normalized push body sent to the change `change_id`."
+  @spec validate(term(), String.t()) ::
+          {:ok, t()} | {:error, {:invalid_body, DocumentErrors.errors()}}
+  def validate(body, change_id) do
     with :ok <- check_shape(body),
          artifacts = Map.get(body, "artifacts", []),
-         :ok <- check_files(body["files"], artifacts),
+         archive = Map.get(body, "archive", false),
+         :ok <- check_files(body["files"], artifacts, archive),
          :ok <- check_citations(body["files"]["qa-scenarios.md"], artifacts),
-         {:ok, fields} <- read_change(body["files"]["change.md"]),
+         {:ok, fields} <- read_change(body["files"]["change.md"], change_id),
          :ok <- check_scenarios(body["files"]["qa-scenarios.md"], fields.change_id) do
       source = body["source"]
       artifacts = Artifacts.normalize(artifacts)
 
       {:ok,
        Map.merge(fields, %{
+         base_version: body["base_version"],
+         archive: archive,
          files: body["files"],
          artifacts: artifacts,
          digest: digest(body["files"], artifacts),
@@ -145,6 +148,8 @@ defmodule GoodFlows.StoredChanges.Push do
        %{
          "files" => {:fun, &files_shape/2, :files},
          "source" => source,
+         "base_version" => {:int, 0},
+         "archive" => {:optional, :boolean},
          "artifacts" => {:optional, {:fun, fn _artifacts, _path -> [] end, :artifacts}}
        }}
 
@@ -157,7 +162,7 @@ defmodule GoodFlows.StoredChanges.Push do
   defp files_shape(files, _path) when is_map(files), do: []
   defp files_shape(_files, path), do: [{path, "must be an object from path to file text"}]
 
-  defp check_files(files, artifacts) do
+  defp check_files(files, artifacts, archive) do
     path_errors = Enum.flat_map(Enum.sort(files), &file_errors/1)
 
     limit_errors =
@@ -179,6 +184,16 @@ defmodule GoodFlows.StoredChanges.Push do
       if Map.has_key?(files, "change.md"),
         do: [],
         else: [{"files.change.md", "is required; push the change directory's change.md"}]
+
+    required =
+      if archive and not Map.has_key?(files, "verification.md"),
+        do:
+          required ++
+            [
+              {"files.verification.md",
+               "is required on an archive push; record the verification before archiving"}
+            ],
+        else: required
 
     case path_errors ++ limit_errors ++ required ++ Artifacts.errors(artifacts) do
       [] -> :ok
@@ -230,10 +245,10 @@ defmodule GoodFlows.StoredChanges.Push do
 
   defp file_key(path), do: "files." <> path
 
-  defp read_change(text) do
+  defp read_change(text, change_id) do
     case FrontMatter.parse(text) do
       {:ok, front_matter} ->
-        case change_errors(front_matter) do
+        case change_errors(front_matter, change_id) do
           [] -> {:ok, fields(front_matter)}
           errors -> invalid(render(errors))
         end
@@ -243,14 +258,18 @@ defmodule GoodFlows.StoredChanges.Push do
     end
   end
 
-  defp change_errors(front_matter) do
+  defp change_errors(front_matter, change_id) do
     [
       front_matter["format"] != @format &&
         {"files.change.md.format", "must be #{@format}"},
+      Map.has_key?(front_matter, "status") &&
+        {"files.change.md.status",
+         "must not be given; the server holds the change's state, so remove status from change.md"},
       not change_id?(front_matter["id"]) &&
         {"files.change.md.id", "must be 1 to 64 bytes matching [a-z0-9][a-z0-9-]*"},
-      front_matter["status"] not in @statuses &&
-        {"files.change.md.status", "must be proposed, approved or archived"}
+      (change_id?(front_matter["id"]) and front_matter["id"] != change_id) &&
+        {"files.change.md.id",
+         "must equal the change id in the URL; push the change to its own id"}
     ]
     |> Enum.filter(& &1)
   end
@@ -258,7 +277,6 @@ defmodule GoodFlows.StoredChanges.Push do
   defp fields(front_matter) do
     %{
       change_id: front_matter["id"],
-      status: front_matter["status"],
       size: if(front_matter["size"] in @sizes, do: front_matter["size"]),
       door: if(front_matter["door"] in @doors, do: front_matter["door"]),
       capabilities: list_of(front_matter["capabilities"], &capability?/1),

@@ -10,10 +10,18 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
   folded as the run list folds called runs, each saying how many runs it
   called (design D6).
 
-  The Changes card, between them, counts the stored changes whose latest
-  status is `proposed` and `approved` and lists the 5 most recently
-  pushed of them; a project with no stored change shows how to push one,
-  and one whose changes are all archived says that no change is active.
+  The Changes card, between them, counts the stored changes in
+  `backlog`, `ready_for_human` and `ready_for_agent` and lists the 5 most
+  recently pushed or created of them, each with its title, state and
+  latest version or that it has no content yet; a project with no stored
+  change shows how to create and push one, and one with none in those
+  states says that no change waits to be built.
+
+  The Environments card lists every environment the project has a
+  deployment for, with its current release (latest succeeded deployment)
+  and when it was deployed, or none when no deployment there succeeded.
+
+  The header links to the project's Releases and review policy.
 
   The cards reload 500 ms after a run of the project is stored
   (`GoodFlows.WorkflowRuns.topic/1`) or a project event is recorded
@@ -24,10 +32,12 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
   alias GoodFlowsWeb.Breadcrumbs
 
   import GoodFlowsWeb.ChangeRequestComponents
+  import GoodFlowsWeb.ReleaseComponents, only: [environment_dom_id: 1]
   import GoodFlowsWeb.StoredChangeComponents
   import GoodFlowsWeb.WorkflowRunComponents
 
   alias GoodFlows.ChangeRequests
+  alias GoodFlows.Deployments
   alias GoodFlows.ProjectEvents
   alias GoodFlows.Projects
   alias GoodFlows.StoredChanges
@@ -88,8 +98,9 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
       children: children,
       counts: ChangeRequests.verdict_counts(project),
       change_requests: ChangeRequests.recent_active(project, @recent),
-      change_counts: StoredChanges.status_counts(project),
-      active_changes: active_changes(project)
+      change_counts: StoredChanges.state_counts(project),
+      active_changes: active_changes(project),
+      environments: Deployments.environments(project)
     )
   end
 
@@ -103,6 +114,17 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
           Default branch <code id="project-default-branch">{@project.default_branch}</code>
         </:subtitle>
         <:actions>
+          <.button
+            id="releases-link"
+            variant="outline"
+            size="sm"
+            icon="hero-archive-box"
+            navigate={
+              ~p"/dashboard/accounts/#{@current_account.slug}/projects/#{@project.slug}/releases"
+            }
+          >
+            Releases
+          </.button>
           <.button
             id="review-policy-link"
             variant="outline"
@@ -179,9 +201,9 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
         <%= if @change_counts |> Map.values() |> Enum.sum() == 0 do %>
           <.push_empty_state id="changes-card-empty" account={@current_account} />
         <% else %>
-          <dl id="change-counts" class="grid grid-cols-2 gap-3">
+          <dl id="change-counts" class="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div
-              :for={status <- ~w(proposed approved)}
+              :for={status <- ~w(backlog ready_for_human ready_for_agent)}
               id={"changes-count-#{status}"}
               class="rounded-sm border border-base-300 p-3"
             >
@@ -190,7 +212,7 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
             </div>
           </dl>
           <p :if={@active_changes == []} id="no-active-changes" class="mt-4 text-sm text-muted">
-            No change is active: every stored change is archived.
+            No change waits to be built: none is in Backlog, Ready for human or Ready for agent.
           </p>
           <ul :if={@active_changes != []} id="active-changes" class="mt-4 list-table">
             <li
@@ -208,15 +230,66 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
                 >
                   {change.change_id}
                 </.link>
-                <span class="font-mono text-xs text-muted">v{change.latest_version}</span>
+                <span :if={change.latest_version} class="font-mono text-xs text-muted">
+                  v{change.latest_version}
+                </span>
+                <span :if={!change.latest_version} class="text-xs text-muted">No content yet</span>
+                <span class="basis-full break-words text-sm">{change.title}</span>
               </span>
               <span class="flex flex-col items-end gap-1">
-                <.change_status_badge status={change.status} />
-                <span class="font-mono text-xs text-muted">{format_time(change.last_pushed_at)}</span>
+                <.change_status_badge status={change.state} />
+                <span class="font-mono text-xs text-muted">{format_time(change.listed_at)}</span>
               </span>
             </li>
           </ul>
         <% end %>
+      </.panel>
+
+      <.panel id="environments-card" title="Environments" icon="hero-rocket-launch">
+        <p :if={@environments == []} id="environments-empty" class="text-sm text-muted">
+          No deployment recorded yet. A deploy script records one with <code>POST /api/v1/projects/{@project.slug}/deployments</code>.
+        </p>
+        <ul :if={@environments != []} id="environments" class="list-table">
+          <li
+            :for={env <- @environments}
+            id={"environment-#{environment_dom_id(env.name)}"}
+            class="run-row grid-cols-[1fr_auto] items-center"
+          >
+            <span
+              id={"environment-name-#{environment_dom_id(env.name)}"}
+              class="min-w-0 break-all font-mono text-sm font-medium"
+            >
+              {env.name}
+            </span>
+            <span class="flex flex-col items-end gap-1">
+              <%= if env.current do %>
+                <.link
+                  id={"environment-version-#{environment_dom_id(env.name)}"}
+                  navigate={
+                    ~p"/dashboard/accounts/#{@current_account.slug}/projects/#{@project.slug}/releases/#{env.current.version}"
+                  }
+                  class="font-mono text-sm hover:underline"
+                >
+                  {env.current.version}
+                </.link>
+                <span
+                  id={"environment-deployed-at-#{environment_dom_id(env.name)}"}
+                  class="font-mono text-xs text-muted"
+                >
+                  {format_time(env.current.deployed_at)}
+                </span>
+              <% else %>
+                <span
+                  id={"environment-version-#{environment_dom_id(env.name)}"}
+                  class="text-sm text-muted"
+                >
+                  None
+                </span>
+                <span class="text-xs text-muted">No deployment here succeeded</span>
+              <% end %>
+            </span>
+          </li>
+        </ul>
       </.panel>
 
       <.panel id="runs-card" title="Runs" icon="hero-play-circle">
@@ -313,7 +386,9 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
 
   defp active_changes(project) do
     {:ok, %{changes: changes}} =
-      StoredChanges.list(project, %{"limit" => @recent}, statuses: ~w(proposed approved))
+      StoredChanges.list(project, %{"limit" => @recent},
+        states: ~w(backlog ready_for_human ready_for_agent)
+      )
 
     changes
   end

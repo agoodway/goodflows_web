@@ -2,7 +2,7 @@ defmodule GoodFlows.Projects.Project do
   @moduledoc """
   An account-owned project addressed by its `slug`. A project groups the
   account's Spry recipes, uploaded test reports, stored workflow runs,
-  change requests and verify runs; recipe names are unique within a
+  change requests, verify runs, stored changes, releases and deployments; recipe names are unique within a
   project, and its cache entries, cache keys, review policy versions,
   feature index versions and events are deleted with it.
 
@@ -47,6 +47,8 @@ defmodule GoodFlows.Projects.Project do
     has_many :change_requests, ChangeRequest
     has_many :verify_runs, VerifyRun
     has_many :stored_changes, GoodFlows.StoredChanges.Change
+    has_many :releases, GoodFlows.Releases.Release
+    has_many :deployments, GoodFlows.Deployments.Deployment
 
     timestamps(type: :utc_datetime_usec)
   end
@@ -117,5 +119,7 @@ defmodule GoodFlows.Projects.Project do
     |> no_assoc_constraint(:change_requests, name: :change_requests_project_id_fkey)
     |> no_assoc_constraint(:verify_runs, name: :verify_runs_project_id_fkey)
     |> no_assoc_constraint(:stored_changes, name: :stored_changes_project_id_fkey)
+    |> no_assoc_constraint(:releases, name: :releases_project_id_fkey)
+    |> no_assoc_constraint(:deployments, name: :deployments_project_id_fkey)
   end
 end

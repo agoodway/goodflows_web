@@ -2,13 +2,15 @@ defmodule GoodFlowsWeb.Schemas.StoredChangeListResponse do
   @moduledoc "OpenAPI schema: one page of a project's stored changes."
   require OpenApiSpex
 
-  alias GoodFlowsWeb.Schemas.StoredChangeLink
+  alias GoodFlowsWeb.Schemas.{StoredChangeLink, StoredChangeState}
   alias OpenApiSpex.Schema
 
   OpenApiSpex.schema(%{
     title: "StoredChangeListResponse",
     description:
-      "Stored changes by latest version, newest latest push first, ties by id. " <>
+      "Stored changes newest first by latest push time, or creation time for a change with " <>
+        "no version, ties by id. The latest version's fields are null for a change with no " <>
+        "version. " <>
         "A change pushed again while a client pages may be missed or repeated; follow the " <>
         "project event feed for live updates.",
     type: :object,
@@ -18,17 +20,24 @@ defmodule GoodFlowsWeb.Schemas.StoredChangeListResponse do
         type: :array,
         items: %Schema{
           type: :object,
-          required: ~w(change_id version status size door capabilities depends_on last_pushed_at
-               change_requests)a,
+          required: ~w(change_id state title approved_version version size door capabilities
+               depends_on last_pushed_at change_requests)a,
           properties: %{
             change_id: %Schema{type: :string},
-            version: %Schema{type: :integer, minimum: 1, description: "The latest version"},
-            status: %Schema{type: :string, enum: ~w(proposed approved archived)},
+            state: StoredChangeState,
+            title: %Schema{type: :string},
+            approved_version: %Schema{type: :integer, minimum: 1, nullable: true},
+            version: %Schema{
+              type: :integer,
+              minimum: 1,
+              nullable: true,
+              description: "The latest version"
+            },
             size: %Schema{type: :string, nullable: true},
             door: %Schema{type: :string, nullable: true},
             capabilities: %Schema{type: :array, items: %Schema{type: :string}, nullable: true},
             depends_on: %Schema{type: :array, items: %Schema{type: :string}, nullable: true},
-            last_pushed_at: %Schema{type: :string, format: :"date-time"},
+            last_pushed_at: %Schema{type: :string, format: :"date-time", nullable: true},
             change_requests: %Schema{
               type: :array,
               items: StoredChangeLink,

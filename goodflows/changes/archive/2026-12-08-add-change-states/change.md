@@ -1,10 +1,10 @@
 ---
 format: goodflows-change/1
 id: add-change-states
-status: approved
+status: archived
 size: project
 door: one_way
-capabilities: [stored-changes, change-artifacts, qa-scenario-sets, project-events, stored-changes-dashboard]
+capabilities: [stored-changes, change-artifacts, qa-scenario-sets, project-events, stored-changes-dashboard, change-request-dashboard]
 depends_on: []
 goals:
   - {id: G1, text: "The server owns each stored change's state, from Backlog to Done, and a person or agent moves it there"}
@@ -291,6 +291,42 @@ decisions:
     by: agent
     why: "Scenario 13 is the only Must for the migration, the skill lives in this repository, and no other change owns it"
     rejected: ["demote scenario 13 to Should"]
+  - id: D47
+    question: What does a commit of a pending archive push answer when its qa-scenarios.md no longer equals the approved version's?
+    answer: "422 on files.qa-scenarios.md, as the same push answers when it arrives, storing nothing; the pending push stays pending, as a commit refused for missing uploads does"
+    by: agent
+    why: "Found while building: D16 lists only the 409s that end a pending push, and D30 makes this check a 422 on the file, so the requirement was silent on what the commit does when the approval changed between push and commit"
+    rejected: ["end the pending push with the 422"]
+  - id: D48
+    question: For an intent set approved from an archived version, whose push does other_member compare the mover with?
+    answer: "The membership that pushed the version the approving move named, as for the move itself, not the membership that made the archive push"
+    by: agent
+    why: "Found while building: in the archived-version path the requirement's \"approved version\" read as the archive push's version, whose pusher is usually the build's key, often the mover's own under D27, so other_member would refuse every such approval and defeat G2; D5 and D33 compare with the pusher of the version being approved"
+    rejected: ["compare with the archive push's pusher"]
+  - id: D49
+    question: Which move bodies are malformed?
+    answer: "A move body is exactly to, an optional version that is a positive integer, and an optional note. Any other key, a null version or note, or a version of 0 is 422 on the body"
+    by: user
+    why: "Confirmed by tbrewer (Q5): the move body is exactly to, an optional positive-integer version and an optional note"
+    rejected: ["accept version 0 on a change with no version"]
+  - id: D50
+    question: Does the migration drop the old status columns?
+    answer: "The migration keeps stored_changes.status and stored_change_versions.status, nullable and unused by the new code, and a later migration drops them"
+    by: user
+    why: "Accepted recommendation (Q1): Fly runs the migration while the old release serves, and a rollback must work on the migrated schema; dropping the columns now 500s every stored-change read on the old release"
+    rejected: ["drop the status columns in this migration"]
+  - id: D51
+    question: Whom does the change request page name for an intent set approved with the change?
+    answer: "The member who made the approving move (the move into Ready for agent), labelled \"moved to Ready for agent by\", not the member who pushed the version, with the change id and version; without a change id or version it still names the member who made the approving move"
+    by: user
+    why: "Accepted recommendation (Q2)"
+    rejected: ["keep naming the member who pushed the version"]
+  - id: D52
+    question: What does a repeated commit of a committed pending push answer?
+    answer: "That commit's status, version and replaced_version, carrying the change's current state and approved_version, and nothing new is stored; a commit after a resend that stored the version answers the same way"
+    by: user
+    why: "Accepted recommendation (Q3)"
+    rejected: ["store the first answer's state and approved_version with the pending push and return them"]
 links:
   threads: ["https://ampcode.com/threads/T-01a247d3-57a7-72de-aed3-6517c67221e3"]
 left_to_builder:

@@ -73,41 +73,106 @@ defmodule GoodFlows.StoredChangesConcurrencyTest do
     receive do: (:go -> unboxed(fn -> fun.(i) end))
   end
 
-  defp body(id, text) do
+  defp body(id, text, base \\ 0) do
     %{
       "files" => %{
-        "change.md" =>
-          "---\nformat: goodflows-change/1\nid: #{id}\nstatus: proposed\n---\n#{text}\n"
+        "change.md" => "---\nformat: goodflows-change/2\nid: #{id}\n---\n#{text}\n",
+        "qa-scenarios.md" =>
+          "---\nformat: qa-scenarios/2\nsource: intent\nchange: \"#{id}\"\nspecs: uncommitted\n" <>
+            "review: null\nscenarios:\n  - id: 1\n    name: \"Log in\"\n    priority: must\n---\n"
       },
-      "source" => %{"commit" => nil, "branch" => nil, "dirty" => true}
+      "source" => %{"commit" => nil, "branch" => nil, "dirty" => true},
+      "base_version" => base
     }
   end
 
-  test "concurrent pushes each get their own consecutive version", ctx do
-    results = race(10, &StoredChanges.push(ctx.project, ctx.api_key, body("add-login", "#{&1}")))
+  defp create!(ctx, id \\ "add-login") do
+    {:ok, _change} =
+      unboxed(fn ->
+        StoredChanges.create(ctx.project, ctx.api_key, %{"id" => id, "title" => id})
+      end)
+  end
 
-    assert Enum.all?(results, &match?({:ok, :created, _version, _replaced}, &1))
+  defp push(ctx, body), do: StoredChanges.push(ctx.project, ctx.api_key, "add-login", body)
+
+  test "scenario 3: concurrent pushes from one base store one version", ctx do
+    create!(ctx)
+    {:ok, :created, _v1, nil} = unboxed(fn -> push(ctx, body("add-login", "v1")) end)
+
+    results = race(10, &push(ctx, body("add-login", "#{&1}", 1)))
+
+    assert [{:ok, :created, winner, 1}] =
+             Enum.filter(results, &match?({:ok, :created, _version, _replaced}, &1))
+
+    assert Enum.count(results, &match?({:error, {:version_conflict, %Version{version: 2}}}, &1)) ==
+             9
 
     versions =
       unboxed(fn ->
         Repo.all(from v in Version, order_by: v.version, select: {v.version, v.files})
       end)
 
-    assert Enum.map(versions, &elem(&1, 0)) == Enum.to_list(1..10)
-
-    texts = versions |> Enum.map(fn {_n, files} -> files["change.md"] end) |> Enum.sort()
-
-    assert texts ==
-             1..10 |> Enum.map(&body("add-login", "#{&1}")["files"]["change.md"]) |> Enum.sort()
-
-    replaced =
-      for {:ok, :created, _v, number} <- results, number != nil, do: number
-
-    assert Enum.count(results, &match?({:ok, :created, _v, nil}, &1)) == 1
-    assert Enum.sort(replaced) == Enum.to_list(1..9)
+    assert [{1, _}, {2, files}] = versions
+    assert files == winner.files
   end
 
-  test "concurrent commits of pending pushes keep consecutive versions", ctx do
+  test "an approving move that commits after a push of a newer version is a conflict", ctx do
+    create!(ctx)
+    {:ok, :created, _v1, nil} = unboxed(fn -> push(ctx, body("add-login", "v1")) end)
+
+    lock = hold(fn -> ChangeRequests.lock_change_id(ctx.project.id, "add-login") end)
+    pushed = start(fn -> push(ctx, body("add-login", "v2", 1)) end)
+    assert blocked?(pushed)
+
+    moved =
+      start(fn ->
+        StoredChanges.move(ctx.project, ctx.api_key, "add-login", %{
+          "to" => "ready_for_agent",
+          "version" => 1
+        })
+      end)
+
+    assert blocked?(moved)
+    release(lock)
+
+    assert {:ok, :created, %Version{version: 2}, 1} = Task.await(elem(pushed, 0), 15_000)
+    assert {:error, {:version_conflict, 2}} = Task.await(elem(moved, 0), 15_000)
+
+    change = unboxed(fn -> Repo.get_by!(Change, project_id: ctx.project.id) end)
+    assert {change.state, change.approved_version} == {"backlog", nil}
+  end
+
+  test "a push that commits after an approving move sends the change to ready_for_human", ctx do
+    create!(ctx)
+    {:ok, :created, _v1, nil} = unboxed(fn -> push(ctx, body("add-login", "v1")) end)
+
+    lock = hold(fn -> ChangeRequests.lock_change_id(ctx.project.id, "add-login") end)
+
+    moved =
+      start(fn ->
+        StoredChanges.move(ctx.project, ctx.api_key, "add-login", %{
+          "to" => "ready_for_agent",
+          "version" => 1
+        })
+      end)
+
+    assert blocked?(moved)
+    pushed = start(fn -> push(ctx, body("add-login", "v2", 1)) end)
+    assert blocked?(pushed)
+    release(lock)
+
+    assert {:ok, %Change{state: "ready_for_agent", approved_version: 1}} =
+             Task.await(elem(moved, 0), 15_000)
+
+    assert {:ok, :created, %Version{version: 2}, 1} = Task.await(elem(pushed, 0), 15_000)
+
+    change = unboxed(fn -> Repo.get_by!(Change, project_id: ctx.project.id) end)
+    assert {change.state, change.approved_version} == {"ready_for_human", nil}
+  end
+
+  test "concurrent commits of pending pushes from one base store one version", ctx do
+    create!(ctx)
+
     pending =
       for i <- 1..5 do
         bytes = "artifact #{i}"
@@ -123,7 +188,7 @@ defmodule GoodFlows.StoredChangesConcurrencyTest do
         push = Map.put(body("add-login", "same text"), "artifacts", [artifact])
 
         {:ok, :pending, %{push_id: push_id, uploads: [upload]}} =
-          unboxed(fn -> StoredChanges.push(ctx.project, ctx.api_key, push) end)
+          unboxed(fn -> push(ctx, push) end)
 
         :ok = Fake.put(upload.url, upload.headers, bytes)
         push_id
@@ -132,15 +197,22 @@ defmodule GoodFlows.StoredChangesConcurrencyTest do
     results =
       race(5, fn i -> StoredChanges.commit(ctx.project, ctx.api_key, Enum.at(pending, i - 1)) end)
 
-    assert Enum.all?(results, &match?({:ok, :created, _version, _replaced}, &1))
+    assert [{:ok, :created, %Version{version: 1}, nil}] =
+             Enum.filter(results, &match?({:ok, :created, _version, _replaced}, &1))
+
+    assert Enum.count(results, &match?({:error, {:version_conflict, %Version{version: 1}}}, &1)) ==
+             4
 
     numbers =
       unboxed(fn -> Repo.all(from v in Version, order_by: v.version, select: v.version) end)
 
-    assert numbers == Enum.to_list(1..5)
-    replaced = for {:ok, :created, _v, number} <- results, do: number
-    assert Enum.count(replaced, &is_nil/1) == 1
-    assert replaced |> Enum.reject(&is_nil/1) |> Enum.sort() == [1, 2, 3, 4]
+    assert numbers == [1]
+
+    ended =
+      for {{:error, _conflict}, push_id} <- Enum.zip(results, pending),
+          do: unboxed(fn -> StoredChanges.commit(ctx.project, ctx.api_key, push_id) end)
+
+    assert Enum.all?(ended, &(&1 == {:error, :not_found}))
   end
 
   # Each racer reports its backend pid, so the test can wait until
@@ -205,8 +277,8 @@ defmodule GoodFlows.StoredChangesConcurrencyTest do
   end
 
   test "a change request open waits for a delete that has checked the links", ctx do
-    {:ok, :created, _version, nil} =
-      unboxed(fn -> StoredChanges.push(ctx.project, ctx.api_key, body("add-login", "v1")) end)
+    create!(ctx)
+    {:ok, :created, _version, nil} = unboxed(fn -> push(ctx, body("add-login", "v1")) end)
 
     # A row lock stops the delete after its link check, before it commits.
     row =
@@ -231,8 +303,8 @@ defmodule GoodFlows.StoredChangesConcurrencyTest do
   end
 
   test "a change request committed before the delete commits makes it 409", ctx do
-    {:ok, :created, _version, nil} =
-      unboxed(fn -> StoredChanges.push(ctx.project, ctx.api_key, body("add-login", "v1")) end)
+    create!(ctx)
+    {:ok, :created, _version, nil} = unboxed(fn -> push(ctx, body("add-login", "v1")) end)
 
     # Postgres grants a held advisory lock to its waiters in queue order,
     # so the open, queued first, commits before the delete runs.

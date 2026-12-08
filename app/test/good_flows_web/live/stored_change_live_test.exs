@@ -12,8 +12,7 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
   alias GoodFlows.ProjectEvents
   alias GoodFlows.Repo
   alias GoodFlows.StoredChanges
-  alias GoodFlows.StoredChanges.Files
-  alias GoodFlows.StoredChanges.Version
+  alias GoodFlows.StoredChanges.{Change, Files, Version}
 
   setup :register_and_log_in_user
 
@@ -37,9 +36,8 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
   defp change_md(id, opts) do
     fields =
       [
-        {"format", "goodflows-change/1"},
+        {"format", "goodflows-change/2"},
         {"id", id},
-        {"status", Keyword.get(opts, :status, "proposed")},
         {"size", Keyword.get(opts, :size, "small")},
         {"door", Keyword.get(opts, :door, "two_way")},
         {"capabilities", Keyword.get(opts, :capabilities, ["auth"])},
@@ -89,10 +87,53 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
 
     project = Keyword.get(opts, :project, ctx.project)
 
+    case StoredChanges.create(project, ctx.key, %{"id" => id, "title" => id}) do
+      {:ok, _change} -> :ok
+      {:error, {:change_exists, _change}} -> :ok
+    end
+
+    {:ok, %{change: change}} = StoredChanges.get(project, id)
+
     {:ok, :created, version, _replaced} =
-      StoredChanges.push(project, ctx.key, %{"files" => files, "source" => source})
+      StoredChanges.push(project, ctx.key, id, %{
+        "files" => files,
+        "source" => source,
+        "base_version" => change.latest_version || 0
+      })
+
+    mark!(version, Keyword.get(opts, :status, "proposed"))
+  end
+
+  # The old change.md statuses as the server's state: approved is an
+  # approval of this version in ready_for_agent, archived an archived
+  # version of a done change.
+  defp mark!(version, "proposed"), do: version
+
+  defp mark!(version, "approved") do
+    Repo.update_all(from(c in Change, where: c.id == ^version.stored_change_id),
+      set: [state: "ready_for_agent", approved_version: version.version]
+    )
 
     version
+  end
+
+  defp mark!(version, "archived") do
+    Repo.update_all(from(c in Change, where: c.id == ^version.stored_change_id),
+      set: [state: "done"]
+    )
+
+    Repo.update_all(from(v in Version, where: v.id == ^version.id),
+      set: [archived: true]
+    )
+
+    version
+  end
+
+  defp set_state!(ctx, id, state) do
+    Repo.update_all(
+      from(c in Change, where: c.project_id == ^ctx.project.id and c.change_id == ^id),
+      set: [state: state]
+    )
   end
 
   defp cr!(ctx, change_id, state \\ "open") do
@@ -195,12 +236,12 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
       assert row_ids(list_view) == ["add-login", "base"]
       {:ok, show_view, _html} = live(ctx.conn, beta_show)
       assert has_element?(show_view, "#change-id", "add-login")
-      {:ok, archived_view, _html} = live(ctx.conn, beta_list <> "?status=archived")
+      {:ok, archived_view, _html} = live(ctx.conn, beta_list <> "?state=done")
       assert has_element?(archived_view, "#changes-filter-empty")
 
       for {html, expected} <- [
             {render(list_view), [beta_show, "#{beta_list}/base", beta_cr]},
-            {render(archived_view), ["#{beta_list}?status=all"]},
+            {render(archived_view), ["#{beta_list}?state=all"]},
             {render(show_view),
              [
                beta_list,
@@ -336,32 +377,95 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
   end
 
   describe "list (scenarios 4, 5, 6, 7)" do
-    test "defaults to active changes, newest push first, and filters by URL", ctx do
+    test "defaults to open changes, newest first, and filters by ?state= (QA 16)", ctx do
       store!(ctx, "a", status: "archived")
       store!(ctx, "b", status: "approved")
       store!(ctx, "c", status: "proposed")
+      store!(ctx, "d", status: "proposed")
+      set_state!(ctx, "d", "abandoned")
+
+      for state <- ~w(ready_for_human in_progress in_review) do
+        id = String.replace(state, "_", "-")
+        store!(ctx, id)
+        set_state!(ctx, id, state)
+      end
+
+      {:ok, empty_one} =
+        StoredChanges.create(ctx.project, ctx.key, %{"id" => "empty-one", "title" => "Empty"})
+
+      assert empty_one.state == "backlog"
+
+      open = ~w(empty-one in-review in-progress ready-for-human c b)
 
       {:ok, view, _html} = live(ctx.conn, list_path(ctx))
-      assert row_ids(view) == ["c", "b"]
+      assert row_ids(view) == open
 
       assert has_element?(
                view,
-               ~s(#filter-chip-status [data-selected="active"][aria-selected="true"])
+               ~s(#filter-chip-state [data-selected="open"][aria-selected="true"])
              )
 
-      {:ok, view, _html} = live(ctx.conn, list_path(ctx, "?status=archived"))
+      {:ok, view, _html} = live(ctx.conn, list_path(ctx, "?state=done"))
       assert row_ids(view) == ["a"]
 
-      {:ok, view, _html} = live(ctx.conn, list_path(ctx, "?status=all"))
-      assert row_ids(view) == ["c", "b", "a"]
+      {:ok, view, _html} = live(ctx.conn, list_path(ctx, "?state=abandoned"))
+      assert row_ids(view) == ["d"]
 
-      {:ok, view, _html} = live(ctx.conn, list_path(ctx, "?status=bogus"))
-      assert row_ids(view) == ["c", "b"]
+      {:ok, view, _html} = live(ctx.conn, list_path(ctx, "?state=all"))
 
-      assert has_element?(
-               view,
-               ~s(#filter-chip-status [data-selected="active"][aria-selected="true"])
-             )
+      assert row_ids(view) == [
+               "empty-one",
+               "in-review",
+               "in-progress",
+               "ready-for-human",
+               "d",
+               "c",
+               "b",
+               "a"
+             ]
+
+      for bogus <- ["?state=bogus", "?state=backlog", "?status=archived"] do
+        {:ok, view, _html} = live(ctx.conn, list_path(ctx, bogus))
+        assert row_ids(view) == open
+
+        assert has_element?(
+                 view,
+                 ~s(#filter-chip-state [data-selected="open"][aria-selected="true"])
+               )
+      end
+    end
+
+    test "picking a filter puts it in the URL as ?state= (QA 16)", ctx do
+      store!(ctx, "c")
+      {:ok, view, _html} = live(ctx.conn, list_path(ctx))
+
+      send(view.pid, {:livefilter, :updated, %{"state" => "abandoned"}})
+      assert_patch(view, list_path(ctx, "?state=abandoned"))
+      assert has_element?(view, "#changes-filter-empty", "Abandoned")
+    end
+
+    test "rows show the escaped title and state; a change with no version says so (QA 16)",
+         ctx do
+      store!(ctx, "add-login")
+      set_state!(ctx, "add-login", "ready_for_human")
+
+      {:ok, _change} =
+        StoredChanges.create(ctx.project, ctx.key, %{
+          "id" => "html-title",
+          "title" => "<b>bold</b>"
+        })
+
+      {:ok, view, _html} = live(ctx.conn, list_path(ctx))
+
+      assert has_element?(view, "#change-title-add-login", "add-login")
+      assert has_element?(view, "#change-state-add-login", "Ready for human")
+      assert has_element?(view, "#change-version-add-login", "1")
+
+      assert has_element?(view, "#change-title-html-title", "<b>bold</b>")
+      refute has_element?(view, "#change-title-html-title b")
+      assert has_element?(view, "#change-state-html-title", "Backlog")
+      assert has_element?(view, "#change-version-html-title", "No content yet")
+      assert has_element?(view, "#change-link-html-title[href='#{show_path(ctx, "html-title")}']")
     end
 
     test "Load more shows the 51st change", ctx do
@@ -383,7 +487,7 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
       {:ok, view, _html} = live(ctx.conn, list_path(ctx))
       row = "#changes-row-add-login"
 
-      assert has_element?(view, "#{row} #change-status-add-login", "Proposed")
+      assert has_element?(view, "#{row} #change-state-add-login", "Backlog")
       assert has_element?(view, "#{row} #change-size-add-login .font-mono", "small")
       assert has_element?(view, "#{row} #change-door-add-login .font-mono", "two_way")
       assert has_element?(view, "#{row} #change-capabilities-add-login", "auth")
@@ -431,20 +535,165 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
       end
     end
 
-    test "an empty project explains goodflows change push", ctx do
+    test "an empty project explains creating through the API, naming no release (QA 16)", ctx do
       {:ok, view, _html} = live(ctx.conn, list_path(ctx))
 
-      assert has_element?(view, "#changes-empty", "goodflows change push")
-      assert has_element?(view, "#changes-empty", "newer than 0.10.0")
+      assert has_element?(view, "#changes-empty", "POST /changes")
+      assert has_element?(view, "#changes-empty", "push")
+      refute has_element?(view, "#changes-empty", "release")
+      refute render(view) =~ "0.10.0"
       refute has_element?(view, "#changes-filter-empty")
     end
 
-    test "a filter that matches nothing names the filter", ctx do
+    test "a filter that matches nothing names the filter (QA 16)", ctx do
       store!(ctx, "add-login")
-      {:ok, view, _html} = live(ctx.conn, list_path(ctx, "?status=archived"))
 
-      assert has_element?(view, "#changes-filter-empty", "archived")
-      refute has_element?(view, "#changes-empty")
+      for {query, name} <- [{"?state=done", "Done"}, {"?state=abandoned", "Abandoned"}] do
+        {:ok, view, _html} = live(ctx.conn, list_path(ctx, query))
+
+        assert has_element?(view, "#changes-filter-empty", name)
+        refute has_element?(view, "#changes-empty")
+      end
+    end
+  end
+
+  describe "state, title and the standing approval (add-change-states QA 17)" do
+    setup ctx do
+      {mover_key, _token} = api_key_fixture(ctx.member, %{type: :private})
+      %{mover_key: mover_key}
+    end
+
+    defp approve!(ctx, id, version) do
+      {:ok, change} =
+        StoredChanges.move(ctx.project, ctx.mover_key, id, %{
+          "to" => "ready_for_agent",
+          "version" => version
+        })
+
+      change
+    end
+
+    test "an approved change shows its title, state and the approving move", ctx do
+      store!(ctx, "approve-me", files: %{"qa-scenarios.md" => qa_md("approve-me")})
+      approve!(ctx, "approve-me", 1)
+
+      [move] =
+        Repo.all(
+          from(t in GoodFlows.StoredChanges.Transition,
+            where: t.to_state == "ready_for_agent" and t.version == 1
+          )
+        )
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, "approve-me"))
+
+      assert has_element?(view, "#change-title", "approve-me")
+      assert has_element?(view, "#change-state", "Ready for agent")
+      assert has_element?(view, "#change-approval-version", "1")
+      assert has_element?(view, "#change-approval-mover", ctx.user.email)
+      refute has_element?(view, "#change-approval-mover", "pusher@example.com")
+
+      assert has_element?(
+               view,
+               "#change-approval-at",
+               Calendar.strftime(move.inserted_at, "%Y-%m-%d %H:%M UTC")
+             )
+
+      refute has_element?(view, "#no-approval")
+      assert has_element?(view, "#change-version-approved", "Yes")
+      assert has_element?(view, "#change-version-archived", "No")
+      assert has_element?(view, "#history-1 [data-role=approved]")
+    end
+
+    test "a change with no standing approval says so and History marks none", ctx do
+      store!(ctx, "policy-one", files: %{"qa-scenarios.md" => qa_md("policy-one")})
+      approve!(ctx, "policy-one", 1)
+
+      {:ok, _change} =
+        StoredChanges.move(ctx.project, ctx.mover_key, "policy-one", %{"to" => "ready_for_human"})
+
+      store!(ctx, "policy-one", body: "two\n", files: %{"qa-scenarios.md" => qa_md("policy-one")})
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, "policy-one"))
+
+      assert has_element?(view, "#change-state", "Ready for human")
+      assert has_element?(view, "#no-approval", "No approval stands")
+      refute has_element?(view, "#change-approval-version")
+      refute has_element?(view, "#history [data-role=approved]")
+      assert has_element?(view, "#change-version-approved", "No")
+    end
+
+    test "an archived version is marked archived on the page and in History", ctx do
+      store!(ctx, "shipped", status: "archived")
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, "shipped"))
+
+      assert has_element?(view, "#change-state", "Done")
+      assert has_element?(view, "#change-version-archived", "Yes")
+      assert has_element?(view, "#history-1 [data-role=archived]")
+      refute has_element?(view, "#history-1 [data-role=approved]")
+    end
+
+    test "a change with no content shows its id, literal title and state, and no files or History",
+         ctx do
+      {:ok, _change} =
+        StoredChanges.create(ctx.project, ctx.key, %{
+          "id" => "html-title",
+          "title" => "<b>bold</b>"
+        })
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, "html-title"))
+
+      assert has_element?(view, "#change-id", "html-title")
+      assert has_element?(view, "#change-title", "<b>bold</b>")
+      refute has_element?(view, "#change-title b")
+      assert has_element?(view, "#change-state", "Backlog")
+      assert has_element?(view, "#no-content", "no content yet")
+      assert has_element?(view, "#no-approval")
+      refute has_element?(view, "#files-panel")
+      refute has_element?(view, "#history-panel")
+      refute has_element?(view, "#version-panel")
+      refute has_element?(view, "#version-changes-panel")
+    end
+
+    test "a change with no content opened with ?version=1 redirects to the list", ctx do
+      {:ok, _change} =
+        StoredChanges.create(ctx.project, ctx.key, %{"id" => "html-title", "title" => "Title"})
+
+      assert {:error, {:live_redirect, %{to: to, flash: %{"error" => error}}}} =
+               live(ctx.conn, show_path(ctx, "html-title", "?version=1"))
+
+      assert to == list_path(ctx)
+      assert error =~ "no content yet"
+    end
+
+    test "the first push to a change with no content shows its version on refresh", ctx do
+      {:ok, _change} =
+        StoredChanges.create(ctx.project, ctx.key, %{"id" => "add-login", "title" => "Log in"})
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, "add-login"))
+      assert has_element?(view, "#no-content")
+
+      store!(ctx, "add-login")
+      project_event(view, ctx)
+
+      refute has_element?(view, "#no-content")
+      assert has_element?(view, "#change-version", "1")
+      assert has_element?(view, "#history-1")
+    end
+
+    test "a change with no content deleted and created again redirects as deleted", ctx do
+      {:ok, _change} =
+        StoredChanges.create(ctx.project, ctx.key, %{"id" => "html-title", "title" => "Title"})
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, "html-title"))
+
+      :ok = StoredChanges.delete(ctx.project, ctx.key, "html-title")
+
+      {:ok, _change} =
+        StoredChanges.create(ctx.project, ctx.key, %{"id" => "html-title", "title" => "Title"})
+
+      {path, flash} = project_event_redirect(view, ctx)
+      assert path == list_path(ctx)
+      assert flash["error"] =~ "deleted"
     end
   end
 
@@ -465,7 +714,9 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
 
       assert has_element?(view, "#change-id", "add-login")
       assert has_element?(view, "#change-version", "1")
-      assert has_element?(view, "#change-status", "Proposed")
+      assert has_element?(view, "#change-state", "Backlog")
+      assert has_element?(view, "#change-version-archived", "No")
+      assert has_element?(view, "#change-version-approved", "No")
       assert has_element?(view, "#change-size .font-mono", "project")
       assert has_element?(view, "#change-door .font-mono", "one_way")
       assert has_element?(view, "#change-capabilities", "auth/session")
@@ -707,7 +958,7 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
 
       {:ok, view, _html} = live(ctx.conn, show_path(ctx, "add-login"))
 
-      assert has_element?(view, "#{file("change.md")} [data-role=front-matter]", "status:")
+      assert has_element?(view, "#{file("change.md")} [data-role=front-matter]", "format:")
       assert has_element?(view, "#{file("change.md")} .scenario-markdown h2", "Why")
     end
   end
@@ -863,7 +1114,7 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
 
       assert ids == ["history-3", "history-2", "history-1"]
       assert has_element?(view, "#history-3", "Approved")
-      assert has_element?(view, "#history-1", "Proposed")
+      refute has_element?(view, "#history-1", "Approved")
       assert has_element?(view, "#history-2", "b1b2c3d")
       assert has_element?(view, "#history-1", "pusher@example.com")
       assert has_element?(view, "#history-3 [data-role=viewed]")
@@ -874,7 +1125,7 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
       assert_patch(view, show_path(ctx, "add-login", "?version=1"))
 
       assert has_element?(view, "#change-version", "1")
-      assert has_element?(view, "#change-status", "Proposed")
+      assert has_element?(view, "#change-state", "Ready for agent")
       assert has_element?(view, "#not-latest-notice", "3")
       assert has_element?(view, "#latest-version-link[href='#{show_path(ctx, "add-login")}']")
       assert has_element?(view, "#history-1 [data-role=viewed]")
@@ -1172,7 +1423,7 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
     test "the list keeps its filter and loaded rows and shows the new push", ctx do
       for i <- 1..50, do: store!(ctx, "change-#{i}")
       store!(ctx, "add-login", status: "archived")
-      {:ok, view, _html} = live(ctx.conn, list_path(ctx, "?status=all"))
+      {:ok, view, _html} = live(ctx.conn, list_path(ctx, "?state=all"))
       view |> element("#load-more") |> render_click()
       assert length(row_ids(view)) == 51
 
@@ -1191,7 +1442,7 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
 
       assert has_element?(
                view,
-               ~s(#filter-chip-status [data-selected="all"][aria-selected="true"])
+               ~s(#filter-chip-state [data-selected="all"][aria-selected="true"])
              )
     end
 

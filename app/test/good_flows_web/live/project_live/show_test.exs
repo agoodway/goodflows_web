@@ -11,7 +11,6 @@ defmodule GoodFlowsWeb.ProjectLive.ShowTest do
   alias GoodFlows.ChangeRequests.{ChangeRequest, Verdict}
   alias GoodFlows.ProjectEvents
   alias GoodFlows.Repo
-  alias GoodFlows.StoredChanges
   alias GoodFlows.WorkflowRuns
 
   setup :register_and_log_in_user
@@ -271,18 +270,9 @@ defmodule GoodFlowsWeb.ProjectLive.ShowTest do
     assert has_element?(view, "#recent-#{run_id}")
   end
 
-  describe "Changes card (scenarios 8, 17)" do
-    defp push_change!(ctx, id, status) do
-      change_md =
-        "---\nformat: goodflows-change/1\nid: #{id}\nstatus: #{status}\n---\n\n## Why\n"
-
-      {:ok, :created, version, _replaced} =
-        StoredChanges.push(ctx.project, ctx.api_key, %{
-          "files" => %{"change.md" => change_md},
-          "source" => %{"commit" => nil, "branch" => "main", "dirty" => false}
-        })
-
-      version
+  describe "Changes card (scenarios 8, 17; add-change-states 16)" do
+    defp store_change!(ctx, id, state) do
+      GoodFlows.StoredChangeFixtures.store_change!(ctx.project, ctx.api_key, id, state: state)
     end
 
     defp active_changes(view) do
@@ -293,32 +283,39 @@ defmodule GoodFlowsWeb.ProjectLive.ShowTest do
       |> LazyHTML.attribute("data-change-id")
     end
 
-    test "counts proposed and approved changes and lists the 5 latest active ones", ctx do
-      pushed =
-        for {status, n} <- [
-              {"proposed", 1},
-              {"archived", 1},
-              {"approved", 1},
-              {"proposed", 2},
-              {"approved", 2},
-              {"archived", 2},
-              {"approved", 3},
-              {"proposed", 3},
-              {"approved", 4}
+    test "counts Backlog, Ready for human and Ready for agent and lists the 5 latest of them",
+         ctx do
+      stored =
+        for {state, n} <- [
+              {"backlog", 1},
+              {"done", 1},
+              {"ready_for_human", 1},
+              {"backlog", 2},
+              {"ready_for_agent", 1},
+              {"abandoned", 1},
+              {"ready_for_human", 2},
+              {"in_progress", 1},
+              {"backlog", 3},
+              {"ready_for_agent", 2}
             ] do
-          push_change!(ctx, "#{status}-#{n}", status)
-          {"#{status}-#{n}", status}
+          id = String.replace("#{state}-#{n}", "_", "-")
+          store_change!(ctx, id, state)
+          {id, state}
         end
 
       {:ok, view, _html} = live(ctx.conn, path(ctx))
 
-      assert has_element?(view, "#changes-count-proposed", "3")
-      assert has_element?(view, "#changes-count-approved", "4")
+      assert has_element?(view, "#changes-count-backlog", "3")
+      assert has_element?(view, "#changes-count-ready_for_human", "2")
+      assert has_element?(view, "#changes-count-ready_for_agent", "2")
+      assert has_element?(view, "#changes-count-ready_for_agent", "Ready for agent")
+      refute has_element?(view, "#changes-count-done")
+      refute has_element?(view, "#changes-count-abandoned")
 
       expected =
-        pushed
+        stored
         |> Enum.reverse()
-        |> Enum.reject(&(elem(&1, 1) == "archived"))
+        |> Enum.filter(&(elem(&1, 1) in ~w(backlog ready_for_human ready_for_agent)))
         |> Enum.take(5)
         |> Enum.map(&elem(&1, 0))
 
@@ -326,39 +323,61 @@ defmodule GoodFlowsWeb.ProjectLive.ShowTest do
 
       assert has_element?(
                view,
-               ~s(#active-changes a[href="#{path(ctx)}/changes/approved-4"]),
-               "approved-4"
+               ~s(#active-changes a[href="#{path(ctx)}/changes/ready-for-agent-2"]),
+               "ready-for-agent-2"
              )
 
+      assert has_element?(view, "#active-change-ready-for-agent-2", "Ready for agent")
       assert has_element?(view, ~s(#changes-link[href="#{path(ctx)}/changes"]))
       refute has_element?(view, "#changes-card-empty")
     end
 
-    test "a project with no stored changes shows the push empty state", ctx do
+    test "a change created with no content counts in Backlog and says it has no content",
+         ctx do
+      {:ok, _change} =
+        GoodFlows.StoredChanges.create(ctx.project, ctx.api_key, %{
+          "id" => "html-title",
+          "title" => "<b>bold</b>"
+        })
+
       {:ok, view, _html} = live(ctx.conn, path(ctx))
 
-      assert has_element?(view, "#changes-card-empty", "goodflows change push")
-      assert has_element?(view, "#changes-card-empty", "newer than 0.10.0")
+      assert has_element?(view, "#changes-count-backlog", "1")
+      assert active_changes(view) == ["html-title"]
+      assert has_element?(view, "#active-change-html-title", "No content yet")
+      assert has_element?(view, "#active-change-html-title", "<b>bold</b>")
+      refute has_element?(view, "#active-change-html-title b")
+    end
+
+    test "a project with no stored changes shows the create-then-push empty state", ctx do
+      {:ok, view, _html} = live(ctx.conn, path(ctx))
+
+      assert has_element?(view, "#changes-card-empty", "POST /changes")
+      assert has_element?(view, "#changes-card-empty", "push")
+      refute render(view) =~ "0.10.0"
+      refute has_element?(view, "#changes-card-empty", "release")
       refute has_element?(view, "#no-active-changes")
     end
 
-    test "a project whose changes are all archived says no change is active", ctx do
-      push_change!(ctx, "done", "archived")
+    test "a project with no change in those states shows zeros and that none waits", ctx do
+      store_change!(ctx, "finished", "done")
+      store_change!(ctx, "dropped", "abandoned")
       {:ok, view, _html} = live(ctx.conn, path(ctx))
 
-      assert has_element?(view, "#changes-count-proposed", "0")
-      assert has_element?(view, "#changes-count-approved", "0")
-      assert has_element?(view, "#no-active-changes", "No change is active")
+      for state <- ~w(backlog ready_for_human ready_for_agent),
+          do: assert(has_element?(view, "#changes-count-#{state}", "0"))
+
+      assert has_element?(view, "#no-active-changes", "No change waits to be built")
       refute has_element?(view, "#changes-card-empty")
       assert has_element?(view, ~s(#changes-link[href="#{path(ctx)}/changes"]))
     end
 
     test "a push refreshes the counts", ctx do
-      push_change!(ctx, "first", "proposed")
+      store_change!(ctx, "first", "backlog")
       {:ok, view, _html} = live(ctx.conn, path(ctx))
-      assert has_element?(view, "#changes-count-proposed", "1")
+      assert has_element?(view, "#changes-count-backlog", "1")
 
-      push_change!(ctx, "second", "proposed")
+      store_change!(ctx, "second", "backlog")
       :erlang.trace(view.pid, true, [:receive])
 
       Phoenix.PubSub.broadcast(
@@ -368,7 +387,7 @@ defmodule GoodFlowsWeb.ProjectLive.ShowTest do
       )
 
       assert_receive {:trace, _pid, :receive, :refresh}, 2_000
-      assert has_element?(view, "#changes-count-proposed", "2")
+      assert has_element?(view, "#changes-count-backlog", "2")
       assert active_changes(view) == ["second", "first"]
     end
   end

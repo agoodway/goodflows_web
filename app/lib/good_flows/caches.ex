@@ -86,6 +86,43 @@ defmodule GoodFlows.Caches do
   @spec setting(atom()) :: pos_integer()
   def setting(key), do: Application.fetch_env!(:good_flows, key)
 
+  @doc """
+  Presigns one PUT per row of `schema` (each with `id`, `object_key`,
+  `size`, `sha256` and `content_type`) for the cache upload TTL, then
+  records an `upload_expires_at` no earlier than the URLs' expiry on those
+  rows (the object deletion queue waits for it). Returns the expiry and
+  `{row, url, headers}` per row. The URLs are credentials: never log them.
+  """
+  @spec presign_uploads(module(), [struct()]) ::
+          {DateTime.t(), [{struct(), String.t(), ObjectStore.upload_headers()}]}
+  def presign_uploads(schema, rows) do
+    ttl = setting(:cache_upload_url_ttl_seconds)
+
+    signed =
+      Enum.map(rows, fn row ->
+        {url, headers} =
+          ObjectStore.presign_put(row.object_key, %{
+            size: row.size,
+            sha256: row.sha256,
+            content_type: row.content_type,
+            expires_in: ttl
+          })
+
+        {row, url, headers}
+      end)
+
+    expires_at = DateTime.add(DateTime.utc_now(), ttl, :second)
+    ids = Enum.map(rows, & &1.id)
+
+    if ids != [] do
+      Repo.update_all(from(r in schema, where: r.id in ^ids),
+        set: [upload_expires_at: expires_at]
+      )
+    end
+
+    {expires_at, signed}
+  end
+
   ## Lookups
 
   @doc """
