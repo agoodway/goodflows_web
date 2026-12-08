@@ -12,7 +12,11 @@ defmodule GoodFlowsWeb.Schemas.StoredChangeVersion do
   @properties %{
     change_id: %Schema{type: :string, pattern: "^[a-z0-9][a-z0-9-]*$", maxLength: 64},
     version: %Schema{type: :integer, minimum: 1},
-    status: %Schema{type: :string, enum: ~w(proposed approved archived)},
+    archived: %Schema{
+      type: :boolean,
+      description: "True only for the version an archive push stored"
+    },
+    approved: %Schema{type: :boolean, description: "True only for the change's approved_version"},
     size: %Schema{type: :string, enum: ~w(small project), nullable: true},
     door: %Schema{type: :string, enum: ~w(one_way two_way), nullable: true},
     capabilities: %Schema{type: :array, items: %Schema{type: :string}, nullable: true},
@@ -30,7 +34,8 @@ defmodule GoodFlowsWeb.Schemas.StoredChangeVersion do
   @required [
     :change_id,
     :version,
-    :status,
+    :archived,
+    :approved,
     :size,
     :door,
     :capabilities,
@@ -47,6 +52,18 @@ defmodule GoodFlowsWeb.Schemas.StoredChangeVersion do
   @doc "The version's required properties."
   @spec required() :: [atom()]
   def required, do: @required
+
+  @doc """
+  The version's properties, each nullable, for the read of a change that
+  has no version yet.
+  """
+  @spec nullable_properties() :: map()
+  def nullable_properties do
+    Map.new(@properties, fn
+      {key, %Schema{} = schema} -> {key, %{schema | nullable: true}}
+      {key, module} -> {key, %Schema{allOf: [module], nullable: true}}
+    end)
+  end
 
   @doc """
   The `links` property of the change and version reads: the workflow-run

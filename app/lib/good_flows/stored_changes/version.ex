@@ -4,7 +4,8 @@ defmodule GoodFlows.StoredChanges.Version do
   as sent, their `digest`, the fields read from `change.md` (`links`
   null for versions stored before it was read), the push
   `source` (`commit`, `branch`, `dirty`), its `artifacts` and the
-  membership and key that pushed it. `inserted_at` is the push time.
+  membership and key that pushed it. `archived` is true only for the
+  version an archive push stored. `inserted_at` is the push time.
   """
   use Ecto.Schema
 
@@ -18,7 +19,7 @@ defmodule GoodFlows.StoredChanges.Version do
 
   schema "stored_change_versions" do
     field :version, :integer
-    field :status, :string
+    field :archived, :boolean, default: false
     field :size, :string
     field :door, :string
     field :capabilities, {:array, :string}

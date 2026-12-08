@@ -240,13 +240,7 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
 
   describe "detail" do
     test "the change id links to its stored change only when one is stored", ctx do
-      change_md = "---\nformat: goodflows-change/1\nid: add-login\nstatus: proposed\n---\n"
-
-      {:ok, :created, _version, _replaced} =
-        GoodFlows.StoredChanges.push(ctx.project, ctx.sk_key, %{
-          "files" => %{"change.md" => change_md},
-          "source" => %{"commit" => nil, "branch" => nil, "dirty" => false}
-        })
+      GoodFlows.StoredChangeFixtures.store_change!(ctx.project, ctx.sk_key, "add-login")
 
       stored = create!(ctx, %{"change_id" => "add-login"})
       unstored = create!(ctx, %{"change_id" => "add-ghost", "source_branch" => "feat/ghost"})
@@ -1467,19 +1461,21 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
 
     test "an approval with the change names the change version and its pusher", ctx do
       policy!(ctx.sk_conn, ctx.slug, %{"scenarios" => %{"require_approved_intent" => true}})
-      {_key, token} = api_key_fixture(ctx.membership, %{type: :private})
+      {key, _token} = api_key_fixture(ctx.membership, %{type: :private})
       body = set_body(intent_fm("add-export", [scenario("S1")]))
 
-      api_conn(token)
-      |> post_json("/api/v1/projects/#{ctx.slug}/changes", %{
-        "files" => %{
-          "change.md" =>
-            "---\nformat: goodflows-change/1\nid: add-export\nstatus: approved\n---\n",
+      GoodFlows.StoredChangeFixtures.store_change!(ctx.project, key, "add-export",
+        files: %{
+          "change.md" => GoodFlows.StoredChangeFixtures.change_md("add-export"),
           "qa-scenarios.md" => body["content"]
-        },
-        "source" => %{"commit" => nil, "branch" => nil, "dirty" => false}
-      })
-      |> json_response(201)
+        }
+      )
+
+      {:ok, _change} =
+        GoodFlows.StoredChanges.move(ctx.project, key, "add-export", %{
+          "to" => "ready_for_agent",
+          "version" => 1
+        })
 
       cr = head!(ctx, %{"change_id" => "add-export"})
       digest = set!(ctx, cr.number, Map.put(body, "approval", "change"))
@@ -2121,13 +2117,7 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
 
     test "every account link on a detail page with evidence carries the slug, never the id",
          ctx do
-      change_md = "---\nformat: goodflows-change/1\nid: add-login\nstatus: proposed\n---\n"
-
-      {:ok, :created, _version, _replaced} =
-        GoodFlows.StoredChanges.push(ctx.project, ctx.sk_key, %{
-          "files" => %{"change.md" => change_md},
-          "source" => %{"commit" => nil, "branch" => nil, "dirty" => false}
-        })
+      GoodFlows.StoredChangeFixtures.store_change!(ctx.project, ctx.sk_key, "add-login")
 
       cr = head_cr!(ctx, %{"change_id" => "add-login"})
       fm = diff_fm(sha(1), [scenario("retry-backoff")])

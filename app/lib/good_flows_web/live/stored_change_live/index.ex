@@ -1,11 +1,13 @@
 defmodule GoodFlowsWeb.StoredChangeLive.Index do
   @moduledoc """
-  Lists a project's stored goodflows changes, newest latest push first,
-  50 per page with Load more. The filter (`?status=active|archived|all`,
-  default and fallback `active`: latest status `proposed` or `approved`)
-  lives in the URL. Each row shows the latest version's listing fields
-  and the change requests of the project with that change id. Every
-  account member can view it; it writes nothing.
+  Lists a project's stored goodflows changes, newest first by latest push
+  time (creation time for a change with no version), 50 per page with
+  Load more. The filter (`?state=open|done|abandoned|all`, default and
+  fallback `open`: `backlog` through `in_review`) lives in the URL. Each
+  row shows the change's title and state, the latest version's listing
+  fields, or that the change has no content yet, and the change requests
+  of the project with that change id. Every account member can view it;
+  it writes nothing.
 
   The page refreshes 500 ms after a project event, keeping the filter
   and every loaded row.
@@ -24,8 +26,8 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
   @page_size 50
   @max_page_size 200
   @refresh_ms 500
-  @filters ~w(active archived all)
-  @active ~w(proposed approved)
+  @filters ~w(open done abandoned all)
+  @open ~w(backlog ready_for_human ready_for_agent in_progress in_review)
 
   @impl true
   def mount(%{"slug" => slug}, _session, socket) do
@@ -65,12 +67,12 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
     do: {:noreply, socket}
 
   def handle_params(params, _uri, socket) do
-    filter = if params["status"] in @filters, do: params["status"], else: "active"
+    filter = if params["state"] in @filters, do: params["state"], else: "open"
 
     {:noreply,
      socket
      |> assign(filter: filter)
-     |> LiveFilter.init([status_filter()], [LiveFilter.Filter.new(status_filter(), :eq, filter)])
+     |> LiveFilter.init([state_filter()], [LiveFilter.Filter.new(state_filter(), :eq, filter)])
      |> load_rows(@page_size)}
   end
 
@@ -98,10 +100,13 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
           >
             {row.id}
           </.link>
+          <span id={"change-title-#{row.id}"} class="mt-1 block break-words text-sm text-muted">
+            {row.change.title}
+          </span>
         </:col>
-        <:col :let={{_id, row}} label="Status">
-          <span id={"change-status-#{row.id}"}>
-            <.change_status_badge status={row.change.status} />
+        <:col :let={{_id, row}} label="State">
+          <span id={"change-state-#{row.id}"}>
+            <.change_status_badge status={row.change.state} />
           </span>
         </:col>
         <:col :let={{_id, row}} label="Size" class="text-xs">
@@ -123,10 +128,18 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
           </span>
         </:col>
         <:col :let={{_id, row}} label="Version" class="font-mono text-xs">
-          <span id={"change-version-#{row.id}"}>{row.change.latest_version}</span>
+          <span id={"change-version-#{row.id}"}>
+            <%= if row.change.latest_version do %>
+              {row.change.latest_version}
+            <% else %>
+              <span class="whitespace-nowrap font-sans text-muted">No content yet</span>
+            <% end %>
+          </span>
         </:col>
         <:col :let={{_id, row}} label="Pushed" class="font-mono text-xs text-muted">
-          <span id={"change-pushed-#{row.id}"}>{format_time(row.change.last_pushed_at)}</span>
+          <span id={"change-pushed-#{row.id}"}>
+            {if row.change.last_pushed_at, do: format_time(row.change.last_pushed_at), else: "—"}
+          </span>
         </:col>
         <:col :let={{_id, row}} label="Change requests">
           <ul id={"change-#{row.id}-crs"} class="space-y-1">
@@ -199,7 +212,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
   @impl true
   def handle_info({:livefilter, :updated, params}, socket) do
     %{current_account: account, project: project} = socket.assigns
-    {:noreply, push_patch(socket, to: list_path(account, project, params["status"] || "active"))}
+    {:noreply, push_patch(socket, to: list_path(account, project, params["state"] || "open"))}
   end
 
   def handle_info({:project_event, _project_id}, %{assigns: %{refresh_scheduled: true}} = socket),
@@ -224,7 +237,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
       next_cursor: next,
       any_changes?:
         rows != [] or
-          socket.assigns.project |> StoredChanges.status_counts() |> Map.values() |> Enum.sum() >
+          socket.assigns.project |> StoredChanges.state_counts() |> Map.values() |> Enum.sum() >
             0
     )
     |> stream(:changes, rows, reset: true)
@@ -245,9 +258,10 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
   defp fetch(socket, params) do
     {params, opts} =
       case socket.assigns.filter do
-        "active" -> {params, [statuses: @active]}
+        "open" -> {params, [states: @open]}
+        "done" -> {params, [states: ~w(done)]}
+        "abandoned" -> {params, [states: ~w(abandoned)]}
         "all" -> {params, []}
-        status -> {Map.put(params, "status", status), []}
       end
 
     {:ok, page} = StoredChanges.list(socket.assigns.project, params, opts)
@@ -265,24 +279,25 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
     {rows, page.next_cursor}
   end
 
-  # A chip that is always shown and always set: picking a status patches
-  # `?status=`, and Clear all returns to the default, active.
-  defp status_filter do
-    LiveFilter.select(:status,
-      label: "Status",
+  # A chip that is always shown and always set: picking a state patches
+  # `?state=`, and Clear all returns to the default, open.
+  defp state_filter do
+    LiveFilter.select(:state,
+      label: "State",
       options: Enum.map(@filters, &{filter_label(&1), &1}),
-      custom_param: "status",
+      custom_param: "state",
       default_visible: true,
-      default_value: "active"
+      default_value: "open"
     )
   end
 
-  defp filter_label("active"), do: "Active"
-  defp filter_label("archived"), do: "Archived"
+  defp filter_label("open"), do: "Open"
+  defp filter_label("done"), do: "Done"
+  defp filter_label("abandoned"), do: "Abandoned"
   defp filter_label("all"), do: "All"
 
   defp list_path(account, project, filter),
-    do: ~p"/dashboard/accounts/#{account.slug}/projects/#{project.slug}/changes?status=#{filter}"
+    do: ~p"/dashboard/accounts/#{account.slug}/projects/#{project.slug}/changes?state=#{filter}"
 
   defp show_path(account, project, change_id),
     do: ~p"/dashboard/accounts/#{account.slug}/projects/#{project.slug}/changes/#{change_id}"

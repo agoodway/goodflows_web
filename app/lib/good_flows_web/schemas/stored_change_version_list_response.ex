@@ -9,7 +9,8 @@ defmodule GoodFlowsWeb.Schemas.StoredChangeVersionListResponse do
     title: "StoredChangeVersionListResponse",
     description:
       "Versions newest first, without files; `latest` is true only for the latest. " <>
-        "Public keys see only `version`, `status`, `pushed_at`, `source`, `latest` and " <>
+        "Public keys see only `version`, `archived`, `approved`, `pushed_at`, `source`, " <>
+        "`latest` and " <>
         "`pushed_by` null; `change_id`, `size`, `door`, `capabilities` and `depends_on` " <>
         "are for private keys.",
     type: :object,
@@ -19,7 +20,7 @@ defmodule GoodFlowsWeb.Schemas.StoredChangeVersionListResponse do
         type: :array,
         items: %Schema{
           type: :object,
-          required: [:version, :status, :pushed_at, :source, :pushed_by, :latest],
+          required: [:version, :archived, :approved, :pushed_at, :source, :pushed_by, :latest],
           properties: Map.put(StoredChangeVersion.properties(), :latest, %Schema{type: :boolean})
         }
       },

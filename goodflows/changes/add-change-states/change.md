@@ -291,6 +291,24 @@ decisions:
     by: agent
     why: "Scenario 13 is the only Must for the migration, the skill lives in this repository, and no other change owns it"
     rejected: ["demote scenario 13 to Should"]
+  - id: D47
+    question: What does a commit of a pending archive push answer when its qa-scenarios.md no longer equals the approved version's?
+    answer: "422 on files.qa-scenarios.md, as the same push answers when it arrives, storing nothing; the pending push stays pending, as a commit refused for missing uploads does"
+    by: agent
+    why: "Found while building: D16 lists only the 409s that end a pending push, and D30 makes this check a 422 on the file, so the requirement was silent on what the commit does when the approval changed between push and commit"
+    rejected: ["end the pending push with the 422"]
+  - id: D48
+    question: For an intent set approved from an archived version, whose push does other_member compare the mover with?
+    answer: "The membership that pushed the version the approving move named, as for the move itself, not the membership that made the archive push"
+    by: agent
+    why: "Found while building: in the archived-version path the requirement's \"approved version\" read as the archive push's version, whose pusher is usually the build's key, often the mover's own under D27, so other_member would refuse every such approval and defeat G2; D5 and D33 compare with the pusher of the version being approved"
+    rejected: ["compare with the archive push's pusher"]
+  - id: D49
+    question: Which move bodies are malformed?
+    answer: "A move body is exactly to, an optional version that is a positive integer, and an optional note. Any other key, a null version or note, or a version of 0 is 422 on the body"
+    by: agent
+    why: "Found while building: the requirement named the three fields but not that the body holds only them, nor that version, when given, is a positive integer; the code checks the body as D41's 422 on the body, the same exact-key shape the create body has"
+    rejected: ["accept version 0 on a change with no version"]
 links:
   threads: ["https://ampcode.com/threads/T-01a247d3-57a7-72de-aed3-6517c67221e3"]
 left_to_builder:
