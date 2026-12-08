@@ -60,9 +60,9 @@ defmodule GoodFlowsWeb.Schemas.ScenarioSetVersion do
               ~w(digest_rejected no_approved_change_version content_differs approver_forbidden),
             description:
               "Only when `recorded` is false: the digest's latest decision is a rejection; " <>
-                "no version of the change is `approved` or `archived`; such versions exist " <>
-                "but none holds these bytes; or `scenarios.approver` refuses the pusher, " <>
-                "whose membership is gone or whose key is revoked or expired"
+                "the change has no approving move behind an approved or archived version; " <>
+                "that version does not hold these bytes; or `scenarios.approver` refuses " <>
+                "the mover, whose membership is gone or whose key is revoked or expired"
           }
         }
       }

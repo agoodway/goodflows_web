@@ -2009,12 +2009,17 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
         <p :if={@set.decisions == []} class="text-sm text-muted">No decisions on this version.</p>
         <ul :if={@set.decisions != []} class="space-y-2">
           <li :for={decision <- @set.decisions} id={"decision-#{decision.id}"} class="text-sm">
-            <span :if={decision.channel == "change" && decision.change_id}>
+            <span :if={decision.channel == "change" && decision.change_id && decision.change_version}>
               Approved with change <span class="font-mono">{decision.change_id} v{decision.change_version}</span>,
-              pushed by {email(@emails, decision.account_user_id)}
+              moved to Ready for agent by {email(@emails, decision.account_user_id)}
             </span>
-            <span :if={decision.channel == "change" && !decision.change_id}>
-              Approved with the change, pushed by {email(@emails, decision.account_user_id)}
+            <span :if={
+              decision.channel == "change" && !(decision.change_id && decision.change_version)
+            }>
+              Approved with the change, moved to Ready for agent by {email(
+                @emails,
+                decision.account_user_id
+              )}
             </span>
             <span :if={decision.channel != "change"}>
               {decision_verb(@source, decision.decision)} by {email(@emails, decision.account_user_id)}

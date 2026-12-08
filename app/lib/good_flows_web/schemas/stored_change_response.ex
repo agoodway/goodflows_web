@@ -6,6 +6,7 @@ defmodule GoodFlowsWeb.Schemas.StoredChangeResponse do
     StoredChangeArtifact,
     StoredChangeFile,
     StoredChangeLink,
+    StoredChangeState,
     StoredChangeVersion
   }
 
@@ -13,16 +14,24 @@ defmodule GoodFlowsWeb.Schemas.StoredChangeResponse do
 
   OpenApiSpex.schema(%{
     title: "StoredChangeResponse",
-    description: "A stored change's latest version with its files and linked change requests.",
+    description:
+      "A stored change's state, title and `approved_version` (null when no approval stands), " <>
+        "its latest version with its files, and its linked change requests. A change with no " <>
+        "version has every version field null, `links` null and no files or artifacts.",
     type: :object,
     required: [:data],
     properties: %{
       data: %Schema{
         type: :object,
         required:
-          StoredChangeVersion.required() ++ [:links, :files, :artifacts, :change_requests],
+          StoredChangeVersion.required() ++
+            [:state, :title, :approved_version, :links, :files, :artifacts, :change_requests],
         properties:
-          Map.merge(StoredChangeVersion.properties(), %{
+          Map.merge(StoredChangeVersion.nullable_properties(), %{
+            change_id: %Schema{type: :string, pattern: "^[a-z0-9][a-z0-9-]*$", maxLength: 64},
+            state: StoredChangeState,
+            title: %Schema{type: :string},
+            approved_version: %Schema{type: :integer, minimum: 1, nullable: true},
             links: StoredChangeVersion.links(),
             files: %Schema{type: :array, items: StoredChangeFile},
             artifacts: %Schema{type: :array, items: StoredChangeArtifact},

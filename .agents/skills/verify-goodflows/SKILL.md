@@ -41,9 +41,30 @@ Launch does this:
 2. It creates `.verify/goodflows/$RUN_ID/` and `run.md`, and adds `/.verify/` to `.gitignore` when it is missing. With a scenario set, it copies the set byte for byte to `scenarios.md` in the run folder; never edit that copy.
 3. It runs `mix ecto.setup` with `BRANCH_DB=verify_<timestamp>`, which creates, migrates, and seeds a new `good_flows_verify_<timestamp>_dev` database. The default `good_flows_dev` database and the portal service on Amp's port are never touched.
 4. It mints a disposable private key, `verify-cli`, in that database and writes it to `$GF_RUN_DIR/cli.env` (mode 600) without printing it.
-5. It starts `mix phx.server` under `setsid`, logging to `$GF_RUN_DIR/server.log`.
+5. It starts the run's object store, `scripts/object-store`, under `setsid` on the first free port in 4500–4599 (or `VERIFY_STORE_PORT`), logging to `$GF_RUN_DIR/object-store.log`. It keeps objects in `.verify/goodflows/objects/<BRANCH_DB>/`, beside the database they belong to. When the shell already sets `CACHE_S3_BUCKET` (with the other `CACHE_S3_*` settings of a store you started), launch starts no store and the server uses yours. `VERIFY_OBJECT_STORE=none` launches with no store, so artifact pushes answer `503`. `run.md` records which store the run used.
+6. It starts `mix phx.server` under `setsid` with `CACHE_S3_BUCKET=verify` and `CACHE_S3_ENDPOINT` set to that store, logging to `$GF_RUN_DIR/server.log`. Pushes that declare artifacts get presigned upload URLs on the store (`202`), and the cache routes are enabled.
+
+With `--at <ref>`, step 3 and the server run from a detached git worktree of that commit at `$GF_RUN_DIR/checkout`, which starts with copies of `app/deps` and `app/_build/dev`, so only what differs recompiles. `run.md` records that commit, and doctor checks the worktree's `HEAD` instead. With `--on-db <run-id>`, step 3 runs only `mix ecto.migrate` on the database that run kept, and step 4 reuses that run's `verify-cli` key; see [Upgrade a database](#upgrade-a-database).
 
 It is ready when `server.log` contains `Running GoodFlowsWeb.Endpoint` **and** `GET /users/log-in` returns 200. A cold compile can take a few minutes; launch waits up to 180 s. A launch that fails at any step, minting the `verify-cli` key included, stops its server, closes both browser sessions, drops its database, and removes its run folder (and `cli.env` with it), after printing the tail of the failing log.
+
+## Upgrade a database
+
+To prove that a migration carries data an earlier commit stored, such as a scenario that stores data at a change's merge base and reads it at the change's head, launch the earlier commit, stop it while keeping its database, then launch the later commit on that database:
+
+```bash
+eval "$($C launch --at "$(git merge-base HEAD origin/main)")"   # old code, fresh database
+# ...store data through the old API, with the run's cli.env key...
+OLD=$RUN_ID
+$C stop                                                          # stops the server, keeps the database
+eval "$($C launch --on-db "$OLD" --scenarios <set-file>)"        # migrates it, starts this checkout
+```
+
+- `stop` stops the server and the object store and closes the browser sessions, but keeps the database and its objects, and marks the run stopped. Only a stopped run's database can be taken, and only once.
+- `launch --on-db` runs `mix ecto.migrate` (no create, no seed) on that database, so the migration meets the earlier commit's rows. A failing migration fails the launch, and `ecto-setup.log` holds its output. The new run reuses the earlier run's `verify-cli` key, so the seeded people and the key are the same in both runs. Combine it with `--at` to launch a commit other than this checkout's.
+- Once the new server is ready, the database belongs to the new run: its `cleanup` drops it, and the earlier run's `cleanup` leaves it alone (its `run.md` says which run took it). If the `--on-db` launch fails, the database stays with the earlier run, which can still hand it over again.
+- Clean up both runs. `cleanup` also removes the run's `--at` worktree.
+- Both runs use the same object store folder, because the objects belong to the database. An upload made in the earlier run is still there in the later one, and so is a pending artifact push's upload. The folder is removed when the database is dropped.
 
 ## People and keys
 
@@ -130,7 +151,7 @@ Every run writes to `.verify/goodflows/$RUN_ID/`, where `RUN_ID` is `<UTC yyyymm
 $C record keys-create "API keys page → Create key (empty state)" pass api-keys/03-token-shown.png api/me-active.json
 $C result 1 passed api-keys/03-token-shown.png                 # scenario 1 of the set
 $C result 2 failed --step 3 --reason "No token modal" api-keys/04-no-modal.png
-$C result 3 not_run --reason "Needs object storage"
+$C result 3 not_run --reason "Needs a second account"
 $C drift "api-keys.md: #empty-new-key-btn is now #create-first-key"
 $C finish pass "one-line summary"      # or fail / partial
 ```
@@ -164,10 +185,11 @@ Proof standards:
 $C cleanup
 ```
 
-It closes this run's browser sessions (both people's), sends TERM and then KILL to the server's process group (the one launch started under `setsid`, never anything matched by name), and drops the run database. It then appends a `Cleaned up` line to `run.md`. It never removes `.verify/`. Run it after failed attempts too. If the shell lost `RUN_ID`, pick it from `ls .verify/goodflows/` and `export RUN_ID=<id>` before cleaning up. `cleanup` refuses a folder with no `instance.env`, such as one left by a launch that was killed mid-way; it started no server, so delete that folder by hand.
+It closes this run's browser sessions (both people's), sends TERM and then KILL to the server's and the object store's process groups (the ones launch started under `setsid`, never anything matched by name), drops the run database and its object store folder unless a later `launch --on-db` took them, and removes the run's `--at` worktree. It then appends a `Cleaned up` line to `run.md`. It never removes `.verify/`. Run it after failed attempts too. If the shell lost `RUN_ID`, pick it from `ls .verify/goodflows/` and `export RUN_ID=<id>` before cleaning up. `cleanup` refuses a folder with no `instance.env`, such as one left by a launch that was killed mid-way; it started no server, so delete that folder by hand.
 
 ## Helpers
 
 - `scripts/control-goodflows` runs as shown above. With no arguments it prints its usage.
+- `scripts/object-store <port> <dir>` is the run's local S3-compatible store, which launch starts. It handles path-style `PUT`, `HEAD`, `GET` and `DELETE`. Like S3, it refuses a body whose SHA-256 differs from the signed `x-amz-checksum-sha256` header (`400`) and an expired presigned URL (`403`). It checks no signatures and answers `501` to multipart uploads, so cache entries that need multipart cannot be uploaded to it.
 - `scripts/webhook-receiver <port> <log.jsonl>` is a loopback HTTP receiver for webhook deliveries that logs every request and answers from a script. Run it as an orb service; [Project event webhooks](features/project-webhooks.md) shows how to drive it.
 - `scripts/e2e-cli-smoke.sh` at the repository root is the separate CLI upload smoke. It starts its own server on port 4123.
