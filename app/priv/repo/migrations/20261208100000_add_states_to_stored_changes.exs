@@ -2,8 +2,14 @@ defmodule GoodFlows.Repo.Migrations.AddStatesToStoredChanges do
   @moduledoc """
   Gives stored changes a server-owned `state`, a `title` and an
   `approved_version`, marks the version an archive push stored as
-  `archived`, records each change's moves in `stored_change_transitions`,
-  and drops the `status` read from `change.md`.
+  `archived`, and records each change's moves in `stored_change_transitions`.
+
+  The `status` columns read from `change.md` stay, nullable and unused,
+  with their values kept, so the previous release can still read the rows
+  this migration converted; a later migration drops them. Rows the new
+  release writes are not readable by the previous release: they have a
+  null `status`, and a change created without a version has no
+  `latest_version` or `last_pushed_at`.
 
   Existing changes map by their latest status: `proposed` to `backlog`,
   `approved` to `ready_for_human`, and `archived` to `done` with that
@@ -55,11 +61,11 @@ defmodule GoodFlows.Repo.Migrations.AddStatesToStoredChanges do
       modify :state, :text, null: false
       modify :title, :text, null: false
       modify :listed_at, :utc_datetime_usec, null: false
-      remove :status
+      modify :status, :text, null: true
     end
 
     alter table(:stored_change_versions) do
-      remove :status
+      modify :status, :text, null: true
     end
 
     create constraint(:stored_changes, :stored_changes_state_check,
@@ -114,16 +120,6 @@ defmodule GoodFlows.Repo.Migrations.AddStatesToStoredChanges do
 
     execute "DELETE FROM stored_changes WHERE latest_version IS NULL"
 
-    alter table(:stored_changes) do
-      add :status, :text
-    end
-
-    alter table(:stored_change_versions) do
-      add :status, :text
-    end
-
-    flush()
-
     execute """
     UPDATE stored_changes SET status = CASE
       WHEN state IN ('done') OR EXISTS (SELECT 1 FROM stored_change_versions v
@@ -134,7 +130,7 @@ defmodule GoodFlows.Repo.Migrations.AddStatesToStoredChanges do
 
     execute """
     UPDATE stored_change_versions v SET status = c.status
-    FROM stored_changes c WHERE v.stored_change_id = c.id
+    FROM stored_changes c WHERE v.stored_change_id = c.id AND v.status IS NULL
     """
 
     alter table(:stored_changes) do

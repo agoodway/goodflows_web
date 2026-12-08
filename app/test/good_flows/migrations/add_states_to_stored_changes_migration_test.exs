@@ -6,8 +6,10 @@ defmodule GoodFlows.Migrations.AddStatesToStoredChangesMigrationTest do
 
   import GoodFlows.AccountsFixtures
   import GoodFlows.SpryFixtures
+  import GoodFlows.StoredChangeFixtures, only: [store_change!: 3]
 
   alias Ecto.Migrator
+  alias GoodFlows.StoredChanges
 
   @version 20_261_208_100_000
   @migration GoodFlows.Repo.Migrations.AddStatesToStoredChanges
@@ -143,9 +145,85 @@ defmodule GoodFlows.Migrations.AddStatesToStoredChangesMigrationTest do
            ).rows ==
              files_before
 
+    # The old status columns stay, nullable, with their values, so the
+    # previous release can still read migrated rows.
+    %{rows: nullable} =
+      Repo.query!("""
+      SELECT table_name, is_nullable FROM information_schema.columns
+      WHERE table_name IN ('stored_changes', 'stored_change_versions') AND column_name = 'status'
+      ORDER BY table_name
+      """)
+
+    assert nullable == [["stored_change_versions", "YES"], ["stored_changes", "YES"]]
+
+    assert Repo.query!(
+             "SELECT change_id, status FROM stored_changes WHERE project_id = $1 ORDER BY change_id",
+             [Ecto.UUID.dump!(project.id)]
+           ).rows == [["old-a", "approved"], ["old-p", "proposed"], ["old-x", "archived"]]
+
+    assert Repo.query!("""
+           SELECT c.change_id, v.version, v.status FROM stored_change_versions v
+           JOIN stored_changes c ON c.id = v.stored_change_id ORDER BY 1, 2
+           """).rows == [
+             ["old-a", 1, "proposed"],
+             ["old-a", 2, "approved"],
+             ["old-p", 1, "approved"],
+             ["old-p", 2, "proposed"],
+             ["old-x", 1, "approved"],
+             ["old-x", 2, "archived"]
+           ]
+
     %{rows: pushes} = Repo.query!("SELECT id FROM stored_change_pushes")
     ids = Enum.map(pushes, fn [id] -> Ecto.UUID.load!(id) end)
     refute pending in ids
     assert committed in ids
+  end
+
+  test "down fills the status of changes the new code stored, and up runs again", _ctx do
+    account = account_fixture()
+    project = project_fixture(account)
+    owner = account_user_fixture(account, user_fixture(), :owner)
+    {api_key, _token} = api_key_fixture(owner, %{type: :private})
+
+    store_change!(project, api_key, "new-b")
+    {:ok, _change} = StoredChanges.create(project, api_key, %{"id" => "bare", "title" => "bare"})
+
+    project_id = Ecto.UUID.dump!(project.id)
+
+    assert Repo.query!(
+             "SELECT change_id, state, status FROM stored_changes WHERE project_id = $1 ORDER BY change_id",
+             [project_id]
+           ).rows == [["bare", "backlog", nil], ["new-b", "backlog", nil]]
+
+    [@version] = migrate(:down)
+
+    assert Repo.query!(
+             "SELECT change_id, status FROM stored_changes WHERE project_id = $1",
+             [project_id]
+           ).rows == [["new-b", "proposed"]]
+
+    assert Repo.query!(
+             """
+             SELECT v.version, v.status FROM stored_change_versions v
+             JOIN stored_changes c ON c.id = v.stored_change_id WHERE c.project_id = $1
+             """,
+             [project_id]
+           ).rows == [[1, "proposed"]]
+
+    %{rows: nullable} =
+      Repo.query!("""
+      SELECT table_name, is_nullable FROM information_schema.columns
+      WHERE table_name IN ('stored_changes', 'stored_change_versions') AND column_name = 'status'
+      ORDER BY table_name
+      """)
+
+    assert nullable == [["stored_change_versions", "NO"], ["stored_changes", "NO"]]
+
+    [@version] = migrate(:up)
+
+    assert Repo.query!(
+             "SELECT change_id, state, status FROM stored_changes WHERE project_id = $1",
+             [project_id]
+           ).rows == [["new-b", "backlog", "proposed"]]
   end
 end

@@ -318,8 +318,10 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
     number are decided now. A commit before every upload is `409` with `error`
     `uploads_missing` naming the missing paths, and the push stays committable; a
     `version_conflict`, `change_locked`, `archive_not_allowed` or `change_archived` `409` ends
-    the push, and a later commit of it is `404`. A commit after the first successful one
-    answers the same until the push expires. An unknown, expired or ended push, or one another
+    the push, and a later commit of it is `404`. Until the push expires, a commit after the
+    first successful one, or after a resend that stored or matched a version, answers with
+    that answer's status, `version` and `replaced_version`, carrying the change's current
+    `state` and `approved_version`, and stores nothing new. An unknown, expired or ended push, or one another
     key made, is `404`. No object store configured, or a store that cannot answer, is `503`
     with `retry-after: 1`, storing nothing and leaving the push committable.
     """,

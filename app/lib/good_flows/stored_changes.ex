@@ -1110,7 +1110,8 @@ defmodule GoodFlows.StoredChanges do
   end
 
   # A resend of a pending push's body that stores or matches a version
-  # commits that push with this answer, so a later commit answers the same.
+  # commits that push with this answer, so a later commit answers with its
+  # status, version and replaced version and the change's current state.
   defp finish_resent(project, api_key, body_sha256, version, status, replaced) do
     case resendable_push(project, api_key, body_sha256) do
       nil -> :ok
@@ -1316,7 +1317,9 @@ defmodule GoodFlows.StoredChanges do
   @doc """
   Commits pending push `push_id` of the key that made it, answering as a
   push does: `{:ok, :created | :duplicate, version, replaced}`. A push
-  already committed answers as its first successful commit did. Errors:
+  already committed answers with its first successful commit's status,
+  version and replaced version, the version carrying the change's current
+  state and approved version, and stores nothing new. Errors:
   `:not_found` (unknown, expired or ended push, or another key's),
   `{:uploads_missing, paths}` (the push stays committable),
   a `t:push_conflict/0` (the push ends), `{:invalid_body, errors}` for an

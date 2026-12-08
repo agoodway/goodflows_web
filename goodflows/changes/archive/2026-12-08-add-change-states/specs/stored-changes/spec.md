@@ -37,8 +37,8 @@ Refs: D21
 `GET /api/v1/projects/:project/changes/:change_id/transitions` SHALL list the change's recorded moves newest first, paged with `limit` (1 to 200, default 50), `cursor` and `next_cursor`, each with `from`, `to`, `cause`, `version`, `note`, the membership, the key and the time. An unknown id SHALL be `404` and a malformed `limit` or `cursor` `422`.
 
 ### Requirement: Changes stored before states existed get a state
-Refs: D11, D34, D46
-Every change stored before this change SHALL read back with state `backlog` when its latest version's status was `proposed`, `ready_for_human` when it was `approved`, and `done` when it was `archived`, with that archived version marked archived, `title` equal to its id, `approved_version` null, no recorded moves, and every version's files unchanged byte for byte. Every pending push not yet committed when the migration runs SHALL be ended, so its commit answers `404`; a push already committed SHALL keep answering a repeated commit as it did.
+Refs: D11, D34, D46, D50
+Every change stored before this change SHALL read back with state `backlog` when its latest version's status was `proposed`, `ready_for_human` when it was `approved`, and `done` when it was `archived`, with that archived version marked archived, `title` equal to its id, `approved_version` null, no recorded moves, and every version's files unchanged byte for byte. The migration SHALL keep the old `status` columns of stored changes and their versions, nullable and with their stored values, and no code of this change SHALL read or write them; a later migration drops them. Every pending push not yet committed when the migration runs SHALL be ended, so its commit answers `404`; a push already committed SHALL keep answering a repeated commit as it did.
 
 ### Requirement: The filtered change list stays fast
 Refs: D26

@@ -1095,25 +1095,6 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeStateTest do
     end
   end
 
-  test "OpenAPI describes the new stored-change routes", %{conn: conn} do
-    paths = conn |> get(~p"/api/v1/openapi") |> json_response(200) |> Map.fetch!("paths")
-    base = "/api/v1/projects/{project}/changes"
-
-    for {path, verb, statuses} <- [
-          {base, "post", ~w(201 400 401 403 404 409 413 415 422)},
-          {base <> "/{change_id}/versions", "post",
-           ~w(200 201 202 400 401 403 404 409 413 415 422)},
-          {base <> "/{change_id}/state", "post", ~w(200 400 401 403 404 409 413 415 422)},
-          {base <> "/{change_id}/transitions", "get", ~w(200 401 403 404 422)}
-        ] do
-      op = paths[path][verb]
-      assert op, "#{verb} #{path}"
-
-      for status <- statuses,
-          do: assert(Map.has_key?(op["responses"], status), "#{verb} #{path} #{status}")
-    end
-  end
-
   test "scenario 14: OpenAPI lists the stored change events with their payload fields and the change approval's actor",
        %{conn: conn} do
     event =

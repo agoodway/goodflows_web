@@ -1459,12 +1459,18 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
       assert has_element?(view, decisions, "Check Retry-After")
     end
 
-    test "an approval with the change names the change version and its pusher", ctx do
+    test "an approval with the change names the change version and the member who moved it",
+         ctx do
       policy!(ctx.sk_conn, ctx.slug, %{"scenarios" => %{"require_approved_intent" => true}})
       {key, _token} = api_key_fixture(ctx.membership, %{type: :private})
+      pusher = user_fixture()
+
+      {pusher_key, _token} =
+        api_key_fixture(account_user_fixture(ctx.account, pusher), %{type: :private})
+
       body = set_body(intent_fm("add-export", [scenario("S1")]))
 
-      GoodFlows.StoredChangeFixtures.store_change!(ctx.project, key, "add-export",
+      GoodFlows.StoredChangeFixtures.store_change!(ctx.project, pusher_key, "add-export",
         files: %{
           "change.md" => GoodFlows.StoredChangeFixtures.change_md("add-export"),
           "qa-scenarios.md" => body["content"]
@@ -1486,7 +1492,9 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
 
       line = "#qa-set-intent-decisions #decision-#{decision.id}"
       assert has_element?(view, line, "Approved with change add-export v1")
-      assert has_element?(view, line, "pushed by #{ctx.user.email}")
+      assert has_element?(view, line, "moved to Ready for agent by #{ctx.user.email}")
+      refute has_element?(view, "#qa-set-intent-decisions", pusher.email)
+      refute has_element?(view, "#qa-set-intent-decisions", "pushed by")
       assert has_element?(view, "#decision-#{decision.id}-channel", "· change ·")
       refute has_element?(view, "#qa-set-intent-decisions", "Approved by")
       assert has_element?(view, "#qa-set-intent-status", "Approved")
@@ -1497,8 +1505,30 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
       )
 
       {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
-      assert has_element?(view, line, "Approved with the change, pushed by #{ctx.user.email}")
+
+      assert has_element?(
+               view,
+               line,
+               "Approved with the change, moved to Ready for agent by #{ctx.user.email}"
+             )
+
+      refute has_element?(view, "#qa-set-intent-decisions", pusher.email)
       refute has_element?(view, "#qa-set-intent-decisions", "Approved by")
+
+      Repo.update_all(
+        from(d in ScenarioSets.Decision, where: d.id == ^decision.id),
+        set: [change_id: "add-export", change_version: nil]
+      )
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+
+      assert has_element?(
+               view,
+               line,
+               "Approved with the change, moved to Ready for agent by #{ctx.user.email}"
+             )
+
+      refute has_element?(view, line, " v")
     end
 
     test "without require_approved_intent, the intent set shows no approval state", ctx do

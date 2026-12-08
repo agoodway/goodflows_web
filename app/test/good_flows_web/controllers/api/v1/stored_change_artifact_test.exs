@@ -282,6 +282,86 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeArtifactTest do
       assert versions_count() == 2
     end
 
+    test "scenario 20: a repeated commit answers with its version and the change's current state",
+         ctx do
+      qa = Map.put(files("shot-two"), "qa-scenarios.md", qa_md("shot-two", ""))
+
+      assert %{"data" => %{"version" => 1}} =
+               ctx.sk_conn
+               |> push_body(ctx, %{"files" => qa, "source" => @source})
+               |> json_response(201)
+
+      shot = decl("artifacts/shot.png", @png)
+      next = Map.put(qa, "change.md", change_md("shot-two") <> "\nMore.\n")
+
+      pending =
+        ctx.sk_conn
+        |> push_body(ctx, %{
+          "files" => next,
+          "source" => @source,
+          "artifacts" => [shot],
+          "base_version" => 1
+        })
+        |> json_response(202)
+
+      assert [_one] = pending["data"]["uploads"]
+      upload(pending, @png)
+      push_id = pending["data"]["push_id"]
+
+      first = ctx.sk_conn |> commit(ctx, push_id) |> json_response(201)
+
+      assert %{
+               "version" => 2,
+               "replaced_version" => 1,
+               "state" => "backlog",
+               "approved_version" => nil
+             } = first["data"]
+
+      assert ctx.sk_conn
+             |> post_json(changes_path(ctx, "/shot-two/state"), %{
+               "to" => "ready_for_human",
+               "version" => 2
+             })
+             |> json_response(200)
+
+      again = ctx.sk_conn |> commit(ctx, push_id) |> json_response(201)
+      assert_schema(again, "StoredChangePushResponse", ApiSpec.spec())
+
+      assert %{
+               "version" => 2,
+               "replaced_version" => 1,
+               "duplicate" => false,
+               "state" => "ready_for_human",
+               "approved_version" => nil
+             } = again["data"]
+
+      assert again["data"] == Map.put(first["data"], "state", "ready_for_human")
+
+      assert ctx.sk_conn
+             |> get(changes_path(ctx, "/shot-two/versions"))
+             |> json_response(200)
+             |> Map.fetch!("data")
+             |> Enum.map(& &1["version"])
+             |> Enum.sort() == [1, 2]
+    end
+
+    test "a commit after a resend stored the push carries the change's current state", ctx do
+      pending = ctx.sk_conn |> push(ctx, files(), both()) |> json_response(202)
+      upload(pending, @png)
+      upload(pending, @mp4)
+
+      resent = ctx.sk_conn |> push(ctx, files(), both()) |> json_response(201)
+      assert %{"version" => 1, "replaced_version" => nil, "state" => "backlog"} = resent["data"]
+
+      assert ctx.sk_conn
+             |> post_json(changes_path(ctx, "/add-login/state"), %{"to" => "ready_for_human"})
+             |> json_response(200)
+
+      committed = ctx.sk_conn |> commit(ctx, pending["data"]["push_id"]) |> json_response(201)
+      assert committed["data"] == Map.put(resent["data"], "state", "ready_for_human")
+      assert versions_count() == 1
+    end
+
     test "a commit after the change was archived is 409 and ends the push", ctx do
       approved = Map.put(files(), "qa-scenarios.md", qa_md("add-login", ""))
 
