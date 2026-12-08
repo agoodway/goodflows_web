@@ -200,6 +200,8 @@ defmodule GoodFlowsWeb.Router do
     get "/releases/:version/files/:name", ReleaseController, :download
     get "/deployments", DeploymentController, :index
     get "/environments", DeploymentController, :environments
+    # Private keys only; a public key is refused in the controller.
+    get "/specs", SpecsSnapshotController, :show
   end
 
   # Cache lookup, reserve and commit: `sk_` and `ck_` keys. The per-scope
@@ -271,6 +273,7 @@ defmodule GoodFlowsWeb.Router do
     post "/verify-runs/:run_id/commit", VerifyRunController, :commit
     post "/feature-index", FeatureIndexController, :create
     post "/changes", StoredChangeController, :create
+    post "/changes/validate", StoredChangeController, :validate
     post "/changes/:change_id/versions", StoredChangeController, :push
     post "/changes/:change_id/state", StoredChangeController, :move
     post "/changes/pushes/:push_id/commit", StoredChangeController, :commit
@@ -280,6 +283,7 @@ defmodule GoodFlowsWeb.Router do
     delete "/releases/:version", ReleaseController, :delete
     post "/deployments", DeploymentController, :create
     post "/deployments/:id/status", DeploymentController, :status
+    put "/specs", SpecsSnapshotController, :update
 
     put "/change-requests/:number/parent", ChangeRequestController, :set_parent
     delete "/change-requests/:number/parent", ChangeRequestController, :clear_parent

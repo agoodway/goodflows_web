@@ -75,9 +75,66 @@ defmodule GoodFlows.StoredChangeFixtures do
     version
   end
 
-  @doc "A `goodflows-change/2` `change.md` for `id`, with `extra` front matter lines."
-  def change_md(id, extra \\ ""),
-    do: "---\nformat: goodflows-change/2\nid: #{id}\n#{extra}---\n\n## Why\n\nBecause.\n"
+  @change_defaults [
+    {"size", "small"},
+    {"door", "two_way"},
+    {"capabilities", "[]"},
+    {"depends_on", "[]"},
+    {"goals", "[]"},
+    {"non_goals", "[]"},
+    {"anti_goals", "[]"},
+    {"decisions", "[]"},
+    {"left_to_builder", "[Everything else]"}
+  ]
+
+  @doc """
+  A `goodflows-change/2` `change.md` for `id`, with `extra` front matter
+  lines. Every key the server's validation requires that `extra` does not
+  set gets a default, so a change of this `change.md` and `qa_md/1`
+  validates.
+  """
+  def change_md(id, extra \\ "") do
+    given =
+      for line <- String.split(extra, "\n"),
+          [_line, key] <- [Regex.run(~r/^([a-z_]+):/, line)],
+          do: key
+
+    defaults =
+      for {key, value} <- @change_defaults, key not in given, into: "", do: "#{key}: #{value}\n"
+
+    "---\nformat: goodflows-change/2\nid: #{id}\n#{extra}#{defaults}---\n\n## Why\n\nBecause.\n"
+  end
+
+  @doc "A valid intent `qa-scenarios.md` for `id`, with one Must scenario covering nothing."
+  def qa_md(id, body \\ "") do
+    """
+    ---
+    format: qa-scenarios/2
+    source: intent
+    change: "#{id}"
+    specs: uncommitted
+    review: null
+    scenarios:
+      - id: 1
+        name: "Log in"
+        priority: must
+    ---
+
+    ## Scenarios
+
+    ### 1. Log in (Must)
+    #{body}
+    """
+  end
+
+  @doc "A well-formed `verification.md` for `id`, as an archive push carries it."
+  def verification_md(id),
+    do:
+      "---\nformat: goodflows-verification/1\nchange: #{id}\n" <>
+        "base: 0123456789abcdef0123456789abcdef01234567\ndeltas: {}\nfiles: {}\nopen: []\n---\n"
+
+  @doc "The section body of `qa_md/1`'s scenario 1 that validation needs, for a hand-written set."
+  def scenarios_section, do: "\n## Scenarios\n\n### 1. Log in (Must)\n"
 
   @doc "The well-formed `id` in the body's `change.md` front matter, or nil."
   def change_id(%{"files" => %{"change.md" => text}}) when is_binary(text) do

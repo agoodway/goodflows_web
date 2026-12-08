@@ -38,8 +38,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeArtifactTest do
   defp both,
     do: [decl("artifacts/login.png", @png), decl("artifacts/bug/repro.mp4", @mp4, "video/mp4")]
 
-  defp change_md(id),
-    do: "---\nformat: goodflows-change/2\nid: #{id}\n---\n\n## Why\n\nBecause.\n"
+  defp change_md(id), do: GoodFlows.StoredChangeFixtures.change_md(id)
 
   defp qa_md(change, body) do
     """
@@ -57,13 +56,16 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeArtifactTest do
 
     # QA
 
+    ## Scenarios
+
     ### 1. Log in (Must)
 
     #{body}
     """
   end
 
-  defp files(id \\ "add-login"), do: %{"change.md" => change_md(id)}
+  defp files(id \\ "add-login"),
+    do: %{"change.md" => change_md(id), "qa-scenarios.md" => qa_md(id, "")}
 
   defp push(conn, ctx, files, artifacts, base \\ nil) do
     body = %{"files" => files, "source" => @source, "artifacts" => artifacts}
@@ -335,7 +337,9 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeArtifactTest do
                "approved_version" => nil
              } = again["data"]
 
-      assert again["data"] == Map.put(first["data"], "state", "ready_for_human")
+      # The gated move stored a fresh validation of version 2.
+      assert Map.delete(again["data"], "validation") ==
+               first["data"] |> Map.put("state", "ready_for_human") |> Map.delete("validation")
 
       assert ctx.sk_conn
              |> get(changes_path(ctx, "/shot-two/versions"))
@@ -358,7 +362,10 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeArtifactTest do
              |> json_response(200)
 
       committed = ctx.sk_conn |> commit(ctx, pending["data"]["push_id"]) |> json_response(201)
-      assert committed["data"] == Map.put(resent["data"], "state", "ready_for_human")
+      # The gated move stored a fresh validation of version 1.
+      assert Map.delete(committed["data"], "validation") ==
+               resent["data"] |> Map.put("state", "ready_for_human") |> Map.delete("validation")
+
       assert versions_count() == 1
     end
 
@@ -373,7 +380,12 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeArtifactTest do
       push_id = pending["data"]["push_id"]
       Repo.update_all(Change, set: [state: "in_review", approved_version: 1])
 
-      archive = Map.put(approved, "verification.md", "# Verified\n")
+      archive =
+        Map.put(
+          approved,
+          "verification.md",
+          GoodFlows.StoredChangeFixtures.verification_md("add-login")
+        )
 
       assert %{"data" => %{"version" => 2, "archived" => true}} =
                ctx.sk_conn
@@ -440,7 +452,13 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeArtifactTest do
       approved = Map.put(files(), "qa-scenarios.md", qa_md("add-login", ""))
       ctx.sk_conn |> push(ctx, approved, []) |> json_response(201)
       Repo.update_all(Change, set: [state: "in_review", approved_version: 1])
-      archive = Map.put(approved, "verification.md", "# Verified\n")
+
+      archive =
+        Map.put(
+          approved,
+          "verification.md",
+          GoodFlows.StoredChangeFixtures.verification_md("add-login")
+        )
 
       pending =
         ctx.sk_conn
@@ -475,7 +493,12 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeArtifactTest do
       pending =
         ctx.sk_conn
         |> push_body(ctx, %{
-          "files" => Map.put(second, "verification.md", "# Verified\n"),
+          "files" =>
+            Map.put(
+              second,
+              "verification.md",
+              GoodFlows.StoredChangeFixtures.verification_md("add-login")
+            ),
           "source" => @source,
           "archive" => true,
           "base_version" => 2,
@@ -977,7 +1000,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeArtifactTest do
 
     test "artifacts do not count toward the text file limit", ctx do
       text_files =
-        Enum.reduce(1..99, files(), fn i, acc -> Map.put(acc, "specs/cap-#{i}/spec.md", "x") end)
+        Enum.reduce(1..98, files(), fn i, acc -> Map.put(acc, "specs/cap-#{i}/spec.md", "x") end)
 
       assert map_size(text_files) == 100
       artifacts = for i <- 1..200, do: decl("artifacts/shots/shot-#{i}.png", "bytes #{i}")

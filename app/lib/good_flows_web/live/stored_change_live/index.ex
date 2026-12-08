@@ -4,7 +4,8 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
   time (creation time for a change with no version), 50 per page with
   Load more. The filter (`?state=open|done|abandoned|all`, default and
   fallback `open`: `backlog` through `in_review`) lives in the URL. Each
-  row shows the change's title and state, the latest version's listing
+  row shows the change's title and state, whether its latest version is
+  valid, invalid or not validated (`valid`), the latest version's listing
   fields, or that the change has no content yet, and the change requests
   of the project with that change id. Every account member can view it;
   it writes nothing.
@@ -107,6 +108,11 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
         <:col :let={{_id, row}} label="State">
           <span id={"change-state-#{row.id}"}>
             <.change_status_badge status={row.change.state} />
+          </span>
+        </:col>
+        <:col :let={{_id, row}} label="Validity">
+          <span id={"change-validity-#{row.id}"}>
+            <.validity_badge valid={row.change.valid} />
           </span>
         </:col>
         <:col :let={{_id, row}} label="Size" class="text-xs">

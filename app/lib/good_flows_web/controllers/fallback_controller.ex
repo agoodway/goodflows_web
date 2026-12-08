@@ -169,6 +169,29 @@ defmodule GoodFlowsWeb.FallbackController do
     conflict(conn, errors)
   end
 
+  def call(conn, {:error, {:change_invalid, validation}}) do
+    conflict(conn, %{
+      error: "change_invalid",
+      detail:
+        "The change's latest version does not validate against the project's specs; fix " <>
+          "the errors listed in validation.errors (#{validation["errors_total"]} in all), " <>
+          "push the change, and try again",
+      validation: validation
+    })
+  end
+
+  def call(conn, {:error, :validation_unfinished}) do
+    conn
+    |> put_status(:service_unavailable)
+    |> put_resp_header("retry-after", "1")
+    |> json(%{
+      errors: %{
+        detail:
+          "Validating the change could not finish; nothing was changed, so retry the request"
+      }
+    })
+  end
+
   def call(conn, {:error, {:change_exists, change}}) do
     conflict(conn, %{
       error: "change_exists",

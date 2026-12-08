@@ -7,6 +7,8 @@ defmodule GoodFlowsWeb.StoredChangeComponents do
   - `change_status_badge/1`: a change state in words.
     `ready_for_agent` is `primary`, `backlog` and `ready_for_human` are
     `neutral` with a dot, and the other states are `neutral`.
+  - `validity_badge/1`: whether a version is valid, invalid or not
+    validated (list rows and the detail page).
   - `push_empty_state/1`: the empty state of a project with no stored
     changes, explaining creating a change through the API and then
     pushing its files.
@@ -40,6 +42,21 @@ defmodule GoodFlowsWeb.StoredChangeComponents do
     >
       {@label}
     </.status_badge>
+    """
+  end
+
+  @doc """
+  Renders a version's validity with `status_badge/1`: `true` is a
+  `primary` Valid, `false` an `error` Invalid, and `nil` (never validated,
+  or no version) a `neutral` Not validated.
+  """
+  attr :valid, :any, required: true
+
+  def validity_badge(assigns) do
+    ~H"""
+    <.status_badge :if={@valid == true} kind="primary">Valid</.status_badge>
+    <.status_badge :if={@valid == false} kind="error">Invalid</.status_badge>
+    <.status_badge :if={@valid == nil} kind="neutral">Not validated</.status_badge>
     """
   end
 

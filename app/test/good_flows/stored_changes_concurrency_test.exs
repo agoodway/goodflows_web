@@ -16,6 +16,7 @@ defmodule GoodFlows.StoredChangesConcurrencyTest do
   alias GoodFlows.Caches.ObjectStore.Fake
   alias GoodFlows.ChangeRequests
   alias GoodFlows.ChangeRequests.ChangeRequest
+  alias GoodFlows.ChangeValidationFixture, as: Fixture
   alias GoodFlows.Repo
   alias GoodFlows.StoredChanges
   alias GoodFlows.StoredChanges.{Change, Version}
@@ -76,10 +77,8 @@ defmodule GoodFlows.StoredChangesConcurrencyTest do
   defp body(id, text, base \\ 0) do
     %{
       "files" => %{
-        "change.md" => "---\nformat: goodflows-change/2\nid: #{id}\n---\n#{text}\n",
-        "qa-scenarios.md" =>
-          "---\nformat: qa-scenarios/2\nsource: intent\nchange: \"#{id}\"\nspecs: uncommitted\n" <>
-            "review: null\nscenarios:\n  - id: 1\n    name: \"Log in\"\n    priority: must\n---\n"
+        "change.md" => GoodFlows.StoredChangeFixtures.change_md(id) <> "#{text}\n",
+        "qa-scenarios.md" => GoodFlows.StoredChangeFixtures.qa_md(id)
       },
       "source" => %{"commit" => nil, "branch" => nil, "dirty" => true},
       "base_version" => base
@@ -140,6 +139,129 @@ defmodule GoodFlows.StoredChangesConcurrencyTest do
 
     change = unboxed(fn -> Repo.get_by!(Change, project_id: ctx.project.id) end)
     assert {change.state, change.approved_version} == {"backlog", nil}
+  end
+
+  test "a move to ready_for_human naming no version is a conflict after an invalid push", ctx do
+    create!(ctx)
+    {:ok, :created, v1, nil} = unboxed(fn -> push(ctx, body("add-login", "v1")) end)
+    assert v1.validation["valid"]
+
+    lock = hold(fn -> ChangeRequests.lock_change_id(ctx.project.id, "add-login") end)
+    pushed = start(fn -> push(ctx, body("add-login", "TBD", 1)) end)
+    assert blocked?(pushed)
+
+    moved =
+      start(fn ->
+        StoredChanges.move(ctx.project, ctx.api_key, "add-login", %{"to" => "ready_for_human"})
+      end)
+
+    assert blocked?(moved)
+    release(lock)
+
+    assert {:ok, :created, %Version{version: 2, validation: pushed_result}, 1} =
+             Task.await(elem(pushed, 0), 15_000)
+
+    assert pushed_result["valid"] == false
+    assert {:error, {:version_conflict, 2}} = Task.await(elem(moved, 0), 15_000)
+
+    change = unboxed(fn -> Repo.get_by!(Change, project_id: ctx.project.id) end)
+    assert change.state == "backlog"
+    v2 = unboxed(fn -> Repo.get_by!(Version, stored_change_id: change.id, version: 2) end)
+    assert v2.validation == pushed_result
+  end
+
+  test "a push read as locked is validated once a restore lets it store", ctx do
+    create!(ctx)
+    {:ok, :created, _v1, nil} = unboxed(fn -> push(ctx, body("add-login", "v1")) end)
+
+    {:ok, _change} =
+      unboxed(fn ->
+        StoredChanges.move(ctx.project, ctx.api_key, "add-login", %{"to" => "abandoned"})
+      end)
+
+    lock = hold(fn -> ChangeRequests.lock_change_id(ctx.project.id, "add-login") end)
+
+    restored =
+      start(fn ->
+        StoredChanges.move(ctx.project, ctx.api_key, "add-login", %{"to" => "backlog"})
+      end)
+
+    assert blocked?(restored)
+    pushed = start(fn -> push(ctx, body("add-login", "v2", 1)) end)
+    assert blocked?(pushed)
+    release(lock)
+
+    assert {:ok, %Change{state: "backlog"}} = Task.await(elem(restored, 0), 15_000)
+
+    assert {:ok, :created, %Version{version: 2, validation: %{"valid" => true}}, 1} =
+             Task.await(elem(pushed, 0), 15_000)
+  end
+
+  test "an archive push checks the approval snapshot the change has under the locks", ctx do
+    upload = fn files, commit ->
+      {:ok, :created, snapshot} =
+        unboxed(fn ->
+          GoodFlows.SpecsSnapshots.upload(ctx.project, ctx.api_key, %{
+            "commit" => commit,
+            "files" => files,
+            "archived" => []
+          })
+        end)
+
+      snapshot
+    end
+
+    approved = upload.(Fixture.specs(), Fixture.commit())
+
+    broken =
+      Map.update!(Fixture.specs(), "goodflows/specs/stored-changes/spec.md", fn text ->
+        Regex.replace(
+          ~r/### Requirement: The push source is stored as given\n.*?(?=\n### )/s,
+          text,
+          ""
+        )
+      end)
+
+    upload.(broken, "abcdef1")
+    create!(ctx)
+    files = Fixture.change("add-login")
+    {:ok, :created, _v1, nil} = unboxed(fn -> push(ctx, Fixture.push_body(files)) end)
+
+    # Approved before validation existed: no approval snapshot to fall back on yet.
+    unboxed(fn ->
+      Repo.update_all(where(Change, project_id: ^ctx.project.id),
+        set: [state: "in_progress", approved_version: 1, approval_snapshot_id: nil]
+      )
+    end)
+
+    stamp =
+      "---\nformat: goodflows-verification/1\nchange: add-login\n" <>
+        "base: 0123456789abcdef0123456789abcdef01234567\ndeltas: {}\nfiles: {}\nopen: []\n---\n"
+
+    body =
+      files
+      |> Map.put("verification.md", stamp)
+      |> Fixture.push_body(1)
+      |> Map.put("archive", true)
+
+    lock = hold(fn -> ChangeRequests.lock_change_id(ctx.project.id, "add-login") end)
+    pushed = start(fn -> push(ctx, body) end)
+    assert blocked?(pushed)
+
+    # An approval against the snapshot the version passes on lands while
+    # the push, already checked against the broken one, waits for the lock.
+    unboxed(fn ->
+      Repo.update_all(where(Change, project_id: ^ctx.project.id),
+        set: [approval_snapshot_id: approved.id]
+      )
+    end)
+
+    release(lock)
+
+    assert {:ok, :created, %Version{version: 2, archived: true, validation: validation}, 1} =
+             Task.await(elem(pushed, 0), 15_000)
+
+    assert %{"valid" => true, "specs_commit" => "5b5e2a6"} = validation
   end
 
   test "a push that commits after an approving move sends the change to ready_for_human", ctx do

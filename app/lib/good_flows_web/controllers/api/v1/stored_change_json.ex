@@ -4,15 +4,15 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeJSON do
   the version read carry `links`; push results and both lists do not.
   Public keys (`redact?:
   true`) see `pushed_by` null and, in the versions list, only the
-  version number, `archived`, `approved`, `pushed_at`, `source` and
-  `latest`; they never reach a render with files. No render carries
+  version number, `valid`, `archived`, `approved`, `pushed_at`, `source`
+  and `latest`; they never reach a render with files. No render carries
   `status`.
   """
 
   alias GoodFlows.Accounts.AccountUser
   alias GoodFlows.StoredChanges.{Change, Version}
 
-  @public_version_fields [:version, :archived, :approved, :pushed_at, :source, :pushed_by]
+  @public_version_fields [:version, :valid, :archived, :approved, :pushed_at, :source, :pushed_by]
   @version_fields [
     :version,
     :archived,
@@ -23,7 +23,8 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeJSON do
     :depends_on,
     :pushed_at,
     :source,
-    :pushed_by
+    :pushed_by,
+    :validation
   ]
 
   @doc "Renders a push result."
@@ -135,6 +136,8 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeJSON do
         Enum.map(versions, fn version ->
           version
           |> data(redact?)
+          |> Map.put(:valid, version.validation && version.validation["valid"])
+          |> Map.delete(:validation)
           |> then(&if redact?, do: Map.take(&1, @public_version_fields), else: &1)
           |> Map.put(:latest, version.version == version.stored_change.latest_version)
         end),
@@ -162,6 +165,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeJSON do
       change_id: change.change_id,
       state: change.state,
       title: change.title,
+      valid: change.valid,
       approved_version: change.approved_version,
       version: change.latest_version,
       size: change.size,
@@ -184,7 +188,8 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeJSON do
       depends_on: version.depends_on,
       pushed_at: DateTime.to_iso8601(version.inserted_at),
       source: %{commit: version.commit, branch: version.branch, dirty: version.dirty},
-      pushed_by: pushed_by(version.account_user, redact?)
+      pushed_by: pushed_by(version.account_user, redact?),
+      validation: version.validation
     }
   end
 

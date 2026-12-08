@@ -203,6 +203,24 @@ decisions:
     by: user
     why: "Accepted recommendation (Q21): matches 0.15.0, which accepts ids archived in the repository, without making unknown ids a warning"
     rejected: ["make an unknown depends_on id a warning"]
+  - id: D35
+    question: Does a move to the state the change is already in validate?
+    answer: "No. It moves nothing and records nothing, so it answers 200 as add-change-states' D41 orders, without validating, even when the specs changed since the approval"
+    by: agent
+    why: "Found while building: the gates validate moves, and a retry of an approving move with the same version is not a move. Validating it would turn a harmless retry into a 409 that changes nothing"
+    rejected: ["validate a retry and answer change_invalid"]
+  - id: D36
+    question: What does the detail page show for a list cut to 200, a finding with no path, and a version validated with no snapshot?
+    answer: "The stored errors and warnings, and the full count of each when the server stored fewer than it found. A finding with a null path reads as about no single file. A null specs_commit reads as no specs uploaded"
+    by: agent
+    why: "Found while building: D26 stores at most 200 of each, and D21 and D5 store a null path and a null specs_commit, so the page cannot show every finding of a long list or a path and a commit for these"
+    rejected: []
+  - id: D37
+    question: Which result does an archive push store when only the approval snapshot passes it?
+    answer: "The result against the approval snapshot, with that snapshot's specs_commit and valid true, not the failing result against the current snapshot"
+    by: agent
+    why: "Found while building: D33 lets the archive gate pass on the approval snapshot, but the requirement did not say which of the two results the stored version keeps. The passing result is the one the gate used, so the stored version reads valid"
+    rejected: ["store the failing result against the current snapshot"]
 links:
   threads: ["https://ampcode.com/threads/T-01a247d3-57a7-72de-aed3-6517c67221e3"]
 left_to_builder:

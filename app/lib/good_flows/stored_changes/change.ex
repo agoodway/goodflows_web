@@ -6,7 +6,10 @@ defmodule GoodFlows.StoredChanges.Change do
   stands), and the latest version's number, listing fields and push
   time (all nil for a change with no version yet), so the change list
   reads one row per change. `listed_at` orders the lists: the latest push
-  time, or the creation time for a change with no version.
+  time, or the creation time for a change with no version. `valid` is the
+  latest version's `validation` `valid` (nil when not validated), and
+  `approval_snapshot_id` the specs snapshot the standing approval's
+  approving move validated against.
   """
   use Ecto.Schema
 
@@ -36,6 +39,9 @@ defmodule GoodFlows.StoredChanges.Change do
     field :depends_on, {:array, :string}
     field :last_pushed_at, :utc_datetime_usec
     field :listed_at, :utc_datetime_usec
+    field :valid, :boolean
+
+    belongs_to :approval_snapshot, GoodFlows.SpecsSnapshots.Snapshot
 
     belongs_to :project, Project
     has_many :versions, Version, foreign_key: :stored_change_id

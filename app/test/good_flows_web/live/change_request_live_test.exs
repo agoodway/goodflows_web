@@ -1468,7 +1468,10 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
       {pusher_key, _token} =
         api_key_fixture(account_user_fixture(ctx.account, pusher), %{type: :private})
 
-      body = set_body(intent_fm("add-export", [scenario("S1")]))
+      body =
+        set_body(intent_fm("add-export", [scenario("S1")]),
+          body: "# QA scenarios\n\n## Scenarios\n\n### S1. Scenario S1\n"
+        )
 
       GoodFlows.StoredChangeFixtures.store_change!(ctx.project, pusher_key, "add-export",
         files: %{

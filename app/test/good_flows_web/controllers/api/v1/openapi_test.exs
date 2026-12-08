@@ -128,6 +128,7 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
     {"/api/v1/projects/{project}/calibration", "get"},
     {"/api/v1/projects/{project}/changes", "get"},
     {"/api/v1/projects/{project}/changes", "post"},
+    {"/api/v1/projects/{project}/changes/validate", "post"},
     {"/api/v1/projects/{project}/changes/{change_id}", "get"},
     {"/api/v1/projects/{project}/changes/{change_id}", "delete"},
     {"/api/v1/projects/{project}/changes/{change_id}/versions", "get"},
@@ -150,7 +151,9 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
     {"/api/v1/projects/{project}/deployments", "get"},
     {"/api/v1/projects/{project}/deployments", "post"},
     {"/api/v1/projects/{project}/deployments/{id}/status", "post"},
-    {"/api/v1/projects/{project}/environments", "get"}
+    {"/api/v1/projects/{project}/environments", "get"},
+    {"/api/v1/projects/{project}/specs", "get"},
+    {"/api/v1/projects/{project}/specs", "put"}
   ]
 
   test "documents every release route with its parameters, body and responses", %{conn: conn} do
@@ -228,6 +231,35 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
 
     assert schemas["ProjectEvent"]["description"] =~
              "`deployment_status_changed`: `deployment_id`, `version`, `environment`, `from`, `to`"
+  end
+
+  test "documents the specs snapshot routes and the specs_uploaded event", %{conn: conn} do
+    doc = conn |> get(~p"/api/v1/openapi") |> json_response(200)
+    path = "/api/v1/projects/{project}/specs"
+
+    assert Enum.sort(Map.keys(doc["paths"][path]["get"]["responses"])) ==
+             ~w(200 401 403 404 406 422)
+
+    put = doc["paths"][path]["put"]
+
+    assert Enum.sort(Map.keys(put["responses"])) ==
+             ~w(200 201 400 401 403 404 406 408 413 415 422)
+
+    assert put["requestBody"]["content"]["application/json"]["schema"]["$ref"] =~
+             "SpecsSnapshotRequest"
+
+    schemas = doc["components"]["schemas"]
+    assert Enum.sort(schemas["SpecsSnapshotRequest"]["required"]) == ~w(archived commit files)
+    assert schemas["SpecsSnapshotRequest"]["additionalProperties"] == false
+
+    assert Enum.sort(schemas["SpecsSnapshotResponse"]["properties"]["data"]["required"]) ==
+             ~w(archived commit file_count files uploaded_at)
+
+    assert Enum.sort(schemas["SpecsSnapshotUploadResponse"]["properties"]["data"]["required"]) ==
+             ~w(commit file_count unchanged uploaded_at)
+
+    assert "specs_uploaded" in schemas["ProjectEvent"]["properties"]["type"]["enum"]
+    assert schemas["ProjectEvent"]["description"] =~ "`specs_uploaded`: `commit`, `files`"
   end
 
   test "documents the project slug rule on every project path parameter", %{conn: conn} do

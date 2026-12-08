@@ -11,7 +11,12 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
 
   The Version panel shows whether the version is archived and approved, and shows the version's own fields, each null as not
   given, except its `links`: a Tickets row of tags and a Threads row of
-  links, each left out when the version has none. The Change requests panel lists the change requests of the
+  links, each left out when the version has none. It also shows whether
+  the version is valid, invalid or not validated (`validation` null) and
+  the specs commit it was validated against. The Validation panel lists
+  the stored errors and warnings, each with its path ("No single file"
+  for a null path) and message as escaped text, and says when the stored
+  list is shorter than the total. The Change requests panel lists the change requests of the
   project with this change id. What changed lists the files the version
   added, removed and changed against the version before it, with a line
   diff for each changed file unless either side is over 262,144 UTF-8
@@ -350,6 +355,23 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
               {if @version.version == @change.approved_version, do: "Yes", else: "No"}
             </span>
           </:item>
+          <:item title="Validity">
+            <span id="change-validity">
+              <.validity_badge valid={@version.validation && @version.validation["valid"]} />
+            </span>
+          </:item>
+          <:item title="Specs commit">
+            <span id="change-specs-commit">
+              <%= case @version.validation do %>
+                <% nil -> %>
+                  <.not_given label="Not validated" />
+                <% %{"specs_commit" => commit} when is_binary(commit) -> %>
+                  <span title={commit}><.tag>{short_sha(commit)}</.tag></span>
+                <% _no_snapshot -> %>
+                  <.not_given label="No specs uploaded" />
+              <% end %>
+            </span>
+          </:item>
           <:item title="Size">
             <span id="change-size">
               <%= if @version.size do %>
@@ -439,6 +461,37 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
             <span id="change-pushed-at" class="font-mono">{format_time(@version.inserted_at)}</span>
           </:item>
         </.list>
+      </.panel>
+
+      <.panel :if={@version} id="validation-panel" title="Validation" icon="hero-check-badge">
+        <%= if @version.validation do %>
+          <p class="mb-4 text-sm text-muted">
+            <span :if={validated_at(@version.validation)} id="validation-at">
+              Checked with the goodflows change rules at <span class="font-mono">{format_time(validated_at(@version.validation))}</span>.
+            </span>
+            A move to Ready for human or Ready for agent, and an archive push, check the latest version again.
+          </p>
+          <div class="space-y-4">
+            <.findings
+              id="validation-errors"
+              title="Errors"
+              none="No errors."
+              items={@version.validation["errors"] || []}
+              total={@version.validation["errors_total"]}
+            />
+            <.findings
+              id="validation-warnings"
+              title="Warnings"
+              none="No warnings."
+              items={@version.validation["warnings"] || []}
+              total={@version.validation["warnings_total"]}
+            />
+          </div>
+        <% else %>
+          <p id="not-validated" class="text-sm text-muted">
+            This version has not been validated: it was stored before the server checked changes. Moving the change to Ready for human or Ready for agent checks its latest version.
+          </p>
+        <% end %>
       </.panel>
 
       <.panel id="change-requests-panel" title="Change requests" icon="hero-arrows-right-left">
@@ -624,6 +677,54 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
     </div>
     """
   end
+
+  # A version's validation errors or warnings, each as its path (or "No
+  # single file" for a null path) and message, both escaped text. When the
+  # server kept fewer than it found, it says how many it shows.
+  attr :id, :string, required: true
+  attr :title, :string, required: true
+  attr :none, :string, required: true
+  attr :items, :list, required: true
+  attr :total, :any, default: nil
+
+  defp findings(assigns) do
+    ~H"""
+    <section aria-labelledby={"#{@id}-title"}>
+      <h3
+        id={"#{@id}-title"}
+        class="mb-2 font-mono text-xs font-semibold uppercase tracking-wide text-muted"
+      >
+        {@title}
+      </h3>
+      <p :if={@items == []} id={"no-#{@id}"} class="text-sm text-muted">{@none}</p>
+      <ul :if={@items != []} id={@id} class="list-table">
+        <li :for={item <- @items} class="run-row grid-cols-1 gap-1">
+          <span data-role="path">
+            <.tag :if={item["path"]}>{item["path"]}</.tag>
+            <span :if={!item["path"]} class="text-xs text-muted">No single file</span>
+          </span>
+          <span data-role="message" class="break-words text-sm">{item["message"]}</span>
+        </li>
+      </ul>
+      <p
+        :if={is_integer(@total) and @total > length(@items)}
+        id={"#{@id}-cut"}
+        class="mt-2 text-sm text-muted"
+      >
+        Showing the first {length(@items)} of {@total}; the server stores no more with a version.
+      </p>
+    </section>
+    """
+  end
+
+  defp validated_at(%{"validated_at" => at}) when is_binary(at) do
+    case DateTime.from_iso8601(at) do
+      {:ok, datetime, _offset} -> datetime
+      _error -> nil
+    end
+  end
+
+  defp validated_at(_validation), do: nil
 
   attr :text, :string, required: true
 

@@ -6,7 +6,7 @@ defmodule GoodFlowsWeb.Schemas.StoredChangeVersion do
   """
   require OpenApiSpex
 
-  alias GoodFlowsWeb.Schemas.{StoredChangeSource, WorkflowRunParts}
+  alias GoodFlowsWeb.Schemas.{StoredChangeSource, StoredChangeValidation, WorkflowRunParts}
   alias OpenApiSpex.Schema
 
   @properties %{
@@ -22,6 +22,11 @@ defmodule GoodFlowsWeb.Schemas.StoredChangeVersion do
     capabilities: %Schema{type: :array, items: %Schema{type: :string}, nullable: true},
     depends_on: %Schema{type: :array, items: %Schema{type: :string}, nullable: true},
     pushed_at: %Schema{type: :string, format: :"date-time"},
+    validation: %Schema{
+      allOf: [StoredChangeValidation],
+      nullable: true,
+      description: "The version's latest validation result; null for a version not validated"
+    },
     source: StoredChangeSource,
     pushed_by: %Schema{
       type: :object,
@@ -42,7 +47,8 @@ defmodule GoodFlowsWeb.Schemas.StoredChangeVersion do
     :depends_on,
     :pushed_at,
     :source,
-    :pushed_by
+    :pushed_by,
+    :validation
   ]
 
   @doc "The version's properties."

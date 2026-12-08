@@ -50,8 +50,9 @@ defmodule GoodFlowsWeb.Schemas.ProjectEvent do
     - `verify_run_stored`: `run_id`, `commit`, `source`, `digest` (one per `draft` or `open`
       change request with a set version on the run's digest, when the run becomes `final`)
     - `change_created`: `change_id`, `title` (a stored change was created; `number` is null)
-    - `change_pushed`: `change_id`, `version`, `archived` (a push that stored a new version of
-      a stored change, `archived` true for an archive push; `number` is null)
+    - `change_pushed`: `change_id`, `version`, `archived`, `valid` (a push that stored a new
+      version of a stored change, `archived` true for an archive push, `valid` the stored
+      version's validation result; `number` is null)
     - `change_state_changed`: `change_id`, `from`, `to`, `cause` (`person` or `push`),
       `version` (the version the move named, or null) (a recorded move of a stored change
       other than its creation; `number` is null)
@@ -61,6 +62,8 @@ defmodule GoodFlowsWeb.Schemas.ProjectEvent do
     - `deployment_status_changed`: `deployment_id`, `version`, `environment`, `from`, `to` (a
       deployment started, with `from` null and `to` `in_progress`, or finished, with `from`
       `in_progress` and `to` `succeeded` or `failed`; `number` is null)
+    - `specs_uploaded`: `commit`, `files` (an upload that changed the project's current specs
+      snapshot; `files` is the number of spec files; `number` is null)
 
     `actor` is null for server-made events. Otherwise it has `user_id`, `key_id` and
     `channel`, the channel of the action that recorded the event: `cli` with the API key's
@@ -90,7 +93,7 @@ defmodule GoodFlowsWeb.Schemas.ProjectEvent do
           task_created task_completed policy_version_created lease_acquired lease_renewed
           lease_expired lease_released merge_resolution_reported defect_recorded workflow_run_stored verify_run_stored
           change_created change_pushed change_state_changed change_deleted release_published
-          deployment_status_changed)
+          deployment_status_changed specs_uploaded)
       },
       number: %Schema{type: :integer, nullable: true, description: "Change request number"},
       data: %Schema{type: :object},

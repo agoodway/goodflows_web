@@ -23,9 +23,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeStateTest do
 
   defp cpath(ctx, suffix \\ ""), do: "/api/v1/projects/#{ctx.project.slug}/changes#{suffix}"
 
-  defp change_md(id, extra \\ ""),
-    do:
-      "---\nformat: goodflows-change/2\nid: #{id}\nsize: small\ndoor: two_way\n#{extra}---\n\n## Why\n\nBecause.\n"
+  defp change_md(id, extra \\ ""), do: GoodFlows.StoredChangeFixtures.change_md(id, extra)
 
   defp qa_md(id, extra \\ "") do
     """
@@ -40,6 +38,8 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeStateTest do
         name: "Log in"
         priority: must
     ---
+
+    ## Scenarios
 
     ### 1. Log in (Must)
     #{extra}
@@ -338,7 +338,13 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeStateTest do
          ctx do
       ctx.sk_conn |> create(ctx, "add-login") |> json_response(201)
       ctx.sk_conn |> push(ctx, "add-login", files("add-login"), 0) |> json_response(201)
-      archive = Map.put(files("add-login", "Done.\n"), "verification.md", "# Verified\n")
+
+      archive =
+        Map.put(
+          files("add-login", "Done.\n"),
+          "verification.md",
+          GoodFlows.StoredChangeFixtures.verification_md("add-login")
+        )
 
       refused =
         ctx.sk_conn
@@ -395,7 +401,13 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeStateTest do
       |> json_response(200)
 
       set_state!(ctx, "add-login", "in_progress")
-      archive = Map.put(files("add-login", "Done.\n"), "verification.md", "# Verified\n")
+
+      archive =
+        Map.put(
+          files("add-login", "Done.\n"),
+          "verification.md",
+          GoodFlows.StoredChangeFixtures.verification_md("add-login")
+        )
 
       no_verification = files("add-login", "Done.\n")
 
@@ -1004,7 +1016,12 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeStateTest do
       assert [
                {"change_created", owner, %{"change_id" => "add-login", "title" => "Sign in"}},
                {"change_pushed", owner,
-                %{"change_id" => "add-login", "version" => 1, "archived" => false}},
+                %{
+                  "change_id" => "add-login",
+                  "version" => 1,
+                  "archived" => false,
+                  "valid" => true
+                }},
                {"change_state_changed", member,
                 %{
                   "change_id" => "add-login",
@@ -1014,7 +1031,12 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeStateTest do
                   "version" => 1
                 }},
                {"change_pushed", owner,
-                %{"change_id" => "add-login", "version" => 2, "archived" => false}},
+                %{
+                  "change_id" => "add-login",
+                  "version" => 2,
+                  "archived" => false,
+                  "valid" => true
+                }},
                {"change_state_changed", owner,
                 %{
                   "change_id" => "add-login",

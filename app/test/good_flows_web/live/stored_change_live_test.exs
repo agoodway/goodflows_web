@@ -574,7 +574,11 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
     end
 
     test "an approved change shows its title, state and the approving move", ctx do
-      store!(ctx, "approve-me", files: %{"qa-scenarios.md" => qa_md("approve-me")})
+      store!(ctx, "approve-me",
+        change_md: GoodFlows.StoredChangeFixtures.change_md("approve-me"),
+        files: %{"qa-scenarios.md" => GoodFlows.StoredChangeFixtures.qa_md("approve-me")}
+      )
+
       approve!(ctx, "approve-me", 1)
 
       [move] =
@@ -605,7 +609,11 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
     end
 
     test "a change with no standing approval says so and History marks none", ctx do
-      store!(ctx, "policy-one", files: %{"qa-scenarios.md" => qa_md("policy-one")})
+      store!(ctx, "policy-one",
+        change_md: GoodFlows.StoredChangeFixtures.change_md("policy-one"),
+        files: %{"qa-scenarios.md" => GoodFlows.StoredChangeFixtures.qa_md("policy-one")}
+      )
+
       approve!(ctx, "policy-one", 1)
 
       {:ok, _change} =
@@ -694,6 +702,178 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
       {path, flash} = project_event_redirect(view, ctx)
       assert path == list_path(ctx)
       assert flash["error"] =~ "deleted"
+    end
+  end
+
+  describe "validity (add-server-change-validation scenario 13)" do
+    alias GoodFlows.ChangeValidationFixture, as: Fixture
+
+    setup ctx do
+      {:ok, :created, _snapshot} =
+        GoodFlows.SpecsSnapshots.upload(ctx.project, ctx.key, %{
+          "commit" => Fixture.commit(),
+          "files" => Fixture.specs(),
+          "archived" => ["add-stored-changes"]
+        })
+
+      :ok
+    end
+
+    defp push_validated!(ctx, id, files) do
+      {:ok, _change} = StoredChanges.create(ctx.project, ctx.key, %{"id" => id, "title" => id})
+
+      {:ok, :created, version, _replaced} =
+        StoredChanges.push(ctx.project, ctx.key, id, Fixture.push_body(files))
+
+      version
+    end
+
+    defp missing_target(id, name) do
+      Fixture.change(id)
+      |> Map.update!(
+        "specs/stored-changes/spec.md",
+        &(&1 <>
+            "\n## MODIFIED Requirements\n\n### Requirement: #{name}\nRefs: G1\n" <>
+            "The server SHALL do it.\n")
+      )
+    end
+
+    defp forget_validation!(version) do
+      Repo.update_all(from(v in Version, where: v.id == ^version.id), set: [validation: nil])
+
+      Repo.update_all(from(c in Change, where: c.id == ^version.stored_change_id),
+        set: [valid: nil]
+      )
+    end
+
+    test "list rows show valid, invalid or not validated", ctx do
+      push_validated!(ctx, "good-one", Fixture.change("good-one"))
+      push_validated!(ctx, "bad-one", missing_target("bad-one", "No such requirement"))
+      push_validated!(ctx, "html-err", missing_target("html-err", "<b>gone</b>"))
+      "old-1" |> then(&push_validated!(ctx, &1, Fixture.change(&1))) |> forget_validation!()
+
+      {:ok, _change} =
+        StoredChanges.create(ctx.project, ctx.key, %{"id" => "empty", "title" => "e"})
+
+      {:ok, view, _html} = live(ctx.conn, list_path(ctx))
+
+      for {id, label} <- [
+            {"good-one", "Valid"},
+            {"bad-one", "Invalid"},
+            {"html-err", "Invalid"},
+            {"old-1", "Not validated"},
+            {"empty", "Not validated"}
+          ] do
+        text =
+          view
+          |> element("#changes-row-#{id} #change-validity-#{id}")
+          |> render()
+          |> LazyHTML.from_fragment()
+          |> LazyHTML.text()
+          |> String.trim()
+
+        assert text == label, "#{id}: expected #{label}, got #{inspect(text)}"
+      end
+    end
+
+    test "an invalid version shows its errors as escaped text and the snapshot commit", ctx do
+      push_validated!(ctx, "html-err", missing_target("html-err", "<b>gone</b>"))
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, "html-err"))
+
+      assert has_element?(view, "#change-validity", "Invalid")
+      assert has_element?(view, "#change-specs-commit", Fixture.commit())
+
+      error =
+        view
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query("#validation-errors li")
+        |> Enum.find(&(LazyHTML.text(&1) =~ "<b>gone</b>"))
+
+      assert error, "no error names <b>gone</b> literally"
+
+      assert error |> LazyHTML.query("[data-role=path]") |> LazyHTML.text() =~
+               "specs/stored-changes/spec.md"
+
+      refute has_element?(view, "#validation-panel b")
+    end
+
+    test "a valid version shows valid, its warnings and a warning about no single file",
+         ctx do
+      version = push_validated!(ctx, "good-one", Fixture.change("good-one"))
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, "good-one"))
+
+      assert has_element?(view, "#change-validity", "Valid")
+      refute has_element?(view, "#change-validity", "Invalid")
+      assert has_element?(view, "#no-validation-errors")
+
+      assert length(version.validation["warnings"]) ==
+               view
+               |> render()
+               |> LazyHTML.from_fragment()
+               |> LazyHTML.query("#validation-warnings li")
+               |> Enum.count()
+
+      assert has_element?(view, "#validation-warnings [data-role=path]", "No single file")
+
+      assert has_element?(
+               view,
+               "#validation-warnings [data-role=path]",
+               "specs/project-events/spec.md"
+             )
+    end
+
+    test "a version that was never validated says so and shows no snapshot commit", ctx do
+      "old-1" |> then(&push_validated!(ctx, &1, Fixture.change(&1))) |> forget_validation!()
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, "old-1"))
+
+      assert has_element?(view, "#change-validity", "Not validated")
+      assert has_element?(view, "#change-specs-commit", "Not validated")
+      assert has_element?(view, "#not-validated")
+      refute has_element?(view, "#validation-errors")
+    end
+
+    test "an earlier version shows its own validity, and a cut list gives the full count",
+         ctx do
+      push_validated!(ctx, "bad-one", missing_target("bad-one", "No such requirement"))
+
+      {:ok, :created, latest, _} =
+        StoredChanges.push(
+          ctx.project,
+          ctx.key,
+          "bad-one",
+          Fixture.push_body(Fixture.change("bad-one"), 1)
+        )
+
+      validation = %{
+        latest.validation
+        | "valid" => false,
+          "errors" => [%{"path" => nil, "message" => "one"}],
+          "errors_total" => 250
+      }
+
+      Repo.update_all(from(v in Version, where: v.id == ^latest.id),
+        set: [validation: validation]
+      )
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, "bad-one", "?version=1"))
+      assert has_element?(view, "#change-validity", "Invalid")
+      assert has_element?(view, "#validation-errors", "No such requirement")
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, "bad-one"))
+      assert has_element?(view, "#validation-errors-cut", "1 of 250")
+    end
+
+    test "a version validated with no snapshot says no specs were uploaded", ctx do
+      version = push_validated!(ctx, "no-specs", Fixture.change("no-specs"))
+      validation = %{version.validation | "specs_commit" => nil}
+
+      Repo.update_all(from(v in Version, where: v.id == ^version.id),
+        set: [validation: validation]
+      )
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, "no-specs"))
+      assert has_element?(view, "#change-specs-commit", "No specs uploaded")
     end
   end
 

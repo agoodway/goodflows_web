@@ -1,6 +1,10 @@
 defmodule GoodFlowsWeb.Api.V1.ScenarioSetControllerTest do
   use GoodFlowsWeb.ConnCase, async: true
 
+  # The body of a set for scenarios S1 and S2 that server validation of a
+  # stored change accepts.
+  @sections "# QA scenarios\n\n## Scenarios\n\n### S1. Scenario S1\n\n### S2. Scenario S2\n"
+
   import GoodFlows.ChangeRequestFixtures
   import GoodFlows.GradingFixtures
   import GoodFlows.ReviewFixtures
@@ -426,7 +430,7 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetControllerTest do
         mate_au: mate_au,
         mate_key: mate_key,
         mate_conn: api_conn(mate_token),
-        f: set_body(intent_fm("add-export"))
+        f: set_body(intent_fm("add-export"), body: @sections)
       }
     end
 
@@ -486,7 +490,10 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetControllerTest do
 
       conn
       |> post_json(changes_path(ctx, "/versions"), %{
-        "files" => change_files(qa, %{"verification.md" => "# Verified\n"}),
+        "files" =>
+          change_files(qa, %{
+            "verification.md" => GoodFlows.StoredChangeFixtures.verification_md("add-export")
+          }),
         "source" => source(),
         "base_version" => latest,
         "archive" => true
@@ -919,7 +926,7 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetControllerTest do
         %{
           "files" => %{
             "change.md" => GoodFlows.StoredChangeFixtures.change_md("add-other"),
-            "qa-scenarios.md" => set_body(intent_fm("add-other"))["content"]
+            "qa-scenarios.md" => set_body(intent_fm("add-other"), body: @sections)["content"]
           },
           "source" => source()
         },
@@ -999,7 +1006,7 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetControllerTest do
           "files" =>
             change_files(ctx.f["content"], %{
               "change.md" =>
-                GoodFlows.StoredChangeFixtures.change_md("add-export", "size: small\n")
+                GoodFlows.StoredChangeFixtures.change_md("add-export", "size: project\n")
             }),
           "source" => source()
         },

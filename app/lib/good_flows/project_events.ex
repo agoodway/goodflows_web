@@ -47,7 +47,7 @@ defmodule GoodFlows.ProjectEvents do
             task_created task_completed policy_version_created lease_acquired lease_renewed
             lease_expired lease_released merge_resolution_reported defect_recorded workflow_run_stored verify_run_stored
             change_created change_pushed change_state_changed change_deleted release_published
-            deployment_status_changed)
+            deployment_status_changed specs_uploaded)
   @default_limit 100
   @max_limit 200
   @max_wait 30

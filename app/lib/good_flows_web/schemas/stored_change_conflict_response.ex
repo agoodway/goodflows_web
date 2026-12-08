@@ -2,7 +2,13 @@ defmodule GoodFlowsWeb.Schemas.StoredChangeConflictResponse do
   @moduledoc "OpenAPI schema: a `409` a stored change create, push, commit or move is refused with."
   require OpenApiSpex
 
-  alias GoodFlowsWeb.Schemas.{StoredChangeArtifact, StoredChangeFile, StoredChangeState}
+  alias GoodFlowsWeb.Schemas.{
+    StoredChangeArtifact,
+    StoredChangeFile,
+    StoredChangeState,
+    StoredChangeValidation
+  }
+
   alias OpenApiSpex.Schema
 
   OpenApiSpex.schema(%{
@@ -20,6 +26,9 @@ defmodule GoodFlowsWeb.Schemas.StoredChangeConflictResponse do
     - `change_archived`: the change has an archived version and takes no further pushes.
     - `change_exists`: the id is taken, by the change with `state` and `title`.
     - `transition_not_allowed`: no one moves a change `from` that state `to` that one.
+    - `change_invalid`: a gated move (`backlog` to `ready_for_human`, the approving move) or
+      an archive push found the latest version, validated again against the current specs
+      snapshot, invalid; `validation` is the full result. Nothing else changed.
     """,
     type: :object,
     required: [:errors],
@@ -31,7 +40,7 @@ defmodule GoodFlowsWeb.Schemas.StoredChangeConflictResponse do
           error: %Schema{
             type: :string,
             enum: ~w(version_conflict change_locked archive_not_allowed change_archived
-                     change_exists transition_not_allowed)
+                     change_exists transition_not_allowed change_invalid)
           },
           detail: %Schema{type: :string},
           latest_version: %Schema{type: :integer, minimum: 0},
@@ -40,7 +49,8 @@ defmodule GoodFlowsWeb.Schemas.StoredChangeConflictResponse do
           state: StoredChangeState,
           title: %Schema{type: :string},
           from: StoredChangeState,
-          to: StoredChangeState
+          to: StoredChangeState,
+          validation: StoredChangeValidation
         }
       }
     },

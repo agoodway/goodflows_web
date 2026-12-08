@@ -20,12 +20,19 @@ defmodule GoodFlowsWeb.Schemas.StoredChangeListResponse do
         type: :array,
         items: %Schema{
           type: :object,
-          required: ~w(change_id state title approved_version version size door capabilities
-               depends_on last_pushed_at change_requests)a,
+          required: ~w(change_id state title valid approved_version version size door
+               capabilities depends_on last_pushed_at change_requests)a,
           properties: %{
             change_id: %Schema{type: :string},
             state: StoredChangeState,
             title: %Schema{type: :string},
+            valid: %Schema{
+              type: :boolean,
+              nullable: true,
+              description:
+                "The latest version's `validation.valid`; null when it is not validated or " <>
+                  "the change has no version"
+            },
             approved_version: %Schema{type: :integer, minimum: 1, nullable: true},
             version: %Schema{
               type: :integer,

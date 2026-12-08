@@ -62,7 +62,17 @@ defmodule GoodFlows.StoredChanges do
   alias GoodFlows.Repo
   alias GoodFlows.Review
   alias GoodFlows.ReviewPolicies
-  alias GoodFlows.StoredChanges.{Change, Object, PendingPush, Push, Transition, Version}
+
+  alias GoodFlows.StoredChanges.{
+    Change,
+    Object,
+    PendingPush,
+    Push,
+    Transition,
+    Validation,
+    Version
+  }
+
   alias GoodFlows.StoredChanges.VersionArtifact
   alias GoodFlows.TestReports.Shape
   alias GoodFlows.WorkflowRuns.Validator, as: RunValidator
@@ -75,6 +85,7 @@ defmodule GoodFlows.StoredChanges do
   @store_concurrency 16
   @max_title_chars 200
   @max_note_chars 4_000
+  @push_check_runs 3
   @control ~r/[\x{0000}-\x{001F}\x{007F}-\x{009F}]/u
 
   # The moves a person makes, other than staying put.
@@ -233,26 +244,149 @@ defmodule GoodFlows.StoredChanges do
              | push_conflict()
              | artifact_error()}
   def push(%Project{} = project, %ApiKey{} = api_key, change_id, body, opts \\ []) do
-    with {:ok, _change} <- fetch(project, change_id),
+    with {:ok, change} <- fetch(project, change_id),
          {:ok, push} <- Push.validate(body, change_id) do
       if push.artifacts == [] do
-        push_files(project, api_key, push)
+        with_push_check(project, change, push, &push_files(project, api_key, push, &1))
       else
         body_sha256 = opts[:body_sha256] || JsonDocument.digest(body)
-        push_with_artifacts(project, api_key, push, body, body_sha256)
+
+        with_push_check(
+          project,
+          change,
+          push,
+          &push_with_artifacts(project, api_key, push, body, body_sha256, &1),
+          artifacts_stored?(project.id, push)
+        )
       end
     end
   end
 
-  defp push_files(project, api_key, push) do
+  # Validates the push only when the change, read now without its locks,
+  # would store it (and, with `stores?` false, never: a push that opens
+  # as pending is validated at commit), so a duplicate, a refused or a
+  # pending push takes no validation slot. `run` gets the check, or
+  # `:skipped`. When the change has changed under the locks so that a
+  # skipped push would store, or an archive push checked against an
+  # approval snapshot the change no longer has, `run` answers `{:error,
+  # :push_unchecked}`: the change is read again and the push validated
+  # and run again, up to @push_check_runs runs in all, then answered as
+  # a validation that could not finish.
+  defp with_push_check(project, change, push, run, stores? \\ true) do
+    checked =
+      if stores? and peek_push(change, push) == :store,
+        do: check_push(project, change, push),
+        else: :skipped
+
+    rerun_unchecked(project, push, run, run.(checked), @push_check_runs - 1)
+  end
+
+  defp rerun_unchecked(_project, _push, _run, {:error, :push_unchecked}, 0),
+    do: {:error, :validation_unfinished}
+
+  defp rerun_unchecked(project, push, run, {:error, :push_unchecked}, runs_left) do
+    with {:ok, change} <- fetch(project, push.change_id) do
+      result = run.(check_push(project, change, push))
+      rerun_unchecked(project, push, run, result, runs_left - 1)
+    end
+  end
+
+  defp rerun_unchecked(_project, _push, _run, result, _runs_left), do: result
+
+  # Whether every artifact the push declares is a verified object a stored
+  # version or an unexpired pending push uses, as `push_artifacts_locked/7`
+  # requires to store the push instead of opening it as pending.
+  defp artifacts_stored?(project_id, push) do
+    shas = push.artifacts |> Enum.map(& &1.sha256) |> Enum.uniq()
+    objects = objects(project_id, shas)
+    Enum.all?(shas, &match?({%Object{verified: true}, true}, objects[&1]))
+  end
+
+  defp peek_push(change, push) do
+    latest =
+      change.latest_version &&
+        Repo.get_by(Version, stored_change_id: change.id, version: change.latest_version)
+
+    decide_push(change, latest, push)
+  end
+
+  # Validates a push outside every lock, against the snapshot current now.
+  # An archive push that fails it is checked again against the snapshot
+  # the change's approving move validated against. Returns `{:valid |
+  # :invalid | :unfinished, result}`, or for that second check `{status,
+  # result, approval_snapshot_id}` with the id it read, which the archive
+  # gate compares with the change's under the locks.
+  defp check_push(project, change, push) do
+    subject = %{
+      change_id: push.change_id,
+      files: push.files,
+      artifact_paths: Enum.map(push.artifacts, & &1.path),
+      depends_on: push.depends_on
+    }
+
+    case Validation.run(project, subject) do
+      {:unfinished, snapshot} ->
+        {:unfinished, Validation.unfinished(snapshot)}
+
+      {:ok, %{"valid" => true} = result, _snapshot} ->
+        {:valid, result}
+
+      {:ok, result, snapshot} ->
+        if push.archive do
+          {status, result} = check_approval_snapshot(project, change, subject, snapshot, result)
+          {status, result, change.approval_snapshot_id}
+        else
+          {:invalid, result}
+        end
+    end
+  end
+
+  defp check_approval_snapshot(project, change, subject, snapshot, result) do
+    approval =
+      change.approval_snapshot_id &&
+        Repo.get(GoodFlows.SpecsSnapshots.Snapshot, change.approval_snapshot_id)
+
+    if approval == nil or (snapshot != nil and approval.id == snapshot.id) do
+      {:invalid, result}
+    else
+      case Validation.run(project, subject, snapshot: approval) do
+        {:ok, %{"valid" => true} = approved, _snapshot} -> {:valid, approved}
+        {:ok, _invalid, _snapshot} -> {:invalid, result}
+        {:unfinished, _snapshot} -> {:unfinished, result}
+      end
+    end
+  end
+
+  # The archive gate, after every other check of the push, with `change`
+  # read under the locks: the result an archive push stores, or why it is
+  # refused. A check made against an approval snapshot the change no
+  # longer has is `:push_unchecked`, so the push is checked again.
+  defp gate_archive(_push, _change, :skipped), do: {:error, :push_unchecked}
+
+  defp gate_archive(push, %Change{approval_snapshot_id: id} = change, {status, result, id}),
+    do: gate_archive(push, change, {status, result})
+
+  defp gate_archive(_push, _change, {_status, _result, _stale_id}),
+    do: {:error, :push_unchecked}
+
+  defp gate_archive(%{archive: false}, _change, {_status, result}), do: {:ok, result}
+  defp gate_archive(_push, _change, {:valid, result}), do: {:ok, result}
+  defp gate_archive(_push, _change, {:invalid, result}), do: {:error, {:change_invalid, result}}
+
+  defp gate_archive(_push, _change, {:unfinished, _result}),
+    do: {:error, :validation_unfinished}
+
+  defp push_files(project, api_key, push, checked) do
     Repo.transaction(fn ->
       ChangeRequests.lock_change_id(project.id, push.change_id)
       lock_project(project)
       {change, latest} = locked_change(project, push.change_id)
 
-      case decide_push(change, latest, push) do
+      with :store <- decide_push(change, latest, push),
+           {:ok, result} <- gate_archive(push, change, checked) do
+        store(change, latest, api_key, push, result)
+      else
         :duplicate -> {:duplicate, preload(latest), latest.version}
-        :store -> store(change, latest, api_key, push)
         {:error, reason} -> Repo.rollback(reason)
       end
     end)
@@ -344,7 +478,7 @@ defmodule GoodFlows.StoredChanges do
   # `ready_for_agent` (never an archive push, which `decide_push/3` only
   # lets through in `in_progress` or `in_review`) moves it to
   # `ready_for_human` and clears the approval.
-  defp store(change, latest, api_key, push, objects \\ %{}) do
+  defp store(change, latest, api_key, push, result, objects \\ %{}) do
     now = DateTime.utc_now()
     number = (change.latest_version || 0) + 1
     actor = Review.cli_actor(api_key)
@@ -357,12 +491,18 @@ defmodule GoodFlows.StoredChanges do
       capabilities: push.capabilities,
       depends_on: push.depends_on,
       last_pushed_at: now,
-      listed_at: now
+      listed_at: now,
+      valid: result["valid"]
     }
 
     listed =
       if sent_back?,
-        do: Map.merge(listed, %{state: "ready_for_human", approved_version: nil}),
+        do:
+          Map.merge(listed, %{
+            state: "ready_for_human",
+            approved_version: nil,
+            approval_snapshot_id: nil
+          }),
         else: listed
 
     from_state = change.state
@@ -381,6 +521,7 @@ defmodule GoodFlows.StoredChanges do
           links: push.links,
           files: push.files,
           digest: push.digest,
+          validation: result,
           commit: push.source.commit,
           branch: push.source.branch,
           dirty: push.source.dirty,
@@ -404,7 +545,12 @@ defmodule GoodFlows.StoredChanges do
       change.project_id,
       nil,
       "change_pushed",
-      %{"change_id" => change.change_id, "version" => number, "archived" => push.archive},
+      %{
+        "change_id" => change.change_id,
+        "version" => number,
+        "archived" => push.archive,
+        "valid" => result["valid"]
+      },
       actor
     )
 
@@ -439,18 +585,105 @@ defmodule GoodFlows.StoredChanges do
   def move(%Project{} = project, %ApiKey{} = api_key, change_id, body) do
     with {:ok, _change} <- fetch(project, change_id),
          {:ok, move} <- move_params(body) do
-      Repo.transaction(fn -> move_locked(project, api_key, change_id, move) end)
+      case peek_move(project, api_key, change_id, move) do
+        {:gate, latest} ->
+          gate_move(project, api_key, change_id, move, latest)
+
+        :locked ->
+          move_unchecked(project, api_key, change_id, move)
+      end
     end
   end
 
-  defp move_locked(project, api_key, change_id, move) do
+  # The move decided under the locks; a move found gated there (the change
+  # changed since it was peeked at) is validated and decided again.
+  defp move_unchecked(project, api_key, change_id, move) do
+    case Repo.transaction(fn -> move_locked(project, api_key, change_id, move, nil) end) do
+      {:ok, {:gate, latest}} -> gate_move(project, api_key, change_id, move, latest)
+      other -> other
+    end
+  end
+
+  # Whether the move, decided on the change as read now without its locks,
+  # is gated: then its latest version is validated before any lock is
+  # taken, and the move is decided again under the locks.
+  defp peek_move(project, api_key, change_id, move) do
+    with {:ok, %Change{latest_version: number} = change} when number != nil <-
+           fetch(project, change_id),
+         latest = Repo.get_by!(Version, stored_change_id: change.id, version: number),
+         :move <- decide_move(project, api_key, change, latest, move),
+         true <- gated?(change, move) do
+      {:gate, latest}
+    else
+      _other -> :locked
+    end
+  end
+
+  # A gated move is decided first; then its latest version is validated
+  # outside the locks, and the move is decided again under them.
+  defp gate_move(project, api_key, change_id, move, latest) do
+    latest = Repo.preload(latest, :artifacts)
+
+    subject = %{
+      change_id: change_id,
+      files: latest.files,
+      artifact_paths: Enum.map(latest.artifacts, & &1.path),
+      depends_on: latest.depends_on
+    }
+
+    case Validation.run(project, subject) do
+      {:unfinished, _snapshot} ->
+        {:error, :validation_unfinished}
+
+      {:ok, result, snapshot} ->
+        checked = %{version: latest.version, result: result, snapshot: snapshot}
+        move_checked(project, api_key, change_id, move, checked)
+    end
+  end
+
+  defp move_checked(project, api_key, change_id, move, checked) do
+    case Repo.transaction(fn -> move_locked(project, api_key, change_id, move, checked) end) do
+      {:ok, {:invalid, result}} -> {:error, {:change_invalid, result}}
+      other -> other
+    end
+  end
+
+  defp move_locked(project, api_key, change_id, move, checked) do
     ChangeRequests.lock_change_id(project.id, change_id)
     {change, latest} = locked_change(project, change_id)
 
     case decide_move(project, api_key, change, latest, move) do
       :stay -> change
-      :move -> apply_move(change, api_key, move)
+      :move -> gated_move(change, latest, api_key, move, checked)
       {:error, reason} -> Repo.rollback(reason)
+    end
+  end
+
+  # Moving from backlog to ready_for_human and the approving move are
+  # gated; withdrawing an approval is not.
+  defp gated?(%Change{state: from}, %{to: to}),
+    do: to == "ready_for_agent" or (from == "backlog" and to == "ready_for_human")
+
+  defp gated_move(change, latest, api_key, move, checked) do
+    cond do
+      not gated?(change, move) ->
+        apply_move(change, api_key, move, nil)
+
+      checked == nil ->
+        {:gate, latest}
+
+      latest.version != checked.version ->
+        Repo.rollback({:version_conflict, latest.version})
+
+      true ->
+        %{result: result, snapshot: snapshot} = checked
+
+        Repo.update_all(from(v in Version, where: v.id == ^latest.id), set: [validation: result])
+        change = change |> Ecto.Changeset.change(valid: result["valid"]) |> Repo.update!()
+
+        if result["valid"],
+          do: apply_move(change, api_key, move, snapshot && snapshot.id),
+          else: {:invalid, result}
     end
   end
 
@@ -560,19 +793,23 @@ defmodule GoodFlows.StoredChanges do
     end
   end
 
-  defp apply_move(change, api_key, move) do
+  defp apply_move(change, api_key, move, snapshot_id) do
     from = change.state
 
-    approved =
+    {approved, approval_snapshot_id} =
       cond do
-        move.to == "ready_for_agent" -> move.version
-        from == "ready_for_agent" -> nil
-        true -> change.approved_version
+        move.to == "ready_for_agent" -> {move.version, snapshot_id}
+        from == "ready_for_agent" -> {nil, nil}
+        true -> {change.approved_version, change.approval_snapshot_id}
       end
 
     change =
       change
-      |> Ecto.Changeset.change(state: move.to, approved_version: approved)
+      |> Ecto.Changeset.change(
+        state: move.to,
+        approved_version: approved,
+        approval_snapshot_id: approval_snapshot_id
+      )
       |> Repo.update!()
 
     moved(change, Review.cli_actor(api_key), from, "person", move.version, move.note)
@@ -612,6 +849,63 @@ defmodule GoodFlows.StoredChanges do
       inserted_at: DateTime.utc_now()
     })
   end
+
+  @doc """
+  Validates a change's files as a push of the change named by `change.md`'s
+  `id` would be validated, whether or not that change exists, storing
+  nothing. The body is exactly `files` and optional `artifacts`, checked
+  as a push's body is. Returns `{:ok, result}`, `{:error, {:invalid_body,
+  errors}}`, or `{:error, :validation_unfinished}`.
+  """
+  @spec validate(Project.t(), term()) ::
+          {:ok, Validation.result()}
+          | {:error, {:invalid_body, DocumentErrors.errors()} | :validation_unfinished}
+  def validate(%Project{} = project, body) do
+    with :ok <- validate_keys(body),
+         {:ok, push} <-
+           Push.validate(
+             Map.merge(body, %{
+               "source" => %{"commit" => nil, "branch" => nil, "dirty" => false},
+               "base_version" => 0
+             }),
+             draft_id(body)
+           ) do
+      subject = %{
+        change_id: push.change_id,
+        files: push.files,
+        artifact_paths: Enum.map(push.artifacts, & &1.path)
+      }
+
+      case Validation.run(project, subject) do
+        {:ok, result, _snapshot} -> {:ok, result}
+        {:unfinished, _snapshot} -> {:error, :validation_unfinished}
+      end
+    end
+  end
+
+  defp validate_keys(body) when is_map(body) do
+    case body |> Map.keys() |> Enum.reject(&(&1 in ["files", "artifacts"])) |> Enum.sort() do
+      [] ->
+        :ok
+
+      keys ->
+        {:error,
+         {:invalid_body,
+          Map.new(keys, &{&1, ["is not a field of a validation; send only files and artifacts"]})}}
+    end
+  end
+
+  defp validate_keys(_body), do: {:error, {:invalid_body, %{"body" => ["must be an object"]}}}
+
+  # The id in the files' change.md, which Push.validate then checks.
+  defp draft_id(%{"files" => %{"change.md" => text}}) when is_binary(text) do
+    case GoodFlows.FrontMatter.parse(text) do
+      {:ok, %{"id" => id}} when is_binary(id) -> id
+      _other -> ""
+    end
+  end
+
+  defp draft_id(_body), do: ""
 
   @doc """
   One page of the change's recorded moves, newest first, each with its
@@ -962,14 +1256,14 @@ defmodule GoodFlows.StoredChanges do
         @default_artifact_quota_bytes
       )
 
-  defp push_with_artifacts(project, api_key, push, body, body_sha256) do
+  defp push_with_artifacts(project, api_key, push, body, body_sha256, checked) do
     shas = push.artifacts |> Enum.map(& &1.sha256) |> Enum.uniq()
 
     with :ok <- check_sizes(push.artifacts, objects(project.id, shas)),
          :ok <- check_store(),
          {:ok, verified} <- verify_declared(project.id, push.artifacts) do
       Repo.transaction(fn ->
-        push_artifacts_locked(project, api_key, push, body, body_sha256, verified)
+        push_artifacts_locked(project, api_key, push, body, body_sha256, verified, checked)
       end)
       |> case do
         {:ok, {:pending, pending}} -> {:ok, :pending, pending}
@@ -1073,7 +1367,7 @@ defmodule GoodFlows.StoredChanges do
     :ok
   end
 
-  defp push_artifacts_locked(project, api_key, push, body, body_sha256, verified) do
+  defp push_artifacts_locked(project, api_key, push, body, body_sha256, verified, checked) do
     ChangeRequests.lock_change_id(project.id, push.change_id)
     lock_project(project)
     lock_objects(project.id)
@@ -1100,8 +1394,14 @@ defmodule GoodFlows.StoredChanges do
         Repo.rollback(reason)
 
       :store when missing == [] ->
+        result =
+          case gate_archive(push, change, checked) do
+            {:ok, result} -> result
+            {:error, reason} -> Repo.rollback(reason)
+          end
+
         objects = Map.new(objects, fn {sha, {o, _}} -> {sha, o} end)
-        {:created, version, replaced} = store(change, latest, api_key, push, objects)
+        {:created, version, replaced} = store(change, latest, api_key, push, result, objects)
         finish_resent(project, api_key, body_sha256, version, :created, replaced)
 
       :store ->
@@ -1397,13 +1697,27 @@ defmodule GoodFlows.StoredChanges do
             do: path
 
       if missing == [],
-        do: store_commit(project, api_key, pending),
+        do: commit_validated(project, api_key, pending),
         else: {:error, {:uploads_missing, Enum.sort(missing)}}
     end
   end
 
-  defp store_commit(project, api_key, pending) do
-    Repo.transaction(fn -> commit_locked(project, api_key, pending) end)
+  # A pending push is validated at commit, outside the locks, against the
+  # snapshot current then.
+  defp commit_validated(project, api_key, pending) do
+    {:ok, push} = Push.validate(pending.body, pending.change_id)
+
+    case fetch(project, pending.change_id) do
+      {:ok, change} ->
+        with_push_check(project, change, push, &store_commit(project, api_key, pending, &1))
+
+      {:error, :not_found} ->
+        store_commit(project, api_key, pending, {:unfinished, Validation.unfinished(nil)})
+    end
+  end
+
+  defp store_commit(project, api_key, pending, checked) do
+    Repo.transaction(fn -> commit_locked(project, api_key, pending, checked) end)
     |> case do
       {:ok, {:ended, reason}} -> {:error, reason}
       {:ok, {:committed, again}} -> {:ok, committed(again)}
@@ -1412,7 +1726,7 @@ defmodule GoodFlows.StoredChanges do
     end
   end
 
-  defp commit_locked(project, api_key, pending) do
+  defp commit_locked(project, api_key, pending, checked) do
     ChangeRequests.lock_change_id(project.id, pending.change_id)
     lock_project(project)
     lock_objects(project.id)
@@ -1424,14 +1738,14 @@ defmodule GoodFlows.StoredChanges do
 
       %PendingPush{status: "pending"} = pending ->
         if not DateTime.after?(pending.expires_at, now), do: Repo.rollback(:not_found)
-        commit_checked(project, api_key, pending)
+        commit_checked(project, api_key, pending, checked)
 
       nil ->
         Repo.rollback(:not_found)
     end
   end
 
-  defp commit_checked(project, api_key, pending) do
+  defp commit_checked(project, api_key, pending, checked) do
     artifacts = push_objects(pending.id)
 
     case for({path, %Object{verified: false}} <- artifacts, do: path) do
@@ -1456,9 +1770,26 @@ defmodule GoodFlows.StoredChanges do
         {:ended, reason}
 
       :store ->
-        {:created, version, replaced} = store(change, latest, api_key, push, objects)
+        commit_store({change, latest}, api_key, pending, push, objects, checked)
+    end
+  end
+
+  # Stores a pending push at commit once the archive gate passes it; an
+  # invalid archive push ends the pending push, and an unfinished
+  # validation leaves it committable.
+  defp commit_store({change, latest}, api_key, pending, push, objects, checked) do
+    case gate_archive(push, change, checked) do
+      {:ok, result} ->
+        {:created, version, replaced} = store(change, latest, api_key, push, result, objects)
         finish(pending, version, "created", replaced)
         {:created, version, replaced}
+
+      {:error, reason} when reason in [:validation_unfinished, :push_unchecked] ->
+        Repo.rollback(reason)
+
+      {:error, reason} ->
+        Repo.delete!(pending)
+        {:ended, reason}
     end
   end
 

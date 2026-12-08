@@ -42,6 +42,8 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
     StoredChangeStateResponse,
     StoredChangeTransitionListResponse,
     StoredChangeUploadsMissingResponse,
+    StoredChangeValidateRequest,
+    StoredChangeValidationResponse,
     StoredChangeVersionListResponse,
     StoredChangeVersionResponse,
     ValidationErrorResponse
@@ -55,7 +57,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
          default: 16_777_216,
          errors: {Push, :json_errors}
        ]
-       when action in [:create, :push, :move]
+       when action in [:create, :push, :move, :validate]
 
   action_fallback GoodFlowsWeb.FallbackController
 
@@ -130,6 +132,14 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
     approve it); `409` `version_conflict` when `version` is not the latest; `422` when the
     approved version has no `qa-scenarios.md`. Answers with the change's `state`, `title` and
     `approved_version`.
+
+    Last, the move from `backlog` to `ready_for_human` and the approving move validate the
+    latest version again against the specs snapshot current when the request starts, outside
+    the change's locks, and store the fresh result as that version's `validation` whether the
+    move succeeds or not. An invalid result is `409` `change_invalid` with the full
+    `validation`, moving nothing; a latest version that changed meanwhile is `409`
+    `version_conflict`; a validation that cannot finish is `503` with `retry-after`. The
+    withdrawal from `ready_for_agent` to `ready_for_human` is not validated.
     """,
     parameters: ApiParams.project() ++ @change_id,
     request_body: {"The move", "application/json", StoredChangeMoveRequest, required: true},
@@ -143,7 +153,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
       not_acceptable: @not_acceptable,
       request_timeout: {"Body was not received in time", "application/json", ErrorResponse},
       conflict:
-        {"`transition_not_allowed` or `version_conflict`", "application/json",
+        {"`transition_not_allowed`, `version_conflict` or `change_invalid`", "application/json",
          StoredChangeConflictResponse},
       request_entity_too_large: {"Body exceeds 16 MiB", "application/json", ErrorResponse},
       unsupported_media_type:
@@ -151,7 +161,10 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
          "application/json", ErrorResponse},
       unprocessable_entity:
         {"Invalid to, version or note, a version without qa-scenarios.md, or project slug",
-         "application/json", ValidationErrorResponse}
+         "application/json", ValidationErrorResponse},
+      service_unavailable:
+        {"Validation could not finish; retry after `retry-after`", "application/json",
+         ErrorResponse}
     ]
   )
 
@@ -239,8 +252,17 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
     declared without an object store; or, with `retry-after: 1`, a store that cannot answer),
     `507` (new artifacts over the project's storage cap), then the duplicate `200`,
     `change_archived`, `change_locked` or `archive_not_allowed`, `version_conflict`, and the
-    archive push's `qa-scenarios.md` (`422`). Any private key may push. Presigned URLs are
-    bearer credentials.
+    archive push's `qa-scenarios.md` (`422`), and last, for an archive push, `409`
+    `change_invalid`. Any private key may push. Presigned URLs are bearer credentials.
+
+    Every stored version is validated with goodflows 0.15.0's change rules against the
+    project's current specs snapshot, and the answer carries the result as `validation`. A
+    validation error never refuses a push other than an archive push, which passes when the
+    version is valid against the current snapshot or the one the approving move validated
+    against; otherwise `409` `change_invalid`, storing nothing. A validation that cannot
+    finish within 5 s stores the version with one error with `path` null; for an archive
+    push it is `503` with `retry-after`, storing nothing. A `202` carries no result: the
+    version is validated at commit.
     """,
     parameters: ApiParams.project() ++ @change_id,
     request_body:
@@ -259,8 +281,9 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
       not_acceptable: @not_acceptable,
       request_timeout: {"Body was not received in time", "application/json", ErrorResponse},
       conflict:
-        {"`version_conflict`, `change_locked`, `archive_not_allowed` or `change_archived`",
-         "application/json", StoredChangeConflictResponse},
+        {"`version_conflict`, `change_locked`, `archive_not_allowed`, `change_archived` or, " <>
+           "for an archive push, `change_invalid`", "application/json",
+         StoredChangeConflictResponse},
       request_entity_too_large: {"Body exceeds 16 MiB", "application/json", ErrorResponse},
       unsupported_media_type:
         {"Not `application/json`, or a `Content-Encoding` other than `identity`",
@@ -270,8 +293,8 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
            "a stored digest declared with another size, or project slug", "application/json",
          %Schema{oneOf: [ValidationErrorResponse, StoredChangeArtifactSizeMismatchResponse]}},
       service_unavailable:
-        {"Artifacts declared and no object store configured, or the store cannot answer",
-         "application/json", ErrorResponse},
+        {"Artifacts declared and no object store configured, the store cannot answer, or an " <>
+           "archive push's validation could not finish", "application/json", ErrorResponse},
       insufficient_storage:
         {"New artifacts would exceed the project's artifact storage cap", "application/json",
          ErrorResponse}
@@ -323,7 +346,10 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
     that answer's status, `version` and `replaced_version`, carrying the change's current
     `state` and `approved_version`, and stores nothing new. An unknown, expired or ended push, or one another
     key made, is `404`. No object store configured, or a store that cannot answer, is `503`
-    with `retry-after: 1`, storing nothing and leaving the push committable.
+    with `retry-after: 1`, storing nothing and leaving the push committable. The version is
+    validated now, against the snapshot current at commit; an archive push found invalid is
+    `409` `change_invalid` and ends the push, and one whose validation cannot finish is `503`
+    and stays committable.
     """,
     parameters:
       ApiParams.project() ++
@@ -337,14 +363,15 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
         {"No such project, or no pending push of this key", "application/json", ErrorResponse},
       not_acceptable: @not_acceptable,
       conflict:
-        {"Uploads missing, or a push conflict that ends the push", "application/json",
+        {"Uploads missing, or a push conflict (including `change_invalid`) that ends the push",
+         "application/json",
          %Schema{oneOf: [StoredChangeUploadsMissingResponse, StoredChangeConflictResponse]}},
       unprocessable_entity:
         {"An archive push's qa-scenarios.md no longer matches the approval, or project slug",
          "application/json", ValidationErrorResponse},
       service_unavailable:
-        {"No object store configured, or the store cannot answer; retry after `retry-after`",
-         "application/json", ErrorResponse}
+        {"No object store configured, the store cannot answer, or validation could not " <>
+           "finish; retry after `retry-after`", "application/json", ErrorResponse}
     ]
   )
 
@@ -381,6 +408,48 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
     conn
     |> put_status(if(status == :created, do: :created, else: :ok))
     |> render(:push, version: version, duplicate: status == :duplicate, replaced: replaced)
+  end
+
+  operation(:validate,
+    summary: "Validate a change's files without storing them",
+    description: """
+    Validates `files` and optional `artifacts`, as a push carries them, as a push of the change
+    named by `change.md`'s `id` would be validated, whether or not that change exists, and
+    answers `200` with the result. Stores nothing and records no event. Only a push's `400`,
+    `413`, `415` and `422` body checks refuse it, never a missing change, `change_locked` or
+    `change_archived`; any other top-level key is `422`. Declared artifacts are checked by
+    their path and SHA-256 whether or not the project stores their bytes. A validation that
+    cannot finish is `503` with `retry-after`. Private keys only.
+    """,
+    parameters: ApiParams.project(),
+    request_body:
+      {"Files and artifacts", "application/json", StoredChangeValidateRequest, required: true},
+    responses: [
+      ok: {"The validation result", "application/json", StoredChangeValidationResponse},
+      bad_request: {"Malformed JSON or unreadable body", "application/json", ErrorResponse},
+      unauthorized: @unauthorized,
+      forbidden: {"Public or cache keys", "application/json", ErrorResponse},
+      not_found: {"No such project in this account", "application/json", ErrorResponse},
+      not_acceptable: @not_acceptable,
+      request_timeout: {"Body was not received in time", "application/json", ErrorResponse},
+      request_entity_too_large: {"Body exceeds 16 MiB", "application/json", ErrorResponse},
+      unsupported_media_type:
+        {"Not `application/json`, or a `Content-Encoding` other than `identity`",
+         "application/json", ErrorResponse},
+      unprocessable_entity:
+        {"Invalid body, path, limit, artifact, citation, change.md or qa-scenarios.md, or " <>
+           "project slug", "application/json", ValidationErrorResponse},
+      service_unavailable:
+        {"Validation could not finish; retry after `retry-after`", "application/json",
+         ErrorResponse}
+    ]
+  )
+
+  @doc "Validates a change's files without storing them."
+  def validate(conn, _params) do
+    with {:ok, result} <- StoredChanges.validate(conn.assigns.project, conn.private.json_body) do
+      json(conn, %{data: result})
+    end
   end
 
   operation(:index,
