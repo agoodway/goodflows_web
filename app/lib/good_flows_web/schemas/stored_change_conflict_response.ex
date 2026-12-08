@@ -15,9 +15,10 @@ defmodule GoodFlowsWeb.Schemas.StoredChangeConflictResponse do
       also gets its `files` and `artifacts` to merge against.
     - `change_locked`: the change's `state` (`in_progress`, `in_review`, `done` or
       `abandoned`) takes no ordinary push.
-    - `archive_not_allowed`: an archive push outside `in_progress` and `in_review`; `state`
-      names the change's state.
-    - `change_archived`: the change has an archived version and takes no further pushes.
+    - `archive_not_allowed`: an archive push to a change in `backlog`, `ready_for_human`,
+      `ready_for_agent` or `abandoned`; `state` names the change's state.
+    - `change_archived`: the change is `done` and its latest version is archived, so it takes
+      no further pushes.
     - `change_exists`: the id is taken, by the change with `state` and `title`.
     - `transition_not_allowed`: no one moves a change `from` that state `to` that one.
     - `state_derived`: the change's change requests make that move, not a person.

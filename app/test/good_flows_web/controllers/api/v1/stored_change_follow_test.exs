@@ -389,6 +389,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeFollowTest do
       # The proof item first: the question's request_change still blocks,
       # so the change stays in_progress until the choose makes it mergeable.
       answer!(ctx, cr, "unproven_claim", "approve")
+      assert verdict_state(cr) == "blocked"
       assert change(ctx, "flow").state == "in_progress"
       answer!(ctx, cr, "question", "choose", %{"option" => "Per key"})
       assert verdict_state(cr) == "mergeable"

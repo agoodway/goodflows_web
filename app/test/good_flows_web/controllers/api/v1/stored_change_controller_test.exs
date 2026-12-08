@@ -893,4 +893,34 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeControllerTest do
       assert ref =~ "StoredChangeConflictResponse"
     end
   end
+
+  test "OpenAPI states the move and archive rules change requests drive", %{conn: conn} do
+    doc = conn |> get(~p"/api/v1/openapi") |> json_response(200)
+    base = "/api/v1/projects/{project}/changes/{change_id}"
+    flat = &String.replace(&1, ~r/\s+/, " ")
+    move = doc["paths"][base <> "/state"]["post"]
+    move_text = flat.(move["description"])
+    push_text = flat.(doc["paths"][base <> "/versions"]["post"]["description"])
+    schemas = doc["components"]["schemas"]
+
+    assert move_text =~ "`ready_for_agent` to `in_progress` (the start move)"
+    assert move_text =~ "`in_progress` or `in_review` to `abandoned`"
+    assert move_text =~ "(including `in_review` to `in_review`)"
+    assert move_text =~ "`state_derived` and `transition_not_allowed`; the `200`"
+    assert move_text =~ "records nothing; `change_request_active`; `403`"
+    refute move_text =~ "including any into or out of"
+
+    for code <- ~w(transition_not_allowed state_derived change_request_active version_conflict),
+        do: assert(move["responses"]["409"]["description"] =~ code)
+
+    assert push_text =~ "and in `done` while its latest version is not archived"
+    assert push_text =~ "before `done`, an archived version refuses no push"
+    refute push_text =~ "only in `in_progress` or `in_review`"
+
+    assert flat.(schemas["StoredChangePushRequest"]["description"]) =~
+             "or in `done` while the latest version is not archived"
+
+    assert flat.(schemas["StoredChangeConflictResponse"]["description"]) =~
+             "`change_archived`: the change is `done` and its latest version is archived"
+  end
 end

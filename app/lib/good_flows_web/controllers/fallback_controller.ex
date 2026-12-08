@@ -145,8 +145,9 @@ defmodule GoodFlowsWeb.FallbackController do
       error: "archive_not_allowed",
       state: state,
       detail:
-        "An archive push is accepted only while the change is in_progress or in_review; " <>
-          "this change is #{state}, so push without archive"
+        "An archive push is accepted only while the change is in_progress, in_review, or " <>
+          "done while its latest version is not archived; this change is #{state}, so " <>
+          archive_refused_detail(state)
     })
   end
 
@@ -612,6 +613,9 @@ defmodule GoodFlowsWeb.FallbackController do
     do:
       "only the build's archive push is accepted, and the state follows the change's " <>
         "change requests"
+
+  defp archive_refused_detail("abandoned"), do: locked_detail("abandoned")
+  defp archive_refused_detail(_before_build), do: "push without archive"
 
   # A move answers with the latest number only; a push with the version.
   # Reached only from backlog (to abandoned or ready_for_agent) and from

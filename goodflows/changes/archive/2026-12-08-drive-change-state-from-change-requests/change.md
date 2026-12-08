@@ -1,7 +1,7 @@
 ---
 format: goodflows-change/1
 id: drive-change-state-from-change-requests
-status: approved
+status: archived
 size: project
 door: one_way
 capabilities: [stored-changes, change-requests, project-events]
@@ -247,6 +247,18 @@ decisions:
     by: agent
     why: "Found while building: a lease or policy write recomputes several change requests in one transaction and records one move, and the requirement did not say which number it stores. The code picks it this way, as D24 says"
     rejected: []
+  - id: D40
+    question: Does the move body keep add-change-states' D49 rule, and what does a move from in_review to in_review answer?
+    answer: "A move body is exactly to, an optional version that is a positive integer, and an optional note; any other key, or a null version or note, is 422 on the body. A move from in_review to in_review is 409 state_derived and records nothing"
+    by: user
+    why: "tbrewer accepted the recommendation (held question 1, answered by number): this delta was written before add-change-states archived D49 into the durable spec and must not drop it, and in_review is a state only change requests enter"
+    rejected: []
+  - id: D41
+    question: Which done change refuses further pushes and further archive pushes?
+    answer: "One whose latest version was stored by an archive push; a done change whose latest version is an ordinary push, after earlier archived versions, still takes one archive push"
+    by: user
+    why: "tbrewer accepted the recommendation (held question 2, answered by number): Must scenario 7 step 5 accepts an archive push in done after an ordinary version follows archived ones"
+    rejected: ["any done change that has an archived version"]
 links:
   threads: ["https://ampcode.com/threads/T-01a247d3-57a7-72de-aed3-6517c67221e3"]
 left_to_builder:

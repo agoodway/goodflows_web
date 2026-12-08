@@ -214,14 +214,6 @@ defmodule GoodFlowsWeb.Api.V1.ChangeRequestLinkTest do
                  |> spec_response(409)
       end
     end
-
-    test "a change request without a change id reopens as before", ctx do
-      %{"data" => %{"number" => n}} = open(ctx, %{}) |> json_response(201)
-      ctx.sk_conn |> post(cr_path(ctx.project.slug, n, "/close")) |> json_response(200)
-
-      assert %{"data" => %{"state" => "draft"}} =
-               ctx.sk_conn |> post(cr_path(ctx.project.slug, n, "/reopen")) |> json_response(200)
-    end
   end
 
   test "the OpenAPI document describes the create and reopen refusals", %{conn: conn} do

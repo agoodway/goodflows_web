@@ -345,14 +345,27 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeStateTest do
         |> push(ctx, "add-login", archive, 1, %{"archive" => true})
         |> json_response(409)
 
-      assert %{"error" => "archive_not_allowed", "state" => "backlog"} = refused["errors"]
+      assert %{"error" => "archive_not_allowed", "state" => "backlog", "detail" => detail} =
+               refused["errors"]
+
+      assert detail =~ "done while its latest version is not archived"
+      assert detail =~ "push without archive"
 
       ctx.sk_conn |> move(ctx, "add-login", %{"to" => "abandoned"}) |> json_response(200)
 
-      assert %{"errors" => %{"error" => "archive_not_allowed", "state" => "abandoned"}} =
+      assert %{
+               "errors" => %{
+                 "error" => "archive_not_allowed",
+                 "state" => "abandoned",
+                 "detail" => abandoned_detail
+               }
+             } =
                ctx.sk_conn
                |> push(ctx, "add-login", archive, 1, %{"archive" => true})
                |> json_response(409)
+
+      assert abandoned_detail =~ "restore it to backlog first, then push"
+      refute abandoned_detail =~ "push without archive"
 
       locked =
         ctx.sk_conn |> push(ctx, "add-login", files("add-login", "x\n"), 1) |> json_response(409)

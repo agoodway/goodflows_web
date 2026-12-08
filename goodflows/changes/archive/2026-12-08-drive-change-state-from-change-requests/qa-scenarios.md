@@ -106,7 +106,7 @@ scenarios:
 
 # QA: drive-change-state-from-change-requests
 
-Run these against the isolated server the verify-goodflows skill launches, with the `verify-cli` key from `cli.env` (the teammate, an admin of Acme Corp) unless a step names another key, in a project created for the run with the default review policy. "Approve" a change means: create it with `POST /changes`, push version 1 with a `goodflows-change/2` `change.md` and a `qa-scenarios.md` that pass `goodflows change validate` with no spec deltas and no `covers` entries, and move it to `ready_for_agent` with `version` 1. A change request is opened with `POST /api/v1/projects/<slug>/change-requests` and the `change_id` the step gives, for a branch of the scratch checkout the Change requests API feature describes, and driven with `goodflows cr push`, `cr claims`, `cr ready`, `cr answer` and `cr merged` with `-n <number>`. "Moves" means `GET /changes/<id>/transitions`.
+Run these against the isolated server the verify-goodflows skill launches, with the `verify-cli` key from `cli.env` (the teammate, an admin of Acme Corp) unless a step names another key, in a project created for the run with the default review policy. "Approve" a change means: create it with `POST /changes`, push version 1 with a `goodflows-change/2` `change.md` the server accepts and a `qa-scenarios.md`, with no spec deltas and no `covers` entries, and move it to `ready_for_agent` with `version` 1. A change request is opened with `POST /api/v1/projects/<slug>/change-requests` and the `change_id` the step gives, for a branch of the scratch checkout the Change requests API feature describes, and driven with `goodflows cr push`, `cr claims`, `cr ready`, `cr answer` and `cr merged` with `-n <number>`. "Moves" means `GET /changes/<id>/transitions`. An intent set is uploaded with `POST /api/v1/projects/<slug>/change-requests/<number>/scenario-sets`, whose JSON body carries the file as `content` and, where a step says so, `"approval": "change"`.
 
 ## Scenarios
 
@@ -150,8 +150,8 @@ Run these against the isolated server the verify-goodflows skill launches, with 
    - Expect: the push is `409` `change_locked` naming `in_review`; the move is `409` with `errors.error` `change_request_active` listing N as `open`; nothing changes.
 5. Answer the question item with `request_change`.
    - Expect: the verdict is `blocked`; `flow` is `in_progress` with a newest move `in_review`→`in_progress`, cause `change_request`, `change_request_number` N and `verdict_state` `blocked`.
-6. Answer the question with `choose` and the proof item with `approve`.
-   - Expect: the verdict is `mergeable`; `flow` is `in_review` with a newest move whose `verdict_state` is `mergeable`.
+6. Answer the proof item with `approve`, then the question with `choose`.
+   - Expect: after the first answer the verdict stays `blocked` and `flow` stays `in_progress`; after the second the verdict is `mergeable`; `flow` is `in_review` with a newest move whose `verdict_state` is `mergeable`.
 7. Take the merge lease, merge the branch, and run `goodflows cr merged -n N --commit HEAD --lease <id>`.
    - Expect: `flow` is `done` with `approved_version` still 1; the newest move is `in_review`→`done` with cause `change_request`, `change_request_number` N and `verdict_state` `mergeable`.
 8. Read the project event feed.
