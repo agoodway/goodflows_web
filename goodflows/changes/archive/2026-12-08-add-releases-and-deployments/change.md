@@ -1,7 +1,7 @@
 ---
 format: goodflows-change/1
 id: add-releases-and-deployments
-status: approved
+status: archived
 size: project
 door: one_way
 capabilities: [releases, deployments, project-events, projects]
@@ -134,8 +134,8 @@ decisions:
   - id: D18
     question: Which succeeded deployment is an environment's latest, and so its current release?
     answer: "The succeeded deployment there that finished last (latest finished_at, ties broken by the larger id), not the one that started last."
-    by: agent
-    why: "Found while building: two deployments to one environment can overlap, and the spec said only \"latest\". The one that finished last is what the environment runs, and its finished_at is the deployed_at the response already reports."
+    by: user
+    why: "Accepted recommendation: tbrewer answered \"Yes to 1-7\" in this thread. Found while building: two deployments to one environment can overlap, and the spec said only \"latest\". The one that finished last is what the environment runs, and its finished_at is the deployed_at the response already reports."
     rejected: [latest started_at]
   - id: D19
     question: What is an empty project in the "Delete an empty project" scenario?
@@ -143,6 +143,30 @@ decisions:
     by: agent
     why: "Found while building: the scenario still defined empty without releases and deployments, which the requirement text (D17) now lists as blockers, so its WHEN line now names them too."
     rejected: []
+  - id: D20
+    question: Does the durable project-events spec list the two new event types?
+    answer: "Yes. Events have a fixed shape lists release_published and deployment_status_changed among the types and the events with number null, and Each event type carries its change gives each one's data."
+    by: user
+    why: "Accepted recommendation: tbrewer answered \"Yes to 1-7\" in this thread. Without it the durable spec would forbid types the server sends."
+    rejected: []
+  - id: D21
+    question: Does a release report its expiry?
+    answer: "Create, publish and show report expires_at, null once the release is published."
+    by: user
+    why: "Accepted recommendation: tbrewer answered \"Yes to 1-7\" in this thread. A release script can see how long it has to finish uploading."
+    rejected: [drop the field]
+  - id: D22
+    question: What does publish answer when the store is unreachable?
+    answer: "503 with retry-after, as verify run commits do."
+    by: user
+    why: "Accepted recommendation: tbrewer answered \"Yes to 1-7\" in this thread."
+    rejected: []
+  - id: D23
+    question: What does a malformed list filter return?
+    answer: "422 on that parameter, naming the accepted values, rather than an empty list."
+    by: user
+    why: "Accepted recommendation: tbrewer answered \"Yes to 1-7\" in this thread. A typo in a filter should not look like an empty project."
+    rejected: [an empty list]
 left_to_builder:
   - "Wording of every error a person reads, as long as each names the field or state at fault and what to do next"
   - "How each requirement is tested, as long as breaking the behavior of any Must scenario fails an automated test"

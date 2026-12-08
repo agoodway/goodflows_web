@@ -100,6 +100,56 @@ defmodule GoodFlowsWeb.Api.V1.ReleaseControllerTest do
       assert again["data"]["status"] == "published"
       assert length(events(ctx, "release_published")) == 1
     end
+
+    test "a draft reports when it expires, a published release null", ctx do
+      bytes = "abc"
+
+      created =
+        ctx.sk_conn
+        |> post_json(rpath(ctx), body("1.2.0", [file("a.bin", bytes)]))
+        |> json_response(201)
+
+      {:ok, expires_at, 0} = DateTime.from_iso8601(created["data"]["expires_at"])
+      hours = DateTime.diff(expires_at, DateTime.utc_now(), :second) / 3600
+      assert hours > 23.9 and hours <= 24
+
+      shown = ctx.pk_conn |> get(rpath(ctx, "/1.2.0")) |> json_response(200)
+      assert shown["data"]["expires_at"] == created["data"]["expires_at"]
+
+      upload(created["data"]["uploads"], "a.bin", bytes)
+
+      published =
+        ctx.sk_conn |> post_json(rpath(ctx, "/1.2.0/publish"), %{}) |> json_response(200)
+
+      assert published["data"]["expires_at"] == nil
+
+      assert (ctx.pk_conn
+              |> get(rpath(ctx, "/1.2.0"))
+              |> json_response(200))["data"]["expires_at"] == nil
+    end
+
+    test "publish answers 503 with retry-after while the store is unreachable", ctx do
+      bytes = "abc"
+
+      created =
+        ctx.sk_conn
+        |> post_json(rpath(ctx), body("1.3.0", [file("a.bin", bytes)]))
+        |> json_response(201)
+
+      upload(created["data"]["uploads"], "a.bin", bytes)
+      Fake.fail(:head, "releases/")
+
+      try do
+        conn = ctx.sk_conn |> post_json(rpath(ctx, "/1.3.0/publish"), %{})
+        assert json_response(conn, 503)
+        assert get_resp_header(conn, "retry-after") != []
+      after
+        Fake.heal(:head, "releases/")
+      end
+
+      assert (ctx.pk_conn |> get(rpath(ctx, "/1.3.0")) |> json_response(200))["data"]["status"] ==
+               "draft"
+    end
   end
 
   describe "scenario 2: publish refuses a missing or wrong file" do

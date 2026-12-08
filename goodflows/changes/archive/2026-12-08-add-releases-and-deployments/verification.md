@@ -4,9 +4,9 @@ change: add-releases-and-deployments
 base: b9b07c24f203da96a5b6d2d1070a339e18aee423
 deltas:
   "deployments": e27b3fcdeee13ea21d1cb9299834fcc5beedc609afcd8b86058fd7b2e32e39c1
-  "project-events": 4f7557bf001060436ad52650dbf7ef28a64fa30525ec97219886aba95f7b8226
+  "project-events": d0abc6e442e2a3517f1396c21d06945817aff4655ad5547f488104a932d6cd62
   "projects": e12589d8b501e39125f18d378d0c90d420669eccbb80136d493656adab792db4
-  "releases": b7c69267c5dd76fde6acfabb03f0d658c2afdef7a1a83f19050ae0b61cd27778
+  "releases": 36e97afcbce312bc3c2c6acb2c2e32bb1e75dd1851dde09fcc7e15e982cc3059
 files:
   "app/lib/good_flows/caches.ex": dd389db804a5d1914b8b67ec700b1c804fd589cc1ae6dea35bb55d45d336cbad
   "app/lib/good_flows/caches/sweep_job.ex": f1f5f7ab80925862f4a7d03038e57f2e45d3fff0f4d55519fc65e7599aecbea8
@@ -53,23 +53,16 @@ files:
   "app/test/good_flows/releases_concurrency_test.exs": 3bfe677546f4a245cbed1072eb0c4b37c3b12e94bfd25e63a2db5211e66a52f7
   "app/test/good_flows_web/controllers/api/v1/deployment_controller_test.exs": 45c8a48e03180b67a848529ecee668b1168129068a9d52afaae575fbbf529fcd
   "app/test/good_flows_web/controllers/api/v1/openapi_test.exs": 2dd31e8ee4778a1cac46631117b87dc00a73ebea82222a96594088045a0dc646
-  "app/test/good_flows_web/controllers/api/v1/release_controller_test.exs": 549b3d72f7565b5fca33b7bc66f3a71bcdffd914363e0b1c92ee66019d40706f
+  "app/test/good_flows_web/controllers/api/v1/release_controller_test.exs": 8e5b11d9562d1c8e840af820b0743af60333a38a6c2bcf6b604ce9501fe15139
   "app/test/good_flows_web/live/release_live_test.exs": 2c6b5559587bf8677402829e03f3e54ed289dd9c5d73b0d3c4b0f7d5eda70d1f
   "app/test/good_flows_web/release_hygiene_test.exs": d05b469b42cec2fff2cd8804678110493b8ed2bf4d613421db0020d010c38d66
-open:
-  - "Each environment shows its current release | question | .goodflows/build/add-releases-and-deployments/verify-bars-1.md | D18 (by agent) defines an environment's current release as the succeeded deployment that finished last (latest finished_at, ties by larger id). This is a one-way wire contract; confirm it? | Recommend: yes, keep latest finished_at"
-  - "Events have a fixed shape | question | .goodflows/build/add-releases-and-deployments/verify-spec-1.md | The durable project-events spec lists the allowed event types and would forbid release_published and deployment_status_changed after archive. Add a MODIFIED \"Events have a fixed shape\" (and \"Each event type carries its change\") naming both types, covered by QA scenario 12? | Recommend: yes"
-  - "Drafts expire | question | .goodflows/build/add-releases-and-deployments/verify-drift-1.md | Create, publish and show return the draft's expires_at (null once published), which no requirement states. Add it to \"Drafts expire\"? | Recommend: yes, keep the field and state it"
-  - "Publish checks every file | question | .goodflows/build/add-releases-and-deployments/verify-drift-1.md | An unreachable store answers 503 with retry-after, as verify runs do. State retry-after in the requirement? | Recommend: yes"
-  - "List and show releases | question | .goodflows/build/add-releases-and-deployments/verify-drift-1.md | A malformed commit filter or unknown status filter is 422 on that parameter rather than an empty list. State it in the requirement? | Recommend: yes, 422"
-  - "scenario 7 | question | .goodflows/build/add-releases-and-deployments/verify-qa-1.md | QA scenario 7 step 1 says to use the verify skill's db helper to expire a draft, but that helper is read-only. Reword it to a logged psql write against the run database (needs re-approval of the intent set)? | Recommend: yes"
-  - "verify-goodflows releases feature | question | .goodflows/build/add-releases-and-deployments/verify-qa-1.md | The verify skill has no feature file for releases, deployments and environments. Add one through gs-maintain-verification-skill as a follow-up? | Recommend: yes, as a follow-up after this change"
+open: []
 ---
 
 ## What was checked
 
 - Spec to code: every added and modified requirement is built as its text says. No requirement is missing.
-- Code to spec: every behavior users notice traces to a requirement, except the four wire details listed under open, which wait on a person because this change is a one-way door.
+- Code to spec: every behavior users notice traces to a requirement, including the four wire details tbrewer confirmed (D18, D21 to D23) and the event types the durable events spec now lists (D20).
 - Decisions and bars: no by: user decision was edited, no anti-goal is violated, and no non-goal was built. The builder added D18 and D19 as by: agent decisions. The test gaps it found (wrong-size and wrong-checksum objects, revoked keys, races) were fixed with new tests.
 - QA: all 15 Must scenarios passed against an isolated server with MinIO as its object store, including presigned upload and download, the expired-draft sweep, webhooks and the dashboard. No presigned URL appeared in the server log. The tree was dirty, so the run was not uploaded.
 - Production-risk review (gs-review, no second-opinion provider available): one Should fix, the missing race tests, now fixed.

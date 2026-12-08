@@ -30,10 +30,10 @@ Each event SHALL have `id` (its cursor), `type`, `number` (the change request nu
 
 #### Scenario: Event types
 - **WHEN** a client reads the feed
-- **THEN** each event's `type` is one of `cr_state_changed`, `cr_retargeted`, `cr_parent_changed`, `cr_dependencies_changed`, `verdict_changed`, `scenario_set_uploaded`, `scenario_set_approved`, `scenario_set_rejected`, `answer_recorded`, `answer_withdrawn`, `task_created`, `task_completed`, `policy_version_created`, `lease_acquired`, `lease_renewed`, `lease_expired`, `lease_released`, `merge_resolution_reported`, `defect_recorded`, `workflow_run_stored`, `verify_run_stored`, `change_pushed` and `change_deleted`
+- **THEN** each event's `type` is one of `cr_state_changed`, `cr_retargeted`, `cr_parent_changed`, `cr_dependencies_changed`, `verdict_changed`, `scenario_set_uploaded`, `scenario_set_approved`, `scenario_set_rejected`, `answer_recorded`, `answer_withdrawn`, `task_created`, `task_completed`, `policy_version_created`, `lease_acquired`, `lease_renewed`, `lease_expired`, `lease_released`, `merge_resolution_reported`, `defect_recorded`, `workflow_run_stored`, `verify_run_stored`, `change_pushed`, `change_deleted`, `release_published` and `deployment_status_changed`
 
 #### Scenario: Event without a change request
-- **WHEN** a client reads a `policy_version_created` event, a `change_pushed` or `change_deleted` event, or the `defect_recorded` event of an unattributed defect
+- **WHEN** a client reads a `policy_version_created` event, a `change_pushed`, `change_deleted`, `release_published` or `deployment_status_changed` event, or the `defect_recorded` event of an unattributed defect
 - **THEN** its `number` is null
 
 #### Scenario: Lease event fields
@@ -138,6 +138,14 @@ The `data` of each event type SHALL hold the fields in this requirement's scenar
 #### Scenario: Resolution reported
 - **WHEN** CR 42 reports a resolution with commit `M` and 3 paths under lease `L1` on `main` at base `B`
 - **THEN** a `merge_resolution_reported` event has `data` `{"lease_id": "L1", "target_branch": "main", "base": "B", "commit": "M", "path_count": 3}`
+
+#### Scenario: Release published
+- **WHEN** release `1.4.0` with commit `c0ffee…` and two files is published
+- **THEN** a `release_published` event has `data` `{"version": "1.4.0", "commit": "c0ffee…", "file_count": 2}`
+
+#### Scenario: Deployment status changed
+- **WHEN** deployment `D` of release `1.4.0` to `production` finishes as `succeeded`
+- **THEN** a `deployment_status_changed` event has `data` with `deployment_id` `D`, `version` `1.4.0`, `environment` `production`, `from` `in_progress` and `to` `succeeded`
 
 ### Requirement: Events commit with the change they describe
 An event SHALL be inserted in the same transaction as the change it describes. A change that rolls back MUST leave no event, and a committed change MUST have its event. Notifying waiting readers MUST happen only after commit.
@@ -394,3 +402,6 @@ A `scenario_set_approved` event that does not record a change approval MUST NOT 
 
 ### Requirement: Resolution reports are recorded in the project feed
 The feed SHALL record `merge_resolution_reported` in the transaction that stores a new or changed resolution. Its top-level `number` is the lease's change request and its `actor` the reporting request.
+
+### Requirement: Release and deployment events are recorded in the project feed
+The feed SHALL record `release_published` once when a release becomes `published`, with `data` `version`, `commit` and `file_count`, and `deployment_status_changed` once when a deployment starts and once when it finishes, with `data` `deployment_id`, `version`, `environment`, `from` (null when it starts) and `to`. Each is written in the transaction that makes the change, with `number` null, and its `actor` is the key and its membership. The OpenAPI document SHALL list both types with their payload fields.

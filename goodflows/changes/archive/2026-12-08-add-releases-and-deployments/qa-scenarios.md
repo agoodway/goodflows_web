@@ -107,6 +107,12 @@ scenarios:
       - capability: "project-events"
         requirement: "Release and deployment events are recorded in the project feed"
         implied: true
+      - capability: "project-events"
+        requirement: "Events have a fixed shape"
+        implied: true
+      - capability: "project-events"
+        requirement: "Each event type carries its change"
+        implied: true
   - id: 13
     name: "Releases and deployments block project deletion"
     priority: must
@@ -219,7 +225,7 @@ Run against an instance the verify-goodflows skill launches, with MinIO started 
 
 ### 7. Expired drafts disappear and are swept (Must)
 
-1. Create draft `3.0.0` with one uploaded file, then set its expiry into the past with the verify skill's `db` helper (read-only checks aside, this is the one setup write the scenario needs).
+1. Create draft `3.0.0` with one uploaded file, then set its `expires_at` into the past with `psql` against the run's database (named in `run.md`). Record it in the run as a setup write: the verify skill's `db` helper only reads, and this is the one write the scenario needs.
 2. GET `$P/releases/3.0.0` and POST its publish.
    - Expect: 404 on both, and the list no longer includes it.
 3. Run the cache sweep once.
