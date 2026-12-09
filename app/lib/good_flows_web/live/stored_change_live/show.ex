@@ -1,11 +1,30 @@
 defmodule GoodFlowsWeb.StoredChangeLive.Show do
   @moduledoc """
   One stored goodflows change: its latest version, or `?version=N`. Every
-  account member can view it; it writes nothing.
+  account member can view it and, through
+  `GoodFlowsWeb.StoredChangeLive.Actions`, move it with Move to (only the
+  moves the server would allow, abandon and restore among them), approve
+  it with Approve, order it in its column with Move up and Move down (not
+  in Done), and edit its title, assignee, priority and tags. A page
+  showing a version other than the latest offers no Approve and links to
+  the latest version instead.
 
-  The Version panel shows the version's own fields, each null as not
+  The Change panel shows the change's title, as escaped text, its state,
+  its assignee's email or Unassigned, its priority, its tags in their
+  colors with literal names, and the approval that stands: the
+  `approved_version`, the member who made the approving move and its time
+  (`GoodFlows.StoredChanges.approval/1`), or that no approval stands. A
+  change with no version says it has no content yet and shows only that
+  panel and its change requests.
+
+  The Version panel shows whether the version is archived and approved, and shows the version's own fields, each null as not
   given, except its `links`: a Tickets row of tags and a Threads row of
-  links, each left out when the version has none. The Change requests panel lists the change requests of the
+  links, each left out when the version has none. It also shows whether
+  the version is valid, invalid or not validated (`validation` null) and
+  the specs commit it was validated against. The Validation panel lists
+  the stored errors and warnings, each with its path ("No single file"
+  for a null path) and message as escaped text, and says when the stored
+  list is shorter than the total. The Change requests panel lists the change requests of the
   project with this change id. What changed lists the files the version
   added, removed and changed against the version before it, with a line
   diff for each changed file unless either side is over 262,144 UTF-8
@@ -17,13 +36,14 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
   code block and the body as Markdown rendered by
   `GoodFlowsWeb.ScenarioMarkdown` with only `http:`, `https:` and
   `mailto:` links kept; a file over the size limit shows as plain text.
-  History lists the versions newest first, 50 at a time.
+  History lists the versions newest first, 50 at a time, marking the
+  approved and the archived one.
 
   The page reloads 500 ms after a project event, keeping the version
-  shown (the latest when opened without `?version`), the expanded files
-  and the loaded History. When the change is gone, or its row is not the
-  one the page loaded (deleted and pushed again), it redirects to the
-  Changes list with a deleted flash.
+  shown (the latest when opened without `?version`), the expanded files,
+  the loaded History and an open dialog. When the change is gone, or its
+  row is not the one the page loaded (deleted and created again), it
+  redirects to the Changes board with a deleted flash.
   """
   use GoodFlowsWeb, :live_view
 
@@ -39,8 +59,10 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
   alias GoodFlows.StoredChanges
   alias GoodFlows.StoredChanges.Files
   alias GoodFlowsWeb.ScenarioMarkdown
+  alias GoodFlowsWeb.StoredChangeLive.Actions
 
   @refresh_ms 500
+  @ordered ~w(backlog ready_for_human ready_for_agent in_progress in_review)
   @history_page 50
   @max_page_size 200
   @git_diff_step "To see what changed, compare the two versions with git diff in the change's repository."
@@ -51,7 +73,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
     projects = ~p"/dashboard/accounts/#{account.slug}/projects"
 
     with {:project, {:ok, project}} <- {:project, Projects.get_project(account, slug)},
-         {:ok, %{version: latest}} <- StoredChanges.get(project, change_id) do
+         {:ok, %{change: change}} <- StoredChanges.get(project, change_id) do
       if connected?(socket),
         do: Phoenix.PubSub.subscribe(GoodFlows.PubSub, ProjectEvents.topic(project.id))
 
@@ -63,7 +85,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
          active_nav: :projects,
          project: project,
          change_id: change_id,
-         change_uuid: latest.stored_change.id,
+         change_uuid: change.id,
          breadcrumbs: [
            %{label: "Dashboard", to: ~p"/dashboard/accounts/#{account.slug}"},
            %{label: "Projects", to: projects},
@@ -75,7 +97,8 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
          open_files: MapSet.new(["change.md"]),
          history_count: @history_page,
          compared: nil
-       )}
+       )
+       |> Actions.init()}
     else
       {:project, {:error, :not_found}} ->
         {:ok,
@@ -88,7 +111,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
          socket
          |> put_flash(
            :error,
-           "Change #{change_id} not found in project #{slug}. Pick a change from the list."
+           "Change #{change_id} not found in project #{slug}. Pick a change from the board."
          )
          |> push_navigate(to: ~p"/dashboard/accounts/#{account.slug}/projects/#{slug}/changes")}
     end
@@ -130,23 +153,34 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
         "#{socket.assigns.change_id} are numbered from 1; pick one from the change's History."
 
   # A read that finds the change gone, or a different change under its id
-  # (deleted and pushed again, D22), counts as a deletion at any step.
+  # (deleted and created again), counts as a deletion at any step.
   defp load(socket) do
     %{project: project, change_id: change_id, requested: requested} = socket.assigns
 
-    with {:ok, %{version: latest, change_requests: crs}} <- StoredChanges.get(project, change_id),
-         true <- same_change?(socket, latest),
+    with {:ok, %{change: change, version: latest, change_requests: crs}} <-
+           StoredChanges.get(project, change_id),
+         true <- change.id == socket.assigns.change_uuid,
          {:ok, version} <- shown(socket, latest, requested),
          {:ok, socket} <- compare(socket, version),
          {:ok, socket} <- load_history(socket) do
       assign(socket,
+        change: change,
+        approval: StoredChanges.approval(change),
+        neighbors: board_neighbors(change),
         latest: latest,
         version: version,
         change_requests: crs,
         emails: Accounts.member_emails(socket.assigns.current_account),
-        stored_depends_on: StoredChanges.stored_ids(project, version.depends_on || [])
+        stored_depends_on: StoredChanges.stored_ids(project, depends_on(version))
       )
     else
+      {:version_not_found, nil} ->
+        not_found(
+          socket,
+          "Version #{requested} of #{change_id} not found: the change has no content yet. " <>
+            "Open the change without a version, or push its files first."
+        )
+
       {:version_not_found, latest} ->
         not_found(
           socket,
@@ -159,9 +193,19 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
     end
   end
 
+  # Done and abandoned changes have no board order to change.
+  defp board_neighbors(%{state: state} = change) when state in @ordered,
+    do: StoredChanges.board_neighbors(change)
+
+  defp board_neighbors(_change), do: {nil, nil}
+
   defp same_change?(socket, version), do: version.stored_change.id == socket.assigns.change_uuid
 
+  defp depends_on(%{depends_on: [_ | _] = ids}), do: ids
+  defp depends_on(_version), do: []
+
   defp shown(_socket, latest, nil), do: {:ok, latest}
+  defp shown(_socket, nil, _n), do: {:version_not_found, nil}
   defp shown(_socket, %{version: n} = latest, n), do: {:ok, latest}
 
   defp shown(socket, latest, n) do
@@ -181,6 +225,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
 
   # A version never changes, so its comparison is kept across refreshes.
   # It is computed on the connected mount only, not on the dead render.
+  defp compare(socket, nil), do: {:ok, socket}
   defp compare(%{assigns: %{compared: {id, _entries}}} = socket, %{id: id}), do: {:ok, socket}
 
   defp compare(socket, version) do
@@ -234,7 +279,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
     socket
     |> put_flash(
       :error,
-      "Change #{change_id} was deleted from project #{project.slug}. Pick another change from the list."
+      "Change #{change_id} was deleted from project #{project.slug}. Pick another change from the board."
     )
     |> push_navigate(to: list_path(socket.assigns.current_account, project))
   end
@@ -248,16 +293,81 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
   @impl true
   def render(assigns) do
     ~H"""
-    <div :if={assigns[:version]} class="mx-auto max-w-5xl space-y-4 lg:space-y-6">
+    <div :if={assigns[:change]} class="mx-auto max-w-5xl space-y-4 lg:space-y-6">
       <.header icon="hero-document-duplicate">
         <span id="change-id" class="break-all font-mono">{@change_id}</span>
         <:subtitle>
-          <span class="font-mono">Version {@version.version}</span>
-          <span :if={@version.version == @latest.version}>· latest</span>
+          <%= if @version do %>
+            <span class="font-mono">Version {@version.version}</span>
+            <span :if={@version.version == @latest.version}>· latest</span>
+          <% else %>
+            No content yet
+          <% end %>
         </:subtitle>
+        <:actions>
+          <.change_actions
+            change={@change}
+            moves={Actions.offered_moves(@change, @change_requests)}
+            latest?={@version == nil or @version.version == @latest.version}
+            latest_path={show_path(@current_account, @project, @change_id)}
+            pending?={MapSet.member?(@pending, @change_id)}
+            neighbors={@neighbors}
+          />
+        </:actions>
       </.header>
 
-      <div :if={@version.version != @latest.version} id="not-latest-notice">
+      <.panel id="change-panel" title="Change" icon="hero-flag">
+        <.list>
+          <:item title="Title">
+            <span id="change-title" class="break-words">{@change.title}</span>
+          </:item>
+          <:item title="State">
+            <span id="change-state"><.change_status_badge status={@change.state} /></span>
+          </:item>
+          <:item title="Assignee">
+            <.change_assignee id="change-assignee" assignee={@change.assignee} />
+          </:item>
+          <:item title="Priority">
+            <.change_priority id="change-priority" priority={@change.priority} />
+          </:item>
+          <:item title="Tags">
+            <.change_tags id="change-tags" tags={@change.tags} class="justify-end" />
+          </:item>
+          <:item title="Approval">
+            <%= if @change.approved_version do %>
+              <span id="change-approval" class="flex flex-wrap justify-end gap-x-2 gap-y-1">
+                <span>
+                  Version
+                  <span id="change-approval-version" class="font-mono">{@change.approved_version}</span>
+                </span>
+                <%= if @approval do %>
+                  <span>
+                    moved to Ready for agent by
+                    <span id="change-approval-mover">{member_email(@approval, @emails)}</span>
+                  </span>
+                  <span id="change-approval-at" class="font-mono text-muted">
+                    {format_time(@approval.inserted_at)}
+                  </span>
+                <% else %>
+                  <.not_given label="No recorded move" />
+                <% end %>
+              </span>
+            <% else %>
+              <span id="no-approval" class="text-muted">No approval stands</span>
+            <% end %>
+          </:item>
+        </.list>
+      </.panel>
+
+      <div :if={!@version} id="no-content">
+        <.notice kind="info">
+          This change has no content yet: no version of its files has been pushed. Push the change's files to
+          <code>POST /changes/{@change_id}/versions</code>
+          with an API key, and its first version shows here.
+        </.notice>
+      </div>
+
+      <div :if={@version && @version.version != @latest.version} id="not-latest-notice">
         <.notice kind="info">
           This is not the latest version of the change. Version {@latest.version} is the latest.
           <.text_link
@@ -269,13 +379,35 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
         </.notice>
       </div>
 
-      <.panel id="version-panel" title="Version" icon="hero-information-circle">
+      <.panel :if={@version} id="version-panel" title="Version" icon="hero-information-circle">
         <.list>
           <:item title="Version">
             <span id="change-version" class="font-mono">{@version.version}</span>
           </:item>
-          <:item title="Status">
-            <span id="change-status"><.change_status_badge status={@version.status} /></span>
+          <:item title="Archived">
+            <span id="change-version-archived">{if @version.archived, do: "Yes", else: "No"}</span>
+          </:item>
+          <:item title="Approved">
+            <span id="change-version-approved">
+              {if @version.version == @change.approved_version, do: "Yes", else: "No"}
+            </span>
+          </:item>
+          <:item title="Validity">
+            <span id="change-validity">
+              <.validity_badge valid={@version.validation && @version.validation["valid"]} />
+            </span>
+          </:item>
+          <:item title="Specs commit">
+            <span id="change-specs-commit">
+              <%= case @version.validation do %>
+                <% nil -> %>
+                  <.not_given label="Not validated" />
+                <% %{"specs_commit" => commit} when is_binary(commit) -> %>
+                  <span title={commit}><.tag>{short_sha(commit)}</.tag></span>
+                <% _no_snapshot -> %>
+                  <.not_given label="No specs uploaded" />
+              <% end %>
+            </span>
           </:item>
           <:item title="Size">
             <span id="change-size">
@@ -360,12 +492,43 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
             <span id="change-dirty">{if @version.dirty, do: "Dirty", else: "Clean"}</span>
           </:item>
           <:item title="Pushed by">
-            <span id="change-pusher">{pusher(@version, @emails)}</span>
+            <span id="change-pusher">{member_email(@version, @emails)}</span>
           </:item>
           <:item title="Pushed at">
             <span id="change-pushed-at" class="font-mono">{format_time(@version.inserted_at)}</span>
           </:item>
         </.list>
+      </.panel>
+
+      <.panel :if={@version} id="validation-panel" title="Validation" icon="hero-check-badge">
+        <%= if @version.validation do %>
+          <p class="mb-4 text-sm text-muted">
+            <span :if={validated_at(@version.validation)} id="validation-at">
+              Checked with the goodflows change rules at <span class="font-mono">{format_time(validated_at(@version.validation))}</span>.
+            </span>
+            A move to Ready for human or Ready for agent, and an archive push, check the latest version again.
+          </p>
+          <div class="space-y-4">
+            <.findings
+              id="validation-errors"
+              title="Errors"
+              none="No errors."
+              items={@version.validation["errors"] || []}
+              total={@version.validation["errors_total"]}
+            />
+            <.findings
+              id="validation-warnings"
+              title="Warnings"
+              none="No warnings."
+              items={@version.validation["warnings"] || []}
+              total={@version.validation["warnings_total"]}
+            />
+          </div>
+        <% else %>
+          <p id="not-validated" class="text-sm text-muted">
+            This version has not been validated: it was stored before the server checked changes. Moving the change to Ready for human or Ready for agent checks its latest version.
+          </p>
+        <% end %>
       </.panel>
 
       <.panel id="change-requests-panel" title="Change requests" icon="hero-arrows-right-left">
@@ -389,7 +552,12 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
         </ul>
       </.panel>
 
-      <.panel id="version-changes-panel" title="What changed" icon="hero-arrows-up-down">
+      <.panel
+        :if={@version}
+        id="version-changes-panel"
+        title="What changed"
+        icon="hero-arrows-up-down"
+      >
         <p class="mb-3 text-sm text-muted">
           {if @version.version == 1,
             do: "Version 1 adds every file of the change.",
@@ -451,7 +619,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
         </ul>
       </.panel>
 
-      <.panel id="files-panel" title="Files" icon="hero-document-text">
+      <.panel :if={@version} id="files-panel" title="Files" icon="hero-document-text">
         <ul id="files" class="space-y-3">
           <li
             :for={path <- file_order(@version.files)}
@@ -493,7 +661,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
         </ul>
       </.panel>
 
-      <.panel id="history-panel" title="History" icon="hero-clock">
+      <.panel :if={@version} id="history-panel" title="History" icon="hero-clock">
         <ul id="history" class="list-table">
           <li
             :for={version <- @history}
@@ -508,7 +676,12 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
               >
                 Version {version.version}
               </.link>
-              <.change_status_badge status={version.status} />
+              <span :if={version.archived} data-role="archived">
+                <.status_badge>Archived</.status_badge>
+              </span>
+              <span :if={version.version == @change.approved_version} data-role="approved">
+                <.status_badge kind="primary">Approved</.status_badge>
+              </span>
               <span :if={version.version == @latest.version}>
                 <.status_badge kind="primary">Latest</.status_badge>
               </span>
@@ -517,7 +690,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
               </span>
             </span>
             <span class="flex flex-col items-end gap-1 font-mono text-xs text-muted">
-              <span>{pusher(version, @emails)}</span>
+              <span>{member_email(version, @emails)}</span>
               <span class="flex items-center gap-2">
                 <.tag :if={version.commit}>{short_sha(version.commit)}</.tag>
                 <span :if={!version.commit}>No commit</span>
@@ -538,9 +711,158 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
           </.button>
         </div>
       </.panel>
+
+      <Actions.dialogs dialog={@dialog} />
     </div>
     """
   end
+
+  # Approve, Move to, Move up and Move down, and Edit. Approve is the move
+  # to ready_for_agent; a page showing an older version links to the
+  # latest instead. Move up and Move down place the change before the
+  # change above it or after the one below it in its column, as the
+  # card's menu does; Done and abandoned changes have neither.
+  attr :change, :any, required: true
+  attr :moves, :list, required: true
+  attr :latest?, :boolean, required: true
+  attr :latest_path, :string, required: true
+  attr :pending?, :boolean, default: false
+  attr :neighbors, :any, required: true
+
+  defp change_actions(assigns) do
+    assigns = assign(assigns, :others, List.delete(assigns.moves, "ready_for_agent"))
+
+    ~H"""
+    <%= if "ready_for_agent" in @moves do %>
+      <.button
+        :if={@latest?}
+        id="approve"
+        variant="primary"
+        size="sm"
+        icon="hero-check"
+        phx-click="move"
+        phx-value-id={@change.change_id}
+        phx-value-to="ready_for_agent"
+        disabled={@pending?}
+      >
+        Approve
+      </.button>
+      <.button
+        :if={!@latest?}
+        id="approve-latest"
+        variant="outline"
+        size="sm"
+        patch={@latest_path}
+      >
+        Open the latest version to approve
+      </.button>
+    <% end %>
+    <.menu :if={@others != []} label="Move to" position="end">
+      <:trigger>
+        <span class="flex items-center gap-1 text-sm">
+          Move to <.icon name="hero-chevron-down-micro" class="size-4" />
+        </span>
+      </:trigger>
+      <li :for={to <- @others}>
+        <button
+          id={"move-#{to}"}
+          type="button"
+          class="menu-item"
+          phx-click="move"
+          phx-value-id={@change.change_id}
+          phx-value-to={to}
+          disabled={@pending?}
+        >
+          {move_label(@change.state, to)}
+        </button>
+      </li>
+    </.menu>
+    <.button
+      :if={elem(@neighbors, 0)}
+      id="move-up"
+      variant="outline"
+      size="sm"
+      icon="hero-arrow-up"
+      phx-click="place"
+      phx-value-dir="up"
+    >
+      Move up
+    </.button>
+    <.button
+      :if={elem(@neighbors, 1)}
+      id="move-down"
+      variant="outline"
+      size="sm"
+      icon="hero-arrow-down"
+      phx-click="place"
+      phx-value-dir="down"
+    >
+      Move down
+    </.button>
+    <.button
+      id="edit-change"
+      variant="outline"
+      size="sm"
+      icon="hero-pencil-square"
+      phx-click="edit"
+      phx-value-id={@change.change_id}
+    >
+      Edit fields
+    </.button>
+    """
+  end
+
+  defp move_label(_from, "abandoned"), do: "Abandon"
+  defp move_label("abandoned", "backlog"), do: "Restore to Backlog"
+  defp move_label(_from, to), do: Actions.state_label(to)
+
+  # A version's validation errors or warnings, each as its path (or "No
+  # single file" for a null path) and message, both escaped text. When the
+  # server kept fewer than it found, it says how many it shows.
+  attr :id, :string, required: true
+  attr :title, :string, required: true
+  attr :none, :string, required: true
+  attr :items, :list, required: true
+  attr :total, :any, default: nil
+
+  defp findings(assigns) do
+    ~H"""
+    <section aria-labelledby={"#{@id}-title"}>
+      <h3
+        id={"#{@id}-title"}
+        class="mb-2 font-mono text-xs font-semibold uppercase tracking-wide text-muted"
+      >
+        {@title}
+      </h3>
+      <p :if={@items == []} id={"no-#{@id}"} class="text-sm text-muted">{@none}</p>
+      <ul :if={@items != []} id={@id} class="list-table">
+        <li :for={item <- @items} class="run-row grid-cols-1 gap-1">
+          <span data-role="path">
+            <.tag :if={item["path"]}>{item["path"]}</.tag>
+            <span :if={!item["path"]} class="text-xs text-muted">No single file</span>
+          </span>
+          <span data-role="message" class="break-words text-sm">{item["message"]}</span>
+        </li>
+      </ul>
+      <p
+        :if={is_integer(@total) and @total > length(@items)}
+        id={"#{@id}-cut"}
+        class="mt-2 text-sm text-muted"
+      >
+        Showing the first {length(@items)} of {@total}; the server stores no more with a version.
+      </p>
+    </section>
+    """
+  end
+
+  defp validated_at(%{"validated_at" => at}) when is_binary(at) do
+    case DateTime.from_iso8601(at) do
+      {:ok, datetime, _offset} -> datetime
+      _error -> nil
+    end
+  end
+
+  defp validated_at(_validation), do: nil
 
   attr :text, :string, required: true
 
@@ -591,6 +913,30 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
     end
   end
 
+  # The neighbour is read when the button is pressed, so the change is
+  # placed next to the change above or below it now.
+  def handle_event("place", %{"dir" => dir}, socket) when dir in ~w(up down) do
+    with {:ok, %{change: change}} <-
+           StoredChanges.get(socket.assigns.project, socket.assigns.change_id),
+         {above, below} = board_neighbors(change),
+         place when place != nil <-
+           if(dir == "up", do: above && {:before, above}, else: below && {:after, below}) do
+      {:noreply, Actions.place(socket, change.change_id, place, &load/1)}
+    else
+      _none -> {:noreply, load(socket)}
+    end
+  end
+
+  def handle_event(event, params, socket) do
+    if event in Actions.events(),
+      do: Actions.handle_event(event, params, socket, &load/1),
+      else: {:noreply, socket}
+  end
+
+  @impl true
+  def handle_async({:move, _id} = name, result, socket),
+    do: Actions.handle_async(name, result, socket, &load/1)
+
   @impl true
   def handle_info({:project_event, _project_id}, %{assigns: %{refresh_scheduled: true}} = socket),
     do: {:noreply, socket}
@@ -601,7 +947,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
   end
 
   def handle_info(:refresh, socket),
-    do: {:noreply, socket |> assign(refresh_scheduled: false) |> load()}
+    do: {:noreply, socket |> assign(refresh_scheduled: false) |> load() |> Actions.refresh()}
 
   defp changes({_id, entries}), do: entries
   defp changes(nil), do: []
@@ -655,7 +1001,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
   defp link_list(%{links: %{} = links}, key), do: Map.get(links, key, [])
   defp link_list(_version, _key), do: []
 
-  defp pusher(%{account_user_id: id}, emails), do: Map.get(emails, id, "a former member")
+  defp member_email(%{account_user_id: id}, emails), do: Map.get(emails, id, "a former member")
 
   defp list_path(account, project),
     do: ~p"/dashboard/accounts/#{account.slug}/projects/#{project.slug}/changes"

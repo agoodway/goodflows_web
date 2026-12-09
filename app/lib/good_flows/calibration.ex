@@ -198,23 +198,12 @@ defmodule GoodFlows.Calibration do
       greater_than_or_equal_to: 1,
       less_than_or_equal_to: @max_page_size
     )
-    |> GoodFlows.KeysetCursor.put_cursor(&decode_cursor/1)
+    |> GoodFlows.KeysetCursor.put_cursor(&GoodFlows.KeysetCursor.decode_time_id/1)
     |> Ecto.Changeset.apply_action(:list)
   end
 
   defp encode_cursor(%Defect{recorded_at: recorded_at, id: id}),
-    do: Base.url_encode64("v1:#{DateTime.to_iso8601(recorded_at)}|#{id}", padding: false)
-
-  defp decode_cursor(cursor) do
-    with {:ok, "v1:" <> rest} <- Base.url_decode64(cursor, padding: false),
-         [time, id] <- String.split(rest, "|"),
-         {:ok, recorded_at, 0} <- DateTime.from_iso8601(time),
-         {:ok, id} <- Ecto.UUID.cast(id) do
-      {:ok, {recorded_at, id}}
-    else
-      _other -> :error
-    end
-  end
+    do: GoodFlows.KeysetCursor.encode_time_id(recorded_at, id)
 
   @doc """
   The calibration report of `project`. Params: optional ISO 8601 `"from"`

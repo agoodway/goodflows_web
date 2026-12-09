@@ -4,6 +4,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeArtifactTest do
   import Ecto.Query
   import GoodFlows.ChangeRequestFixtures, only: [post_json: 3]
   import GoodFlows.SpryFixtures
+  import GoodFlows.StoredChangeFixtures, only: [push_stored_change: 4, change_id: 1]
   import OpenApiSpex.TestAssertions
 
   alias GoodFlows.Caches
@@ -21,7 +22,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeArtifactTest do
   @png "PNG bytes of the login screen"
   @mp4 "MP4 bytes of the login bug"
 
-  defp changes_path(ctx, suffix \\ ""),
+  defp changes_path(ctx, suffix),
     do: "/api/v1/projects/#{ctx.project.slug}/changes#{suffix}"
 
   defp sha(bytes), do: :sha256 |> :crypto.hash(bytes) |> Base.encode16(case: :lower)
@@ -37,9 +38,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeArtifactTest do
   defp both,
     do: [decl("artifacts/login.png", @png), decl("artifacts/bug/repro.mp4", @mp4, "video/mp4")]
 
-  defp change_md(id),
-    do:
-      "---\nformat: goodflows-change/1\nid: #{id}\nstatus: approved\n---\n\n## Why\n\nBecause.\n"
+  defp change_md(id), do: GoodFlows.StoredChangeFixtures.change_md(id)
 
   defp qa_md(change, body) do
     """
@@ -57,21 +56,26 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeArtifactTest do
 
     # QA
 
+    ## Scenarios
+
     ### 1. Log in (Must)
 
     #{body}
     """
   end
 
-  defp files(id \\ "add-login"), do: %{"change.md" => change_md(id)}
+  defp files(id \\ "add-login"),
+    do: %{"change.md" => change_md(id), "qa-scenarios.md" => qa_md(id, "")}
 
-  defp push(conn, ctx, files, artifacts),
-    do:
-      post_json(conn, changes_path(ctx), %{
-        "files" => files,
-        "source" => @source,
-        "artifacts" => artifacts
-      })
+  defp push(conn, ctx, files, artifacts, base \\ nil) do
+    body = %{"files" => files, "source" => @source, "artifacts" => artifacts}
+    push_body(conn, ctx, if(base, do: Map.put(body, "base_version", base), else: body))
+  end
+
+  # Creates the change when the project lacks it, then pushes against its
+  # latest version; a body without a well-formed id goes to add-login.
+  defp push_body(conn, ctx, body),
+    do: push_stored_change(conn, ctx.project.slug, body, id: change_id(body) || "add-login")
 
   defp commit(conn, ctx, push_id),
     do: post_json(conn, changes_path(ctx, "/pushes/#{push_id}/commit"), %{})
@@ -135,8 +139,10 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeArtifactTest do
       assert png["headers"]["content-length"] == Integer.to_string(byte_size(@png))
       assert png["url"] =~ Fake.signature()
 
-      assert ctx.sk_conn |> get(changes_path(ctx, "/add-login")) |> json_response(404)
-      assert Repo.aggregate(Change, :count) == 0
+      assert %{"data" => %{"version" => nil}} =
+               ctx.sk_conn |> get(changes_path(ctx, "/add-login")) |> json_response(200)
+
+      assert versions_count() == 0
 
       upload(pending, @png)
       upload(pending, @mp4)
@@ -263,7 +269,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeArtifactTest do
       assert %{"data" => %{"version" => 1}} =
                ctx.member_sk_conn |> commit(ctx, theirs["data"]["push_id"]) |> json_response(201)
 
-      resent = ctx.sk_conn |> push(ctx, files(), both()) |> json_response(200)
+      resent = ctx.sk_conn |> push(ctx, files(), both(), 0) |> json_response(200)
       assert %{"version" => 1, "duplicate" => true} = resent["data"]
 
       other = %{"change.md" => change_md("add-login") <> "\nMore.\n"}
@@ -278,29 +284,272 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeArtifactTest do
       assert versions_count() == 2
     end
 
-    test "a commit after the change was archived is 409 and ends the push", ctx do
-      pending = ctx.sk_conn |> push(ctx, files(), both()) |> json_response(202)
-      push_id = pending["data"]["push_id"]
-      archived = String.replace(change_md("add-login"), "status: approved", "status: archived")
+    test "scenario 20: a repeated commit answers with its version and the change's current state",
+         ctx do
+      qa = Map.put(files("shot-two"), "qa-scenarios.md", qa_md("shot-two", ""))
 
       assert %{"data" => %{"version" => 1}} =
                ctx.sk_conn
-               |> post_json(changes_path(ctx), %{
-                 "files" => %{"change.md" => archived},
-                 "source" => @source
-               })
+               |> push_body(ctx, %{"files" => qa, "source" => @source})
+               |> json_response(201)
+
+      shot = decl("artifacts/shot.png", @png)
+      next = Map.put(qa, "change.md", change_md("shot-two") <> "\nMore.\n")
+
+      pending =
+        ctx.sk_conn
+        |> push_body(ctx, %{
+          "files" => next,
+          "source" => @source,
+          "artifacts" => [shot],
+          "base_version" => 1
+        })
+        |> json_response(202)
+
+      assert [_one] = pending["data"]["uploads"]
+      upload(pending, @png)
+      push_id = pending["data"]["push_id"]
+
+      first = ctx.sk_conn |> commit(ctx, push_id) |> json_response(201)
+
+      assert %{
+               "version" => 2,
+               "replaced_version" => 1,
+               "state" => "backlog",
+               "approved_version" => nil
+             } = first["data"]
+
+      assert ctx.sk_conn
+             |> post_json(changes_path(ctx, "/shot-two/state"), %{
+               "to" => "ready_for_human",
+               "version" => 2
+             })
+             |> json_response(200)
+
+      again = ctx.sk_conn |> commit(ctx, push_id) |> json_response(201)
+      assert_schema(again, "StoredChangePushResponse", ApiSpec.spec())
+
+      assert %{
+               "version" => 2,
+               "replaced_version" => 1,
+               "duplicate" => false,
+               "state" => "ready_for_human",
+               "approved_version" => nil
+             } = again["data"]
+
+      # The gated move stored a fresh validation of version 2.
+      assert Map.delete(again["data"], "validation") ==
+               first["data"] |> Map.put("state", "ready_for_human") |> Map.delete("validation")
+
+      assert ctx.sk_conn
+             |> get(changes_path(ctx, "/shot-two/versions"))
+             |> json_response(200)
+             |> Map.fetch!("data")
+             |> Enum.map(& &1["version"])
+             |> Enum.sort() == [1, 2]
+    end
+
+    test "a commit after a resend stored the push carries the change's current state", ctx do
+      pending = ctx.sk_conn |> push(ctx, files(), both()) |> json_response(202)
+      upload(pending, @png)
+      upload(pending, @mp4)
+
+      resent = ctx.sk_conn |> push(ctx, files(), both()) |> json_response(201)
+      assert %{"version" => 1, "replaced_version" => nil, "state" => "backlog"} = resent["data"]
+
+      assert ctx.sk_conn
+             |> post_json(changes_path(ctx, "/add-login/state"), %{"to" => "ready_for_human"})
+             |> json_response(200)
+
+      committed = ctx.sk_conn |> commit(ctx, pending["data"]["push_id"]) |> json_response(201)
+      # The gated move stored a fresh validation of version 1.
+      assert Map.delete(committed["data"], "validation") ==
+               resent["data"] |> Map.put("state", "ready_for_human") |> Map.delete("validation")
+
+      assert versions_count() == 1
+    end
+
+    test "a commit after the change was archived is 409 and ends the push", ctx do
+      approved = Map.put(files(), "qa-scenarios.md", qa_md("add-login", ""))
+
+      ctx.sk_conn
+      |> push_body(ctx, %{"files" => approved, "source" => @source})
+      |> json_response(201)
+
+      pending = ctx.sk_conn |> push(ctx, files(), both()) |> json_response(202)
+      push_id = pending["data"]["push_id"]
+      Repo.update_all(Change, set: [state: "in_review", approved_version: 1])
+
+      archive =
+        Map.put(
+          approved,
+          "verification.md",
+          GoodFlows.StoredChangeFixtures.verification_md("add-login")
+        )
+
+      assert %{"data" => %{"version" => 2, "archived" => true}} =
+               ctx.sk_conn
+               |> push_body(ctx, %{"files" => archive, "source" => @source, "archive" => true})
                |> json_response(201)
 
       upload(pending, @png)
       upload(pending, @mp4)
+      Repo.update_all(Change, set: [state: "done"])
 
       refused = ctx.sk_conn |> commit(ctx, push_id) |> json_response(409)
-      assert_schema(refused, "StoredChangeArchivedResponse", ApiSpec.spec())
+      assert_schema(refused, "StoredChangeConflictResponse", ApiSpec.spec())
       assert %{"errors" => %{"error" => "change_archived", "detail" => detail}} = refused
       assert detail =~ "add-login"
 
       assert ctx.sk_conn |> commit(ctx, push_id) |> json_response(404)
+      assert versions_count() == 2
+    end
+
+    test "a commit after a newer push is 409 version_conflict and ends the push", ctx do
+      ctx.sk_conn |> push(ctx, files("with-shot"), []) |> json_response(201)
+
+      pending =
+        ctx.sk_conn
+        |> push(ctx, files("with-shot"), [decl("artifacts/shot.png", @png)], 1)
+        |> json_response(202)
+
+      assert [_one] = pending["data"]["uploads"]
+      push_id = pending["data"]["push_id"]
+
+      edited = %{"change.md" => change_md("with-shot") <> "\nEdited.\n"}
+
+      assert %{"data" => %{"version" => 2}} =
+               ctx.sk_conn |> push(ctx, edited, [], 1) |> json_response(201)
+
+      upload(pending, @png)
+      refused = ctx.sk_conn |> commit(ctx, push_id) |> json_response(409)
+      assert_schema(refused, "StoredChangeConflictResponse", ApiSpec.spec())
+      assert %{"errors" => %{"error" => "version_conflict", "latest_version" => 2}} = refused
+
+      assert refused["errors"]["files"] == [
+               %{"path" => "change.md", "text" => edited["change.md"]}
+             ]
+
+      assert ctx.sk_conn |> commit(ctx, push_id) |> json_response(404)
+      assert versions_count() == 2
+    end
+
+    test "a commit after the change was locked is 409 change_locked and ends the push", ctx do
+      ctx.sk_conn |> push(ctx, files(), []) |> json_response(201)
+      pending = ctx.sk_conn |> push(ctx, files(), both(), 1) |> json_response(202)
+      Repo.update_all(Change, set: [state: "in_progress"])
+      upload(pending, @png)
+      upload(pending, @mp4)
+
+      refused = ctx.sk_conn |> commit(ctx, pending["data"]["push_id"]) |> json_response(409)
+      assert %{"errors" => %{"error" => "change_locked", "state" => "in_progress"}} = refused
+      assert ctx.sk_conn |> commit(ctx, pending["data"]["push_id"]) |> json_response(404)
       assert versions_count() == 1
+    end
+
+    test "a pending archive push committed after its change left the build is " <>
+           "409 archive_not_allowed and ends the push",
+         ctx do
+      approved = Map.put(files(), "qa-scenarios.md", qa_md("add-login", ""))
+      ctx.sk_conn |> push(ctx, approved, []) |> json_response(201)
+      Repo.update_all(Change, set: [state: "in_review", approved_version: 1])
+
+      archive =
+        Map.put(
+          approved,
+          "verification.md",
+          GoodFlows.StoredChangeFixtures.verification_md("add-login")
+        )
+
+      pending =
+        ctx.sk_conn
+        |> push_body(ctx, %{
+          "files" => archive,
+          "source" => @source,
+          "archive" => true,
+          "base_version" => 1,
+          "artifacts" => both()
+        })
+        |> json_response(202)
+
+      Repo.update_all(Change, set: [state: "backlog", approved_version: nil])
+      upload(pending, @png)
+      upload(pending, @mp4)
+
+      refused = ctx.sk_conn |> commit(ctx, pending["data"]["push_id"]) |> json_response(409)
+      assert %{"errors" => %{"error" => "archive_not_allowed", "state" => "backlog"}} = refused
+      assert ctx.sk_conn |> commit(ctx, pending["data"]["push_id"]) |> json_response(404)
+      assert versions_count() == 1
+    end
+
+    test "a pending archive push whose qa-scenarios.md no longer matches the approval " <>
+           "is 422 at commit and stays pending",
+         ctx do
+      first = Map.put(files(), "qa-scenarios.md", qa_md("add-login", "First."))
+      second = Map.put(files(), "qa-scenarios.md", qa_md("add-login", "Second."))
+      ctx.sk_conn |> push(ctx, first, []) |> json_response(201)
+      ctx.sk_conn |> push(ctx, second, [], 1) |> json_response(201)
+      Repo.update_all(Change, set: [state: "in_review", approved_version: 2])
+
+      pending =
+        ctx.sk_conn
+        |> push_body(ctx, %{
+          "files" =>
+            Map.put(
+              second,
+              "verification.md",
+              GoodFlows.StoredChangeFixtures.verification_md("add-login")
+            ),
+          "source" => @source,
+          "archive" => true,
+          "base_version" => 2,
+          "artifacts" => both()
+        })
+        |> json_response(202)
+
+      push_id = pending["data"]["push_id"]
+      Repo.update_all(Change, set: [approved_version: 1])
+      upload(pending, @png)
+      upload(pending, @mp4)
+
+      refused = ctx.sk_conn |> commit(ctx, push_id) |> json_response(422)
+      assert Map.has_key?(refused["errors"], "files.qa-scenarios.md")
+      assert versions_count() == 2
+
+      Repo.update_all(Change, set: [approved_version: 2])
+
+      assert %{"data" => %{"version" => 3, "archived" => true, "state" => "in_review"}} =
+               ctx.sk_conn |> commit(ctx, push_id) |> json_response(201)
+    end
+
+    test "a commit after an approving move sends the change back to ready_for_human", ctx do
+      approved = Map.put(files(), "qa-scenarios.md", qa_md("add-login", ""))
+      ctx.sk_conn |> push(ctx, approved, []) |> json_response(201)
+      pending = ctx.sk_conn |> push(ctx, files(), both(), 1) |> json_response(202)
+
+      assert %{"data" => %{"state" => "ready_for_agent", "approved_version" => 1}} =
+               ctx.sk_conn
+               |> post_json(changes_path(ctx, "/add-login/state"), %{
+                 "to" => "ready_for_agent",
+                 "version" => 1
+               })
+               |> json_response(200)
+
+      upload(pending, @png)
+      upload(pending, @mp4)
+
+      assert %{"data" => %{"version" => 2, "state" => "ready_for_human"} = data} =
+               ctx.sk_conn |> commit(ctx, pending["data"]["push_id"]) |> json_response(201)
+
+      assert data["approved_version"] == nil
+
+      moves =
+        ctx.sk_conn |> get(changes_path(ctx, "/add-login/transitions")) |> json_response(200)
+
+      assert %{"from" => "ready_for_agent", "to" => "ready_for_human", "cause" => "push"} =
+               hd(moves["data"])
+
+      assert hd(moves["data"])["version"] == 2
     end
 
     test "a store that cannot answer a commit is 503 with retry-after", ctx do
@@ -345,7 +594,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeArtifactTest do
              } = refused
 
       assert {digest, size} == {sha(@png), byte_size(@png)}
-      refute Repo.get_by(Change, change_id: "add-other")
+      assert %Change{latest_version: nil} = Repo.get_by(Change, change_id: "add-other")
 
       as_bin = decl("artifacts/shot.bin", @png, "application/octet-stream")
 
@@ -519,7 +768,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeArtifactTest do
 
     test "a committed push stores links but its response has no links key", ctx do
       text =
-        "---\nformat: goodflows-change/1\nid: add-login\nstatus: approved\n" <>
+        "---\nformat: goodflows-change/2\nid: add-login\n" <>
           "links: {tickets: [GOO-291], threads: [\"https://ampcode.com/threads/T-1\"]}\n---\n"
 
       png = {decl("artifacts/login.png", @png), @png}
@@ -536,14 +785,14 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeArtifactTest do
 
     test "a committed push stores its files byte for byte and its source as given", ctx do
       text =
-        "---\nformat: goodflows-change/1\nid: add-login\nstatus: approved\n---\r\n\té 😀\u2028 \n"
+        "---\nformat: goodflows-change/2\nid: add-login\n---\r\n\té 😀\u2028 \n"
 
       pushed = %{"change.md" => text, "specs/login/spec.md" => "  trailing  \r\n\r\n"}
       nulls = %{"commit" => nil, "branch" => nil, "dirty" => true}
 
       pending =
         ctx.sk_conn
-        |> post_json(changes_path(ctx), %{
+        |> push_body(ctx, %{
           "files" => pushed,
           "source" => nulls,
           "artifacts" => [decl("artifacts/login.png", @png)]
@@ -583,7 +832,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeArtifactTest do
       for artifacts <- [both(), reordered] do
         duplicate =
           ctx.sk_conn
-          |> post_json(changes_path(ctx), %{
+          |> push_body(ctx, %{
             "files" => files(),
             "source" => other_source,
             "artifacts" => artifacts
@@ -615,7 +864,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeArtifactTest do
 
       second =
         ctx.sk_conn
-        |> post_json(changes_path(ctx), %{
+        |> push_body(ctx, %{
           "files" => files(),
           "source" => other_source,
           "artifacts" => artifacts
@@ -649,7 +898,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeArtifactTest do
 
       assert %{"data" => %{"version" => 1}} =
                ctx.sk_conn
-               |> post_json(changes_path(ctx), %{"files" => text_files, "source" => @source})
+               |> push_body(ctx, %{"files" => text_files, "source" => @source})
                |> json_response(201)
 
       # The digest versions stored before artifacts existed carry.
@@ -681,7 +930,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeArtifactTest do
             %{body | "source" => %{@source | "commit" => "XYZ"}},
             %{body | "source" => %{@source | "dirty" => "no"}}
           ] do
-        assert ctx.sk_conn |> post_json(changes_path(ctx), bad) |> json_response(422),
+        assert ctx.sk_conn |> push_body(ctx, bad) |> json_response(422),
                inspect(bad)
       end
 
@@ -689,7 +938,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeArtifactTest do
       assert Repo.aggregate(from(o in "stored_change_objects"), :count) == 0
       assert versions_count() == 0
 
-      assert ctx.sk_conn |> post_json(changes_path(ctx), body) |> json_response(202)
+      assert ctx.sk_conn |> push_body(ctx, body) |> json_response(202)
     end
   end
 
@@ -752,7 +1001,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeArtifactTest do
 
     test "artifacts do not count toward the text file limit", ctx do
       text_files =
-        Enum.reduce(1..99, files(), fn i, acc -> Map.put(acc, "specs/cap-#{i}/spec.md", "x") end)
+        Enum.reduce(1..98, files(), fn i, acc -> Map.put(acc, "specs/cap-#{i}/spec.md", "x") end)
 
       assert map_size(text_files) == 100
       artifacts = for i <- 1..200, do: decl("artifacts/shots/shot-#{i}.png", "bytes #{i}")
@@ -937,7 +1186,8 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeArtifactTest do
     base = "/api/v1/projects/{project}/changes"
 
     for {path, verb, params, statuses} <- [
-          {base, "post", ~w(project), ~w(200 201 202 409 413 422 503 507)},
+          {base <> "/{change_id}/versions", "post", ~w(project change_id),
+           ~w(200 201 202 409 413 422 503 507)},
           {base <> "/pushes/{push_id}/commit", "post", ~w(project push_id),
            ~w(200 201 401 403 404 409 503)},
           {base <> "/{change_id}/versions/{n}/artifacts/{path}", "get",
@@ -951,10 +1201,12 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeArtifactTest do
           do: assert(Map.has_key?(op["responses"], status), "#{verb} #{path} #{status}")
     end
 
-    push = paths[base]["post"]["description"]
-    assert push =~ "`files`, `source` and optionally `artifacts`"
+    push = paths[base <> "/{change_id}/versions"]["post"]["description"]
+    assert push =~ "`files`, `source`, `base_version` and optionally `archive` and `artifacts`"
     refute push =~ ~r/exactly\s+`files` and `source`/
-    assert push =~ "`503` (artifacts declared without an object store; or, with `retry-after: 1`,"
+
+    assert push =~
+             "`503` (artifacts\ndeclared without an object store; or, with `retry-after: 1`,"
 
     schemas = spec["components"]["schemas"]
     assert schemas["StoredChangePushRequest"]["properties"]["artifacts"]

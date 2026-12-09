@@ -31,6 +31,8 @@ defmodule GoodFlows.ChangeRequests.GradingTest do
         }
       })
 
+    GoodFlows.StoredChangeFixtures.approved_change!(project, key, "add-export")
+
     {:ok, cr} =
       ChangeRequests.create(account, project, key, %{
         "title" => "Export",
@@ -208,6 +210,8 @@ defmodule GoodFlows.ChangeRequests.GradingTest do
 
       approve!(ctx, digest)
       assert explained_with_counts_asserted(ctx) == %{run.run_id => :counts}
+
+      GoodFlows.StoredChangeFixtures.approved_change!(ctx.project, ctx.key, "add-other")
 
       {:ok, other} =
         ChangeRequests.create(ctx.account, ctx.project, ctx.key, %{

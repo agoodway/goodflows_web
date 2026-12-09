@@ -56,13 +56,13 @@ defmodule GoodFlowsWeb.Plugs.BodyParsers do
   after authentication: creating a change request, reporting a merge, Git
   facts or claims, writing a review policy version, uploading, approving
   or rejecting a scenario set, uploading or committing a verify run,
-  syncing a feature index, pushing a stored change or committing its
-  pending push, answering a review
+  syncing a feature index, creating, pushing, moving, validating or editing the fields of a
+  stored change or committing its pending push, uploading the specs snapshot, creating a release, starting or finishing a deployment, answering a review
   item, re-applying earlier review answers, setting a parent or dependencies, retargeting, acquiring a merge
-  lease, reporting a merge conflict resolution, recording a defect and registering a webhook (whose URL is a
+  lease, reporting a merge conflict resolution, recording a defect, creating, renaming or recoloring a tag, and registering a webhook (whose URL is a
   credential, so it never becomes request params). The state
   changes (`ready`, `draft`, `close`, `reopen`), marking a review task
-  done, a merge lease heartbeat and rotating a webhook's signing secret
+  done, a merge lease heartbeat, publishing a release and rotating a webhook's signing secret
   take no body and are left unparsed
   too, so no body is read before authentication; whatever is sent is
   ignored.
@@ -107,6 +107,12 @@ defmodule GoodFlowsWeb.Plugs.BodyParsers do
       do: true
 
   def strict_json_route?(%Plug.Conn{
+        method: "PUT",
+        path_info: ["api", "v1", "projects", _project, "specs"]
+      }),
+      do: true
+
+  def strict_json_route?(%Plug.Conn{
         method: "POST",
         path_info: [
           "api",
@@ -141,7 +147,23 @@ defmodule GoodFlowsWeb.Plugs.BodyParsers do
         method: "POST",
         path_info: ["api", "v1", "projects", _project, resource]
       })
-      when resource in ["verify-runs", "feature-index", "defects", "changes", "webhooks"],
+      when resource in [
+             "verify-runs",
+             "feature-index",
+             "defects",
+             "changes",
+             "webhooks",
+             "releases",
+             "deployments",
+             "tags"
+           ],
+      do: true
+
+  def strict_json_route?(%Plug.Conn{
+        method: "PATCH",
+        path_info: ["api", "v1", "projects", _project, resource, _id]
+      })
+      when resource in ["tags", "changes"],
       do: true
 
   def strict_json_route?(%Plug.Conn{
@@ -158,8 +180,33 @@ defmodule GoodFlowsWeb.Plugs.BodyParsers do
 
   def strict_json_route?(%Plug.Conn{
         method: "POST",
+        path_info: ["api", "v1", "projects", _project, "releases", _version, "publish"]
+      }),
+      do: true
+
+  def strict_json_route?(%Plug.Conn{
+        method: "POST",
+        path_info: ["api", "v1", "projects", _project, "deployments", _id, "status"]
+      }),
+      do: true
+
+  def strict_json_route?(%Plug.Conn{
+        method: "POST",
         path_info: ["api", "v1", "projects", _project, "changes", "pushes", _push_id, "commit"]
       }),
+      do: true
+
+  def strict_json_route?(%Plug.Conn{
+        method: "POST",
+        path_info: ["api", "v1", "projects", _project, "changes", "validate"]
+      }),
+      do: true
+
+  def strict_json_route?(%Plug.Conn{
+        method: "POST",
+        path_info: ["api", "v1", "projects", _project, "changes", _change_id, action]
+      })
+      when action in ["versions", "state"],
       do: true
 
   def strict_json_route?(%Plug.Conn{

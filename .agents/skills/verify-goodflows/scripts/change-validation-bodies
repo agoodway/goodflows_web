@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+"""Writes request bodies for the change-validation feature recipe.
+
+Usage: change-validation-bodies <outdir>
+
+Reads the committed fixture app/test/support/fixtures/change_validation/5b5e2a6
+(the repository's specs and add-change-states as of commit 5b5e2a6) and writes:
+
+  specs.json           PUT /specs body: every fixture spec, commit 5b5e2a6,
+                       archived ["add-stored-changes"]
+  specs-missing.json   the same, with stored-changes/spec.md lacking the first
+                       requirement add-change-states MODIFIES there
+  push-<id>.json       a base_version 0 push of the fixture change as <id>
+                       (goodflows-change/2, no status), for good-one, plus
+                       bad-one and html-err, whose stored-changes delta also
+                       MODIFIES a requirement the specs lack
+  validate-bad-one.json  bad-one's files as a POST /changes/validate body
+
+Send a body with `$C api <name> <METHOD> <path> @<outdir>/<file>`.
+"""
+import json
+import pathlib
+import re
+import sys
+
+out = pathlib.Path(sys.argv[1])
+out.mkdir(parents=True, exist_ok=True)
+repo = pathlib.Path(__file__).resolve().parents[4]
+root = repo / "app/test/support/fixtures/change_validation/5b5e2a6"
+change_dir = root / "goodflows/changes/add-change-states"
+
+specs = {
+    str(p.relative_to(root)): p.read_text()
+    for p in sorted((root / "goodflows/specs").glob("**/spec.md"))
+}
+
+
+def snapshot(files):
+    return {"commit": "5b5e2a6", "files": files, "archived": ["add-stored-changes"]}
+
+
+(out / "specs.json").write_text(json.dumps(snapshot(specs)))
+
+# Drop the first requirement the fixture change MODIFIES in stored-changes.
+delta = (change_dir / "specs/stored-changes/spec.md").read_text()
+modified = delta.split("## MODIFIED Requirements", 1)[1]
+name = re.search(r"^### Requirement: (.+)$", modified, re.M).group(1).strip()
+key = "goodflows/specs/stored-changes/spec.md"
+blocks = re.split(r"(?m)^(?=### Requirement: )", specs[key])
+missing = dict(specs)
+missing[key] = "".join(
+    b for b in blocks if not b.startswith(f"### Requirement: {name}\n")
+)
+(out / "specs-missing.json").write_text(json.dumps(snapshot(missing)))
+(out / "missing-requirement.txt").write_text(name + "\n")
+
+
+def change(cid, extra_modified=None):
+    files = {
+        str(p.relative_to(change_dir)): p.read_text().replace("add-change-states", cid)
+        for p in sorted(change_dir.glob("**/*.md"))
+    }
+    files["change.md"] = (
+        files["change.md"]
+        .replace("format: goodflows-change/1\n", "format: goodflows-change/2\n")
+        .replace("status: approved\n", "")
+    )
+    if extra_modified:
+        files["specs/stored-changes/spec.md"] += (
+            "\n### Requirement: " + extra_modified + "\nRefs: G1\nThe server SHALL do it.\n"
+        )
+    return files
+
+
+def push(cid, files):
+    body = {
+        "files": files,
+        "source": {"commit": None, "branch": None, "dirty": False},
+        "base_version": 0,
+    }
+    (out / f"push-{cid}.json").write_text(json.dumps(body))
+
+
+push("good-one", change("good-one"))
+bad = change("bad-one", "No such requirement")
+push("bad-one", bad)
+push("html-err", change("html-err", "<b>gone</b>"))
+(out / "validate-bad-one.json").write_text(json.dumps({"files": bad}))

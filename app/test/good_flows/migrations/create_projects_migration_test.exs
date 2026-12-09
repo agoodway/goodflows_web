@@ -25,10 +25,24 @@ defmodule GoodFlows.Migrations.CreateProjectsMigrationTest do
 
   # Cache entries and cache-key columns also reference `projects`, so they
   # are rolled back (newest first) before `projects` and migrated up after.
-  # Change request, review, event, merge lease, defect, stored change and webhook
-  # tables and the review policy versions reference `projects` too (and the last index is
-  # on `workflow_runs`), so they come first.
+  # Change request, review, event, merge lease, defect, stored change, webhook
+  # release, deployment, specs snapshot and tag tables and the review policy
+  # versions reference `projects` too (and the last index is on
+  # `workflow_runs`), so they come first.
   @cache_migrations [
+    {20_261_209_120_000, GoodFlows.Repo.Migrations.AddDoneAtToStoredChanges,
+     "add_done_at_to_stored_changes"},
+    {20_261_208_220_000, GoodFlows.Repo.Migrations.AddWorkFieldsToStoredChanges,
+     "add_work_fields_to_stored_changes"},
+    {20_261_208_210_434, GoodFlows.Repo.Migrations.CreateChangeTags, "create_change_tags"},
+    {20_261_208_180_000, GoodFlows.Repo.Migrations.AddValidationToStoredChanges,
+     "add_validation_to_stored_changes"},
+    {20_261_208_170_000, GoodFlows.Repo.Migrations.CreateSpecsSnapshots,
+     "create_specs_snapshots"},
+    {20_261_208_160_000, GoodFlows.Repo.Migrations.CreateDeployments, "create_deployments"},
+    {20_261_208_133_307, GoodFlows.Repo.Migrations.CreateReleases, "create_releases"},
+    {20_261_208_100_000, GoodFlows.Repo.Migrations.AddStatesToStoredChanges,
+     "add_states_to_stored_changes"},
     {20_261_204_130_000, GoodFlows.Repo.Migrations.AddMergedResolutionToChangeRequests,
      "add_merged_resolution_to_change_requests"},
     {20_261_204_111_334, GoodFlows.Repo.Migrations.CreateMergeResolutions,

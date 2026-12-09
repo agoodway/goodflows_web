@@ -6,18 +6,27 @@ defmodule GoodFlowsWeb.Schemas.StoredChangeVersion do
   """
   require OpenApiSpex
 
-  alias GoodFlowsWeb.Schemas.{StoredChangeSource, WorkflowRunParts}
+  alias GoodFlowsWeb.Schemas.{StoredChangeSource, StoredChangeValidation, WorkflowRunParts}
   alias OpenApiSpex.Schema
 
   @properties %{
     change_id: %Schema{type: :string, pattern: "^[a-z0-9][a-z0-9-]*$", maxLength: 64},
     version: %Schema{type: :integer, minimum: 1},
-    status: %Schema{type: :string, enum: ~w(proposed approved archived)},
+    archived: %Schema{
+      type: :boolean,
+      description: "True only for the version an archive push stored"
+    },
+    approved: %Schema{type: :boolean, description: "True only for the change's approved_version"},
     size: %Schema{type: :string, enum: ~w(small project), nullable: true},
     door: %Schema{type: :string, enum: ~w(one_way two_way), nullable: true},
     capabilities: %Schema{type: :array, items: %Schema{type: :string}, nullable: true},
     depends_on: %Schema{type: :array, items: %Schema{type: :string}, nullable: true},
     pushed_at: %Schema{type: :string, format: :"date-time"},
+    validation: %Schema{
+      allOf: [StoredChangeValidation],
+      nullable: true,
+      description: "The version's latest validation result; null for a version not validated"
+    },
     source: StoredChangeSource,
     pushed_by: %Schema{
       type: :object,
@@ -30,14 +39,16 @@ defmodule GoodFlowsWeb.Schemas.StoredChangeVersion do
   @required [
     :change_id,
     :version,
-    :status,
+    :archived,
+    :approved,
     :size,
     :door,
     :capabilities,
     :depends_on,
     :pushed_at,
     :source,
-    :pushed_by
+    :pushed_by,
+    :validation
   ]
 
   @doc "The version's properties."
@@ -47,6 +58,18 @@ defmodule GoodFlowsWeb.Schemas.StoredChangeVersion do
   @doc "The version's required properties."
   @spec required() :: [atom()]
   def required, do: @required
+
+  @doc """
+  The version's properties, each nullable, for the read of a change that
+  has no version yet.
+  """
+  @spec nullable_properties() :: map()
+  def nullable_properties do
+    Map.new(@properties, fn
+      {key, %Schema{} = schema} -> {key, %{schema | nullable: true}}
+      {key, module} -> {key, %Schema{allOf: [module], nullable: true}}
+    end)
+  end
 
   @doc """
   The `links` property of the change and version reads: the workflow-run

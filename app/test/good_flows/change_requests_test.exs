@@ -29,6 +29,9 @@ defmodule GoodFlows.ChangeRequestsTest do
   end
 
   defp create!(ctx, attrs \\ %{}) do
+    if id = attrs["change_id"],
+      do: GoodFlows.StoredChangeFixtures.approved_change!(ctx.project, ctx.api_key, id)
+
     body = Map.merge(%{"title" => "Add login", "source_branch" => "feat/login"}, attrs)
     {:ok, cr} = ChangeRequests.create(ctx.account, ctx.project, ctx.api_key, body)
     cr

@@ -122,6 +122,7 @@ defmodule GoodFlowsWeb.Api.V1.ChangeRequestControllerTest do
   describe "create and list" do
     test "defaults, record fields and validation keys", ctx do
       project = project_fixture(ctx.account, %{default_branch: "trunk"})
+      approve_change!(ctx.sk_conn, project.slug, "add-login")
 
       body = %{
         "title" => "Add login",

@@ -23,6 +23,8 @@ defmodule GoodFlows.Application do
         GoodFlows.Vault,
         GoodFlows.Spry.Executions,
         {Task.Supervisor, name: GoodFlows.Spry.TaskSupervisor},
+        {Task.Supervisor, name: GoodFlows.StoredChanges.ValidationSupervisor},
+        GoodFlows.StoredChanges.ValidationSlots,
         {Phoenix.PubSub, name: GoodFlows.PubSub},
         {Registry, keys: :duplicate, name: GoodFlows.ProjectEvents.waiters()},
         GoodFlows.ProjectEvents.Listener,

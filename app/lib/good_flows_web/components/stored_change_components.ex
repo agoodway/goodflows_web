@@ -4,21 +4,35 @@ defmodule GoodFlowsWeb.StoredChangeComponents do
   (the Changes list), `GoodFlowsWeb.StoredChangeLive.Show` (a change's
   detail page) and the Changes card of `GoodFlowsWeb.ProjectLive.Show`:
 
-  - `change_status_badge/1`: a change status (`proposed`, `approved`,
-    `archived`) in words. `approved` is `primary`, `proposed` is
-    `neutral` with a dot and `archived` is `neutral`.
+  - `change_status_badge/1`: a change state in words.
+    `ready_for_agent` is `primary`, `backlog` and `ready_for_human` are
+    `neutral` with a dot, and the other states are `neutral`.
+  - `validity_badge/1`: whether a version is valid, invalid or not
+    validated (list rows and the detail page).
   - `push_empty_state/1`: the empty state of a project with no stored
-    changes, explaining `goodflows change push`.
+    changes, explaining creating a change with New change (when it is
+    offered) or through the API and then pushing its files.
   - `not_given/1`: the muted text of a field the server stored as null.
+  - `change_priority/1`, `change_assignee/1` and `change_tags/1`: the
+    work fields, `Unassigned` and `No tags` when unset. Each tag is a
+    `.change-tag` chip colored by its `data-color`, its name as text.
   """
   use Phoenix.Component
   use GoodFlowsWeb, :verified_routes
 
   import GoodFlowsWeb.CoreComponents
 
-  @statuses %{"proposed" => "Proposed", "approved" => "Approved", "archived" => "Archived"}
+  @statuses %{
+    "backlog" => "Backlog",
+    "ready_for_human" => "Ready for human",
+    "ready_for_agent" => "Ready for agent",
+    "in_progress" => "In progress",
+    "in_review" => "In review",
+    "done" => "Done",
+    "abandoned" => "Abandoned"
+  }
 
-  @doc "Renders a stored change status with `status_badge/1`."
+  @doc "Renders a stored change state with `status_badge/1`."
   attr :status, :string, required: true
 
   def change_status_badge(assigns) do
@@ -26,25 +40,61 @@ defmodule GoodFlowsWeb.StoredChangeComponents do
 
     ~H"""
     <.status_badge
-      kind={if @status == "approved", do: "primary", else: "neutral"}
-      dot={@status == "proposed"}
+      kind={if @status == "ready_for_agent", do: "primary", else: "neutral"}
+      dot={@status in ~w(backlog ready_for_human)}
     >
       {@label}
     </.status_badge>
     """
   end
 
-  @doc "Renders the empty state of a project with no stored changes."
+  @doc """
+  Renders a version's validity with `status_badge/1`: `true` is a
+  `primary` Valid, `false` an `error` Invalid, and `nil` (never validated,
+  or no version) a `neutral` Not validated.
+  """
+  attr :valid, :any, required: true
+
+  def validity_badge(assigns) do
+    ~H"""
+    <.status_badge :if={@valid == true} kind="primary">Valid</.status_badge>
+    <.status_badge :if={@valid == false} kind="error">Invalid</.status_badge>
+    <.status_badge :if={@valid == nil} kind="neutral">Not validated</.status_badge>
+    """
+  end
+
+  @doc """
+  Renders the empty state of a project with no stored changes. With
+  `new_change`, it offers the New change button (`phx-click="new_change"`).
+  """
   attr :id, :string, required: true
   attr :account, :any, required: true
+  attr :new_change, :boolean, default: false
 
   def push_empty_state(assigns) do
     ~H"""
     <.empty_state id={@id} icon="hero-document-duplicate" title="No changes stored yet">
-      Run <code>goodflows change push</code>
-      in the repository with an API key: each push of a <code>goodflows/changes/&lt;id&gt;/</code>
-      directory is stored here as a new version. The command needs a goodflows release newer than 0.10.0.
+      <%= if @new_change do %>
+        Create a change with New change, or with an API key through <code>POST /changes</code>
+        under this project's API. Then push its files to <code>POST /changes/&lt;id&gt;/versions</code>: each push of the change's
+        <code>goodflows/changes/&lt;id&gt;/</code>
+        directory is stored here as a new version.
+      <% else %>
+        Create a change with an API key through <code>POST /changes</code>
+        under this project's API, then push its files to <code>POST /changes/&lt;id&gt;/versions</code>: each push of the change's
+        <code>goodflows/changes/&lt;id&gt;/</code>
+        directory is stored here as a new version.
+      <% end %>
       <:actions>
+        <.button
+          :if={@new_change}
+          id={"#{@id}-new-change"}
+          variant="primary"
+          icon="hero-plus"
+          phx-click="new_change"
+        >
+          New change
+        </.button>
         <.button
           id={"#{@id}-api-keys"}
           variant="outline"
@@ -62,5 +112,79 @@ defmodule GoodFlowsWeb.StoredChangeComponents do
 
   def not_given(assigns) do
     ~H|<span class="text-muted">{@label}</span>|
+  end
+
+  @priorities %{
+    none: "None",
+    low: "Low",
+    medium: "Medium",
+    high: "High",
+    urgent: "Urgent"
+  }
+
+  @doc "A priority (`:none` to `:urgent`) in words."
+  @spec priority_label(atom() | String.t()) :: String.t()
+  def priority_label(priority) when is_binary(priority),
+    do: priority |> String.to_existing_atom() |> priority_label()
+
+  def priority_label(priority), do: Map.fetch!(@priorities, priority)
+
+  @doc "Renders a change's priority in words, `None` muted."
+  attr :id, :string, required: true
+  attr :priority, :atom, required: true
+
+  def change_priority(assigns) do
+    ~H"""
+    <span id={@id} class={["whitespace-nowrap text-xs", @priority == :none && "text-muted"]}>
+      {priority_label(@priority)}
+    </span>
+    """
+  end
+
+  @doc "Renders a change's assignee email, or that it is unassigned."
+  attr :id, :string, required: true
+  attr :assignee, :any, required: true
+
+  def change_assignee(assigns) do
+    ~H"""
+    <span id={@id} class="break-all text-xs">
+      <%= if @assignee do %>
+        {@assignee.user.email}
+      <% else %>
+        <span class="whitespace-nowrap text-muted">Unassigned</span>
+      <% end %>
+    </span>
+    """
+  end
+
+  @doc """
+  Renders a change's tags by name ignoring case, as the API lists them,
+  each in its color with its name as text, or `No tags`.
+  """
+  attr :id, :string, required: true
+  attr :tags, :list, required: true
+  attr :class, :any, default: nil
+
+  def change_tags(assigns) do
+    assigns =
+      update(
+        assigns,
+        :tags,
+        &Enum.sort_by(&1, fn tag -> {String.downcase(tag.name), tag.name} end)
+      )
+
+    ~H"""
+    <span id={@id} class={["flex flex-wrap gap-1", @class]}>
+      <span
+        :for={tag <- @tags}
+        class="change-tag"
+        data-color={tag.color}
+        title={"#{tag.name} (#{tag.color})"}
+      >
+        {tag.name}
+      </span>
+      <span :if={@tags == []} class="text-xs text-muted">No tags</span>
+    </span>
+    """
   end
 end

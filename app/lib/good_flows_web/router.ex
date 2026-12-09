@@ -190,10 +190,19 @@ defmodule GoodFlowsWeb.Router do
     get "/changes/:change_id/versions", StoredChangeController, :versions
     get "/changes/:change_id/versions/:n", StoredChangeController, :show_version
     get "/changes/:change_id/versions/:n/artifacts/*path", StoredChangeController, :artifact
+    get "/changes/:change_id/transitions", StoredChangeController, :transitions
+    get "/tags", ChangeTagController, :index
     get "/events", EventController, :index
     get "/webhooks", WebhookController, :index
     get "/defects", DefectController, :index
     get "/calibration", CalibrationController, :show
+    get "/releases", ReleaseController, :index
+    get "/releases/:version", ReleaseController, :show
+    get "/releases/:version/files/:name", ReleaseController, :download
+    get "/deployments", DeploymentController, :index
+    get "/environments", DeploymentController, :environments
+    # Private keys only; a public key is refused in the controller.
+    get "/specs", SpecsSnapshotController, :show
   end
 
   # Cache lookup, reserve and commit: `sk_` and `ck_` keys. The per-scope
@@ -265,8 +274,21 @@ defmodule GoodFlowsWeb.Router do
     post "/verify-runs/:run_id/commit", VerifyRunController, :commit
     post "/feature-index", FeatureIndexController, :create
     post "/changes", StoredChangeController, :create
+    post "/changes/validate", StoredChangeController, :validate
+    post "/changes/:change_id/versions", StoredChangeController, :push
+    post "/changes/:change_id/state", StoredChangeController, :move
+    patch "/changes/:change_id", StoredChangeController, :update
     post "/changes/pushes/:push_id/commit", StoredChangeController, :commit
     delete "/changes/:change_id", StoredChangeController, :delete
+    post "/tags", ChangeTagController, :create
+    patch "/tags/:name", ChangeTagController, :update
+    delete "/tags/:name", ChangeTagController, :delete
+    post "/releases", ReleaseController, :create
+    post "/releases/:version/publish", ReleaseController, :publish
+    delete "/releases/:version", ReleaseController, :delete
+    post "/deployments", DeploymentController, :create
+    post "/deployments/:id/status", DeploymentController, :status
+    put "/specs", SpecsSnapshotController, :update
 
     put "/change-requests/:number/parent", ChangeRequestController, :set_parent
     delete "/change-requests/:number/parent", ChangeRequestController, :clear_parent
@@ -344,7 +366,10 @@ defmodule GoodFlowsWeb.Router do
       live "/projects/:slug/change-requests/:number", ChangeRequestLive.Show, :show
       live "/projects/:slug/changes", StoredChangeLive.Index, :index
       live "/projects/:slug/changes/:change_id", StoredChangeLive.Show, :show
+      live "/projects/:slug/tags", ChangeTagLive.Index, :index
       live "/projects/:slug/review-policy", ReviewPolicyLive.Show, :show
+      live "/projects/:slug/releases", ReleaseLive.Index, :index
+      live "/projects/:slug/releases/:version", ReleaseLive.Show, :show
       live "/how-to", HowToLive, :index
       live "/api-keys", ApiKeyLive.Index, :index
     end
@@ -352,6 +377,8 @@ defmodule GoodFlowsWeb.Router do
     get "/projects/:slug/verify-runs/:run_id/artifacts/:artifact_id",
         VerifyRunArtifactController,
         :show
+
+    get "/projects/:slug/releases/:version/files/:name", ReleaseFileController, :show
   end
 
   scope "/", GoodFlowsWeb do

@@ -112,6 +112,15 @@ defmodule GoodFlows.Review do
   def dashboard_actor(%AccountUser{} = account_user),
     do: %{account_user: account_user, api_key: nil, channel: "dashboard"}
 
+  @doc """
+  The actor of a write made with `api_key` (`cli_actor/1`), or the given
+  actor, such as `dashboard_actor/1` for a write a signed-in member makes
+  in the dashboard.
+  """
+  @spec actor(ApiKey.t() | actor()) :: actor()
+  def actor(%ApiKey{} = api_key), do: cli_actor(api_key)
+  def actor(%{account_user: %AccountUser{}, channel: _channel} = actor), do: actor
+
   @doc "The actor of a member signed in to an MCP client through OAuth."
   @spec mcp_actor(AccountUser.t()) :: actor()
   def mcp_actor(%AccountUser{} = account_user),
