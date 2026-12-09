@@ -61,19 +61,7 @@ The Change requests card SHALL show how many `draft` or `open` change requests h
 - **THEN** the card shows zero counts, says no change request is active, and links to the change request list
 
 ### Requirement: The Changes card summarizes active stored changes
-The Changes card SHALL show the number of the project's stored changes whose latest status is `proposed` and the number whose latest status is `approved`, the 5 most recently pushed changes with those statuses, each linking to its detail page, and a link to the Changes list. A project with no stored changes SHALL show an empty state in the card that explains pushing a change with `goodflows change push` and that the command needs a goodflows release newer than 0.10.0. A project whose stored changes are all archived SHALL show both counts as 0 and say that no change is active.
-
-#### Scenario: Counts and active changes
-- **WHEN** a project has 3 `proposed`, 4 `approved` and 2 `archived` stored changes
-- **THEN** the card shows 3 proposed and 4 approved, lists the 5 most recently pushed active changes and links to the Changes list
-
-#### Scenario: No stored changes
-- **WHEN** a member opens the overview of a project with no stored changes
-- **THEN** the Changes card shows the push empty state
-
-#### Scenario: Only archived changes
-- **WHEN** every stored change of a project is archived
-- **THEN** the card shows 0 proposed and 0 approved and says no change is active
+The Changes card SHALL show the number of the project's stored changes in each of `backlog`, `ready_for_human`, `ready_for_agent`, `in_progress`, `in_review` and `done`, the 5 most recently updated changes in any of the first five of those states, each linking to its detail page, and a link to the Changes board. A project with no stored changes SHALL show the list's empty state in the card. A project with stored changes but none in those five states SHALL show their counts as 0 and say that no change is open.
 
 ### Requirement: The overview updates live
 The overview SHALL refresh every card when a run of the project is stored or a project event is recorded, without a page reload.

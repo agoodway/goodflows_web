@@ -184,11 +184,13 @@ defmodule GoodFlows.ScenarioSets do
   recorded before the archive push. None, or no stored change, is
   `:no_approved_change_version`; a `qa-scenarios.md` not equal to
   `content` byte for byte is `:content_differs`. The approving move's
-  membership must still exist, its key must be active and unexpired, and
+  membership must still exist, its key, when the move was made with one,
+  must be active and unexpired (a dashboard move has none), and
   the current `scenarios.approver` must allow the membership, where
   `other_member` compares it with the membership that pushed the version
   the move named (`:approver_forbidden`). Then an `approve` decision with
-  channel `change`, the mover's membership and key, and the change id and
+  channel `change`, the mover's membership and key (none for a dashboard
+  move), and the change id and
   approving version is recorded. Nothing here changes the change's state.
   """
   @spec change_approval(ChangeRequest.t(), String.t(), String.t()) ::
@@ -284,7 +286,7 @@ defmodule GoodFlows.ScenarioSets do
     account_user = move.account_user_id && Repo.get(AccountUser, move.account_user_id)
     api_key = move.api_key_id && Repo.get(ApiKey, move.api_key_id)
 
-    if account_user != nil and usable_key?(api_key) and
+    if account_user != nil and (move.api_key_id == nil or usable_key?(api_key)) and
          change_approver?(change_request, move, account_user),
        do: {:ok, %{account_user: account_user, api_key: api_key, channel: "change"}},
        else: {:error, :approver_forbidden}

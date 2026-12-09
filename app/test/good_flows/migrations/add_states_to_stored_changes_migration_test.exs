@@ -19,10 +19,16 @@ defmodule GoodFlows.Migrations.AddStatesToStoredChangesMigrationTest do
   @work_fields_version 20_261_208_220_000
   @work_fields GoodFlows.Repo.Migrations.AddWorkFieldsToStoredChanges
 
+  # The done_at migration's trigger and index read `state`, so it is
+  # rolled back before the work fields one and migrated up after it.
+  @done_at_version 20_261_209_120_000
+  @done_at GoodFlows.Repo.Migrations.AddDoneAtToStoredChanges
+
   setup_all do
     for {module, file} <- [
           {@migration, "#{@version}_add_states_to_stored_changes.exs"},
-          {@work_fields, "#{@work_fields_version}_add_work_fields_to_stored_changes.exs"}
+          {@work_fields, "#{@work_fields_version}_add_work_fields_to_stored_changes.exs"},
+          {@done_at, "#{@done_at_version}_add_done_at_to_stored_changes.exs"}
         ],
         not Code.ensure_loaded?(module) do
       Code.require_file(file, Migrator.migrations_path(Repo))
@@ -32,6 +38,7 @@ defmodule GoodFlows.Migrations.AddStatesToStoredChangesMigrationTest do
   end
 
   defp migrate(:down) do
+    [@done_at_version] = run(@done_at_version, @done_at, :down)
     [@work_fields_version] = run(@work_fields_version, @work_fields, :down)
     run(@version, @migration, :down)
   end
@@ -39,6 +46,7 @@ defmodule GoodFlows.Migrations.AddStatesToStoredChangesMigrationTest do
   defp migrate(:up) do
     result = run(@version, @migration, :up)
     [@work_fields_version] = run(@work_fields_version, @work_fields, :up)
+    [@done_at_version] = run(@done_at_version, @done_at, :up)
     result
   end
 

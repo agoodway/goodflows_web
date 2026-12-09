@@ -1103,6 +1103,76 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeStateTest do
              ] == Enum.map(events, &{&1["type"], &1["actor"], &1["data"]})
     end
 
+    test "scenario 8: a plain member's dashboard writes are credited to their membership with no key",
+         ctx do
+      member_au =
+        Repo.get_by!(GoodFlows.Accounts.AccountUser, account_id: ctx.account.id, role: :member)
+
+      by = GoodFlows.Review.dashboard_actor(member_au)
+      user_id = member_au.user_id
+      member = %{"user_id" => user_id, "key_id" => nil, "channel" => "dashboard"}
+
+      assert {:ok, _change} =
+               GoodFlows.StoredChanges.create(ctx.project, by, %{
+                 "id" => "g-one",
+                 "title" => "One"
+               })
+
+      ctx.sk_conn |> create(ctx, "g-two") |> json_response(201)
+
+      assert {:ok, %Change{state: "abandoned"}} =
+               GoodFlows.StoredChanges.move(ctx.project, by, "g-one", %{
+                 "to" => "abandoned",
+                 "note" => "not now"
+               })
+
+      assert {:ok, _change} =
+               GoodFlows.StoredChanges.update(ctx.project, by, "g-two", %{
+                 "title" => "Two",
+                 "rank" => %{"before" => "g-one"}
+               })
+
+      assert {:ok, _tag} = GoodFlows.ChangeTags.create(ctx.project, by, %{"name" => "ui"})
+      assert {:ok, _tag} = GoodFlows.ChangeTags.update(ctx.project, by, "ui", %{"name" => "web"})
+      assert :ok = GoodFlows.ChangeTags.delete(ctx.project, by, "web")
+
+      assert [
+               %{
+                 "from" => "backlog",
+                 "to" => "abandoned",
+                 "note" => "not now",
+                 "member" => %{"user_id" => ^user_id},
+                 "key_id" => nil
+               },
+               %{"from" => nil, "to" => "backlog", "key_id" => nil}
+             ] = moves(ctx, "g-one")["data"]
+
+      assert [
+               {"change_created", member, %{"change_id" => "g-one", "title" => "One"}},
+               {"change_state_changed", member,
+                %{
+                  "change_id" => "g-one",
+                  "from" => "backlog",
+                  "to" => "abandoned",
+                  "cause" => "person",
+                  "version" => nil,
+                  "change_request_number" => nil,
+                  "verdict_state" => nil
+                }},
+               {"change_updated", member,
+                %{"change_id" => "g-two", "title" => "Two", "rank" => %{"before" => "g-one"}}},
+               {"tag_created", member, %{"name" => "ui", "color" => "gray"}},
+               {"tag_updated", member,
+                %{"from_name" => "ui", "name" => "web", "color" => "gray"}},
+               {"tag_deleted", member, %{"name" => "web"}}
+             ] ==
+               feed(ctx)
+               |> Enum.reject(
+                 &(&1["data"]["change_id"] == "g-two" and &1["type"] == "change_created")
+               )
+               |> Enum.map(&{&1["type"], &1["actor"], &1["data"]})
+    end
+
     test "refused, repeated and unchanged calls record no event", ctx do
       policy!(ctx, "admin")
       ctx.sk_conn |> create(ctx, "add-login") |> json_response(201)

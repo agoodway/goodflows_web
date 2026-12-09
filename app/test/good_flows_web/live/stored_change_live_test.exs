@@ -28,10 +28,14 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
 
   @commit "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
 
-  defp list_path(ctx, query \\ ""),
-    do: "/dashboard/accounts/#{ctx.account.slug}/projects/web/changes#{query}"
+  defp board_path(ctx), do: "/dashboard/accounts/#{ctx.account.slug}/projects/web/changes"
 
-  defp show_path(ctx, id, query \\ ""), do: list_path(ctx) <> "/#{id}#{query}"
+  # The Changes list: the board's path with ?view=list, then `query`'s
+  # parameters.
+  defp list_path(ctx, query \\ ""),
+    do: board_path(ctx) <> "?view=list" <> String.replace_prefix(query, "?", "&")
+
+  defp show_path(ctx, id, query \\ ""), do: board_path(ctx) <> "/#{id}#{query}"
 
   defp change_md(id, opts) do
     fields =
@@ -190,12 +194,6 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
     |> Enum.map(&String.replace_prefix(&1, "changes-row-", ""))
   end
 
-  defp server_events("[" <> _ = js) do
-    for ["push", %{"event" => event}] <- Jason.decode!(js), do: event
-  end
-
-  defp server_events(event), do: [event]
-
   defp file(path), do: "#files [data-path='#{path}']"
   defp diff(path), do: "#version-changes [data-path='#{path}']"
 
@@ -232,6 +230,7 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
 
       accounts = for {account, _role} <- AccountContext.list_user_accounts(ctx.user), do: account
       switcher = for account <- accounts, do: "/dashboard/accounts/#{account.slug}"
+      beta_board = board_path(beta_ctx)
       beta_list = list_path(beta_ctx)
       beta_show = show_path(beta_ctx, "add-login")
       beta_cr = "/dashboard/accounts/#{beta.slug}/projects/web/change-requests/#{cr.number}"
@@ -240,16 +239,16 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
       assert row_ids(list_view) == ["add-login", "base"]
       {:ok, show_view, _html} = live(ctx.conn, beta_show)
       assert has_element?(show_view, "#change-id", "add-login")
-      {:ok, archived_view, _html} = live(ctx.conn, beta_list <> "?state=done")
+      {:ok, archived_view, _html} = live(ctx.conn, list_path(beta_ctx, "?state=done"))
       assert has_element?(archived_view, "#changes-filter-empty")
 
       for {html, expected} <- [
-            {render(list_view), [beta_show, "#{beta_list}/base", beta_cr]},
-            {render(archived_view), ["#{beta_list}?state=all"]},
+            {render(list_view), [beta_show, "#{beta_board}/base", beta_cr]},
+            {render(archived_view), [list_path(beta_ctx, "?state=all")]},
             {render(show_view),
              [
-               beta_list,
-               "#{beta_list}/base",
+               beta_board,
+               "#{beta_board}/base",
                "#{beta_show}?version=1",
                beta_cr
              ]}
@@ -273,7 +272,7 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
       assert {:error, {:live_redirect, %{to: to, flash: %{"error" => "Change acme-only" <> _}}}} =
                live(ctx.conn, show_path(beta_ctx, "acme-only"))
 
-      assert to == beta_list
+      assert to == beta_board
 
       for path <- [
             "/dashboard/accounts/#{beta.id}/projects/web/changes",
@@ -307,7 +306,7 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
       end
     end
 
-    test "a change of another project, or an unknown version, redirects to the list", ctx do
+    test "a change of another project, or an unknown version, redirects to the board", ctx do
       store!(ctx, "api-only", project: ctx.api)
       store!(ctx, "add-login")
 
@@ -320,7 +319,7 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
             show_path(ctx, "add-login", "?version[a]=1")
           ] do
         assert {:error, {:live_redirect, %{to: to, flash: flash}}} = live(ctx.conn, path)
-        assert to == list_path(ctx)
+        assert to == board_path(ctx)
         assert flash["error"] =~ "not found"
       end
     end
@@ -336,47 +335,6 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
                  "Version not found: the version in the link is not a number. Versions of " <>
                    "add-login are numbered from 1; pick one from the change's History."
       end
-    end
-  end
-
-  describe "read only (scenario 3)" do
-    test "no page offers to edit or delete a change, and nothing is deleted", ctx do
-      store!(ctx, "add-login")
-      overview = "/dashboard/accounts/#{ctx.account.slug}/projects/web"
-
-      for path <- [list_path(ctx), show_path(ctx, "add-login"), overview] do
-        {:ok, view, html} = live(ctx.conn, path)
-        document = LazyHTML.from_fragment(html)
-
-        controls =
-          document
-          |> LazyHTML.query("button, a, form")
-          |> Enum.map(&LazyHTML.text/1)
-
-        refute Enum.any?(controls, &(&1 =~ ~r/\b(delete|edit|remove)\b/i)), path
-
-        events =
-          document
-          |> LazyHTML.query("[phx-click], [phx-submit]")
-          |> Enum.flat_map(
-            &(LazyHTML.attribute(&1, "phx-click") ++ LazyHTML.attribute(&1, "phx-submit"))
-          )
-
-        # The Changes list's filter bar edits the filter, not a change.
-        filter_events =
-          document
-          |> LazyHTML.query("#changes-filter [phx-click], #changes-filter [phx-submit]")
-          |> Enum.flat_map(
-            &(LazyHTML.attribute(&1, "phx-click") ++ LazyHTML.attribute(&1, "phx-submit"))
-          )
-
-        # Server events only: a JS command counts by the events it pushes.
-        events = Enum.flat_map(events -- filter_events, &server_events/1)
-        refute Enum.any?(events, &(&1 =~ ~r/delete|edit|remove/i)), inspect({path, events})
-        _ = render(view)
-      end
-
-      assert {:ok, _} = StoredChanges.get(ctx.project, "add-login")
     end
   end
 
@@ -666,14 +624,14 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
       refute has_element?(view, "#version-changes-panel")
     end
 
-    test "a change with no content opened with ?version=1 redirects to the list", ctx do
+    test "a change with no content opened with ?version=1 redirects to the board", ctx do
       {:ok, _change} =
         StoredChanges.create(ctx.project, ctx.key, %{"id" => "html-title", "title" => "Title"})
 
       assert {:error, {:live_redirect, %{to: to, flash: %{"error" => error}}}} =
                live(ctx.conn, show_path(ctx, "html-title", "?version=1"))
 
-      assert to == list_path(ctx)
+      assert to == board_path(ctx)
       assert error =~ "no content yet"
     end
 
@@ -704,7 +662,7 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
         StoredChanges.create(ctx.project, ctx.key, %{"id" => "html-title", "title" => "Title"})
 
       {path, flash} = project_event_redirect(view, ctx)
-      assert path == list_path(ctx)
+      assert path == board_path(ctx)
       assert flash["error"] =~ "deleted"
     end
   end
@@ -1655,13 +1613,13 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
   end
 
   describe "deleted while open (scenario 18)" do
-    test "redirects to the list with a deleted flash", ctx do
+    test "redirects to the board with a deleted flash", ctx do
       store!(ctx, "add-login")
       {:ok, view, _html} = live(ctx.conn, show_path(ctx, "add-login"))
 
       :ok = StoredChanges.delete(ctx.project, ctx.key, "add-login")
       {path, flash} = project_event_redirect(view, ctx)
-      assert path == list_path(ctx)
+      assert path == board_path(ctx)
       assert flash["error"] =~ "add-login"
       assert flash["error"] =~ "deleted"
     end
@@ -1673,7 +1631,7 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
       :ok = StoredChanges.delete(ctx.project, ctx.key, "add-login")
       store!(ctx, "add-login", body: "new\n")
       {path, flash} = project_event_redirect(view, ctx)
-      assert path == list_path(ctx)
+      assert path == board_path(ctx)
       assert flash["error"] =~ "deleted"
     end
 
@@ -1685,7 +1643,7 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
       view |> element("#history-load-more") |> render_click()
 
       {path, flash} = assert_redirect(view)
-      assert path == list_path(ctx)
+      assert path == board_path(ctx)
       assert flash["error"] =~ "deleted"
     end
 
@@ -1696,7 +1654,7 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
 
       :ok = StoredChanges.delete(ctx.project, ctx.key, "add-login")
       {path, _flash} = project_event_redirect(view, ctx)
-      assert path == list_path(ctx)
+      assert path == board_path(ctx)
     end
   end
 end

@@ -169,17 +169,17 @@ defmodule GoodFlows.StoredChanges do
   `{:change_exists, change}` for an id the project has, and `:not_found`
   (the project was deleted).
   """
-  @spec create(Project.t(), ApiKey.t(), term()) ::
+  @spec create(Project.t(), ApiKey.t() | Review.actor(), term()) ::
           {:ok, Change.t()}
           | {:error,
              :not_found | {:invalid_body, DocumentErrors.errors()} | {:change_exists, Change.t()}}
-  def create(%Project{} = project, %ApiKey{} = api_key, body) do
+  def create(%Project{} = project, by, body) do
     with {:ok, %{id: id, title: title}} <- create_params(body) do
-      Repo.transaction(fn -> create_locked(project, api_key, id, title) end)
+      Repo.transaction(fn -> create_locked(project, Review.actor(by), id, title) end)
     end
   end
 
-  defp create_locked(project, api_key, id, title) do
+  defp create_locked(project, actor, id, title) do
     ChangeRequests.lock_change_id(project.id, id)
     lock_project(project)
 
@@ -188,7 +188,6 @@ defmodule GoodFlows.StoredChanges do
 
     lock_ranks(project.id)
     now = DateTime.utc_now()
-    actor = Review.cli_actor(api_key)
 
     change =
       Repo.insert!(%Change{
@@ -626,7 +625,7 @@ defmodule GoodFlows.StoredChanges do
   and `{:invalid_body, errors}` for an approving move of a version
   without `qa-scenarios.md`.
   """
-  @spec move(Project.t(), ApiKey.t(), String.t(), term()) ::
+  @spec move(Project.t(), ApiKey.t() | Review.actor(), String.t(), term()) ::
           {:ok, Change.t()}
           | {:error,
              :not_found
@@ -634,24 +633,26 @@ defmodule GoodFlows.StoredChanges do
              | {:invalid_body, DocumentErrors.errors()}
              | {:transition_not_allowed, String.t(), String.t()}
              | {:version_conflict, non_neg_integer()}}
-  def move(%Project{} = project, %ApiKey{} = api_key, change_id, body) do
+  def move(%Project{} = project, by, change_id, body) do
+    actor = Review.actor(by)
+
     with {:ok, _change} <- fetch(project, change_id),
          {:ok, move} <- move_params(body) do
-      case peek_move(project, api_key, change_id, move) do
+      case peek_move(project, actor, change_id, move) do
         {:gate, latest} ->
-          gate_move(project, api_key, change_id, move, latest)
+          gate_move(project, actor, change_id, move, latest)
 
         :locked ->
-          move_unchecked(project, api_key, change_id, move)
+          move_unchecked(project, actor, change_id, move)
       end
     end
   end
 
   # The move decided under the locks; a move found gated there (the change
   # changed since it was peeked at) is validated and decided again.
-  defp move_unchecked(project, api_key, change_id, move) do
-    case Repo.transaction(fn -> move_locked(project, api_key, change_id, move, nil) end) do
-      {:ok, {:gate, latest}} -> gate_move(project, api_key, change_id, move, latest)
+  defp move_unchecked(project, actor, change_id, move) do
+    case Repo.transaction(fn -> move_locked(project, actor, change_id, move, nil) end) do
+      {:ok, {:gate, latest}} -> gate_move(project, actor, change_id, move, latest)
       other -> other
     end
   end
@@ -659,11 +660,11 @@ defmodule GoodFlows.StoredChanges do
   # Whether the move, decided on the change as read now without its locks,
   # is gated: then its latest version is validated before any lock is
   # taken, and the move is decided again under the locks.
-  defp peek_move(project, api_key, change_id, move) do
+  defp peek_move(project, actor, change_id, move) do
     with {:ok, %Change{latest_version: number} = change} when number != nil <-
            fetch(project, change_id),
          latest = Repo.get_by!(Version, stored_change_id: change.id, version: number),
-         :move <- decide_move(project, api_key, change, latest, move),
+         :move <- decide_move(project, actor, change, latest, move),
          true <- gated?(change, move) do
       {:gate, latest}
     else
@@ -673,7 +674,7 @@ defmodule GoodFlows.StoredChanges do
 
   # A gated move is decided first; then its latest version is validated
   # outside the locks, and the move is decided again under them.
-  defp gate_move(project, api_key, change_id, move, latest) do
+  defp gate_move(project, actor, change_id, move, latest) do
     latest = Repo.preload(latest, :artifacts)
 
     subject = %{
@@ -689,24 +690,24 @@ defmodule GoodFlows.StoredChanges do
 
       {:ok, result, snapshot} ->
         checked = %{version: latest.version, result: result, snapshot: snapshot}
-        move_checked(project, api_key, change_id, move, checked)
+        move_checked(project, actor, change_id, move, checked)
     end
   end
 
-  defp move_checked(project, api_key, change_id, move, checked) do
-    case Repo.transaction(fn -> move_locked(project, api_key, change_id, move, checked) end) do
+  defp move_checked(project, actor, change_id, move, checked) do
+    case Repo.transaction(fn -> move_locked(project, actor, change_id, move, checked) end) do
       {:ok, {:invalid, result}} -> {:error, {:change_invalid, result}}
       other -> other
     end
   end
 
-  defp move_locked(project, api_key, change_id, move, checked) do
+  defp move_locked(project, actor, change_id, move, checked) do
     ChangeRequests.lock_change_id(project.id, change_id)
     {change, latest} = locked_change(project, change_id)
 
-    case decide_move(project, api_key, change, latest, move) do
+    case decide_move(project, actor, change, latest, move) do
       :stay -> change
-      :move -> gated_move(change, latest, api_key, move, checked)
+      :move -> gated_move(change, latest, actor, move, checked)
       {:error, reason} -> Repo.rollback(reason)
     end
   end
@@ -716,10 +717,10 @@ defmodule GoodFlows.StoredChanges do
   defp gated?(%Change{state: from}, %{to: to}),
     do: to == "ready_for_agent" or (from == "backlog" and to == "ready_for_human")
 
-  defp gated_move(change, latest, api_key, move, checked) do
+  defp gated_move(change, latest, actor, move, checked) do
     cond do
       not gated?(change, move) ->
-        apply_move(change, api_key, move, nil)
+        apply_move(change, actor, move, nil)
 
       checked == nil ->
         {:gate, latest}
@@ -734,7 +735,7 @@ defmodule GoodFlows.StoredChanges do
         change = change |> Ecto.Changeset.change(valid: result["valid"]) |> Repo.update!()
 
         if result["valid"],
-          do: apply_move(change, api_key, move, snapshot && snapshot.id),
+          do: apply_move(change, actor, move, snapshot && snapshot.id),
           else: {:invalid, result}
     end
   end
@@ -786,7 +787,7 @@ defmodule GoodFlows.StoredChanges do
 
   defp note_shape(_note, path), do: [{path, "must be a string"}]
 
-  defp decide_move(project, api_key, change, latest, move) do
+  defp decide_move(project, actor, change, latest, move) do
     %{state: from} = change
     %{to: to, version: version} = move
 
@@ -802,7 +803,7 @@ defmodule GoodFlows.StoredChanges do
 
       true ->
         check_active(project, change, to) ||
-          check_approval(project, api_key, latest, move, change.latest_version || 0)
+          check_approval(project, actor, latest, move, change.latest_version || 0)
     end
   end
 
@@ -826,11 +827,11 @@ defmodule GoodFlows.StoredChanges do
     end
   end
 
-  defp check_approval(project, api_key, latest, %{to: to, version: version}, latest_number) do
+  defp check_approval(project, actor, latest, %{to: to, version: version}, latest_number) do
     approving? = to == "ready_for_agent"
 
     cond do
-      approving? and not approver?(project, api_key, latest) ->
+      approving? and not approver?(project, actor, latest) ->
         {:error, :approver_forbidden}
 
       version != nil and version != latest_number ->
@@ -864,8 +865,8 @@ defmodule GoodFlows.StoredChanges do
   # The project's current `scenarios.approver` applied to the key's
   # membership; under `other_member` the pusher of the version being
   # approved may not approve it (a deleted pusher is someone else).
-  defp approver?(project, api_key, latest) do
-    %{account_user: account_user} = Review.cli_actor(api_key)
+  defp approver?(project, actor, latest) do
+    %{account_user: account_user} = actor
 
     case ReviewPolicies.compiled(project.id).effective["scenarios"]["approver"] do
       "any" -> true
@@ -874,7 +875,7 @@ defmodule GoodFlows.StoredChanges do
     end
   end
 
-  defp apply_move(change, api_key, move, snapshot_id) do
+  defp apply_move(change, actor, move, snapshot_id) do
     from = change.state
 
     {approved, approval_snapshot_id} =
@@ -899,7 +900,7 @@ defmodule GoodFlows.StoredChanges do
       )
       |> Repo.update!()
 
-    moved(change, Review.cli_actor(api_key), from, "person", move.version, move.note)
+    moved(change, actor, from, "person", move.version, move.note)
     change
   end
 
@@ -963,7 +964,7 @@ defmodule GoodFlows.StoredChanges do
       change_request_number: number,
       verdict_state: verdict_state,
       account_user_id: actor && actor.account_user.id,
-      api_key_id: actor && actor.api_key.id,
+      api_key_id: actor && actor.api_key && actor.api_key.id,
       inserted_at: DateTime.utc_now()
     })
   end
@@ -991,14 +992,14 @@ defmodule GoodFlows.StoredChanges do
   (`GoodFlows.ChangeTags.lock_tags/1`), and placing takes its rank lock.
   Returns the change with its assignee (and user) and tags loaded.
   """
-  @spec update(Project.t(), ApiKey.t(), String.t(), term()) ::
+  @spec update(Project.t(), ApiKey.t() | Review.actor(), String.t(), term()) ::
           {:ok, Change.t()}
           | {:error, :not_found | {:invalid_body, DocumentErrors.errors()} | edit_error()}
-  def update(%Project{} = project, %ApiKey{} = api_key, change_id, body) do
+  def update(%Project{} = project, by, change_id, body) do
     with {:ok, _change} <- fetch(project, change_id),
          {:ok, edit} <- edit_params(body) do
       Repo.transaction(fn ->
-        update_locked(project, change_id, edit, Review.cli_actor(api_key))
+        update_locked(project, change_id, edit, Review.actor(by))
       end)
     end
   end
@@ -1570,7 +1571,10 @@ defmodule GoodFlows.StoredChanges do
   by number; an id with none is absent.
 
   The option `states:`, which the API never sets, keeps only changes in
-  one of the given states (the dashboard's filters pass it).
+  one of the given states (the dashboard's filters pass it). The option
+  `sort: "done"`, which the API never sets either, lists the `done`
+  changes only, by the time each entered `done` (`done_at`) newest first,
+  then id: the board's Done column.
   """
   @spec list(Project.t(), map(), keyword()) ::
           {:ok,
@@ -1581,7 +1585,13 @@ defmodule GoodFlows.StoredChanges do
            }}
           | {:error, Ecto.Changeset.t()}
   def list(%Project{id: project_id} = project, params, opts \\ []) do
-    with {:ok, params} <- list_params(project, params) do
+    {params, sorts} =
+      case Keyword.get(opts, :sort) do
+        "done" -> {Map.put(params, "sort", "done"), ["done" | @sorts]}
+        nil -> {params, @sorts}
+      end
+
+    with {:ok, params} <- list_params(project, params, sorts) do
       {changes, generation} = page_rows(project, params, opts)
       {page, rest} = Enum.split(changes, params.limit)
       next = if rest != [], do: encode_cursor(params.sort, List.last(page), generation)
@@ -1601,7 +1611,7 @@ defmodule GoodFlows.StoredChanges do
   """
   @spec list_query(Project.t(), map()) :: {String.t(), list()}
   def list_query(%Project{} = project, params) do
-    {:ok, params} = list_params(project, params)
+    {:ok, params} = list_params(project, params, ["done" | @sorts])
     Repo.to_sql(:all, page_query(project, params, []))
   end
 
@@ -1721,6 +1731,21 @@ defmodule GoodFlows.StoredChanges do
     end)
   end
 
+  defp sorted(query, "done", cursor) do
+    query
+    |> where([c], c.state == "done")
+    |> order_by([c], desc: c.done_at, asc: c.change_id)
+    |> then(fn query ->
+      case cursor do
+        nil ->
+          query
+
+        {at, id} ->
+          where(query, [c], c.done_at < ^at or (c.done_at == ^at and c.change_id > ^id))
+      end
+    end)
+  end
+
   defp sorted(query, "priority", cursor) do
     query
     |> order_by([c], desc: c.priority, desc: c.updated_at, asc: c.change_id)
@@ -1758,6 +1783,28 @@ defmodule GoodFlows.StoredChanges do
     Map.merge(Map.new(Change.states(), &{&1, 0}), Map.new(counts))
   end
 
+  @doc """
+  The ids of the changes directly above and below `change` among the
+  project's changes in its state, in board order, each nil when there is
+  none.
+  """
+  @spec board_neighbors(Change.t()) :: {String.t() | nil, String.t() | nil}
+  def board_neighbors(%Change{} = change) do
+    neighbor = fn where, order ->
+      Repo.one(
+        from c in Change,
+          where: c.project_id == ^change.project_id and c.state == ^change.state,
+          where: ^where,
+          order_by: ^order,
+          limit: 1,
+          select: c.change_id
+      )
+    end
+
+    {neighbor.(dynamic([c], c.rank < ^change.rank), desc: :rank),
+     neighbor.(dynamic([c], c.rank > ^change.rank), asc: :rank)}
+  end
+
   @doc "The ids among `change_ids` that name a stored change of the project."
   @spec stored_ids(Project.t(), [String.t()]) :: [String.t()]
   def stored_ids(_project, []), do: []
@@ -1770,7 +1817,7 @@ defmodule GoodFlows.StoredChanges do
     )
   end
 
-  defp list_params(project, params) do
+  defp list_params(project, params, sorts) do
     types = %{
       limit: :integer,
       cursor: :string,
@@ -1790,7 +1837,7 @@ defmodule GoodFlows.StoredChanges do
       greater_than_or_equal_to: 1,
       less_than_or_equal_to: @max_page_size
     )
-    |> Ecto.Changeset.validate_inclusion(:sort, @sorts,
+    |> Ecto.Changeset.validate_inclusion(:sort, sorts,
       message: "must be one of #{Enum.join(@sorts, ", ")}"
     )
     |> refuse_status()
@@ -1916,6 +1963,9 @@ defmodule GoodFlows.StoredChanges do
   defp encode_cursor("rank", %Change{} = change, generation),
     do: seal({"rank", change.rank, generation})
 
+  defp encode_cursor("done", %Change{} = change, _generation),
+    do: seal({"done", change.done_at, change.change_id})
+
   defp encode_cursor("priority", %Change{} = change, _generation),
     do: seal({"priority", change.priority, change.updated_at, change.change_id})
 
@@ -1934,6 +1984,9 @@ defmodule GoodFlows.StoredChanges do
   defp decode_position("rank", {"rank", rank, generation})
        when is_integer(rank) and is_integer(generation),
        do: {:ok, {:rank, rank, generation}}
+
+  defp decode_position("done", {"done", %DateTime{} = at, id}) when is_binary(id),
+    do: {:ok, {at, id}}
 
   defp decode_position("priority", {"priority", priority, %DateTime{} = at, id})
        when is_atom(priority) and is_binary(id),

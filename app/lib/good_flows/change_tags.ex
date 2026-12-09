@@ -54,18 +54,29 @@ defmodule GoodFlows.ChangeTags do
     )
   end
 
+  @doc "How many stored changes carry the tag."
+  @spec change_count(Tag.t()) :: non_neg_integer()
+  def change_count(%Tag{id: id}) do
+    Repo.one(
+      from l in "stored_change_tags",
+        where: l.tag_id == type(^id, :binary_id),
+        select: count()
+    )
+  end
+
   @doc """
   Creates a tag from a body of `name` and an optional `color` (`gray` when
   not sent) and no other key. Decided in this order: `{:invalid_body,
   errors}`, `{:tag_exists, tag}` naming the tag that has the name ignoring
   case, then `:tag_limit` when the project already holds #{@max_tags} tags.
   """
-  @spec create(Project.t(), ApiKey.t(), term()) :: {:ok, Tag.t()} | {:error, write_error()}
-  def create(%Project{} = project, %ApiKey{} = api_key, body) do
+  @spec create(Project.t(), ApiKey.t() | Review.actor(), term()) ::
+          {:ok, Tag.t()} | {:error, write_error()}
+  def create(%Project{} = project, by, body) do
     spec = {:object, %{"name" => {:fun, &name_shape/2, :tag_name}, "color" => color_spec()}}
 
     with {:ok, attrs} <- params(body, spec) do
-      Repo.transaction(fn -> create_locked(project, attrs, Review.cli_actor(api_key)) end)
+      Repo.transaction(fn -> create_locked(project, attrs, Review.actor(by)) end)
     end
   end
 
@@ -107,16 +118,16 @@ defmodule GoodFlows.ChangeTags do
   `{:tag_exists, tag}` when another tag has the new name ignoring case.
   An edit that changes nothing returns the tag unchanged and writes nothing.
   """
-  @spec update(Project.t(), ApiKey.t(), String.t(), term()) ::
+  @spec update(Project.t(), ApiKey.t() | Review.actor(), String.t(), term()) ::
           {:ok, Tag.t()} | {:error, write_error()}
-  def update(%Project{} = project, %ApiKey{} = api_key, name, body) when is_binary(name) do
+  def update(%Project{} = project, by, name, body) when is_binary(name) do
     spec =
       {:object, %{"name" => {:omit, {:fun, &name_shape/2, :tag_name}}, "color" => color_spec()}}
 
     with %Tag{} <- by_name(project, name) || {:error, no_tag(name)},
          {:ok, attrs} <- params(body, spec),
          :ok <- if(attrs == %{}, do: {:error, empty_body()}, else: :ok) do
-      Repo.transaction(fn -> update_locked(project, name, attrs, Review.cli_actor(api_key)) end)
+      Repo.transaction(fn -> update_locked(project, name, attrs, Review.actor(by)) end)
     end
   end
 
@@ -151,9 +162,9 @@ defmodule GoodFlows.ChangeTags do
   every change linked to it. `{:not_found, detail}` when the project has
   no such tag.
   """
-  @spec delete(Project.t(), ApiKey.t(), String.t()) ::
+  @spec delete(Project.t(), ApiKey.t() | Review.actor(), String.t()) ::
           :ok | {:error, :not_found | {:not_found, String.t()}}
-  def delete(%Project{} = project, %ApiKey{} = api_key, name) when is_binary(name) do
+  def delete(%Project{} = project, by, name) when is_binary(name) do
     Repo.transaction(fn ->
       lock_tags(project)
       tag = by_name(project, name) || Repo.rollback(no_tag(name))
@@ -166,7 +177,7 @@ defmodule GoodFlows.ChangeTags do
         nil,
         "tag_deleted",
         %{"name" => tag.name},
-        Review.cli_actor(api_key)
+        Review.actor(by)
       )
     end)
     |> case do

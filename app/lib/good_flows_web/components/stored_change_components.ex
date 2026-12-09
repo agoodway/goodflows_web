@@ -10,8 +10,8 @@ defmodule GoodFlowsWeb.StoredChangeComponents do
   - `validity_badge/1`: whether a version is valid, invalid or not
     validated (list rows and the detail page).
   - `push_empty_state/1`: the empty state of a project with no stored
-    changes, explaining creating a change through the API and then
-    pushing its files.
+    changes, explaining creating a change with New change (when it is
+    offered) or through the API and then pushing its files.
   - `not_given/1`: the muted text of a field the server stored as null.
   - `change_priority/1`, `change_assignee/1` and `change_tags/1`: the
     work fields, `Unassigned` and `No tags` when unset. Each tag is a
@@ -63,18 +63,38 @@ defmodule GoodFlowsWeb.StoredChangeComponents do
     """
   end
 
-  @doc "Renders the empty state of a project with no stored changes."
+  @doc """
+  Renders the empty state of a project with no stored changes. With
+  `new_change`, it offers the New change button (`phx-click="new_change"`).
+  """
   attr :id, :string, required: true
   attr :account, :any, required: true
+  attr :new_change, :boolean, default: false
 
   def push_empty_state(assigns) do
     ~H"""
     <.empty_state id={@id} icon="hero-document-duplicate" title="No changes stored yet">
-      Create a change with an API key through <code>POST /changes</code>
-      under this project's API, then push its files to <code>POST /changes/&lt;id&gt;/versions</code>: each push of the change's
-      <code>goodflows/changes/&lt;id&gt;/</code>
-      directory is stored here as a new version.
+      <%= if @new_change do %>
+        Create a change with New change, or with an API key through <code>POST /changes</code>
+        under this project's API. Then push its files to <code>POST /changes/&lt;id&gt;/versions</code>: each push of the change's
+        <code>goodflows/changes/&lt;id&gt;/</code>
+        directory is stored here as a new version.
+      <% else %>
+        Create a change with an API key through <code>POST /changes</code>
+        under this project's API, then push its files to <code>POST /changes/&lt;id&gt;/versions</code>: each push of the change's
+        <code>goodflows/changes/&lt;id&gt;/</code>
+        directory is stored here as a new version.
+      <% end %>
       <:actions>
+        <.button
+          :if={@new_change}
+          id={"#{@id}-new-change"}
+          variant="primary"
+          icon="hero-plus"
+          phx-click="new_change"
+        >
+          New change
+        </.button>
         <.button
           id={"#{@id}-api-keys"}
           variant="outline"

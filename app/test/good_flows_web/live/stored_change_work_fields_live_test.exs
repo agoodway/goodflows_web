@@ -29,10 +29,14 @@ defmodule GoodFlowsWeb.StoredChangeWorkFieldsLiveTest do
     %{account: account, key: key, project: project, email: user.email}
   end
 
-  defp list_path(ctx, query \\ ""),
-    do: "/dashboard/accounts/#{ctx.account.slug}/projects/web/changes#{query}"
+  defp board_path(ctx), do: "/dashboard/accounts/#{ctx.account.slug}/projects/web/changes"
 
-  defp show_path(ctx, id), do: list_path(ctx) <> "/#{id}"
+  # The Changes list: the board's path with ?view=list, then `query`'s
+  # parameters.
+  defp list_path(ctx, query \\ ""),
+    do: board_path(ctx) <> "?view=list" <> String.replace_prefix(query, "?", "&")
+
+  defp show_path(ctx, id), do: board_path(ctx) <> "/#{id}"
 
   defp create!(ctx, id, title \\ nil) do
     {:ok, _change} =

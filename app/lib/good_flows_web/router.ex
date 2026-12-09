@@ -366,6 +366,7 @@ defmodule GoodFlowsWeb.Router do
       live "/projects/:slug/change-requests/:number", ChangeRequestLive.Show, :show
       live "/projects/:slug/changes", StoredChangeLive.Index, :index
       live "/projects/:slug/changes/:change_id", StoredChangeLive.Show, :show
+      live "/projects/:slug/tags", ChangeTagLive.Index, :index
       live "/projects/:slug/review-policy", ReviewPolicyLive.Show, :show
       live "/projects/:slug/releases", ReleaseLive.Index, :index
       live "/projects/:slug/releases/:version", ReleaseLive.Show, :show
