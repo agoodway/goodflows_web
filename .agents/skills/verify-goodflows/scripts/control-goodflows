@@ -11,7 +11,7 @@
 #   control-goodflows doctor
 #   control-goodflows login [--as teammate]
 #   control-goodflows browser [--as teammate] <agent-browser args...>
-#   control-goodflows api <name> <METHOD> <path> [json-body]
+#   control-goodflows api <name> <METHOD> <path> [json-body | @body-file]
 #   control-goodflows db <sql> [output-file]
 #   control-goodflows record <feature-id> <entry-point> <pass|fail> <artifact>...
 #   control-goodflows result <scenario-id> <passed|failed|not_run> [--step N] [--reason TEXT] [evidence...]
@@ -419,7 +419,14 @@ cmd_api() {
   mkdir -p "$run_dir/api"
   local args=(-sS -X "$method" -H "Authorization: Bearer $GF_API_KEY" -H 'accept: application/json'
     -o "$out.json" -w '%{http_code}' "$GF_URL$path")
-  [[ -n $body ]] && args+=(-H 'content-type: application/json' --data "$body")
+  # A body of @<file> is sent from that file, for bodies over the 128 KiB
+  # single-argument limit; the request file records the path, not the bytes.
+  if [[ $body == @* ]]; then
+    [[ -f ${body#@} ]] || die "no body file ${body#@}"
+    args+=(-H 'content-type: application/json' --data-binary "$body")
+  elif [[ -n $body ]]; then
+    args+=(-H 'content-type: application/json' --data "$body")
+  fi
   printf '%s %s\n%s\n' "$method" "$path" "$body" >"$out.request"
   curl "${args[@]}" >"$out.status"
   echo "HTTP $(cat "$out.status")  ($out.json)"
