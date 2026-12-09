@@ -488,6 +488,28 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeValidationTest do
       assert commit(ctx, pending["data"]["push_id"]) |> json_response(404)
     end
 
+    test "a change with spec deltas is refused while the project has no specs (D38)", ctx do
+      Repo.delete_all(where(GoodFlows.SpecsSnapshots.Snapshot, project_id: ^ctx.project.id))
+
+      assert %Change{state: "in_progress", approved_version: 1, approval_snapshot_id: nil} =
+               Repo.get_by!(Change, project_id: ctx.project.id, change_id: "arch-one")
+
+      files = Map.put(Fixture.change("arch-one"), "verification.md", @stamp)
+      refused = push_files(ctx, "arch-one", files, %{"archive" => true}) |> json_response(409)
+
+      assert %{"error" => "change_invalid", "validation" => validation} = refused["errors"]
+      assert %{"valid" => false, "specs_commit" => nil} = validation
+
+      assert Enum.any?(
+               validation["errors"],
+               &(&1["message"] =~ "The project has no specs snapshot" and
+                   &1["message"] =~ "PUT /api/v1/projects/:project/specs")
+             )
+
+      assert latest(ctx, "arch-one") == 1
+      refute Repo.exists?(where(Version, archived: true))
+    end
+
     test "the approval snapshot is kept past 90 days while the change is in progress", ctx do
       upload(ctx, broken_specs(), "abcdef1") |> json_response(201)
 

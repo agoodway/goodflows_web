@@ -87,9 +87,10 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeValidationFailureTest do
     end
   end
 
-  test "an account holding half of the slots gets could-not-finish; another account does not",
+  test "an account holding half of the slots waits out its budget; another account does not",
        ctx do
     Application.put_env(:good_flows, :stored_change_validation_slots, 2)
+    Application.put_env(:good_flows, :stored_change_validation_timeout_ms, 300)
     on_exit(fn -> Application.delete_env(:good_flows, :stored_change_validation_slots) end)
 
     ctx.sk_conn
@@ -136,8 +137,9 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeValidationFailureTest do
         assert get_resp_header(checked, "retry-after") == ["1"]
       end)
 
-    assert log =~ "stored change validation of fail-one"
+    assert log =~ "stored change validation of fail-one took longer than 300 ms"
 
+    Application.delete_env(:good_flows, :stored_change_validation_timeout_ms)
     other = project_fixture(ctx.other_account)
 
     other_checked =
@@ -157,6 +159,88 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeValidationFailureTest do
       |> json_response(200)
 
     assert moved["data"]["state"] == "ready_for_human"
+  end
+
+  test "a push whose account holds its share waits and validates once that slot frees", ctx do
+    Application.put_env(:good_flows, :stored_change_validation_slots, 2)
+    on_exit(fn -> Application.delete_env(:good_flows, :stored_change_validation_slots) end)
+
+    ctx.sk_conn
+    |> put_json(ctx.base <> "/specs", %{
+      "commit" => Fixture.commit(),
+      "files" => Fixture.specs(),
+      "archived" => []
+    })
+    |> json_response(201)
+
+    test = self()
+
+    holder =
+      spawn(fn ->
+        send(test, {:held, ValidationSlots.acquire(ctx.account.id)})
+        Process.sleep(:infinity)
+      end)
+
+    assert_receive {:held, :ok}
+
+    pushing =
+      Task.async(fn ->
+        ctx.sk_conn
+        |> post_json(ctx.base <> "/changes/fail-one/versions", Fixture.push_body(ctx.files))
+        |> json_response(201)
+      end)
+
+    refute Task.yield(pushing, 200)
+    Process.exit(holder, :kill)
+
+    pushed = Task.await(pushing)
+    assert pushed["data"]["validation"]["valid"] == true
+  end
+
+  test "a push whose account holds its share and has as many waiting gets could-not-finish at once",
+       ctx do
+    Application.put_env(:good_flows, :stored_change_validation_slots, 2)
+    on_exit(fn -> Application.delete_env(:good_flows, :stored_change_validation_slots) end)
+
+    test = self()
+
+    for _ <- 1..2 do
+      pid =
+        spawn(fn ->
+          send(test, {:held, ValidationSlots.acquire(ctx.account.id)})
+          Process.sleep(:infinity)
+        end)
+
+      on_exit(fn -> Process.exit(pid, :kill) end)
+    end
+
+    assert_receive {:held, :ok}
+    refute_receive {:held, _answer}, 100
+
+    log =
+      capture_log(fn ->
+        {micros, pushed} =
+          :timer.tc(fn ->
+            ctx.sk_conn
+            |> post_json(ctx.base <> "/changes/fail-one/versions", Fixture.push_body(ctx.files))
+            |> json_response(201)
+          end)
+
+        assert micros < 2_000_000
+
+        assert %{"valid" => false, "errors" => [%{"path" => nil, "message" => message}]} =
+                 pushed["data"]["validation"]
+
+        assert message =~ "could not finish"
+
+        checked =
+          ctx.sk_conn |> post_json(ctx.base <> "/changes/validate", %{"files" => ctx.files})
+
+        assert json_response(checked, 503)
+        assert get_resp_header(checked, "retry-after") == ["1"]
+      end)
+
+    assert log =~ "stored change validation of fail-one could not start"
   end
 
   defmodule Probe do

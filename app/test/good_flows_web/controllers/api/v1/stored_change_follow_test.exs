@@ -740,6 +740,98 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeFollowTest do
                push(ctx, "arch", archive, 4, %{"archive" => true}) |> json_response(200)
     end
 
+    test "change request moves are not validated and keep the approval snapshot", ctx do
+      alias GoodFlows.ChangeValidationFixture, as: Fixture
+
+      upload = fn specs, commit ->
+        ctx.sk_conn
+        |> put_json("/api/v1/projects/#{ctx.project.slug}/specs", %{
+          "commit" => commit,
+          "files" => specs,
+          "archived" => []
+        })
+        |> json_response(201)
+      end
+
+      dropped = "The push source is stored as given"
+
+      broken =
+        Map.update!(Fixture.specs(), "goodflows/specs/stored-changes/spec.md", fn text ->
+          Regex.replace(~r/### Requirement: #{dropped}\n.*?(?=\n### )/s, text, "")
+        end)
+
+      assert broken != Fixture.specs()
+
+      upload.(Fixture.specs(), Fixture.commit())
+      post_json(ctx.sk_conn, cpath(ctx), %{"id" => "kept", "title" => "T"}) |> json_response(201)
+
+      post_json(
+        ctx.sk_conn,
+        cpath(ctx, "/kept/versions"),
+        Fixture.push_body(Fixture.change("kept"))
+      )
+      |> json_response(201)
+
+      ctx.member_sk_conn
+      |> post_json(cpath(ctx, "/kept/state"), %{"to" => "ready_for_agent", "version" => 1})
+      |> json_response(200)
+
+      %Change{approval_snapshot_id: approval} = change(ctx, "kept")
+      assert approval
+      upload.(broken, "abcdef1")
+
+      invalid =
+        ctx.sk_conn
+        |> post_json("/api/v1/projects/#{ctx.project.slug}/changes/validate", %{
+          "files" => Fixture.change("kept")
+        })
+        |> json_response(200)
+
+      assert Enum.any?(invalid["data"]["errors"], &(&1["message"] =~ dropped))
+
+      cr = ctx |> open_cr!(%{"change_id" => "kept"}) |> then(&needs_review!(ctx, &1, sha(9)))
+      assert %{state: "in_progress", approval_snapshot_id: ^approval} = change(ctx, "kept")
+
+      transition!(cr, ctx, :ready)
+      assert %{state: "in_review", approval_snapshot_id: ^approval} = change(ctx, "kept")
+
+      closed = transition!(cr, ctx, :close)
+      assert %{state: "ready_for_agent", approval_snapshot_id: ^approval} = change(ctx, "kept")
+
+      start!(ctx, "kept")
+      assert %{state: "in_progress", approval_snapshot_id: ^approval} = change(ctx, "kept")
+
+      cr = transition!(closed, ctx, :reopen)
+      assert %{state: "in_review", approval_snapshot_id: ^approval} = change(ctx, "kept")
+
+      merge!(ctx, cr)
+
+      assert %{state: "done", approved_version: 1, approval_snapshot_id: ^approval} =
+               change(ctx, "kept")
+
+      assert Enum.map(moves(ctx, "kept"), & &1["to"]) ==
+               ~w(done in_review in_progress ready_for_agent in_review in_progress ready_for_agent backlog)
+
+      stamp =
+        "---\nformat: goodflows-verification/1\nchange: kept\n" <>
+          "base: 0123456789abcdef0123456789abcdef01234567\ndeltas: {}\nfiles: {}\nopen: []\n---\n"
+
+      archived =
+        post_json(
+          ctx.sk_conn,
+          cpath(ctx, "/kept/versions"),
+          Map.put(
+            Fixture.push_body(Map.put(Fixture.change("kept"), "verification.md", stamp), 1),
+            "archive",
+            true
+          )
+        )
+        |> json_response(201)
+
+      assert %{"archived" => true, "state" => "done"} = archived["data"]
+      assert %{"valid" => true, "specs_commit" => "5b5e2a6"} = archived["data"]["validation"]
+    end
+
     test "a build archives after its change request merged", ctx do
       approve!(ctx, "late")
       start!(ctx, "late")

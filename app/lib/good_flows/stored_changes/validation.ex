@@ -16,9 +16,12 @@ defmodule GoodFlows.StoredChanges.Validation do
   lock in a task under `GoodFlows.StoredChanges.ValidationSupervisor`.
   At most `:stored_change_validation_slots` validations (default: the
   number of schedulers) run at once, and at most half of them, and at
-  least 1, for the project's account (`GoodFlows.StoredChanges.ValidationSlots`);
-  a validation that cannot start because its account holds that many, or
-  that has not finished within
+  least 1, for the project's account (`GoodFlows.StoredChanges.ValidationSlots`):
+  one that cannot start because its account holds that many waits for a
+  slot like one that finds every slot taken, and is returned as
+  `:unfinished` at once when its account already has that many waiting,
+  whatever it holds.
+  A validation that has not finished within
   `:stored_change_validation_timeout_ms` (default 5,000) of being asked
   for, waiting for a slot included, or that crashes, is logged and
   returned as `:unfinished`. `unfinished/1` is the result a push stores
@@ -126,8 +129,8 @@ defmodule GoodFlows.StoredChanges.Validation do
 
       {:ok, :busy} ->
         Logger.error(
-          "stored change validation of #{input.id} could not start: its account holds " <>
-            "#{ValidationSlots.account_limit()} validation slots"
+          "stored change validation of #{input.id} could not start: its account already has " <>
+            "#{ValidationSlots.account_limit()} validations waiting for a slot"
         )
 
         :unfinished

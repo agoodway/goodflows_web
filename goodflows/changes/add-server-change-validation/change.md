@@ -239,6 +239,12 @@ decisions:
     by: user
     why: "Accepted recommendation (Q1): this delta was written before add-releases-and-deployments merged, and archiving it as written would drop two types the server still records"
     rejected: []
+  - id: D41
+    question: Are the start move and the moves a change request makes gated?
+    answer: "No. The start move from Ready for agent to In progress and every move a change request makes, including one back to Ready for agent, are not validated"
+    by: agent
+    why: "Found while building: drive-change-state-from-change-requests added these moves after this delta was written. None of them approves anything, so G2 does not ask for them to be gated, and a change request closing a change back into Ready for agent could otherwise be read as the approving move"
+    rejected: ["gate the moves a change request makes"]
 links:
   threads: ["https://ampcode.com/threads/T-01a247d3-57a7-72de-aed3-6517c67221e3"]
 left_to_builder:
