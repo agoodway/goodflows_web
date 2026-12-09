@@ -97,9 +97,9 @@ decisions:
     rejected: []
   - id: D16
     question: How do uploads and gates interleave?
-    answer: "A gate uses the snapshot current when it starts and records its commit. Of two concurrent uploads, the one that finishes last is current. An upload never waits on or blocks pushes and moves. Re-uploading the current snapshot's commit and bytes answers 200 and changes nothing; the same commit with different bytes replaces it"
+    answer: "A gate uses the snapshot current when it starts and records its commit. Of two concurrent uploads, the one that finishes last is current. An upload never waits on or blocks pushes and moves, apart from the project event feed's commit-order lock, which every recorded event takes. Re-uploading the current snapshot's commit and bytes answers 200 and changes nothing; the same commit with different bytes replaces it"
     by: user
-    why: "Accepted recommendation (Q15)"
+    why: "Accepted recommendation (Q15); tbrewer accepted the event feed lock exception while building (Q2): specs_uploaded is written in the upload's transaction, and every recorded event takes that lock"
     rejected: []
   - id: D17
     question: Who may upload and read specs?
@@ -175,9 +175,9 @@ decisions:
     rejected: ["validate when the push arrives"]
   - id: D30
     question: Does validation hold the change's locks, and how many run at once?
-    answer: "Validation runs outside the change's and the project's locks. A gate then takes the lock and, when the latest version changed meanwhile, answers 409 version_conflict without moving. A push stores its own result as computed. At most as many validations as the server has schedulers run at once; one that cannot start within its 5 s budget counts as could not finish (D15)"
-    by: agent
-    why: "A 5 s validation inside the locks would stall change request opens and artifact commits; re-checking the version under the lock keeps A3"
+    answer: "Validation runs outside the change's and the project's locks. A gate then takes the lock and, when the latest version changed meanwhile, answers 409 version_conflict without moving. A push stores its own result as computed. At most as many validations as the server has schedulers run at once; one that cannot start within its 5 s budget counts as could not finish (D15). One account holds at most half of those slots, and at least 1; a validation that cannot start because its account holds that many counts as could not finish"
+    by: user
+    why: "A 5 s validation inside the locks would stall change request opens and artifact commits; re-checking the version under the lock keeps A3. tbrewer added the per-account cap while building (Q5): one account flooding the validate route starved every other account into could not finish and 503"
     rejected: ["validate inside the push transaction"]
   - id: D31
     question: Which dependencies count, and when does an archived one count as in the snapshot?
@@ -218,9 +218,27 @@ decisions:
   - id: D37
     question: Which result does an archive push store when only the approval snapshot passes it?
     answer: "The result against the approval snapshot, with that snapshot's specs_commit and valid true, not the failing result against the current snapshot"
-    by: agent
-    why: "Found while building: D33 lets the archive gate pass on the approval snapshot, but the requirement did not say which of the two results the stored version keeps. The passing result is the one the gate used, so the stored version reads valid"
+    by: user
+    why: "Confirmed by tbrewer (Q6). Found while building: D33 lets the archive gate pass on the approval snapshot, but the requirement did not say which of the two results the stored version keeps. The passing result is the one the gate used, so the stored version reads valid"
     rejected: ["store the failing result against the current snapshot"]
+  - id: D38
+    question: What happens to a change approved before this server validated changes, when its archive push needs specs no one has uploaded?
+    answer: "Nothing special: its archive push is validated like any other and is refused with 409 change_invalid while its project has no specs snapshot. Every project's specs are uploaded with PUT /specs right after this change deploys, before any archive push"
+    by: user
+    why: "Accepted recommendation (Q3): exempting those changes would let a gate pass a change it could not check (A3)"
+    rejected: ["let the archive gate pass a change with no approval snapshot whose only error is the missing snapshot"]
+  - id: D39
+    question: What does an archive push do when the change's approval snapshot changes while it is being validated?
+    answer: "It is validated again against the change and the specs snapshot current then, at most 3 runs in all; one still not settled counts as a gate whose validation cannot finish (503 with retry-after)"
+    by: user
+    why: "Accepted recommendation (Q7): the fallback to the approval snapshot must use the approval that stands when the gate takes effect, and a bounded retry cannot loop"
+    rejected: ["answer 409 change_invalid on a snapshot read before the approval changed"]
+  - id: D40
+    question: Does this change's copy of the event types keep the types add-releases-and-deployments added?
+    answer: "Yes: release_published and deployment_status_changed stay in the event type list and the null-number list, with specs_uploaded added beside them"
+    by: user
+    why: "Accepted recommendation (Q1): this delta was written before add-releases-and-deployments merged, and archiving it as written would drop two types the server still records"
+    rejected: []
 links:
   threads: ["https://ampcode.com/threads/T-01a247d3-57a7-72de-aed3-6517c67221e3"]
 left_to_builder:

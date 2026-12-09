@@ -12,7 +12,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeValidationFailureTest do
   alias GoodFlows.Caches.ObjectStore.Fake
   alias GoodFlows.ChangeValidationFixture, as: Fixture
   alias GoodFlows.Repo
-  alias GoodFlows.StoredChanges.Change
+  alias GoodFlows.StoredChanges.{Change, ValidationSlots}
 
   defmodule Crashing do
     def check(_input), do: raise("validator bug")
@@ -85,6 +85,78 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeValidationFailureTest do
 
       assert log =~ "stored change validation of fail-one"
     end
+  end
+
+  test "an account holding half of the slots gets could-not-finish; another account does not",
+       ctx do
+    Application.put_env(:good_flows, :stored_change_validation_slots, 2)
+    on_exit(fn -> Application.delete_env(:good_flows, :stored_change_validation_slots) end)
+
+    ctx.sk_conn
+    |> put_json(ctx.base <> "/specs", %{
+      "commit" => Fixture.commit(),
+      "files" => Fixture.specs(),
+      "archived" => []
+    })
+    |> json_response(201)
+
+    test = self()
+
+    holder =
+      spawn(fn ->
+        send(test, {:held, ValidationSlots.acquire(ctx.account.id)})
+        Process.sleep(:infinity)
+      end)
+
+    assert_receive {:held, :ok}
+
+    log =
+      capture_log(fn ->
+        pushed =
+          ctx.sk_conn
+          |> post_json(ctx.base <> "/changes/fail-one/versions", Fixture.push_body(ctx.files))
+          |> json_response(201)
+
+        assert %{"valid" => false, "errors" => [%{"path" => nil, "message" => message}]} =
+                 pushed["data"]["validation"]
+
+        assert message =~ "could not finish"
+
+        moved =
+          ctx.sk_conn
+          |> post_json(ctx.base <> "/changes/fail-one/state", %{"to" => "ready_for_human"})
+
+        assert json_response(moved, 503)
+        assert get_resp_header(moved, "retry-after") == ["1"]
+
+        checked =
+          ctx.sk_conn |> post_json(ctx.base <> "/changes/validate", %{"files" => ctx.files})
+
+        assert json_response(checked, 503)
+        assert get_resp_header(checked, "retry-after") == ["1"]
+      end)
+
+    assert log =~ "stored change validation of fail-one"
+
+    other = project_fixture(ctx.other_account)
+
+    other_checked =
+      ctx.other_conn
+      |> post_json("/api/v1/projects/#{other.slug}/changes/validate", %{"files" => ctx.files})
+      |> json_response(200)
+
+    refute Enum.any?(other_checked["data"]["errors"], &(&1["message"] =~ "could not finish"))
+
+    ref = Process.monitor(holder)
+    Process.exit(holder, :kill)
+    assert_receive {:DOWN, ^ref, :process, _pid, _reason}
+
+    moved =
+      ctx.sk_conn
+      |> post_json(ctx.base <> "/changes/fail-one/state", %{"to" => "ready_for_human"})
+      |> json_response(200)
+
+    assert moved["data"]["state"] == "ready_for_human"
   end
 
   defmodule Probe do

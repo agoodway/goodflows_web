@@ -15,8 +15,10 @@ defmodule GoodFlows.StoredChanges.Validation do
   `:snapshot`) and every dependency it reaches, then validates outside any
   lock in a task under `GoodFlows.StoredChanges.ValidationSupervisor`.
   At most `:stored_change_validation_slots` validations (default: the
-  number of schedulers) run at once (`GoodFlows.StoredChanges.ValidationSlots`);
-  a validation that has not finished within
+  number of schedulers) run at once, and at most half of them, and at
+  least 1, for the project's account (`GoodFlows.StoredChanges.ValidationSlots`);
+  a validation that cannot start because its account holds that many, or
+  that has not finished within
   `:stored_change_validation_timeout_ms` (default 5,000) of being asked
   for, waiting for a slot included, or that crashes, is logged and
   returned as `:unfinished`. `unfinished/1` is the result a push stores
@@ -71,7 +73,7 @@ defmodule GoodFlows.StoredChanges.Validation do
       active: active(project.id, change, snapshot)
     }
 
-    case run_budgeted(input) do
+    case run_budgeted(project.account_id, input) do
       {:ok, report} -> {:ok, result(report, snapshot), snapshot}
       :unfinished -> {:unfinished, snapshot}
     end
@@ -106,7 +108,7 @@ defmodule GoodFlows.StoredChanges.Validation do
     |> Enum.map(fn {path, message} -> %{"path" => path, "message" => message} end)
   end
 
-  defp run_budgeted(input) do
+  defp run_budgeted(account_id, input) do
     validator = Application.get_env(:good_flows, :stored_change_validator, Validator)
 
     timeout =
@@ -114,13 +116,21 @@ defmodule GoodFlows.StoredChanges.Validation do
 
     task =
       Task.Supervisor.async_nolink(GoodFlows.StoredChanges.ValidationSupervisor, fn ->
-        :ok = ValidationSlots.acquire()
-        validator.check(input)
+        with :ok <- ValidationSlots.acquire(account_id),
+             do: {:checked, validator.check(input)}
       end)
 
     case Task.yield(task, timeout) || Task.shutdown(task, :brutal_kill) do
-      {:ok, report} ->
+      {:ok, {:checked, report}} ->
         {:ok, report}
+
+      {:ok, :busy} ->
+        Logger.error(
+          "stored change validation of #{input.id} could not start: its account holds " <>
+            "#{ValidationSlots.account_limit()} validation slots"
+        )
+
+        :unfinished
 
       {:exit, reason} ->
         Logger.error(

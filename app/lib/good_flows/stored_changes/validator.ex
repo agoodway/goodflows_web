@@ -147,10 +147,103 @@ defmodule GoodFlows.StoredChanges.Validator do
       _split ->
         case FrontMatter.parse(text) do
           {:ok, fields} -> {:ok, fields}
-          {:error, message} -> {:error, ["the front matter " <> message]}
+          {:error, message} -> {:error, [front_matter_message(message, text)]}
         end
     end
   end
+
+  defp front_matter_message("is not valid YAML", _text),
+    do: "the front matter is not valid YAML; fix the YAML between the --- lines"
+
+  defp front_matter_message("has a duplicate key", text) do
+    case text |> Files.split() |> elem(0) |> duplicate_key() do
+      nil ->
+        "the front matter has a duplicate key; keep one of each repeated key"
+
+      key ->
+        "the front matter has a duplicate key, #{key}; keep one #{key} and delete the others"
+    end
+  end
+
+  defp front_matter_message(message, _text), do: "the front matter " <> message
+
+  # The first key repeated within one mapping, found the way
+  # `FrontMatter.parse/1` found it: as a JSON object when the front matter
+  # is one, else from yamerl's tokens, stopping at the repeat. It is only
+  # named when it is short printable text.
+  defp duplicate_key(yaml) do
+    key =
+      with :ok <- JsonDocument.check_depth(yaml, 16),
+           {:ok, %Jason.OrderedObject{} = object} <- JsonDocument.decode(yaml) do
+        json_duplicate(object)
+      else
+        _not_a_json_object -> yaml_duplicate(yaml)
+      end
+
+    if is_binary(key) and byte_size(key) in 1..64 and String.printable?(key) and
+         not String.contains?(key, ["\n", "\r"]),
+       do: key
+  end
+
+  defp json_duplicate(%Jason.OrderedObject{values: pairs}) do
+    {_seen, found} =
+      Enum.reduce_while(pairs, {MapSet.new(), nil}, fn {key, value}, {seen, nil} ->
+        cond do
+          MapSet.member?(seen, key) -> {:halt, {seen, key}}
+          found = json_duplicate(value) -> {:halt, {seen, found}}
+          true -> {:cont, {MapSet.put(seen, key), nil}}
+        end
+      end)
+
+    found
+  end
+
+  defp json_duplicate(list) when is_list(list), do: Enum.find_value(list, &json_duplicate/1)
+  defp json_duplicate(_value), do: nil
+
+  defp yaml_duplicate(yaml) do
+    _parser =
+      :string
+      |> :yamerl_parser.new([{:token_fun, key_fun([])}])
+      |> :yamerl_parser.last_chunk(yaml)
+
+    nil
+  catch
+    :throw, {__MODULE__, :duplicate_key, key} -> List.to_string(key)
+    _kind, _reason -> nil
+  end
+
+  # The stack holds `:sequence` or `{:mapping, keys, key_next?}`.
+  defp key_fun(stack), do: &{:ok, key_fun(key_token(&1, stack))}
+
+  defp key_token(token, stack) do
+    case {elem(token, 0), stack} do
+      {:yamerl_collection_start, stack} ->
+        frame =
+          if elem(token, 5) == :mapping, do: {:mapping, MapSet.new(), false}, else: :sequence
+
+        [frame | key_done(stack)]
+
+      {:yamerl_collection_end, stack} ->
+        Enum.drop(stack, 1)
+
+      {:yamerl_mapping_key, [{:mapping, keys, _key_next} | rest]} ->
+        [{:mapping, keys, true} | rest]
+
+      {:yamerl_scalar, [{:mapping, keys, true} | rest]} ->
+        key = elem(token, 6)
+
+        if MapSet.member?(keys, key),
+          do: throw({__MODULE__, :duplicate_key, key}),
+          else: [{:mapping, MapSet.put(keys, key), false} | rest]
+
+      {_other, stack} ->
+        stack
+    end
+  end
+
+  defp key_done([{:mapping, keys, true} | stack]), do: [{:mapping, keys, false} | stack]
+  defp key_done(stack), do: stack
 
   defp own_dependencies(parsed) do
     case parsed do
@@ -374,7 +467,8 @@ defmodule GoodFlows.StoredChanges.Validator do
   end
 
   # The first problem with `links`, held to the rules a workflow run's
-  # `links` is held to; never echoes a value written inside it.
+  # `links` is held to; never echoes a value written inside it, only the
+  # name of an unknown field.
   defp links(%{"links" => nil}),
     do: "links has no value; list tickets or threads under it, or delete the line"
 
@@ -383,11 +477,37 @@ defmodule GoodFlows.StoredChanges.Validator do
       case Shape.check(links, RunValidator.links_spec(), ["links"]) ++
              RunValidator.links_errors(fields) do
         [] -> nil
-        [{path, message} | _rest] -> "#{JsonDocument.render_path(path)} #{message}"
+        [{path, message} | _rest] -> link_message(path, message, links)
       end
   end
 
   defp links(_fields), do: nil
+
+  @thread_form "a thread is an https URL of at most 2,048 bytes with a host and a path and " <>
+                 "no user, query or fragment, such as https://ampcode.com/threads/T-1"
+  @ticket_form "a ticket is 1 to 64 printable ASCII characters with no space or comma, " <>
+                 "such as GOO-291"
+
+  defp link_message(["links", "threads", index], message, _links)
+       when message in ["is invalid", "is too long"],
+       do: "links.threads[#{index}] #{message}; #{@thread_form}"
+
+  defp link_message(["links", "tickets", index], message, _links)
+       when message in ["has invalid format", "can't be blank", "is too long"],
+       do: "links.tickets[#{index}] #{message}; #{@ticket_form}"
+
+  defp link_message(["links"], "has an unknown field", links) do
+    case links |> Map.keys() |> Enum.reject(&(&1 in ["threads", "tickets"])) |> Enum.sort() do
+      [field] ->
+        "links has an unknown field, #{field}; remove it; links has only threads and tickets"
+
+      fields ->
+        "links has unknown fields, #{Enum.join(fields, ", ")}; remove them; " <>
+          "links has only threads and tickets"
+    end
+  end
+
+  defp link_message(path, message, _links), do: "#{JsonDocument.render_path(path)} #{message}"
 
   defp ticket_problem(%{"tickets" => tickets}) when is_list(tickets) do
     tickets

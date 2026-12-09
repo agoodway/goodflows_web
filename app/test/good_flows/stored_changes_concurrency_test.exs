@@ -264,6 +264,93 @@ defmodule GoodFlows.StoredChangesConcurrencyTest do
     assert %{"valid" => true, "specs_commit" => "5b5e2a6"} = validation
   end
 
+  test "an archive push whose approval snapshot keeps changing stops after 3 runs", ctx do
+    upload = fn files, commit ->
+      {:ok, :created, snapshot} =
+        unboxed(fn ->
+          GoodFlows.SpecsSnapshots.upload(ctx.project, ctx.api_key, %{
+            "commit" => commit,
+            "files" => files,
+            "archived" => []
+          })
+        end)
+
+      snapshot
+    end
+
+    approved = upload.(Fixture.specs(), Fixture.commit())
+
+    broken =
+      upload.(
+        Map.update!(Fixture.specs(), "goodflows/specs/stored-changes/spec.md", fn text ->
+          Regex.replace(
+            ~r/### Requirement: The push source is stored as given\n.*?(?=\n### )/s,
+            text,
+            ""
+          )
+        end),
+        "abcdef1"
+      )
+
+    create!(ctx)
+    files = Fixture.change("add-login")
+    {:ok, :created, _v1, nil} = unboxed(fn -> push(ctx, Fixture.push_body(files)) end)
+
+    set_approval = fn id ->
+      unboxed(fn ->
+        Repo.update_all(where(Change, project_id: ^ctx.project.id),
+          set: [state: "in_progress", approved_version: 1, approval_snapshot_id: id]
+        )
+      end)
+    end
+
+    set_approval.(nil)
+
+    stamp =
+      "---\nformat: goodflows-verification/1\nchange: add-login\n" <>
+        "base: 0123456789abcdef0123456789abcdef01234567\ndeltas: {}\nfiles: {}\nopen: []\n---\n"
+
+    body =
+      files
+      |> Map.put("verification.md", stamp)
+      |> Fixture.push_body(1)
+      |> Map.put("archive", true)
+
+    lock_id = fn -> ChangeRequests.lock_change_id(ctx.project.id, "add-login") end
+    lock = hold(lock_id)
+    pushed = start(fn -> push(ctx, body) end)
+
+    # Each run is checked, then waits for the lock. The approval snapshot
+    # changes while it waits, and the next holder queues behind the push,
+    # so it holds the lock again before the push's next run reaches it.
+    lock =
+      Enum.reduce([approved.id, broken.id], lock, fn id, lock ->
+        assert blocked?(pushed)
+        set_approval.(id)
+        next = queue_hold(lock_id)
+        release(lock)
+        assert_receive :held, 5_000
+        next
+      end)
+
+    assert blocked?(pushed)
+    set_approval.(approved.id)
+    release(lock)
+
+    assert Task.await(elem(pushed, 0), 15_000) == {:error, :validation_unfinished}
+
+    change = unboxed(fn -> Repo.get_by!(Change, project_id: ctx.project.id) end)
+
+    assert {change.state, change.latest_version, change.approved_version,
+            change.approval_snapshot_id} == {"in_progress", 1, 1, approved.id}
+
+    assert unboxed(fn ->
+             Repo.all(
+               from v in Version, where: v.stored_change_id == ^change.id, select: v.version
+             )
+           end) == [1]
+  end
+
   test "a push that commits after an approving move sends the change to ready_for_human", ctx do
     create!(ctx)
     {:ok, :created, _v1, nil} = unboxed(fn -> push(ctx, body("add-login", "v1")) end)
@@ -365,6 +452,24 @@ defmodule GoodFlows.StoredChangesConcurrencyTest do
       end)
     end)
     |> tap(fn _ -> assert_receive :held, 5_000 end)
+  end
+
+  # Like hold/1, but queues for a lock another transaction holds: returns
+  # once Postgres shows it waiting, and sends `:held` when it gets the lock.
+  defp queue_hold(fun) do
+    parent = self()
+
+    holder =
+      start(fn ->
+        Repo.transaction(fn ->
+          fun.()
+          send(parent, :held)
+          receive do: (:release -> :ok)
+        end)
+      end)
+
+    assert blocked?(holder)
+    holder
   end
 
   defp release({task, _pid}) do

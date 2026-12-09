@@ -106,16 +106,6 @@ defmodule GoodFlowsWeb.Api.V1.SpecsSnapshotControllerTest do
       assert other |> put_json(specs_path(ctx), @body) |> json_response(404)
       assert current(ctx) == nil
     end
-
-    test "the snapshot current when a validation starts is the last committed upload", ctx do
-      ctx.sk_conn |> put_json(specs_path(ctx), @body) |> json_response(201)
-
-      ctx.sk_conn
-      |> put_json(specs_path(ctx), %{@body | "commit" => "abcdef0"})
-      |> json_response(201)
-
-      assert current(ctx).commit == "abcdef0"
-    end
   end
 
   describe "limits (scenario 2)" do

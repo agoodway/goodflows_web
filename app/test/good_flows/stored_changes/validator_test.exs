@@ -211,6 +211,62 @@ defmodule GoodFlows.StoredChanges.ValidatorTest do
     end
   end
 
+  test "link errors name what to write instead" do
+    thread_form =
+      "a thread is an https URL of at most 2,048 bytes with a host and a path and " <>
+        "no user, query or fragment, such as https://ampcode.com/threads/T-1"
+
+    ticket_form =
+      "a ticket is 1 to 64 printable ASCII characters with no space or comma, such as GOO-291"
+
+    long_url = "https://ampcode.com/threads/" <> String.duplicate("a", 2_048)
+
+    for {yaml, message} <- [
+          {~s({threads: ["http://ampcode.com/threads/T-1"]}),
+           "links.threads[0] is invalid; " <> thread_form},
+          {~s({threads: ["#{long_url}"]}), "links.threads[0] is too long; " <> thread_form},
+          {~s({tickets: ["GOO 1"]}), "links.tickets[0] has invalid format; " <> ticket_form},
+          {~s({tickets: ["GOO-1", ""]}), "links.tickets[1] can't be blank; " <> ticket_form},
+          {~s({tickets: ["#{String.duplicate("A", 65)}"]}),
+           "links.tickets[0] is too long; " <> ticket_form},
+          {~s({tickets: ["GOO-1"], prs: [4]}),
+           "links has an unknown field, prs; remove it; links has only threads and tickets"},
+          {~s({tickets: ["GOO-1"], prs: [4], docs: [5]}),
+           "links has unknown fields, docs, prs; remove them; links has only threads and tickets"}
+        ] do
+      assert with_links(yaml) == [{"change.md", message}], yaml
+    end
+  end
+
+  test "front matter YAML errors name what to fix" do
+    invalid = edit(input(), "change.md", "size: small\n", "size: [small\n")
+
+    assert {"change.md", "the front matter is not valid YAML; fix the YAML between the --- lines"} in errors(
+             invalid
+           )
+
+    repeated = edit(input(), "change.md", "size: small\n", "size: small\nsize: project\n")
+
+    assert {"change.md",
+            "the front matter has a duplicate key, size; keep one size and delete the others"} in errors(
+             repeated
+           )
+
+    in_flow = edit(input(), "change.md", "goals: [{id: G1,", "goals: [{id: G1, id: G2,")
+
+    assert {"change.md",
+            "the front matter has a duplicate key, id; keep one id and delete the others"} in errors(
+             in_flow
+           )
+
+    json = input(files: %{"verification.md" => ~s(---\n{"change": "a", "change": "b"}\n---\n)})
+
+    assert {"verification.md",
+            "the front matter has a duplicate key, change; keep one change and delete the others"} in errors(
+             json
+           )
+  end
+
   test "traceability problems are errors" do
     assert has?(
              errors(edit(input(), "specs/auth/spec.md", "Refs: D1, G1\n", "Refs: G9\n")),

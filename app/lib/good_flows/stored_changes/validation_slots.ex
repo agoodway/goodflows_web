@@ -2,11 +2,14 @@ defmodule GoodFlows.StoredChanges.ValidationSlots do
   @moduledoc """
   Bounds how many stored change validations run at once on this node:
   `:stored_change_validation_slots`, default the number of schedulers.
+  One account holds at most half of them, and at least 1.
 
-  `acquire/0` blocks the calling process until it holds a slot. The slot
-  is released when the process exits, so a validation task that is killed
-  at its time limit, waiting or running, frees its slot or its place in
-  the queue. Waiters are served in arrival order.
+  `acquire/1` blocks the calling process until it holds a slot for the
+  account, or answers `:busy` at once when the account already holds its
+  share. The slot is released when the process exits, so a validation
+  task that is killed at its time limit, waiting or running, frees its
+  slot or its place in the queue. Waiters are served in arrival order,
+  passing over a waiter whose account holds its share when a slot frees.
   """
   use GenServer
 
@@ -24,43 +27,77 @@ defmodule GoodFlows.StoredChanges.ValidationSlots do
         System.schedulers_online()
       )
 
-  @doc "Blocks until the calling process holds a slot; it holds it until it exits."
-  @spec acquire() :: :ok
-  def acquire, do: GenServer.call(__MODULE__, {:acquire, self()}, :infinity)
+  @doc "The number of slots one account may hold: half of `limit/0`, and at least 1."
+  @spec account_limit() :: pos_integer()
+  def account_limit, do: max(div(limit(), 2), 1)
+
+  @doc """
+  Blocks until the calling process holds a slot for `account_id`, which
+  it holds until it exits, or returns `:busy` when the account already
+  holds `account_limit/0` slots.
+  """
+  @spec acquire(Ecto.UUID.t()) :: :ok | :busy
+  def acquire(account_id),
+    do: GenServer.call(__MODULE__, {:acquire, self(), account_id}, :infinity)
 
   @impl GenServer
-  def init(:ok), do: {:ok, %{holders: MapSet.new(), queue: :queue.new()}}
+  def init(:ok), do: {:ok, %{holders: %{}, held: %{}, queue: []}}
 
   @impl GenServer
-  def handle_call({:acquire, pid}, from, state) do
-    ref = Process.monitor(pid)
+  def handle_call({:acquire, pid, account_id}, from, state) do
+    cond do
+      held(state, account_id) >= account_limit() ->
+        {:reply, :busy, state}
 
-    if MapSet.size(state.holders) < limit(),
-      do: {:reply, :ok, %{state | holders: MapSet.put(state.holders, ref)}},
-      else: {:noreply, %{state | queue: :queue.in({ref, from}, state.queue)}}
+      map_size(state.holders) < limit() ->
+        ref = Process.monitor(pid)
+        {:reply, :ok, hold(state, ref, account_id)}
+
+      true ->
+        ref = Process.monitor(pid)
+        {:noreply, %{state | queue: state.queue ++ [{ref, account_id, from}]}}
+    end
   end
 
   @impl GenServer
   def handle_info({:DOWN, ref, :process, _pid, _reason}, state) do
-    if MapSet.member?(state.holders, ref) do
-      {:noreply, grant(%{state | holders: MapSet.delete(state.holders, ref)})}
-    else
-      {:noreply, %{state | queue: :queue.filter(fn {r, _from} -> r != ref end, state.queue)}}
+    case Map.pop(state.holders, ref) do
+      {nil, _holders} ->
+        {:noreply, %{state | queue: Enum.reject(state.queue, &match?({^ref, _, _}, &1))}}
+
+      {account_id, holders} ->
+        held =
+          case held(state, account_id) do
+            1 -> Map.delete(state.held, account_id)
+            n -> Map.put(state.held, account_id, n - 1)
+          end
+
+        {:noreply, grant(%{state | holders: holders, held: held})}
     end
   end
 
-  defp grant(state) do
-    if MapSet.size(state.holders) < limit() do
-      case :queue.out(state.queue) do
-        {{:value, {ref, from}}, queue} ->
-          GenServer.reply(from, :ok)
-          grant(%{state | holders: MapSet.put(state.holders, ref), queue: queue})
+  defp held(state, account_id), do: Map.get(state.held, account_id, 0)
 
-        {:empty, _queue} ->
-          state
-      end
-    else
+  defp hold(state, ref, account_id) do
+    %{
       state
+      | holders: Map.put(state.holders, ref, account_id),
+        held: Map.update(state.held, account_id, 1, &(&1 + 1))
+    }
+  end
+
+  defp grant(state) do
+    share = account_limit()
+
+    with true <- map_size(state.holders) < limit(),
+         {ref, account_id, from} = waiter <-
+           Enum.find(state.queue, fn {_ref, account_id, _from} ->
+             held(state, account_id) < share
+           end) do
+      GenServer.reply(from, :ok)
+      grant(hold(%{state | queue: List.delete(state.queue, waiter)}, ref, account_id))
+    else
+      _none -> state
     end
   end
 end
