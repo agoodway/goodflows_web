@@ -171,10 +171,31 @@ defmodule GoodFlowsWeb.StoredChangeBoardGateLiveTest do
       render_async(view, 5_000)
     end)
 
+    assert has_element?(view, "#flash-error", "g-one was not moved: Validating the change")
     assert has_element?(view, "#flash-error", "temporary failure; try again")
     refute has_element?(view, "#move-dialog")
     assert state(ctx) == "backlog"
     assert length(moves(ctx)) == count
+  end
+
+  test "a change deleted while its closed move waits is named once in the flash", ctx do
+    Application.put_env(:good_flows, :stored_change_validator, Gated)
+    {:ok, view, _html} = live(ctx.conn, ctx.path)
+
+    view |> element("#card-g-one-move-ready_for_agent") |> render_click()
+    view |> form("#move-dialog-form", move: %{note: ""}) |> render_submit()
+    assert_receive {:validating, validator}, 5_000
+    render_hook(view, "cancel_dialog", %{})
+
+    assert :ok = StoredChanges.delete(ctx.project, ctx.key, "g-one")
+
+    send(validator, :go)
+    render_async(view, 5_000)
+
+    flash = view |> element("#flash-error") |> render()
+    assert flash =~ "g-one was deleted, so it was not moved."
+    assert length(String.split(flash, "g-one")) == 2
+    refute has_element?(view, "#move-dialog")
   end
 
   test "a validation that can't finish is a temporary failure that changes nothing", ctx do

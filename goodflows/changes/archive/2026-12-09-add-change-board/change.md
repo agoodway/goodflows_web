@@ -1,7 +1,7 @@
 ---
 format: goodflows-change/1
 id: add-change-board
-status: approved
+status: archived
 size: project
 door: one_way
 capabilities: [stored-changes-dashboard, qa-scenario-sets, project-events, project-overview]
@@ -224,6 +224,18 @@ decisions:
     by: agent
     why: "Found while building: the server has no way to take back a move it is already deciding, so the code keeps the move pending and reports its result by message, and no requirement stated what Close does while a move waits"
     rejected: ["keep Close disabled while the move waits, which traps the member in the dialog for up to 5 seconds"]
+  - id: D35
+    question: Does this change's copy of the feed requirement keep the valid field add-server-change-validation added to the Push stores a version scenario?
+    answer: "Yes: the scenario's change_pushed data stays {\"change_id\": \"add-login\", \"version\": 1, \"archived\": false, \"valid\": true}, as main has it; the requirement paragraph is unchanged"
+    by: user
+    why: "tbrewer approved the recommendation (held question 1): \"Approve 1-4 as recommended\". This delta was written before add-server-change-validation archived, and archiving it as written would drop valid from the durable scenario"
+    rejected: []
+  - id: D36
+    question: Whom does other_member compare the approving mover with?
+    answer: "The membership that pushed the version the approving move named, as main's durable text says; this change adds only D4's dashboard parts"
+    by: user
+    why: "tbrewer approved the recommendation (held question 2): \"Approve 1-4 as recommended\". This delta was written before add-change-states' review answers archived that rule, and for an archived change the approved version and the version the move named differ"
+    rejected: ["the membership that pushed the approved version"]
 links:
   threads: ["https://ampcode.com/threads/T-01a247d3-57a7-72de-aed3-6517c67221e3"]
 left_to_builder:

@@ -352,7 +352,22 @@ defmodule GoodFlowsWeb.StoredChangeLive.Actions do
           "approved; read it, then approve it again from its menu or detail page."
       )
 
-  defp refused(socket, id, reason), do: put_flash(socket, :error, move_error(id, nil, reason))
+  defp refused(socket, id, reason) do
+    message = move_error(id, nil, reason)
+
+    message =
+      if names_change?(reason), do: message, else: "#{id} was not moved: " <> message
+
+    put_flash(socket, :error, message)
+  end
+
+  # Whether move_error/3's text for `reason` already names the change.
+  defp names_change?({:transition_not_allowed, _from, _to}), do: true
+  defp names_change?({:state_derived, from, _to}), do: from in ~w(in_progress in_review done)
+  defp names_change?({:change_request_active, _crs}), do: true
+  defp names_change?({:version_conflict, 0}), do: true
+  defp names_change?(:not_found), do: true
+  defp names_change?(_reason), do: false
 
   @doc "Says why the server refused a move of `change_id`, and what to do next."
   @spec move_error(String.t(), String.t() | nil, term()) :: String.t()

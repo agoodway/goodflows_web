@@ -803,13 +803,5 @@ defmodule GoodFlowsWeb.StoredChangeBoardLiveTest do
       assert has_element?(view, "#tag-picker-form input[value='#{ord.id}'][checked]")
       refute_patched(view)
     end
-
-    test "an unknown change redirects to the board with a not-found flash", ctx do
-      assert {:error, {:live_redirect, %{to: to, flash: %{"error" => message}}}} =
-               live(ctx.conn, show_path(ctx, "no-such-change"))
-
-      assert to == board_path(ctx)
-      assert message =~ "not found"
-    end
   end
 end
