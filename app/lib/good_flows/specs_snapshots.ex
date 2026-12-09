@@ -17,7 +17,8 @@ defmodule GoodFlows.SpecsSnapshots do
 
   `sweep/0` deletes snapshots that stopped being current more than 90
   days ago, keeping one an approving move validated against while its
-  change is in `in_progress` or `in_review`.
+  change's approval stands: in `ready_for_agent`, `in_progress` or
+  `in_review`, or in `done` with a latest version that is not archived.
   """
   import Ecto.Query
 
@@ -244,9 +245,11 @@ defmodule GoodFlows.SpecsSnapshots do
   @doc """
   Deletes every snapshot that stopped being current more than
   #{@retention_days} days ago, except one the standing approval of a
-  change in `in_progress` or `in_review` validated against, which goes at
-  the first sweep after the last such change leaves those states. The
-  current snapshot is never deleted.
+  change in `ready_for_agent`, `in_progress` or `in_review`, or in `done`
+  with a latest version that is not archived, validated against, which
+  goes at the first sweep after the last such change leaves those states
+  or has its latest version archived. The current snapshot is never
+  deleted.
   """
   @spec sweep() :: %{specs_snapshots_deleted: non_neg_integer()}
   def sweep do
@@ -261,8 +264,11 @@ defmodule GoodFlows.SpecsSnapshots do
               """
               NOT EXISTS (
                 SELECT 1 FROM stored_changes c
+                LEFT JOIN stored_change_versions v
+                  ON v.stored_change_id = c.id AND v.version = c.latest_version
                 WHERE c.approval_snapshot_id = ?
-                  AND c.state IN ('in_progress', 'in_review'))
+                  AND (c.state IN ('ready_for_agent', 'in_progress', 'in_review')
+                    OR (c.state = 'done' AND v.archived IS FALSE)))
               """,
               s.id
             )

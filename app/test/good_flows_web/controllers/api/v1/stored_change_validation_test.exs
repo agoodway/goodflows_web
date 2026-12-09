@@ -88,6 +88,9 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeValidationTest do
 
   defp read(ctx, id), do: ctx.sk_conn |> get(api(ctx, "/changes/#{id}")) |> json_response(200)
 
+  defp updated_at(ctx, id),
+    do: Repo.get_by!(Change, project_id: ctx.project.id, change_id: id).updated_at
+
   defp error_files(validation),
     do: validation["errors"] |> Enum.map(& &1["path"]) |> Enum.uniq() |> Enum.sort()
 
@@ -343,6 +346,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeValidationTest do
       upload(ctx) |> json_response(201)
       first = push_files(ctx, "good-one", Fixture.change("good-one")) |> json_response(201)
       bad = push_files(ctx, "bad-one", bad_files()) |> json_response(201)
+      before = {updated_at(ctx, "bad-one"), Repo.aggregate(Event, :count)}
 
       refused =
         ctx.sk_conn |> move(ctx, "bad-one", %{"to" => "ready_for_human"}) |> json_response(409)
@@ -353,6 +357,8 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeValidationTest do
       assert_schema(refused, "StoredChangeConflictResponse", ApiSpec.spec())
       assert validation["errors"] == bad["data"]["validation"]["errors"]
       assert read(ctx, "bad-one")["data"]["state"] == "backlog"
+      # A refused gate stores the result but is not a work-field change.
+      assert {updated_at(ctx, "bad-one"), Repo.aggregate(Event, :count)} == before
 
       ctx.sk_conn |> move(ctx, "good-one", %{"to" => "ready_for_human"}) |> json_response(200)
       moved = read(ctx, "good-one")["data"]["validation"]
@@ -360,6 +366,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeValidationTest do
 
       upload(ctx, broken_specs(), "abcdef1") |> json_response(201)
       assert read(ctx, "good-one")["data"]["validation"] == moved
+      before = {updated_at(ctx, "good-one"), Repo.aggregate(Event, :count)}
 
       refused =
         ctx.member_sk_conn
@@ -371,6 +378,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeValidationTest do
       shown = read(ctx, "good-one")["data"]
       assert shown["state"] == "ready_for_human"
       assert %{"valid" => false, "specs_commit" => "abcdef1"} = shown["validation"]
+      assert {updated_at(ctx, "good-one"), Repo.aggregate(Event, :count)} == before
 
       upload(ctx) |> json_response(201)
 
@@ -393,6 +401,28 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeValidationTest do
 
       ctx.sk_conn |> move(ctx, "good-one", %{"to" => "ready_for_human"}) |> json_response(200)
     end
+  end
+
+  # Supersedes arch-one's approval snapshot 100 days ago and returns its id.
+  defp age_approval_snapshot(ctx) do
+    %Change{approval_snapshot_id: id} =
+      Repo.get_by!(Change, project_id: ctx.project.id, change_id: "arch-one")
+
+    assert id
+    long_ago = DateTime.add(DateTime.utc_now(), -100 * 86_400, :second)
+
+    Repo.update_all(where(GoodFlows.SpecsSnapshots.Snapshot, id: ^id),
+      set: [superseded_at: long_ago]
+    )
+
+    id
+  end
+
+  defp set_change(ctx, fields) do
+    Repo.update_all(
+      where(Change, project_id: ^ctx.project.id, change_id: "arch-one"),
+      set: fields
+    )
   end
 
   describe "the archive push gate" do
@@ -512,25 +542,56 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeValidationTest do
 
     test "the approval snapshot is kept past 90 days while the change is in progress", ctx do
       upload(ctx, broken_specs(), "abcdef1") |> json_response(201)
-
-      %Change{approval_snapshot_id: id} =
-        Repo.get_by!(Change, project_id: ctx.project.id, change_id: "arch-one")
-
-      assert id
-      long_ago = DateTime.add(DateTime.utc_now(), -100 * 86_400, :second)
-
-      Repo.update_all(where(GoodFlows.SpecsSnapshots.Snapshot, id: ^id),
-        set: [superseded_at: long_ago]
-      )
+      id = age_approval_snapshot(ctx)
 
       GoodFlows.SpecsSnapshots.sweep()
       assert Repo.get(GoodFlows.SpecsSnapshots.Snapshot, id)
 
+      set_change(ctx, state: "in_review")
+      GoodFlows.SpecsSnapshots.sweep()
+      assert Repo.get(GoodFlows.SpecsSnapshots.Snapshot, id)
+
+      set_change(ctx, state: "ready_for_agent")
+      GoodFlows.SpecsSnapshots.sweep()
+      assert Repo.get(GoodFlows.SpecsSnapshots.Snapshot, id)
+    end
+
+    test "the approval snapshot is kept while the change is done and its latest version unarchived, deleted once archived",
+         ctx do
+      upload(ctx, broken_specs(), "abcdef1") |> json_response(201)
+      id = age_approval_snapshot(ctx)
+
+      set_change(ctx, state: "done")
+      GoodFlows.SpecsSnapshots.sweep()
+      assert Repo.get(GoodFlows.SpecsSnapshots.Snapshot, id)
+
       Repo.update_all(
-        where(Change, project_id: ^ctx.project.id, change_id: "arch-one"),
-        set: [state: "done"]
+        from(v in Version,
+          join: c in Change,
+          on: c.id == v.stored_change_id and c.latest_version == v.version,
+          where: c.project_id == ^ctx.project.id and c.change_id == "arch-one"
+        ),
+        set: [archived: true]
       )
 
+      GoodFlows.SpecsSnapshots.sweep()
+      refute Repo.get(GoodFlows.SpecsSnapshots.Snapshot, id)
+    end
+
+    test "the approval snapshot is deleted past 90 days once the change is abandoned", ctx do
+      upload(ctx, broken_specs(), "abcdef1") |> json_response(201)
+      id = age_approval_snapshot(ctx)
+
+      set_change(ctx, state: "abandoned")
+      GoodFlows.SpecsSnapshots.sweep()
+      refute Repo.get(GoodFlows.SpecsSnapshots.Snapshot, id)
+    end
+
+    test "the snapshot is deleted past 90 days when no approval stands on it", ctx do
+      upload(ctx, broken_specs(), "abcdef1") |> json_response(201)
+      id = age_approval_snapshot(ctx)
+
+      set_change(ctx, approved_version: nil, approval_snapshot_id: nil)
       GoodFlows.SpecsSnapshots.sweep()
       refute Repo.get(GoodFlows.SpecsSnapshots.Snapshot, id)
     end

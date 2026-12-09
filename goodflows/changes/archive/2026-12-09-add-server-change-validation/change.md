@@ -1,7 +1,7 @@
 ---
 format: goodflows-change/1
 id: add-server-change-validation
-status: approved
+status: archived
 size: project
 door: one_way
 capabilities: [stored-changes, specs-snapshots, project-events, stored-changes-dashboard]
@@ -175,9 +175,9 @@ decisions:
     rejected: ["validate when the push arrives"]
   - id: D30
     question: Does validation hold the change's locks, and how many run at once?
-    answer: "Validation runs outside the change's and the project's locks. A gate then takes the lock and, when the latest version changed meanwhile, answers 409 version_conflict without moving. A push stores its own result as computed. At most as many validations as the server has schedulers run at once; one that cannot start within its 5 s budget counts as could not finish (D15). One account holds at most half of those slots, and at least 1; a validation that cannot start because its account holds that many counts as could not finish"
+    answer: "Validation runs outside the change's and the project's locks. A gate then takes the lock and, when the latest version changed meanwhile, answers 409 version_conflict without moving. A push stores its own result as computed. At most as many validations as the server has schedulers run at once; one that cannot start within its 5 s budget counts as could not finish (D15). One account holds at most half of those slots, and at least 1; a validation whose account holds that many waits for a slot, and counts as could not finish when it cannot start within its 5 s budget or when its account already has as many validations waiting as it may hold"
     by: user
-    why: "A 5 s validation inside the locks would stall change request opens and artifact commits; re-checking the version under the lock keeps A3. tbrewer added the per-account cap while building (Q5): one account flooding the validate route starved every other account into could not finish and 503"
+    why: "A 5 s validation inside the locks would stall change request opens and artifact commits; re-checking the version under the lock keeps A3. tbrewer added the per-account cap while building (Q5): one account flooding the validate route starved every other account into could not finish and 503. tbrewer confirmed the waiting wording while building: an immediate refusal failed a team's second concurrent push on a small node, and an unbounded wait let one account fill the queue"
     rejected: ["validate inside the push transaction"]
   - id: D31
     question: Which dependencies count, and when does an archived one count as in the snapshot?
@@ -193,9 +193,9 @@ decisions:
     rejected: []
   - id: D33
     question: How does a change in In progress get archived when a later specs upload breaks it?
-    answer: "The archive gate passes a version that validates against either the current snapshot or the snapshot the approving move validated it against. That approval snapshot is kept, past the 90 days, while any change in In progress or In review uses it"
+    answer: "The archive gate passes a version that validates against either the current snapshot or the snapshot the approving move validated it against. That approval snapshot is kept, past the 90 days, while any change whose standing approval used it is in Ready for agent, In progress or In review, or in Done with a latest version that is not archived"
     by: user
-    why: "Accepted recommendation (Q20): otherwise the archive push, which must carry the approved qa-scenarios.md and cannot be replaced by a locked ordinary push, could never pass"
+    why: "Accepted recommendation (Q20); tbrewer widened the kept states while building, after drive-change-state-from-change-requests let an approval stand in Ready for agent and in Done before the archive push. Otherwise the archive push, which must carry the approved qa-scenarios.md and cannot be replaced by a locked ordinary push, could never pass"
     rejected: ["let a person move a change from In progress back to Ready for human"]
   - id: D34
     question: How do depends_on ids archived only in git resolve?
@@ -245,6 +245,18 @@ decisions:
     by: agent
     why: "Found while building: drive-change-state-from-change-requests added these moves after this delta was written. None of them approves anything, so G2 does not ask for them to be gated, and a change request closing a change back into Ready for agent could otherwise be read as the approving move"
     rejected: ["gate the moves a change request makes"]
+  - id: D42
+    question: Does this change's copy of the feed requirement keep the fields drive-change-state-from-change-requests added?
+    answer: "Yes: change_state_changed keeps change_request_number and verdict_state, and a move whose cause is change_request keeps a null actor, with valid and specs_uploaded added beside them"
+    by: user
+    why: "Accepted recommendation while building: this delta predates drive-change-state-from-change-requests, and archiving it as written would drop fields the server still records"
+    rejected: []
+  - id: D43
+    question: Do this change's copies of the requirements add-change-work-fields rewrote keep that change's text?
+    answer: "Yes: each of the 8 MODIFIED requirements add-change-work-fields edited (Events have a fixed shape, the feed, the OpenAPI event list, the list row, the detail page, the changes list, reading a change, key access) starts from that change's durable text, and adds only this change's validation parts: valid, validation, specs_uploaded, the validity display and the pk_ validation 403"
+    by: user
+    why: "Accepted recommendation while building: this delta predates add-change-work-fields, and archiving it as written would drop assignee, priority, tags, rank, filters, sorts and the change_updated and tag events the server still has"
+    rejected: []
 links:
   threads: ["https://ampcode.com/threads/T-01a247d3-57a7-72de-aed3-6517c67221e3"]
 left_to_builder:

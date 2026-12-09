@@ -1,40 +1,40 @@
 ---
 format: goodflows-verification/1
 change: add-server-change-validation
-base: 53727449c6843aee1eb372a1f52a0395f74cdbca
+base: 1c097a2514e16dd7f3e9ce32536ade0a2a0fec2c
 deltas:
-  "project-events": b0e1c1a50e8e3279aeaa94bb3a91fde91919e4af899fb87ebcff77d58b82ad78
-  "specs-snapshots": 2673e23313729e2abdb511a75e127f52326d5b0ed4f70d150339fd12c860086e
-  "stored-changes": 6730d243b88f1f94a36652819a033b1e593f5dc9542e704709f888f35e225d11
-  "stored-changes-dashboard": ff85e2842d08cb587c13d3cfd195229f620bcf173cbd2bc4743e5cd7fd673637
+  "project-events": 26fb4b2289c6b73fd9af4deda5bb97dfc6d9fb9085cca191f34a03cbc1a2cdb0
+  "specs-snapshots": 2fdc8e55f3506b947fcde52e48f57394b98438128cafab8466a270338fc80de7
+  "stored-changes": 5aa7f3ee925ac15e757c22350d1b4fd01a8d228315bb469a6c38111d949f94b9
+  "stored-changes-dashboard": 25e3fce1b443c06cb9aa8fcbc6d892ad6d664c8443efe069cbced5e28d7af197
 files:
   "app/lib/good_flows/application.ex": 6e3ab79550641eaba5ea8d16bf34ea91245acdd87b74176730f8519bbdfd0962
   "app/lib/good_flows/caches/sweep_job.ex": 0a96e4ccdf9a76662a2d1b31c58f8ef5458928bd547f82fefb849a314ab7ca3c
-  "app/lib/good_flows/project_events.ex": b1153974cf876ff48208d735f01d09402cb517bebbd49319bb3da5c0f030e8b3
-  "app/lib/good_flows/specs_snapshots.ex": 379fe2ceba1439a40b2ee92ef27d3e97d43ef38b00d1f692d59c44199a264425
+  "app/lib/good_flows/project_events.ex": ec66e8eaa54b6569865a2e4e8e2d366e3dc68f4dbe6672088d4a275207f5e598
+  "app/lib/good_flows/specs_snapshots.ex": 7341867ae7c318391e4141c8c3cc838a5f0030474972786702fbcf91d57143fe
   "app/lib/good_flows/specs_snapshots/snapshot.ex": 762b1346a6a207890abc92f3b1341cfe82a9b624a90b2107072be78f5f4eee63
-  "app/lib/good_flows/stored_changes.ex": 641a21307bb800413cbedf2b00fdf6aea9fb2c7cbe2cd1660d672e95add5d376
-  "app/lib/good_flows/stored_changes/change.ex": 3d5f18dcf1bf8df97e12335731d50f6f4df51594428ecaf1cfe78fe5aab34f67
+  "app/lib/good_flows/stored_changes.ex": 524ef9e1c2595e488c1dcc4566d0057ef4b491ae76a698a1dc6125a1d7eaf3a9
+  "app/lib/good_flows/stored_changes/change.ex": f02b7a82430b072fdc6de972e992322f2b65c92f00be17520722b5a20e3f1f8e
   "app/lib/good_flows/stored_changes/validation.ex": 02257a77a1e31fbe6d861de18eca2dbab2146de97f4ebe6508734764dd4052f3
   "app/lib/good_flows/stored_changes/validation_slots.ex": 6ef44429f48524ee1ae5feb29cf055cb53648bf195282536a8c39fdc736465d8
   "app/lib/good_flows/stored_changes/validator.ex": 615c57919bb67aecd02556bd9ebbe36da92892f579a00f88927279bc5e3aabd7
   "app/lib/good_flows/stored_changes/version.ex": bdacac3588bde302abaedc4a49a34add626f03ccfdffec923a92a7a02e6120a3
-  "app/lib/good_flows_web/components/stored_change_components.ex": 5b9b79c2b3491586233a7873203fa07df28ca987a0a71947b4f11b25769cbc1b
+  "app/lib/good_flows_web/components/stored_change_components.ex": eb4e8d1e98a56e1e85f7c6f1280e1a007fb9c77ebd64ba9cde6b05b33fc4fe47
   "app/lib/good_flows_web/controllers/api/v1/specs_snapshot_controller.ex": 6d33fb374ac144376aa3b9edcc25a8cc955f2ed702b2ff4ace8e3cafb6a6f713
   "app/lib/good_flows_web/controllers/api/v1/specs_snapshot_json.ex": 5fb379afa207d35bcb993785d42e21d6be8cecd8bc4dc9bbaceba6536a648b98
-  "app/lib/good_flows_web/controllers/api/v1/stored_change_controller.ex": 4ba41d1caaa0748e35dcf2e32bf7ec1ae7f69a916bab482d2d652a9c5f8e5a48
-  "app/lib/good_flows_web/controllers/api/v1/stored_change_json.ex": 406754722e23913b5895070d1b6aa1357c7e8b515aa520a69722fae633826074
-  "app/lib/good_flows_web/controllers/fallback_controller.ex": 6450b1a13ce9f6af4f5eda1fdc99f97eaab0574a318433af84a3d0ff13d77efd
-  "app/lib/good_flows_web/live/stored_change_live/index.ex": 3dae62bb9b94ceda726510a890de75b7b8b9c13b8f41e3a30b5d6294ce4c58ec
-  "app/lib/good_flows_web/live/stored_change_live/show.ex": b5cc6d9309b9ad502457803e708cb601c38181cf15697c4a2c2cf919523aa111
-  "app/lib/good_flows_web/plugs/body_parsers.ex": b4b0cd0bcabf1910f08512d4061951168c80948d306694d2f8cc105637d9c392
-  "app/lib/good_flows_web/router.ex": dcab7777c78111f269f67d7084bc88599314336d70796eb50083d54a89418b0c
-  "app/lib/good_flows_web/schemas/project_event.ex": 2fba14e17137895eac6a1366a5ca5f068ccd25500c27c75460da92e15f913d24
+  "app/lib/good_flows_web/controllers/api/v1/stored_change_controller.ex": f5ad434b3eb541543e32903e13c1bcc493a905ee30122cc01d1a9ea12d660d97
+  "app/lib/good_flows_web/controllers/api/v1/stored_change_json.ex": b1982cac50fc87e24f6562730b8c3010a217cfdd4b47bd69c294a204bb680bf6
+  "app/lib/good_flows_web/controllers/fallback_controller.ex": 5497f26974247f652550043adc88192b91c6592dd64b5e65243568638172648e
+  "app/lib/good_flows_web/live/stored_change_live/index.ex": f16f5c7a622fabb6095c1ac08b5a846540b733d0b515a020408705906ce7d6b0
+  "app/lib/good_flows_web/live/stored_change_live/show.ex": 11ec37f85db84526df52bd2da8a87f43f893d37ced2c3cbbb6041186554a9038
+  "app/lib/good_flows_web/plugs/body_parsers.ex": 81a895bc552d30264f9c3d3e599a486c4ce33f34f8ec9b8f012fde6eb1b2e089
+  "app/lib/good_flows_web/router.ex": 0c96a20649c81da22e844fd8d51b3b68d3ff4be28d15bbbd646aeff174d74eb4
+  "app/lib/good_flows_web/schemas/project_event.ex": 53b55e53a591605bcd6ffbe96e36742fad0d7e48f24572d1538b9c88255abfc7
   "app/lib/good_flows_web/schemas/specs_snapshot_request.ex": c0c89ad58ffdb145225541fcc56c5ba02d013ad89a1df675699b25c0e40ebcc7
   "app/lib/good_flows_web/schemas/specs_snapshot_response.ex": 4b90c3a8b0471d288eaf13be6fed9f6f27ccdc06e0ed0e6a0bd434a8039c01fb
   "app/lib/good_flows_web/schemas/specs_snapshot_upload_response.ex": 813da66c0f2eb57daeb4b2be57e8f492191e6af677bb55ff88c58f04ea89b803
   "app/lib/good_flows_web/schemas/stored_change_conflict_response.ex": 85eb339b9962e4c0ced5bd818300b74927ed11450068e0377175468e08521c12
-  "app/lib/good_flows_web/schemas/stored_change_list_response.ex": 9e159eccc846cf887178a1fe0d68fd6aa0d53434cd582e5219681cf4f8726a76
+  "app/lib/good_flows_web/schemas/stored_change_list_response.ex": 90295f2aace4a5f22a28334f64ed672443102c4fb919e8906dbdd729b2bf653a
   "app/lib/good_flows_web/schemas/stored_change_validate_request.ex": ed5e948aac8f7e4d225b7b0f82e2a5cf0208b42e07c71fd0b9b915bad7cbb80e
   "app/lib/good_flows_web/schemas/stored_change_validation.ex": 4ce8cc63d9c7b1382f253e8f60e190c85ad8babcbf4b9d44fd056ebc527ce30a
   "app/lib/good_flows_web/schemas/stored_change_validation_response.ex": b1e28d6e34341c7a72b9672b95df17a3e8c93ea915d6d566017c0565cf881454
@@ -42,22 +42,23 @@ files:
   "app/lib/good_flows_web/schemas/stored_change_version_list_response.ex": 69e52a8b97e800fe437ba6d5d0fa8f20a9bd477602452d19a26e1c42207fffa5
   "app/priv/repo/migrations/20261208170000_create_specs_snapshots.exs": 7ae8c27c7d8598ea5f0b2a0bd24b8a0a4318e367cdd40ae841338ad26f7c63fe
   "app/priv/repo/migrations/20261208180000_add_validation_to_stored_changes.exs": 01daab14974e3bd4c5c29ff232843d85f7743a0025d867ffb6bf663415d0eeac
-  "app/test/good_flows/migrations/create_projects_migration_test.exs": ff1aef40f52004938217bef0695f5f2449d4c67d295800b0efc0b620ea4356c5
+  "app/test/good_flows/migrations/create_projects_migration_test.exs": a1372fc1573d0c45fcf79b4be467502bcfbc768a2114834ffdbd64eff6183322
   "app/test/good_flows/specs_snapshots_test.exs": 0c34ba3ac48bc28d3a8556167b5c2fcb6c8f7f3c9482dfbe16c54f3c73b5efa8
   "app/test/good_flows/stored_changes/validation_slots_test.exs": cf246edda25f2469d845b2fa785dd358af7c2dd3668744077fc86c4e966c1eb0
   "app/test/good_flows/stored_changes/validator_test.exs": 7149fac22827549c47cad5327365e6d3f445de0c88b84f8b9259480bc6274270
   "app/test/good_flows/stored_changes_concurrency_test.exs": 003a4d2765c444a66d2dc71e8c80e6347a19a400b5e7e4f37e06541a60698433
   "app/test/good_flows_web/controllers/api/v1/change_request_link_test.exs": 7a035eee67f4044a552f12d77a8d946719eafdfa88e61db9d53755d6ff639efb
-  "app/test/good_flows_web/controllers/api/v1/openapi_test.exs": 2db33eecaede511934e7cd9ac0f8c87b14aae54eb42be09ede876c6739ec1fa5
+  "app/test/good_flows_web/controllers/api/v1/openapi_test.exs": 97ed224a806f775989e428ff2910f8c4a2be0c50c9be76ae4a88589006483750
   "app/test/good_flows_web/controllers/api/v1/scenario_set_controller_test.exs": 71482e12d046c5e3f422c5661e2c500e20e2147502a0f6520de1f69f2992f733
   "app/test/good_flows_web/controllers/api/v1/specs_snapshot_controller_test.exs": 0b259290b126243021b120f4dac9006be3c31a956320bd253c476cd46bfd40d1
   "app/test/good_flows_web/controllers/api/v1/stored_change_artifact_test.exs": 1de75916482b5c06dc3de40a56b49217b517d4b25bc54fe9b4fd406964579c53
-  "app/test/good_flows_web/controllers/api/v1/stored_change_controller_test.exs": 965f8244956ca55536fdb0722fbaf8f1869eb8bc41f55fcba9e02c89d6c2c2d8
-  "app/test/good_flows_web/controllers/api/v1/stored_change_follow_test.exs": 8bbf3fb3390f87717cf95cb9df4fef8b99160a265770662e7c8a5c00b96f267d
-  "app/test/good_flows_web/controllers/api/v1/stored_change_state_test.exs": 71c9e42921fb63019ac8db016cbdc285660765442b7f5daff1a4e4c1a3867cf1
+  "app/test/good_flows_web/controllers/api/v1/stored_change_controller_test.exs": c097e847db98c85d2f37fd1493a5f0761cbcf647a7c3230dc63d9199ba1e3f33
+  "app/test/good_flows_web/controllers/api/v1/stored_change_follow_test.exs": f1a2951341583d08205d663310af86726959fdd426fcfbdda55db3816a1ddf98
+  "app/test/good_flows_web/controllers/api/v1/stored_change_state_test.exs": 609acd8a60e2d4ba0a89f42a8e952b64a45a2b9485e5bcf8f85f1f57654470bb
   "app/test/good_flows_web/controllers/api/v1/stored_change_validation_failure_test.exs": 3eab7fac780de9ba837879f78939fc7bf2864fa4987e9c025dd240542190205c
   "app/test/good_flows_web/controllers/api/v1/stored_change_validation_speed_test.exs": 0c1669051ce0f16121b35a31be9a63278eda32ed8209a46b9c7ccac444bc3beb
-  "app/test/good_flows_web/controllers/api/v1/stored_change_validation_test.exs": b086ed04a853496433c65e31a9825145fc1013a3c6a92cf471871f12d66ed959
+  "app/test/good_flows_web/controllers/api/v1/stored_change_validation_test.exs": 3f3f0b6eb13484d093f8374e8fcbff112c2c1b27a442dbfd8e02fd16dc81e8b6
+  "app/test/good_flows_web/controllers/api/v1/stored_change_work_fields_test.exs": e9b0aef19f2b3f580509c55ebf4b4fd00cd1ed571268a271182a95417ec7d002
   "app/test/good_flows_web/live/change_request_live_test.exs": 625237aac0b99ffdd82c2374a65fd22a6662a4fce374920c35c95a2300525e5e
   "app/test/good_flows_web/live/stored_change_live_test.exs": 37cbcd2ba6e06598dedb485fd09a5ab65b61200bad5266d1c51580688288ebe9
   "app/test/support/change_validation_fixture.ex": cfe15fd5cf5ee7e7e1583ce67b431fe691bae9441ac5b885497ef61b88de7567
@@ -96,29 +97,27 @@ files:
   "app/test/support/fixtures/change_validation/5b5e2a6/goodflows/specs/verify-runs/spec.md": 85ae7575a6c6c8888c765ddfbf505c0ed4f64ffa2c0da2005657d1f69fa3a5f5
   "app/test/support/fixtures/change_validation/5b5e2a6/goodflows/specs/workflow-run-storage/spec.md": 31a67b9ef3ecd28aaed374a7f09294dca76eb24cb05b0c683f30b5aea59196b1
   "app/test/support/fixtures/stored_change_fixtures.ex": 41e7d6ed35add4ba79393d6202cfed100d54c7a5f9ff8fc84d1a981c94d4046a
-open:
-  - "Stored change pushes and deletes are recorded in the project feed | question | .goodflows/build/add-server-change-validation/log.md | Merging origin/main again brought drive-change-state-from-change-requests (#45), which added to this durable requirement: `change_state_changed` data gains `change_request_number` and `verdict_state` (both null unless `cause` is `change_request`), and the actor is null for a move whose cause is `change_request`. This change's MODIFIED copy (Refs: D18, by: user) predates #45, so archiving it would drop that text although main's code emits it. Keep #45's text, with this change's `valid` and `specs_uploaded` additions on top? | Recommend: yes, keep it, recorded like D40 (a by: user decision citing the answer)"
-  - "A specs snapshot is limited in files, bytes and age | question | .goodflows/build/add-server-change-validation/verify-drift-5.md | Since the merge of drive-change-state-from-change-requests (#45), a change keeps its approval in `done` before its archive push and in `ready_for_agent` after its change requests close. D33 (by: user) keeps an approval snapshot past 90 days only for changes in in_progress or in_review, so the sweep deletes it for those changes, approval_snapshot_id is cleared, and their archive push is refused change_invalid for good once the current specs include their own deltas. Widen D33 and the requirement? | Recommend: yes, keep a superseded snapshot while any change names it as approval_snapshot_id and is in ready_for_agent, in_progress or in_review, or is done with an unarchived latest version; update the sweep query and the test that now asserts the deletion"
-  - "D30 per-account cap wording | question | .goodflows/build/add-server-change-validation/verify-drift-6.md | Since fix round 5, a validation whose account already holds its share of slots waits in the queue and counts as could not finish only when its 5 s budget runs out (a flood past a bounded per-account queue is refused at once). D30's sentence \"a validation that cannot start because its account holds that many counts as could not finish\" can also be read as an immediate refusal. Reword D30 and the requirement? | Recommend: yes: \"One account SHALL hold at most half of the server's validation slots, and at least 1; a validation whose account holds that many SHALL wait for a slot, and counts as could not finish when it cannot start within its 5 s budget or when its account already has as many validations waiting as it may hold\""
+open: []
 ---
 
 # Verification: add-server-change-validation
 
-Twenty-six verifier reports checked the branch over eight rounds. The early rounds checked `git diff 79ece0bf` plus untracked files, before and after fix rounds 1 to 3. The later rounds checked the work since close 5550d88: the person's answers, fix rounds 4 to 7, the per-account validation cap, and merge f043252 of origin/main, which brought drive-change-state-from-change-requests (#45). Three questions wait on a person and are listed under `open`. The change is not archived.
+Thirty-one verifier reports checked the branch over ten rounds. Rounds 1 to 3 checked `git diff 79ece0bf` plus untracked files, before and after fix rounds 1 to 3. Rounds 5 to 8 checked the work since close 5550d88: the person's answers, fix rounds 4 to 7, the per-account validation cap, and merge f043252 of origin/main (drive-change-state-from-change-requests, #45). Rounds 9 and 10 checked the work since close 55f738d: the person's answers (D30 reworded, D33 widened, D42 and D43 added), the D33 snapshot sweep, merge 0c42e87 of origin/main 1c097a2 (add-change-work-fields), and fix round 9. held.md is empty, so nothing waits on a person.
 
 ## What each verifier checked
 
-- **Bars (verify-bars-1 to 7).** Each round diffed change-approved.md against change.md. Only `by: agent` decisions were added (D35 to D37, then D41), and no `by: user` decision was edited after the person's answers. Round 1 measured "Validation stays fast" on an isolated server: a median push of 113.7 ms against the 200 ms bar, and a 100-file push against a 500-file snapshot in 540 ms against the 2 s bar. Later rounds confirmed the fixes for F1 to F7, G1 to G4, H1, the answered rows A4, A7 and A8, and I1, J1 and K1 on the per-account cap. Round 7 ran 63 targeted tests with 0 failures and proposed the per-account waiter bound that fix-7 added.
-- **Drift (verify-drift-1, 2, 3, 5 and 6).** Each round matched the behaviors in the code to a requirement in the four deltas. Round 1 measured the speed bars again (median 124.2 ms, limits case 578.3 ms). Rounds 2 and 3 ran the validation, failure, validator and concurrency tests on their own database (52 and 54 tests, 0 failures). Round 5 checked the answers in change.md and the deltas, fix-4 and build-5's cap. Round 6 found that D30's wording can be read as an immediate refusal while the code makes a capped validation wait. That wording is now an open question.
-- **QA (verify-qa-1 to 6).** Each round drove all 13 Must scenarios in qa-scenarios.md on a fresh isolated server through the verify-goodflows skill, and all 13 passed every round. `goodflows cr validate` accepted each run folder. Round 5 probed #45's moves and found that the snapshot sweep can delete an approval snapshot that a change in `done` or `ready_for_agent` still needs. That is now an open question. Round 6 also probed the repaired per-account cap and ran the four touched test files (48 tests, 0 failures).
-- **Review (verify-review-1).** It turned gs-review's five Should-fix findings into rows after re-reading the code. The rows were the 500 on a body that is not an object, the node-wide slot pool, two missing gate tests, and archive pushes for changes approved before deploy. It also flagged one duplicate test. Fix round 1 fixed the code findings, and the person answered the rest.
-- **Spec (verify-spec-1, 2, 3 and 5 to 8).** Each round checked every ADDED and MODIFIED delta requirement against the code. Round 1 ran 236 tests on the change's test files plus the slow speed tests (0 failures) and measured the speed bars (median 120 ms, limits case 576 ms). Round 7 found an arrival-order race in two `validation_slots_test.exs` tests, which fix-7 repaired. Round 8 ran that file 31 times with 0 failures and ran 53 targeted tests with 0 failures.
+- **Bars (verify-bars-1 to 7, 9 and 10).** Each round diffed change-approved.md against change.md. The build added only `by: agent` decisions (D35 to D37, then D41) and edited no `by: user` decision. Round 1 measured "Validation stays fast" on an isolated server: a median push of 113.7 ms against the 200 ms bar, and a 100-file push against a 500-file snapshot in 540 ms against the 2 s bar. Later rounds confirmed the fixes for F1 to F7, G1 to G4, H1, A4, A7, A8, and I1, J1 and K1 on the per-account cap. Round 9 confirmed D30, D33, D42 and D43 in the code and the deltas, ran 264 targeted tests with 0 failures, and asked for a test that a refused gate leaves `updated_at` and the feed alone (L1). Round 10 checked fix round 9's test for L1, which a mutation showed fails when a refused gate bumps `updated_at`; the test file ran 22 tests with 0 failures.
+- **Drift (verify-drift-1, 2, 3, 5, 6 and 9).** Each round matched the behaviors in the code to a requirement in the four deltas. Round 1 measured the speed bars again (median 124.2 ms, limits case 578.3 ms). Rounds 2 and 3 ran the validation, failure, validator and concurrency tests on their own database (52 and 54 tests, 0 failures). Round 9 compared the 8 rebased requirements with add-change-work-fields' durable text and found only this change's additions. It checked how gates, PATCH field edits, `updated_at`, list rows, events and the dashboard interact, and ran 252 tests with 0 failures. It suggested rewording D30, because the per-account waiting bound also applies to an account below its share; findings-9 did not carry that suggestion.
+- **QA (verify-qa-1 to 6 and 9).** Each round drove all 13 Must scenarios in qa-scenarios.md on a fresh isolated server through the verify-goodflows skill, and all 13 passed every round. `goodflows cr validate` accepted each run folder. Round 5 found that the snapshot sweep could delete an approval snapshot a change in `done` or `ready_for_agent` still needs; D33 was widened and the sweep fixed. Round 9 ran on the merged branch, measured a median push of 133.2 ms and a limits-case push of 0.44 s, and probed the interaction with add-change-work-fields (refused gates leave `updated_at` alone, PATCH keeps the stored validation, filtered and sorted lists carry `valid`).
+- **Review (verify-review-1).** It turned gs-review's five Should-fix findings into rows after re-reading the code: the 500 on a body that is not an object, the node-wide slot pool, two missing gate tests, and archive pushes for changes approved before deploy. It also flagged one duplicate test. Fix round 1 fixed the code findings, and the person answered the rest.
+- **Spec (verify-spec-1, 2, 3, 5 to 9).** Each round checked every ADDED and MODIFIED delta requirement against the code. Round 1 ran 236 tests plus the slow speed tests (0 failures) and measured the speed bars (median 120 ms, limits case 576 ms). Round 7 found an arrival-order race in two `validation_slots_test.exs` tests, which fix-7 repaired; round 8 ran that file 31 times with 0 failures. Round 9 checked the D42 and D43 rebase, the D33 sweep and the D30 wording, and ran 310 tests plus 43 slow tests with 0 failures.
 
 The full gate (`goodflows run ci --env orb`) passed all 8 jobs at close.
 
 ## Not verified
 
-- QA scenario 14 was `not_run` in all six QA rounds. It is a Should scenario that needs the upgrade launch, and no round drove it.
-- QA rounds 1 to 5 did not run `mix test`, and round 6 ran only the four touched test files. The full suite ran in the gate at close.
+- QA scenario 14 was `not_run` in every QA round. It is a Should scenario that needs the upgrade launch, and no round drove it.
+- No Must scenario drives the D33 snapshot sweep. Only its tests in stored_change_validation_test.exs check it.
 - verify-qa-3 could not reach an archive push through the API, because only the change request flow moves a change to `in_progress`. Fix-2's concurrency test is the only check of the G2 race.
 - verify-bars-2, verify-bars-3, verify-spec-3 and verify-spec-6 did not repeat the builder's mutation checks. They judged from the assertions whether each test would fail on a wrong implementation.
+- verify-bars-10 checked only fix round 9's test change, by instruction.
