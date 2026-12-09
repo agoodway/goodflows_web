@@ -21,6 +21,8 @@ defmodule GoodFlows.VerifyRunsTest do
     {other_key, _} = api_key_fixture(owner, %{type: :private})
     project = project_fixture(account)
 
+    GoodFlows.StoredChangeFixtures.approved_change!(project, key, "add-export")
+
     {:ok, cr} =
       ChangeRequests.create(account, project, key, %{
         "title" => "Export",
@@ -97,6 +99,8 @@ defmodule GoodFlows.VerifyRunsTest do
       assert Repo.reload!(run).document == document
 
       other = project_fixture(ctx.account)
+
+      GoodFlows.StoredChangeFixtures.approved_change!(other, ctx.key, "add-export")
 
       {:ok, other_cr} =
         ChangeRequests.create(ctx.account, other, ctx.key, %{

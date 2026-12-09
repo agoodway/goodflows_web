@@ -33,7 +33,12 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
 
   defp show_path(ctx, number), do: list_path(ctx) <> "/#{number}"
 
+  # A `change_id` the project has no stored change for is stored and
+  # approved first, as a change request opens only for an approved change.
   defp create!(ctx, attrs \\ %{}) do
+    if id = attrs["change_id"],
+      do: GoodFlows.StoredChangeFixtures.approved_change!(ctx.project, ctx.sk_key, id)
+
     body = Map.merge(%{"title" => "Add login", "source_branch" => "feat/login"}, attrs)
     {:ok, cr} = ChangeRequests.create(ctx.account, ctx.project, ctx.sk_key, body)
     cr
@@ -240,10 +245,16 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
 
   describe "detail" do
     test "the change id links to its stored change only when one is stored", ctx do
-      GoodFlows.StoredChangeFixtures.store_change!(ctx.project, ctx.sk_key, "add-login")
-
       stored = create!(ctx, %{"change_id" => "add-login"})
-      unstored = create!(ctx, %{"change_id" => "add-ghost", "source_branch" => "feat/ghost"})
+
+      # Linked the way a change request opened before changes had to be
+      # stored and approved is.
+      unstored =
+        ctx
+        |> create!(%{"source_branch" => "feat/ghost"})
+        |> Ecto.Changeset.change(change_id: "add-ghost")
+        |> GoodFlows.Repo.update!()
+
       changes = "/dashboard/accounts/#{ctx.account.slug}/projects/#{ctx.slug}/changes"
 
       {:ok, view, _html} = live(ctx.conn, show_path(ctx, stored.number))
@@ -1213,6 +1224,7 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
 
       {_key, token} = api_key_fixture(ctx.membership, %{type: :private})
       author = api_conn(token)
+      GoodFlows.StoredChangeFixtures.approved_change!(ctx.project, ctx.sk_key, "add-export")
       number = create_cr(author, ctx.slug, %{"change_id" => "add-export"})["number"]
 
       _ =
@@ -1609,6 +1621,7 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
 
       {_key, token} = api_key_fixture(ctx.membership, %{type: :private})
       author = api_conn(token)
+      GoodFlows.StoredChangeFixtures.approved_change!(ctx.project, ctx.sk_key, "add-export")
       number = create_cr(author, ctx.slug, %{"change_id" => "add-export"})["number"]
 
       _ =
@@ -2150,8 +2163,6 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
 
     test "every account link on a detail page with evidence carries the slug, never the id",
          ctx do
-      GoodFlows.StoredChangeFixtures.store_change!(ctx.project, ctx.sk_key, "add-login")
-
       cr = head_cr!(ctx, %{"change_id" => "add-login"})
       fm = diff_fm(sha(1), [scenario("retry-backoff")])
       digest = upload_set!(ctx, cr.number, set_body_with_cli_digests(fm))

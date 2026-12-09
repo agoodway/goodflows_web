@@ -53,9 +53,12 @@ defmodule GoodFlowsWeb.Schemas.ProjectEvent do
     - `change_pushed`: `change_id`, `version`, `archived`, `valid` (a push that stored a new
       version of a stored change, `archived` true for an archive push, `valid` the stored
       version's validation result; `number` is null)
-    - `change_state_changed`: `change_id`, `from`, `to`, `cause` (`person` or `push`),
-      `version` (the version the move named, or null) (a recorded move of a stored change
-      other than its creation; `number` is null)
+    - `change_state_changed`: `change_id`, `from`, `to`, `cause` (`person`, `push` or
+      `change_request`), `version` (the version the move named, or null),
+      `change_request_number` and `verdict_state` (the change request that made a
+      `change_request` move and its verdict state after the action, else null) (a recorded
+      move of a stored change other than its creation; `number` is null, and `actor` is null
+      for a `change_request` move)
     - `change_deleted`: `change_id` (a stored change and every version deleted; `number` is null)
     - `release_published`: `version`, `commit`, `file_count` (a draft release was published;
       `number` is null)

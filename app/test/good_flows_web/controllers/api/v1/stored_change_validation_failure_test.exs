@@ -207,6 +207,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeValidationFailureTest do
     refute_received {:validated, _id}
 
     Repo.update_all(GoodFlows.StoredChanges.Version, set: [archived: true])
+    Repo.update_all(where(Change, project_id: ^ctx.project.id), set: [state: "done"])
     archived = ctx.sk_conn |> post_json(path, Fixture.push_body(edited, 1)) |> json_response(409)
     assert archived["errors"]["error"] == "change_archived"
     refute_received {:validated, _id}

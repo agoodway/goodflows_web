@@ -24,6 +24,8 @@ defmodule GoodFlowsWeb.Api.V1.ChangeRequestController do
   alias GoodFlowsWeb.Schemas.{
     ChangeRequestCreateRequest,
     ChangeRequestDependenciesRequest,
+    ChangeRequestLinkConflictResponse,
+    ChangeRequestLinkErrorResponse,
     ChangeRequestListResponse,
     ChangeRequestMergeRequest,
     ChangeRequestParentRequest,
@@ -140,7 +142,11 @@ defmodule GoodFlowsWeb.Api.V1.ChangeRequestController do
     summary: "Open a change request",
     description:
       "Creates a `draft` change request with the project's next number. " <>
-        "`target_branch` defaults to the project's `default_branch`. Strict JSON, 64 KiB.",
+        "`target_branch` defaults to the project's `default_branch`. Strict JSON, 64 KiB. " <>
+        "After the body checks, a `change_id` must name a stored change of the project " <>
+        "(`404` `change_not_found`) that is not `done` (`409` `change_done`) and is " <>
+        "approved, not `backlog`, `ready_for_human` or `abandoned` (`409` " <>
+        "`change_not_approved`). A refused create uses no number.",
     parameters: ApiParams.project(),
     request_body:
       {"Change request", "application/json", ChangeRequestCreateRequest, required: true},
@@ -149,8 +155,13 @@ defmodule GoodFlowsWeb.Api.V1.ChangeRequestController do
         created: {"Opened", "application/json", ChangeRequestResponse},
         unauthorized: @unauthorized,
         forbidden: @write_forbidden,
-        not_found: {"No such project in this account", "application/json", ErrorResponse},
+        not_found:
+          {"No such project in this account, or no stored change `change_id`", "application/json",
+           ChangeRequestLinkErrorResponse},
         not_acceptable: @not_acceptable,
+        conflict:
+          {"The linked stored change is done or not approved", "application/json",
+           ChangeRequestLinkConflictResponse},
         request_entity_too_large: {"Body exceeds 64 KiB", "application/json", ErrorResponse},
         unprocessable_entity:
           {"Invalid body or project slug", "application/json", ValidationErrorResponse}
@@ -232,9 +243,19 @@ defmodule GoodFlowsWeb.Api.V1.ChangeRequestController do
 
   operation(:reopen,
     summary: "Reopen a closed change request in the state it had when closed",
-    description: @transition_description,
+    description:
+      @transition_description <>
+        " A reopen is `409` `change_not_approved` while the linked stored change is " <>
+        "`backlog`, `ready_for_human` or `abandoned`; with a `done` or unstored change it " <>
+        "succeeds and moves no change.",
     parameters: ApiParams.project() ++ @number_param,
-    responses: @transition_responses
+    responses:
+      Keyword.put(
+        @transition_responses,
+        :conflict,
+        {"The state does not allow this move, or the linked stored change is not approved",
+         "application/json", ChangeRequestLinkConflictResponse}
+      )
   )
 
   @doc "Reopens a closed change request."

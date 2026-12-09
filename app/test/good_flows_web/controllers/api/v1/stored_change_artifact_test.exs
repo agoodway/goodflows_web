@@ -394,6 +394,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeArtifactTest do
 
       upload(pending, @png)
       upload(pending, @mp4)
+      Repo.update_all(Change, set: [state: "done"])
 
       refused = ctx.sk_conn |> commit(ctx, push_id) |> json_response(409)
       assert_schema(refused, "StoredChangeConflictResponse", ApiSpec.spec())

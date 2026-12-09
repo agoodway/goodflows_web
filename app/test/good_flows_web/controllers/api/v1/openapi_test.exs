@@ -752,7 +752,7 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
 
     @statuses [
       {@cr, "get", ~w(200 401 403 404 406 422)},
-      {@cr, "post", ~w(201 400 401 403 404 406 413 415 422)},
+      {@cr, "post", ~w(201 400 401 403 404 406 409 413 415 422)},
       {@cr <> "/{number}", "get", ~w(200 401 403 404 406 422)},
       {@cr <> "/{number}/ready", "post", ~w(200 401 403 404 406 409 415 422)},
       {@cr <> "/{number}/draft", "post", ~w(200 401 403 404 406 409 415 422)},

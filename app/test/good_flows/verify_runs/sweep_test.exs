@@ -27,6 +27,8 @@ defmodule GoodFlows.VerifyRuns.SweepTest do
   end
 
   defp cr!(account, project, key) do
+    GoodFlows.StoredChangeFixtures.approved_change!(project, key, "add-export")
+
     {:ok, cr} =
       ChangeRequests.create(account, project, key, %{
         "title" => "Export",
