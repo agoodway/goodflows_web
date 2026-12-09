@@ -2,7 +2,7 @@ defmodule GoodFlows.MCPToolsTest do
   use GoodFlows.MCPCase, async: false
 
   import GoodFlows.ChangeRequestFixtures,
-    only: [create_cr: 2, create_cr: 3, cr_path: 2, crs_path: 1, sha: 1]
+    only: [create_cr: 2, create_cr: 3, cr_path: 2, cr_path: 3, crs_path: 1, sha: 1]
 
   import GoodFlows.MergeFixtures, only: [retarget: 4]
 
@@ -177,6 +177,29 @@ defmodule GoodFlows.MCPToolsTest do
       assert %{"from_state" => "closed", "to_state" => "open", "user_id" => ^id} =
                List.last(history)
     end
+  end
+
+  test "reopen_change_request refuses a change request whose change is not approved", %{
+    mcp: mcp,
+    project: project,
+    api: api,
+    api_key: api_key
+  } do
+    GoodFlows.StoredChangeFixtures.store_change!(project, api_key, "close-me",
+      state: "ready_for_agent",
+      approved: true
+    )
+
+    %{"number" => number} = create_cr(api, project.slug, %{"change_id" => "close-me"})
+    api |> post(cr_path(project.slug, number, "/close")) |> json_response(200)
+
+    GoodFlows.Repo.update_all(GoodFlows.StoredChanges.Change, set: [state: "backlog"])
+
+    cr = %{"project" => project.slug, "number" => number}
+    assert {:error, message} = call_tool(mcp, "reopen_change_request", cr)
+    assert message =~ "change_not_approved"
+    assert message =~ "backlog"
+    assert api_data(api, cr_path(project.slug, number))["data"]["state"] == "closed"
   end
 
   test "change request tools return what the API returns to a private key", %{

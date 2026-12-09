@@ -3,6 +3,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeControllerTest do
 
   import GoodFlows.ChangeRequestFixtures
   import GoodFlows.SpryFixtures
+  import GoodFlows.StoredChangeFixtures, only: [push_stored_change: 4, change_id: 1]
   import OpenApiSpex.TestAssertions
 
   alias GoodFlows.Repo
@@ -23,7 +24,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeControllerTest do
   defp change_md(id, fields \\ %{}) do
     fields =
       Map.merge(
-        %{"format" => "goodflows-change/1", "id" => id, "status" => "approved"},
+        %{"format" => "goodflows-change/2", "id" => id},
         fields
       )
 
@@ -66,8 +67,29 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeControllerTest do
     }
   end
 
-  defp push_change(conn, ctx, files, source \\ @source),
-    do: post_json(conn, changes_path(ctx), %{"files" => files, "source" => source})
+  # A change the server's validation accepts with no specs snapshot, for
+  # tests that make a gated move or an archive push.
+  defp valid_files(id \\ "add-login", body \\ "") do
+    %{
+      "change.md" => GoodFlows.StoredChangeFixtures.change_md(id) <> body,
+      "qa-scenarios.md" => GoodFlows.StoredChangeFixtures.qa_md(id)
+    }
+  end
+
+  # Creates the change when the project lacks it, then pushes against its
+  # latest version; a change.md without a well-formed id goes to add-login.
+  defp push_change(conn, ctx, files, source \\ @source) do
+    body = %{"files" => files, "source" => source}
+    push_stored_change(conn, ctx.project.slug, body, id: change_id(body) || "add-login")
+  end
+
+  defp versions_path(ctx), do: changes_path(ctx, "/add-login/versions")
+
+  defp create_change!(ctx, id \\ "add-login"),
+    do:
+      ctx.sk_conn
+      |> post_json(changes_path(ctx), %{"id" => id, "title" => id})
+      |> json_response(201)
 
   defp versions_count, do: Repo.aggregate(Version, :count)
 
@@ -108,7 +130,9 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeControllerTest do
       assert %{
                "change_id" => "add-login",
                "version" => 1,
-               "status" => "approved",
+               "state" => "backlog",
+               "approved_version" => nil,
+               "archived" => false,
                "replaced_version" => nil,
                "duplicate" => false,
                "source" => @source
@@ -117,8 +141,12 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeControllerTest do
       owner = Repo.preload(ctx.sk_key, :account_user).account_user
       assert created["data"]["pushed_by"] == %{"user_id" => owner.user_id}
 
-      assert [%{"number" => nil, "data" => %{"change_id" => "add-login", "version" => 1}}] =
-               events(ctx, "change_pushed")
+      assert [
+               %{
+                 "number" => nil,
+                 "data" => %{"change_id" => "add-login", "version" => 1, "archived" => false}
+               }
+             ] = events(ctx, "change_pushed")
 
       changed = Map.put(files(), "change.md", change_md("add-login") <> "More.\n")
       nulls = %{"commit" => nil, "branch" => nil, "dirty" => true}
@@ -174,8 +202,8 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeControllerTest do
                |> json_response(422)
 
       for {fields, field} <- [
-            {%{"format" => "goodflows-change/2"}, "format"},
-            {%{"status" => "done"}, "status"},
+            {%{"format" => "goodflows-change/1"}, "format"},
+            {%{"status" => "proposed"}, "status"},
             {%{"id" => "Add_Login"}, "id"},
             {%{"id" => String.duplicate("a", 65)}, "id"},
             {%{"id" => "-login"}, "id"}
@@ -215,7 +243,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeControllerTest do
       assert %{"errors" => %{"files.qa-scenarios.md" => _}} =
                ctx.sk_conn |> push_change(ctx, broken) |> json_response(422)
 
-      assert Repo.aggregate(Change, :count) == 0
+      assert Repo.aggregate(Change, :count) == 1
       assert versions_count() == 0
       assert events(ctx, "change_pushed") == []
     end
@@ -260,7 +288,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeControllerTest do
                |> push_change(ctx, files("add-other", malformed))
                |> json_response(201)
 
-      missing = files("add-third", %{"status" => "proposed"})
+      missing = files("add-third")
 
       assert %{"data" => %{"size" => nil, "door" => nil, "capabilities" => nil}} =
                ctx.sk_conn |> push_change(ctx, missing) |> json_response(201)
@@ -333,20 +361,22 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeControllerTest do
       assert ctx.sk_conn |> push_change(ctx, exact) |> json_response(201)
 
       huge = ~s({"files": {"change.md": ") <> String.duplicate("x", 16 * 1024 * 1024) <> ~s("}})
-      assert ctx.sk_conn |> post_json(changes_path(ctx), huge) |> json_response(413)
+      assert ctx.sk_conn |> post_json(versions_path(ctx), huge) |> json_response(413)
       assert versions_count() == 1
     end
 
     test "a body that is not JSON is 400 and one that is not application/json is 415", ctx do
-      assert %{"errors" => %{"detail" => _}} =
-               ctx.sk_conn |> post_json(changes_path(ctx), "{") |> json_response(400)
+      create_change!(ctx)
 
-      body = Jason.encode!(%{"files" => files(), "source" => @source})
+      assert %{"errors" => %{"detail" => _}} =
+               ctx.sk_conn |> post_json(versions_path(ctx), "{") |> json_response(400)
+
+      body = Jason.encode!(%{"files" => files(), "source" => @source, "base_version" => 0})
 
       for type <- ["text/plain", "application/x-www-form-urlencoded"] do
         assert ctx.sk_conn
                |> put_req_header("content-type", type)
-               |> post(changes_path(ctx), body)
+               |> post(versions_path(ctx), body)
                |> json_response(415),
                type
       end
@@ -355,6 +385,8 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeControllerTest do
     end
 
     test "a malformed source or an extra key is refused", ctx do
+      create_change!(ctx)
+
       for body <- [
             %{"files" => files()},
             %{"files" => files(), "source" => %{@source | "dirty" => "yes"}},
@@ -369,10 +401,15 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeControllerTest do
             %{"files" => files(), "source" => %{@source | "branch" => "a\u007Fb"}},
             %{"files" => files(), "source" => %{@source | "branch" => "a\u0085b"}},
             %{"files" => files(), "source" => @source, "id" => "add-login"},
+            %{"files" => files(), "source" => @source, "base_version" => -1},
+            %{"files" => files(), "source" => @source, "base_version" => "0"},
+            %{"files" => files(), "source" => @source, "archive" => "yes"},
             %{"files" => [], "source" => @source},
             %{"files" => %{"change.md" => 1}, "source" => @source}
           ] do
-        assert ctx.sk_conn |> post_json(changes_path(ctx), body) |> json_response(422),
+        body = Map.put_new(body, "base_version", 0)
+
+        assert ctx.sk_conn |> post_json(versions_path(ctx), body) |> json_response(422),
                inspect(body)
       end
 
@@ -380,13 +417,33 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeControllerTest do
     end
 
     test "an archived change takes no further pushes", ctx do
-      archived = files("add-login", %{"status" => "archived"})
+      ctx.sk_conn |> push_change(ctx, valid_files()) |> json_response(201)
 
-      assert %{"data" => %{"status" => "archived", "version" => 1}} =
-               ctx.sk_conn |> push_change(ctx, archived) |> json_response(201)
+      Repo.update_all(Change, set: [state: "in_progress", approved_version: 1])
 
+      archived =
+        Map.put(
+          valid_files(),
+          "verification.md",
+          GoodFlows.StoredChangeFixtures.verification_md("add-login")
+        )
+
+      assert %{"data" => %{"archived" => true, "version" => 2, "state" => "in_progress"}} =
+               ctx.sk_conn
+               |> push_stored_change(
+                 ctx.project.slug,
+                 %{
+                   "files" => archived,
+                   "source" => @source,
+                   "archive" => true
+                 },
+                 []
+               )
+               |> json_response(201)
+
+      Repo.update_all(Change, set: [state: "done"])
       refused = ctx.sk_conn |> push_change(ctx, files()) |> json_response(409)
-      assert_schema(refused, "StoredChangeArchivedResponse", ApiSpec.spec())
+      assert_schema(refused, "StoredChangeConflictResponse", ApiSpec.spec())
       assert %{"errors" => %{"error" => "change_archived", "detail" => detail}} = refused
       assert detail =~ "add-login"
 
@@ -394,23 +451,39 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeControllerTest do
              |> push_change(ctx, Map.put(files(), "notes.txt", "x"))
              |> json_response(422)
 
-      assert %{"data" => %{"duplicate" => true, "version" => 1}} =
-               ctx.sk_conn |> push_change(ctx, archived) |> json_response(200)
+      assert %{"data" => %{"duplicate" => true, "version" => 2}} =
+               ctx.sk_conn
+               |> push_stored_change(
+                 ctx.project.slug,
+                 %{
+                   "files" => archived,
+                   "source" => @source,
+                   "archive" => true
+                 },
+                 []
+               )
+               |> json_response(200)
 
-      assert versions_count() == 1
+      assert versions_count() == 2
     end
   end
 
   describe "reads" do
-    test "the list pages newest first and filters by status", ctx do
-      ctx.sk_conn |> push_change(ctx, files("a", %{"status" => "proposed"})) |> json_response(201)
-      ctx.sk_conn |> push_change(ctx, files("b", %{"status" => "proposed"})) |> json_response(201)
-      ctx.sk_conn |> push_change(ctx, files("c", %{"status" => "approved"})) |> json_response(201)
+    test "the list pages newest first and filters by state", ctx do
+      for id <- ~w(a b c),
+          do: ctx.sk_conn |> push_change(ctx, valid_files(id)) |> json_response(201)
+
+      ctx.sk_conn
+      |> post_json(changes_path(ctx, "/c/state"), %{"to" => "ready_for_human"})
+      |> json_response(200)
 
       page = ctx.sk_conn |> get(changes_path(ctx, "?limit=2")) |> json_response(200)
       assert_schema(page, "StoredChangeListResponse", ApiSpec.spec())
       assert Enum.map(page["data"], & &1["change_id"]) == ["c", "b"]
-      assert [%{"version" => 1, "status" => "approved", "last_pushed_at" => _} | _] = page["data"]
+
+      assert [%{"version" => 1, "state" => "ready_for_human", "last_pushed_at" => _} | _] =
+               page["data"]
+
       assert is_binary(page["next_cursor"])
 
       rest =
@@ -421,10 +494,18 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeControllerTest do
       assert Enum.map(rest["data"], & &1["change_id"]) == ["a"]
       assert rest["next_cursor"] == nil
 
-      approved = ctx.sk_conn |> get(changes_path(ctx, "?status=approved")) |> json_response(200)
-      assert Enum.map(approved["data"], & &1["change_id"]) == ["c"]
+      ready =
+        ctx.sk_conn |> get(changes_path(ctx, "?state=ready_for_human")) |> json_response(200)
 
-      for query <- ["?status=done", "?limit=0", "?limit=201", "?cursor=nope"] do
+      assert Enum.map(ready["data"], & &1["change_id"]) == ["c"]
+
+      for query <- [
+            "?status=approved",
+            "?state=approved",
+            "?limit=0",
+            "?limit=201",
+            "?cursor=nope"
+          ] do
         assert ctx.sk_conn |> get(changes_path(ctx, query)) |> json_response(422), query
       end
     end
@@ -435,16 +516,12 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeControllerTest do
       [a1, a2] =
         for branch <- ~w(feat/a1 feat/a2),
             do:
-              create_cr(ctx.sk_conn, ctx.project.slug, %{
-                "change_id" => "a",
+              create_cr_linked_before!(ctx.sk_conn, ctx.project, "a", %{
                 "source_branch" => branch
               })
 
       b1 =
-        create_cr(ctx.sk_conn, ctx.project.slug, %{
-          "change_id" => "b",
-          "source_branch" => "feat/b"
-        })
+        create_cr_linked_before!(ctx.sk_conn, ctx.project, "b", %{"source_branch" => "feat/b"})
 
       ctx.sk_conn |> post_json(cr_path(ctx.project.slug, b1["number"], "/close"), %{})
 
@@ -507,14 +584,24 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeControllerTest do
     end
 
     test "a change is read with its files and linked change requests", ctx do
-      cr = create_cr(ctx.sk_conn, ctx.project.slug, %{"change_id" => "add-login"})
+      cr = create_cr_linked_before!(ctx.sk_conn, ctx.project, "add-login")
       ctx.sk_conn |> push_change(ctx, files()) |> json_response(201)
 
       shown = ctx.sk_conn |> get(changes_path(ctx, "/add-login")) |> json_response(200)
       assert_schema(shown, "StoredChangeResponse", ApiSpec.spec())
       data = shown["data"]
 
-      assert %{"change_id" => "add-login", "version" => 1, "status" => "approved"} = data
+      assert %{
+               "change_id" => "add-login",
+               "version" => 1,
+               "state" => "backlog",
+               "title" => "add-login",
+               "approved_version" => nil,
+               "approved" => false,
+               "archived" => false
+             } = data
+
+      refute Map.has_key?(data, "status")
       assert data["change_requests"] == [%{"number" => cr["number"], "state" => "draft"}]
 
       assert Enum.sort_by(data["files"], & &1["path"]) ==
@@ -528,24 +615,32 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeControllerTest do
       assert detail =~ "No stored change unknown in this project"
     end
 
-    test "an older version is read with its own status and the latest status", ctx do
-      ctx.sk_conn
-      |> push_change(ctx, files("add-login", %{"status" => "proposed"}))
-      |> json_response(201)
+    test "an older version is read with its own marks and the change's state", ctx do
+      ctx.sk_conn |> push_change(ctx, valid_files()) |> json_response(201)
 
       ctx.sk_conn
-      |> push_change(ctx, files("add-login", %{"status" => "archived"}))
-      |> json_response(201)
+      |> post_json(changes_path(ctx, "/add-login/state"), %{
+        "to" => "ready_for_agent",
+        "version" => 1
+      })
+      |> json_response(200)
+
+      ctx.sk_conn |> push_change(ctx, valid_files("add-login", "Two.\n")) |> json_response(201)
 
       shown = ctx.sk_conn |> get(changes_path(ctx, "/add-login/versions/1")) |> json_response(200)
       assert_schema(shown, "StoredChangeVersionResponse", ApiSpec.spec())
 
-      assert %{"version" => 1, "status" => "proposed", "latest_status" => "archived"} =
-               shown["data"]
+      assert %{
+               "version" => 1,
+               "approved" => false,
+               "archived" => false,
+               "state" => "ready_for_human"
+             } = shown["data"]
 
-      assert %{"path" => "change.md", "text" => change_md("add-login", %{"status" => "proposed"})} in shown[
-               "data"
-             ]["files"]
+      assert %{
+               "path" => "change.md",
+               "text" => GoodFlows.StoredChangeFixtures.change_md("add-login")
+             } in shown["data"]["files"]
 
       for {path, expected} <- [
             {"/add-login/versions/3", "add-login has no version 3"},
@@ -572,7 +667,9 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeControllerTest do
       public = ctx.pk_conn |> get(changes_path(ctx, "/add-login/versions")) |> json_response(200)
       assert_schema(public, "StoredChangeVersionListResponse", ApiSpec.spec())
       assert [%{"pushed_by" => nil} = version] = public["data"]
-      assert Enum.sort(Map.keys(version)) == ~w(latest pushed_at pushed_by source status version)
+
+      assert Enum.sort(Map.keys(version)) ==
+               ~w(approved archived latest pushed_at pushed_by source valid version)
 
       assert %{"data" => [%{"pushed_by" => %{"user_id" => _}}]} =
                ctx.sk_conn |> get(changes_path(ctx, "/add-login/versions")) |> json_response(200)
@@ -582,7 +679,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeControllerTest do
                  ctx.pk_conn |> get(changes_path(ctx, path)) |> json_response(403),
                path
 
-        assert detail =~ "Public (pk_) keys cannot read a stored change or one of its versions"
+        assert detail =~ "Public (pk_) keys cannot read a stored change, one of its versions"
         assert detail =~ "use a private (sk_) key"
         refute detail =~ "unknown"
       end
@@ -724,7 +821,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeControllerTest do
   describe "delete" do
     test "is refused while a change request links the change", ctx do
       ctx.sk_conn |> push_change(ctx, files()) |> json_response(201)
-      cr = create_cr(ctx.sk_conn, ctx.project.slug, %{"change_id" => "add-login"})
+      cr = create_cr_linked_before!(ctx.sk_conn, ctx.project, "add-login")
       ctx.sk_conn |> post_json(cr_path(ctx.project.slug, cr["number"], "/close"), %{})
 
       refused = ctx.sk_conn |> delete(changes_path(ctx, "/add-login")) |> json_response(409)
@@ -781,8 +878,17 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeControllerTest do
     base = "/api/v1/projects/{project}/changes"
 
     for {path, verb, params, statuses} <- [
-          {base, "post", ~w(project), ~w(200 201 400 401 403 404 406 408 409 413 415 422)},
-          {base, "get", ~w(project limit cursor status), ~w(200 401 403 404 422)},
+          {base, "post", ~w(project), ~w(201 400 401 403 404 406 408 409 413 415 422)},
+          {base <> "/{change_id}/versions", "post", ~w(project change_id),
+           ~w(200 201 202 400 401 403 404 406 408 409 413 415 422 503 507)},
+          {base <> "/{change_id}/state", "post", ~w(project change_id),
+           ~w(200 400 401 403 404 406 408 409 413 415 422)},
+          {base <> "/{change_id}/transitions", "get", ~w(project change_id limit cursor),
+           ~w(200 401 403 404 422)},
+          {base, "get", ~w(project limit cursor state assignee tag priority sort),
+           ~w(200 401 403 404 422)},
+          {base <> "/{change_id}", "patch", ~w(project change_id),
+           ~w(200 400 401 403 404 406 408 413 415 422)},
           {base <> "/{change_id}", "get", ~w(project change_id), ~w(200 401 403 404)},
           {base <> "/{change_id}", "delete", ~w(project change_id), ~w(204 401 403 404 409)},
           {base <> "/{change_id}/versions", "get", ~w(project change_id limit cursor),
@@ -798,12 +904,44 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeControllerTest do
       for status <- statuses,
           do: assert(Map.has_key?(op["responses"], status), "#{verb} #{path} #{status}")
 
-      if verb == "post", do: assert(op["requestBody"]["required"])
+      if verb in ~w(post patch), do: assert(op["requestBody"]["required"])
     end
 
-    assert %{"$ref" => ref} =
-             paths[base]["post"]["responses"]["409"]["content"]["application/json"]["schema"]
+    for path <- [base, base <> "/{change_id}/versions", base <> "/{change_id}/state"] do
+      assert %{"$ref" => ref} =
+               paths[path]["post"]["responses"]["409"]["content"]["application/json"]["schema"]
 
-    assert ref =~ "StoredChangeArchivedResponse"
+      assert ref =~ "StoredChangeConflictResponse"
+    end
+  end
+
+  test "OpenAPI states the move and archive rules change requests drive", %{conn: conn} do
+    doc = conn |> get(~p"/api/v1/openapi") |> json_response(200)
+    base = "/api/v1/projects/{project}/changes/{change_id}"
+    flat = &String.replace(&1, ~r/\s+/, " ")
+    move = doc["paths"][base <> "/state"]["post"]
+    move_text = flat.(move["description"])
+    push_text = flat.(doc["paths"][base <> "/versions"]["post"]["description"])
+    schemas = doc["components"]["schemas"]
+
+    assert move_text =~ "`ready_for_agent` to `in_progress` (the start move)"
+    assert move_text =~ "`in_progress` or `in_review` to `abandoned`"
+    assert move_text =~ "(including `in_review` to `in_review`)"
+    assert move_text =~ "`state_derived` and `transition_not_allowed`; the `200`"
+    assert move_text =~ "records nothing; `change_request_active`; `403`"
+    refute move_text =~ "including any into or out of"
+
+    for code <- ~w(transition_not_allowed state_derived change_request_active version_conflict),
+        do: assert(move["responses"]["409"]["description"] =~ code)
+
+    assert push_text =~ "and in `done` while its latest version is not archived"
+    assert push_text =~ "before `done`, an archived version refuses no push"
+    refute push_text =~ "only in `in_progress` or `in_review`"
+
+    assert flat.(schemas["StoredChangePushRequest"]["description"]) =~
+             "or in `done` while the latest version is not archived"
+
+    assert flat.(schemas["StoredChangeConflictResponse"]["description"]) =~
+             "`change_archived`: the change is `done` and its latest version is archived"
   end
 end

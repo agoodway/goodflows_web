@@ -60,6 +60,67 @@ defmodule GoodFlowsWeb.FallbackController do
     })
   end
 
+  def call(conn, {:error, :has_releases}) do
+    conn
+    |> put_status(:conflict)
+    |> json(%{
+      errors: %{
+        detail:
+          "The project has releases and cannot be deleted; delete them first. A release " <>
+            "that a deployment names cannot be deleted: deployments are kept as history, " <>
+            "so a project with deployments stays"
+      }
+    })
+  end
+
+  def call(conn, {:error, :has_deployments}) do
+    conn
+    |> put_status(:conflict)
+    |> json(%{
+      errors: %{
+        detail:
+          "The project has deployments and cannot be deleted; deployments are kept as " <>
+            "history and cannot be removed, so the project stays"
+      }
+    })
+  end
+
+  def call(conn, {:error, {:deployment_finished, status}}) do
+    conn
+    |> put_status(:conflict)
+    |> json(%{
+      errors: %{
+        detail:
+          "The deployment already finished with status #{status}, which cannot change; " <>
+            "start a new deployment to record another outcome"
+      }
+    })
+  end
+
+  def call(conn, {:error, :release_conflict}) do
+    conn
+    |> put_status(:conflict)
+    |> json(%{
+      errors: %{
+        detail:
+          "A release with a different commit, notes or files is already stored under this " <>
+            "version; send the stored body again, or use a new version"
+      }
+    })
+  end
+
+  def call(conn, {:error, :release_deployed}) do
+    conn
+    |> put_status(:conflict)
+    |> json(%{
+      errors: %{
+        detail:
+          "Deployments name this release, so it cannot be deleted; deployments are kept as " <>
+            "history, so the release stays. Publish a new version instead"
+      }
+    })
+  end
+
   def call(conn, {:error, {:stored_change_archived, change_id}}) do
     conn
     |> put_status(:conflict)
@@ -67,6 +128,175 @@ defmodule GoodFlowsWeb.FallbackController do
       errors: %{
         error: "change_archived",
         detail: "#{change_id} is archived and takes no further pushes; give a new change a new id"
+      }
+    })
+  end
+
+  def call(conn, {:error, {:change_locked, state}}) do
+    conflict(conn, %{
+      error: "change_locked",
+      state: state,
+      detail: "The change is #{state} and takes no ordinary push; " <> locked_detail(state)
+    })
+  end
+
+  def call(conn, {:error, {:archive_not_allowed, state}}) do
+    conflict(conn, %{
+      error: "archive_not_allowed",
+      state: state,
+      detail:
+        "An archive push is accepted only while the change is in_progress, in_review, or " <>
+          "done while its latest version is not archived; this change is #{state}, so " <>
+          archive_refused_detail(state)
+    })
+  end
+
+  def call(conn, {:error, {:version_conflict, latest}}) do
+    {number, files, artifacts} =
+      case latest do
+        nil -> {0, [], []}
+        n when is_integer(n) -> {n, nil, nil}
+        version -> {version.version, version_files(version), version_artifacts(version)}
+      end
+
+    errors =
+      %{
+        error: "version_conflict",
+        latest_version: number,
+        detail: version_conflict_detail(latest, number)
+      }
+      |> then(&if files, do: Map.merge(&1, %{files: files, artifacts: artifacts}), else: &1)
+
+    conflict(conn, errors)
+  end
+
+  def call(conn, {:error, {:change_invalid, validation}}) do
+    conflict(conn, %{
+      error: "change_invalid",
+      detail:
+        "The change's latest version does not validate against the project's specs; fix " <>
+          "the errors listed in validation.errors (#{validation["errors_total"]} in all), " <>
+          "push the change, and try again",
+      validation: validation
+    })
+  end
+
+  def call(conn, {:error, :validation_unfinished}) do
+    conn
+    |> put_status(:service_unavailable)
+    |> put_resp_header("retry-after", "1")
+    |> json(%{
+      errors: %{
+        detail:
+          "Validating the change could not finish; nothing was changed, so retry the request"
+      }
+    })
+  end
+
+  def call(conn, {:error, {:change_exists, change}}) do
+    conflict(conn, %{
+      error: "change_exists",
+      state: change.state,
+      title: change.title,
+      detail:
+        "The project already has a change #{change.change_id}; push to it, or create the " <>
+          "new change with another id"
+    })
+  end
+
+  def call(conn, {:error, {:tag_exists, tag}}) do
+    conflict(conn, %{
+      error: "tag_exists",
+      name: tag.name,
+      color: tag.color,
+      detail:
+        "The project already has a tag with this name, ignoring case; use that tag, or " <>
+          "choose another name"
+    })
+  end
+
+  def call(conn, {:error, :tag_limit}) do
+    conn
+    |> put_status(:unprocessable_entity)
+    |> json(%{
+      errors: %{
+        error: "tag_limit",
+        detail:
+          "The project already holds #{GoodFlows.ChangeTags.max_tags()} tags, the most it " <>
+            "may hold; delete a tag it no longer needs, then create this one"
+      }
+    })
+  end
+
+  def call(conn, {:error, :unknown_assignee}) do
+    unprocessable(conn, %{
+      error: "unknown_assignee",
+      detail:
+        "assignee is not the email of a member of this account; give a member's email, or " <>
+          "null to unassign the change"
+    })
+  end
+
+  def call(conn, {:error, {:unknown_tag, names}}) do
+    unprocessable(conn, %{
+      error: "unknown_tag",
+      names: names,
+      detail:
+        "The project has no tag named #{Enum.join(names, ", ")}; create the tag first, or " <>
+          "fix the name"
+    })
+  end
+
+  def call(conn, {:error, :unknown_neighbor}) do
+    unprocessable(conn, %{
+      error: "unknown_neighbor",
+      detail:
+        "rank must name another change of this project to place this one next to; list the " <>
+          "changes with sort=rank to find one"
+    })
+  end
+
+  def call(conn, {:error, {:transition_not_allowed, from, to}}) do
+    conflict(conn, %{
+      error: "transition_not_allowed",
+      from: from,
+      to: to,
+      detail: transition_detail(from, to)
+    })
+  end
+
+  def call(conn, {:error, {:state_derived, from, to}}) do
+    conflict(conn, %{
+      error: "state_derived",
+      from: from,
+      to: to,
+      detail:
+        "No one moves a change from #{from} to #{to} by hand; in_review and done follow the " <>
+          "change's change requests, so open, ready or merge a change request instead"
+    })
+  end
+
+  def call(conn, {:error, {:change_request_active, change_requests}}) do
+    numbers = Enum.map_join(change_requests, ", ", &"##{&1.number} (#{&1.state})")
+
+    conflict(conn, %{
+      error: "change_request_active",
+      change_requests: change_requests,
+      detail:
+        "Change requests #{numbers} still work on this change; close them, then abandon " <>
+          "the change"
+    })
+  end
+
+  def call(conn, {:error, :approver_forbidden}) do
+    conn
+    |> put_status(:forbidden)
+    |> json(%{
+      errors: %{
+        error: "approver_forbidden",
+        detail:
+          "The project's scenarios.approver does not let this key's member approve this " <>
+            "version; ask a member it allows to move the change to ready_for_agent"
       }
     })
   end
@@ -182,6 +412,38 @@ defmodule GoodFlowsWeb.FallbackController do
     conn
     |> put_status(:conflict)
     |> json(%{errors: Map.merge(%{detail: detail, error: error}, extra)})
+  end
+
+  def call(conn, {:error, {:change_not_found, change_id}}) do
+    conn
+    |> put_status(:not_found)
+    |> json(%{
+      errors: %{
+        error: "change_not_found",
+        detail:
+          "The project has no stored change #{change_id}; create it with POST /changes, push " <>
+            "it and move it to ready_for_agent, then open the change request"
+      }
+    })
+  end
+
+  def call(conn, {:error, {:change_done, change_id}}) do
+    conflict(conn, %{
+      error: "change_done",
+      detail:
+        "#{change_id} is done, which is final, so it takes no new change request; create a " <>
+          "new change with a new id for further work"
+    })
+  end
+
+  def call(conn, {:error, {:change_not_approved, change_id, state}}) do
+    conflict(conn, %{
+      error: "change_not_approved",
+      state: state,
+      detail:
+        "#{change_id} is #{state}, so no one approved it; move it to ready_for_agent with " <>
+          "the version you approve, then try again"
+    })
   end
 
   def call(conn, {:error, :invalid_transition}) do
@@ -379,4 +641,92 @@ defmodule GoodFlowsWeb.FallbackController do
         "and report the resolution under it"
 
   defp resolution_conflict_detail(error), do: conflict_detail(error)
+
+  defp conflict(conn, errors),
+    do: conn |> put_status(:conflict) |> json(%{errors: errors})
+
+  defp unprocessable(conn, errors),
+    do: conn |> put_status(:unprocessable_entity) |> json(%{errors: errors})
+
+  defp transition_detail("done", to),
+    do:
+      "The change is done, which is final, so no one moves it to #{to}; create a new " <>
+        "change with a new id for further work"
+
+  defp transition_detail(from, "in_progress"),
+    do:
+      "A change starts only from ready_for_agent, and this one is #{from}; approve it by " <>
+        "moving it to ready_for_agent, then start it"
+
+  defp transition_detail(from, to) when from in ~w(in_progress in_review),
+    do:
+      "A change in #{from} moves to #{to} only through its change requests; it can only be " <>
+        "abandoned by hand once none of them is draft or open"
+
+  defp transition_detail("ready_for_agent", "ready_for_agent"),
+    do:
+      "The change is already in ready_for_agent and stands approved at its " <>
+        "approved_version; move it back to ready_for_human, then move it to " <>
+        "ready_for_agent naming the version to approve"
+
+  defp transition_detail("backlog", "ready_for_human"),
+    do: "A change with no version cannot move to ready_for_human; push its files first"
+
+  defp transition_detail("abandoned", to),
+    do:
+      "An abandoned change cannot move to #{to}; restore it to backlog first, then move it " <>
+        "from there"
+
+  defp transition_detail(from, to),
+    do:
+      "A change cannot move from #{from} to #{to}; read its state and move it only to a " <>
+        "state its current one allows"
+
+  defp locked_detail("abandoned"), do: "restore it to backlog first, then push"
+
+  defp locked_detail("done"),
+    do: "the change is finished, so create a new change with a new id for further work"
+
+  defp locked_detail(_in_build),
+    do:
+      "only the build's archive push is accepted, and the state follows the change's " <>
+        "change requests"
+
+  defp archive_refused_detail("abandoned"), do: locked_detail("abandoned")
+  defp archive_refused_detail(_before_build), do: "push without archive"
+
+  # A move answers with the latest number only; a push with the version.
+  # Reached only from backlog (to abandoned or ready_for_agent) and from
+  # abandoned (to backlog): leaving version out works for the first and
+  # last, and approving needs a pushed version, which backlog accepts.
+  defp version_conflict_detail(0, _number),
+    do:
+      "The change has no version yet; leave version out, or, to approve it, push its " <>
+        "files to it in backlog first"
+
+  defp version_conflict_detail(latest, number) when is_integer(latest),
+    do:
+      "The latest version is #{number}, not the one named; review version #{number}, " <>
+        "then move the change again naming version #{number}"
+
+  defp version_conflict_detail(_latest, number),
+    do:
+      "The latest version is #{number}, not the one named; read version #{number}, " <>
+        "merge your edit into it and send it again with #{number}"
+
+  defp version_files(version),
+    do: version.files |> Enum.sort() |> Enum.map(fn {path, text} -> %{path: path, text: text} end)
+
+  defp version_artifacts(version) do
+    version.artifacts
+    |> Enum.sort_by(& &1.path)
+    |> Enum.map(fn artifact ->
+      %{
+        path: artifact.path,
+        size: artifact.object.size,
+        content_type: artifact.object.content_type,
+        sha256: artifact.object.sha256
+      }
+    end)
+  end
 end

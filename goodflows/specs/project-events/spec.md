@@ -22,7 +22,7 @@ Gives clients and agents an append-only, per-project feed of change request and 
 - **THEN** the API responds `404`
 
 ### Requirement: Events have a fixed shape
-Each event SHALL have `id` (its cursor), `type`, `number` (the change request number, or null when the event concerns none), `data`, `actor` and `inserted_at`. `actor` SHALL be null for server-made events, and otherwise `user_id`, `key_id` and `channel`: `key_id` and `channel` `cli` for an event caused by an API key; `key_id` null and `channel` `dashboard` for an event caused by a signed-in member in the dashboard; `key_id` null and `channel` `mcp` for an event caused by a member through an MCP client; `channel` `carried` for the `answer_recorded` event of an answer carried to a new head, with the `user_id` and `key_id` of the request that reported that head; and `channel` `change` for the `scenario_set_approved` event of a change approval, with the `user_id` and `key_id` of the membership and key that pushed the change version. `channel` SHALL be the channel of the action that recorded the event, stored with the event when it is recorded, and null for an event recorded without one, including every event recorded before this field existed. An event with a stored `channel` SHALL keep a non-null `actor` after its member or key is deleted, with `user_id` or `key_id` null for what was deleted; an event without one whose member and key are both deleted keeps `actor` null. Webhook deliveries SHALL carry `channel` as part of the event, which they carry exactly as an `sk_` key reads it. `type` MUST be one of the types listed in this requirement's scenarios.
+Each event SHALL have `id` (its cursor), `type`, `number` (the change request number, or null when the event concerns none), `data`, `actor` and `inserted_at`. `actor` SHALL be null for server-made events, and otherwise `user_id`, `key_id` and `channel`: `key_id` and `channel` `cli` for an event caused by an API key; `key_id` null and `channel` `dashboard` for an event caused by a signed-in member in the dashboard; `key_id` null and `channel` `mcp` for an event caused by a member through an MCP client; `channel` `carried` for the `answer_recorded` event of an answer carried to a new head, with the `user_id` and `key_id` of the request that reported that head; and `channel` `change` for the `scenario_set_approved` event of a change approval, with the `user_id` and `key_id` of the membership and key that made the change's approving move. `channel` SHALL be the channel of the action that recorded the event, stored with the event when it is recorded, and null for an event recorded without one, including every event recorded before this field existed. An event with a stored `channel` SHALL keep a non-null `actor` after its member or key is deleted, with `user_id` or `key_id` null for what was deleted; an event without one whose member and key are both deleted keeps `actor` null. Webhook deliveries SHALL carry `channel` as part of the event, which they carry exactly as an `sk_` key reads it. `type` MUST be one of the types listed in this requirement's scenarios.
 
 #### Scenario: Event fields
 - **WHEN** a client reads a `verdict_changed` event for change request 42
@@ -30,10 +30,10 @@ Each event SHALL have `id` (its cursor), `type`, `number` (the change request nu
 
 #### Scenario: Event types
 - **WHEN** a client reads the feed
-- **THEN** each event's `type` is one of `cr_state_changed`, `cr_retargeted`, `cr_parent_changed`, `cr_dependencies_changed`, `verdict_changed`, `scenario_set_uploaded`, `scenario_set_approved`, `scenario_set_rejected`, `answer_recorded`, `answer_withdrawn`, `task_created`, `task_completed`, `policy_version_created`, `lease_acquired`, `lease_renewed`, `lease_expired`, `lease_released`, `merge_resolution_reported`, `defect_recorded`, `workflow_run_stored`, `verify_run_stored`, `change_pushed` and `change_deleted`
+- **THEN** each event's `type` is one of `cr_state_changed`, `cr_retargeted`, `cr_parent_changed`, `cr_dependencies_changed`, `verdict_changed`, `scenario_set_uploaded`, `scenario_set_approved`, `scenario_set_rejected`, `answer_recorded`, `answer_withdrawn`, `task_created`, `task_completed`, `policy_version_created`, `lease_acquired`, `lease_renewed`, `lease_expired`, `lease_released`, `merge_resolution_reported`, `defect_recorded`, `workflow_run_stored`, `verify_run_stored`, `change_created`, `change_pushed`, `change_state_changed`, `change_updated`, `change_deleted`, `release_published`, `deployment_status_changed`, `tag_created`, `tag_updated`, `tag_deleted` and `specs_uploaded`
 
 #### Scenario: Event without a change request
-- **WHEN** a client reads a `policy_version_created` event, a `change_pushed` or `change_deleted` event, or the `defect_recorded` event of an unattributed defect
+- **WHEN** a client reads a `policy_version_created` event, a `change_created`, `change_pushed`, `change_state_changed`, `change_updated`, `change_deleted`, `release_published`, `deployment_status_changed`, `tag_created`, `tag_updated`, `tag_deleted` or `specs_uploaded` event, or the `defect_recorded` event of an unattributed defect
 - **THEN** its `number` is null
 
 #### Scenario: Lease event fields
@@ -138,6 +138,14 @@ The `data` of each event type SHALL hold the fields in this requirement's scenar
 #### Scenario: Resolution reported
 - **WHEN** CR 42 reports a resolution with commit `M` and 3 paths under lease `L1` on `main` at base `B`
 - **THEN** a `merge_resolution_reported` event has `data` `{"lease_id": "L1", "target_branch": "main", "base": "B", "commit": "M", "path_count": 3}`
+
+#### Scenario: Release published
+- **WHEN** release `1.4.0` with commit `c0ffee…` and two files is published
+- **THEN** a `release_published` event has `data` `{"version": "1.4.0", "commit": "c0ffee…", "file_count": 2}`
+
+#### Scenario: Deployment status changed
+- **WHEN** deployment `D` of release `1.4.0` to `production` finishes as `succeeded`
+- **THEN** a `deployment_status_changed` event has `data` with `deployment_id` `D`, `version` `1.4.0`, `environment` `production`, `from` `in_progress` and `to` `succeeded`
 
 ### Requirement: Events commit with the change they describe
 An event SHALL be inserted in the same transaction as the change it describes. A change that rolls back MUST leave no event, and a committed change MUST have its event. Notifying waiting readers MUST happen only after commit.
@@ -355,11 +363,11 @@ The OpenAPI document SHALL list `workflow_run_stored` and `verify_run_stored` am
 - **THEN** the project event types include `workflow_run_stored` and `verify_run_stored`, with the payload fields of each
 
 ### Requirement: Stored change pushes and deletes are recorded in the project feed
-The feed SHALL record `change_pushed` once for each push that stores a new version of a stored change, with `data` `change_id` and `version`, and `change_deleted` once for each successful delete of a stored change, with `data` `change_id`. Each is written in the transaction that stores or deletes, with `number` null, and its `actor` is the pushing or deleting key and its membership. A push identical to the latest version and a refused push or delete MUST record no event.
+The feed SHALL record `change_created` once for each created change, with `data` `change_id` and `title`; `change_pushed` once for each push that stores a new version of a stored change, with `data` `change_id`, `version`, `archived` and `valid`; `change_state_changed` once for each recorded move other than creation, with `data` `change_id`, `from`, `to`, `cause`, `version` (null when the move named none), `change_request_number` and `verdict_state` (both null unless `cause` is `change_request`); and `change_deleted` once for each successful delete of a stored change, with `data` `change_id`. It SHALL record `change_updated` once for each field edit that changes a field, with `data` `change_id` and only the fields that changed, each with its new value: `title`, `assignee` as `user_id` or null, `priority`, `tags` as the list of names, and `rank` as the neighbour sent; and once for each change unassigned because its assignee left the account, with `actor` null. It SHALL record `tag_created` with `data` `name` and `color`, `tag_updated` with `data` `from_name`, `name` and `color`, and `tag_deleted` with `data` `name`, and a tag delete SHALL record no `change_updated` for the changes it touched. It SHALL record `specs_uploaded` once for each upload that changes the project's current specs snapshot, with `data` `commit` and `files`, the number of spec files. Each is written in the transaction that creates, stores, moves, edits, deletes or uploads, with `number` null, and its `actor` is the acting key and its membership, or null for a move whose `cause` is `change_request`. A push identical to the latest version, a move to the state the change is already in, a field edit that changes nothing, and a refused create, push, move, edit, delete or upload MUST record no event.
 
 #### Scenario: Push stores a version
 - **WHEN** a client pushes change `add-login` and version 1 is stored
-- **THEN** the feed gains one `change_pushed` event with `number` null and `data` `{"change_id": "add-login", "version": 1}`
+- **THEN** the feed gains one `change_pushed` event with `number` null and `data` `{"change_id": "add-login", "version": 1, "archived": false, "valid": true}`
 
 #### Scenario: Identical push
 - **WHEN** a client pushes the files of `add-login`'s latest version again
@@ -370,11 +378,11 @@ The feed SHALL record `change_pushed` once for each push that stores a new versi
 - **THEN** the feed gains one `change_deleted` event with `number` null and `data` `{"change_id": "add-logout"}`
 
 ### Requirement: Stored change events are in the OpenAPI document
-The OpenAPI document SHALL list `change_pushed` and `change_deleted` among the feed's event types, with the payload fields of each.
+The OpenAPI document SHALL list `change_created`, `change_pushed`, `change_state_changed`, `change_updated`, `change_deleted`, `tag_created`, `tag_updated`, `tag_deleted` and `specs_uploaded` among the feed's event types, with the payload fields of each.
 
 #### Scenario: OpenAPI lists stored change events
 - **WHEN** a client reads the OpenAPI document
-- **THEN** the project event types include `change_pushed` and `change_deleted`, with the payload fields of each
+- **THEN** the project event types include `change_created`, `change_pushed`, `change_state_changed`, `change_updated`, `change_deleted`, `tag_created`, `tag_updated`, `tag_deleted` and `specs_uploaded`, with the payload fields of each
 
 ### Requirement: The feed filters by change request
 `GET /api/v1/projects/:project/events` SHALL accept an optional `change_request`, a change request number of the project, and then return only events whose `number` is that change request, with `after`, `limit`, `wait` and the retention `410` behaving as they do without it. A value that is not a positive integer, or names no change request of the project, MUST return `422` on `change_request`.
@@ -394,3 +402,6 @@ A `scenario_set_approved` event that does not record a change approval MUST NOT 
 
 ### Requirement: Resolution reports are recorded in the project feed
 The feed SHALL record `merge_resolution_reported` in the transaction that stores a new or changed resolution. Its top-level `number` is the lease's change request and its `actor` the reporting request.
+
+### Requirement: Release and deployment events are recorded in the project feed
+The feed SHALL record `release_published` once when a release becomes `published`, with `data` `version`, `commit` and `file_count`, and `deployment_status_changed` once when a deployment starts and once when it finishes, with `data` `deployment_id`, `version`, `environment`, `from` (null when it starts) and `to`. Each is written in the transaction that makes the change, with `number` null, and its `actor` is the key and its membership. The OpenAPI document SHALL list both types with their payload fields.

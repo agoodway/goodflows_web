@@ -46,6 +46,17 @@ defmodule GoodFlowsWeb.Design.ContrastTest do
         assert_contrast(unquote(theme), unquote(Macro.escape(fg)), unquote(Macro.escape(bg)), 3.0)
       end
     end
+
+    for color <- ~w(gray red orange yellow green teal blue purple pink) do
+      test "#{theme}: a #{color} change tag meets 4.5:1" do
+        assert_contrast(
+          unquote(theme),
+          {:tag_text, unquote(color)},
+          {:tag_fill, unquote(color)},
+          4.5
+        )
+      end
+    end
   end
 
   defp assert_contrast(theme, fg, bg, minimum) do
@@ -108,7 +119,43 @@ defmodule GoodFlowsWeb.Design.ContrastTest do
     over(resolve(tone, tokens), resolve(surface, tokens), percent / 100)
   end
 
+  # A change tag: its text is `--tag-tone` mixed with the body text, its
+  # fill `--tag-tone` at a low opacity over base-100.
+  defp resolve({:tag_text, color}, tokens) do
+    share =
+      content_share(~r/\.change-tag \{.*?color: color-mix\(in oklch, var\(--tag-tone\) (\d+)%/s)
+
+    to_rgb(mix(tag_tone(color), tokens["base-content"], share))
+  end
+
+  defp resolve({:tag_fill, color}, tokens) do
+    share =
+      content_share(
+        ~r/\.change-tag \{.*?background: color-mix\(in oklch, var\(--tag-tone\) (\d+)%/s
+      )
+
+    over(to_rgb(tag_tone(color)), resolve("base-100", tokens), share)
+  end
+
   defp resolve(token, tokens) when is_binary(token), do: to_rgb(Map.fetch!(tokens, token))
+
+  defp tag_tone(color) do
+    [_, l] = Regex.run(~r/\.change-tag \{.*?--tag-l: ([\d.]+)%;/s, @css)
+
+    [_, h, c] =
+      Regex.run(~r/\.change-tag \{.*?--tag-hue: ([\d.]+);\s*--tag-chroma: ([\d.]+);/s, @css)
+
+    {h, c} =
+      case Regex.run(
+             ~r/\.change-tag\[data-color="#{color}"\] \{ --tag-hue: ([\d.]+); --tag-chroma: ([\d.]+); \}/,
+             @css
+           ) do
+        [_, h, c] -> {h, c}
+        nil -> {h, c}
+      end
+
+    {to_float(l) / 100, to_float(c), to_float(h)}
+  end
 
   defp oklch(:muted, tokens) do
     share =

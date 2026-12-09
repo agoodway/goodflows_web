@@ -128,17 +128,185 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
     {"/api/v1/projects/{project}/calibration", "get"},
     {"/api/v1/projects/{project}/changes", "get"},
     {"/api/v1/projects/{project}/changes", "post"},
+    {"/api/v1/projects/{project}/changes/validate", "post"},
     {"/api/v1/projects/{project}/changes/{change_id}", "get"},
     {"/api/v1/projects/{project}/changes/{change_id}", "delete"},
+    {"/api/v1/projects/{project}/changes/{change_id}", "patch"},
     {"/api/v1/projects/{project}/changes/{change_id}/versions", "get"},
+    {"/api/v1/projects/{project}/changes/{change_id}/versions", "post"},
+    {"/api/v1/projects/{project}/changes/{change_id}/state", "post"},
+    {"/api/v1/projects/{project}/changes/{change_id}/transitions", "get"},
     {"/api/v1/projects/{project}/changes/{change_id}/versions/{n}", "get"},
     {"/api/v1/projects/{project}/changes/{change_id}/versions/{n}/artifacts/{path}", "get"},
     {"/api/v1/projects/{project}/changes/pushes/{push_id}/commit", "post"},
+    {"/api/v1/projects/{project}/tags", "get"},
+    {"/api/v1/projects/{project}/tags", "post"},
+    {"/api/v1/projects/{project}/tags/{name}", "patch"},
+    {"/api/v1/projects/{project}/tags/{name}", "delete"},
     {"/api/v1/projects/{project}/webhooks", "get"},
     {"/api/v1/projects/{project}/webhooks", "post"},
     {"/api/v1/projects/{project}/webhooks/{id}", "delete"},
-    {"/api/v1/projects/{project}/webhooks/{id}/rotate_secret", "post"}
+    {"/api/v1/projects/{project}/webhooks/{id}/rotate_secret", "post"},
+    {"/api/v1/projects/{project}/releases", "get"},
+    {"/api/v1/projects/{project}/releases", "post"},
+    {"/api/v1/projects/{project}/releases/{version}", "get"},
+    {"/api/v1/projects/{project}/releases/{version}", "delete"},
+    {"/api/v1/projects/{project}/releases/{version}/publish", "post"},
+    {"/api/v1/projects/{project}/releases/{version}/files/{name}", "get"},
+    {"/api/v1/projects/{project}/deployments", "get"},
+    {"/api/v1/projects/{project}/deployments", "post"},
+    {"/api/v1/projects/{project}/deployments/{id}/status", "post"},
+    {"/api/v1/projects/{project}/environments", "get"},
+    {"/api/v1/projects/{project}/specs", "get"},
+    {"/api/v1/projects/{project}/specs", "put"}
   ]
+
+  test "documents every release route with its parameters, body and responses", %{conn: conn} do
+    doc = conn |> get(~p"/api/v1/openapi") |> json_response(200)
+    base = "/api/v1/projects/{project}/releases"
+
+    expected = [
+      {base, "get", ~w(project limit cursor commit status), ~w(200 401 403 404 406 422)},
+      {base, "post", ~w(project), ~w(200 201 400 401 403 404 406 409 413 415 422 503)},
+      {base <> "/{version}", "get", ~w(project version), ~w(200 401 403 404 406 422)},
+      {base <> "/{version}", "delete", ~w(project version), ~w(204 401 403 404 406 409 422)},
+      {base <> "/{version}/publish", "post", ~w(project version),
+       ~w(200 401 403 404 406 422 503)},
+      {base <> "/{version}/files/{name}", "get", ~w(project version name),
+       ~w(302 401 403 404 406 422)}
+    ]
+
+    for {path, verb, params, codes} <- expected do
+      op = doc["paths"][path][verb]
+      assert op, "#{verb} #{path} is not documented"
+      assert Enum.sort(Enum.map(op["parameters"], & &1["name"])) == Enum.sort(params), path
+      assert Enum.sort(Map.keys(op["responses"])) == Enum.sort(codes), "#{verb} #{path}"
+    end
+
+    assert doc["paths"][base]["post"]["requestBody"]["content"]["application/json"]["schema"][
+             "$ref"
+           ] =~ "ReleaseRequest"
+
+    schemas = doc["components"]["schemas"]
+    assert Enum.sort(schemas["ReleaseRequest"]["required"]) == ~w(commit version)
+    assert schemas["ReleaseRequest"]["properties"]["files"]["maxItems"] == 100
+    assert schemas["ReleaseFile"]["properties"]["size"]["maximum"] == 5_368_709_120
+    assert "release_published" in schemas["ProjectEvent"]["properties"]["type"]["enum"]
+
+    assert schemas["ProjectEvent"]["description"] =~
+             "`release_published`: `version`, `commit`, `file_count`"
+  end
+
+  test "documents every tag route with its parameters, body and responses", %{conn: conn} do
+    doc = conn |> get(~p"/api/v1/openapi") |> json_response(200)
+    base = "/api/v1/projects/{project}/tags"
+
+    expected = [
+      {base, "get", ~w(project), ~w(200 401 403 404 406 422)},
+      {base, "post", ~w(project), ~w(201 400 401 403 404 406 408 409 413 415 422)},
+      {base <> "/{name}", "patch", ~w(project name),
+       ~w(200 400 401 403 404 406 408 409 413 415 422)},
+      {base <> "/{name}", "delete", ~w(project name), ~w(204 401 403 404 406 422)}
+    ]
+
+    for {path, verb, params, codes} <- expected do
+      op = doc["paths"][path][verb]
+      assert op, "#{verb} #{path} is not documented"
+      assert Enum.sort(Enum.map(op["parameters"], & &1["name"])) == Enum.sort(params), path
+      assert Enum.sort(Map.keys(op["responses"])) == Enum.sort(codes), "#{verb} #{path}"
+    end
+
+    body = fn verb, path ->
+      doc["paths"][path][verb]["requestBody"]["content"]["application/json"]["schema"]["$ref"]
+    end
+
+    assert body.("post", base) =~ "ChangeTagCreateRequest"
+    assert body.("patch", base <> "/{name}") =~ "ChangeTagUpdateRequest"
+
+    schemas = doc["components"]["schemas"]
+    assert schemas["ChangeTagCreateRequest"]["required"] == ["name"]
+
+    assert schemas["ChangeTagColor"]["enum"] ==
+             ~w(gray red orange yellow green teal blue purple pink)
+
+    assert schemas["ChangeTagConflictResponse"]["properties"]["errors"]["properties"]["error"][
+             "enum"
+           ] == ["tag_exists"]
+
+    assert schemas["ChangeTagLimitResponse"]["properties"]["errors"]["properties"]["error"][
+             "enum"
+           ] == ["tag_limit"]
+  end
+
+  test "documents every deployment and environment route", %{conn: conn} do
+    doc = conn |> get(~p"/api/v1/openapi") |> json_response(200)
+    base = "/api/v1/projects/{project}"
+
+    expected = [
+      {base <> "/deployments", "get", ~w(project limit cursor environment version status),
+       ~w(200 401 403 404 406 422)},
+      {base <> "/deployments", "post", ~w(project), ~w(201 400 401 403 404 406 413 415 422)},
+      {base <> "/deployments/{id}/status", "post", ~w(project id),
+       ~w(200 400 401 403 404 406 409 413 415 422)},
+      {base <> "/environments", "get", ~w(project), ~w(200 401 403 404 406 422)}
+    ]
+
+    for {path, verb, params, codes} <- expected do
+      op = doc["paths"][path][verb]
+      assert op, "#{verb} #{path} is not documented"
+      assert Enum.sort(Enum.map(op["parameters"], & &1["name"])) == Enum.sort(params), path
+      assert Enum.sort(Map.keys(op["responses"])) == Enum.sort(codes), "#{verb} #{path}"
+    end
+
+    body = fn path -> doc["paths"][path]["post"]["requestBody"]["content"]["application/json"] end
+    assert body.(base <> "/deployments")["schema"]["$ref"] =~ "DeploymentRequest"
+
+    assert body.(base <> "/deployments/{id}/status")["schema"]["$ref"] =~
+             "DeploymentStatusRequest"
+
+    schemas = doc["components"]["schemas"]
+    assert Enum.sort(schemas["DeploymentRequest"]["required"]) == ~w(environment version)
+
+    assert schemas["DeploymentStatusRequest"]["properties"]["status"]["enum"] ==
+             ~w(succeeded failed)
+
+    assert Enum.sort(schemas["Deployment"]["required"]) ==
+             ~w(environment finished_at id started_at status url version)
+
+    assert "deployment_status_changed" in schemas["ProjectEvent"]["properties"]["type"]["enum"]
+
+    assert schemas["ProjectEvent"]["description"] =~
+             "`deployment_status_changed`: `deployment_id`, `version`, `environment`, `from`, `to`"
+  end
+
+  test "documents the specs snapshot routes and the specs_uploaded event", %{conn: conn} do
+    doc = conn |> get(~p"/api/v1/openapi") |> json_response(200)
+    path = "/api/v1/projects/{project}/specs"
+
+    assert Enum.sort(Map.keys(doc["paths"][path]["get"]["responses"])) ==
+             ~w(200 401 403 404 406 422)
+
+    put = doc["paths"][path]["put"]
+
+    assert Enum.sort(Map.keys(put["responses"])) ==
+             ~w(200 201 400 401 403 404 406 408 413 415 422)
+
+    assert put["requestBody"]["content"]["application/json"]["schema"]["$ref"] =~
+             "SpecsSnapshotRequest"
+
+    schemas = doc["components"]["schemas"]
+    assert Enum.sort(schemas["SpecsSnapshotRequest"]["required"]) == ~w(archived commit files)
+    assert schemas["SpecsSnapshotRequest"]["additionalProperties"] == false
+
+    assert Enum.sort(schemas["SpecsSnapshotResponse"]["properties"]["data"]["required"]) ==
+             ~w(archived commit file_count files uploaded_at)
+
+    assert Enum.sort(schemas["SpecsSnapshotUploadResponse"]["properties"]["data"]["required"]) ==
+             ~w(commit file_count unchanged uploaded_at)
+
+    assert "specs_uploaded" in schemas["ProjectEvent"]["properties"]["type"]["enum"]
+    assert schemas["ProjectEvent"]["description"] =~ "`specs_uploaded`: `commit`, `files`"
+  end
 
   test "documents the project slug rule on every project path parameter", %{conn: conn} do
     paths = conn |> get(~p"/api/v1/openapi") |> json_response(200) |> Map.fetch!("paths")
@@ -630,7 +798,7 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
 
     @statuses [
       {@cr, "get", ~w(200 401 403 404 406 422)},
-      {@cr, "post", ~w(201 400 401 403 404 406 413 415 422)},
+      {@cr, "post", ~w(201 400 401 403 404 406 409 413 415 422)},
       {@cr <> "/{number}", "get", ~w(200 401 403 404 406 422)},
       {@cr <> "/{number}/ready", "post", ~w(200 401 403 404 406 409 415 422)},
       {@cr <> "/{number}/draft", "post", ~w(200 401 403 404 406 409 415 422)},

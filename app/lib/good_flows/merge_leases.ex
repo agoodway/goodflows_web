@@ -65,6 +65,7 @@ defmodule GoodFlows.MergeLeases do
   alias GoodFlows.Review
   alias GoodFlows.ReviewPolicies
   alias GoodFlows.ReviewPolicies.Document
+  alias GoodFlows.StoredChanges.Follow
 
   @typedoc "A `409` with its `error` value and extra fields."
   @type conflict :: {:coded_conflict, String.t(), map()}
@@ -90,7 +91,7 @@ defmodule GoodFlows.MergeLeases do
   defp acquire_slot(change_request, api_key, attrs, attempts) do
     fresh = Repo.get!(ChangeRequest, change_request.id)
 
-    case Repo.transaction(fn -> acquire_locked(fresh, api_key, attrs) end) do
+    case Follow.transaction(fn -> acquire_locked(fresh, api_key, attrs) end) do
       {:ok, {status, lease}} ->
         {:ok, status, lease}
 
@@ -627,8 +628,17 @@ defmodule GoodFlows.MergeLeases do
   # In `number` order, the order of every multi-row change request lock:
   # a parent's number is lower than its child's, so it is parent-first.
   defp lock_change_requests(ids) do
-    Repo.all(from c in ChangeRequest, where: c.id in ^ids, order_by: c.number, lock: "FOR UPDATE")
-    |> Map.new(&{&1.id, &1})
+    locked =
+      Repo.all(
+        from c in ChangeRequest, where: c.id in ^ids, order_by: c.number, lock: "FOR UPDATE"
+      )
+
+    case locked do
+      [] -> :ok
+      [first | _] -> Follow.lock(first.project_id, locked)
+    end
+
+    Map.new(locked, &{&1.id, &1})
   end
 
   defp lock_slot(project_id, branch) do

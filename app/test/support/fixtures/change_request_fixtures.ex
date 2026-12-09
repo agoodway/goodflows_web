@@ -149,9 +149,66 @@ defmodule GoodFlows.ChangeRequestFixtures do
   def cr_path(slug, number, suffix \\ ""),
     do: "/api/v1/projects/#{slug}/change-requests/#{number}#{suffix}"
 
-  @doc "Creates a change request through the API and returns its `data`."
+  @doc """
+  Creates a change request through the API and returns its `data`. A
+  `change_id` the project has no stored change for is first stored and
+  approved (`approve_change!/3`), as a change request opens only for an
+  approved change.
+  """
   def create_cr(conn, slug, attrs \\ %{}) do
+    if id = attrs["change_id"], do: approve_change!(conn, slug, id)
     body = Map.merge(%{"title" => "Add login", "source_branch" => "feat/login"}, attrs)
     conn |> post_json(crs_path(slug), body) |> json_response(201) |> Map.fetch!("data")
+  end
+
+  @doc """
+  Opens a change request in `project` through `conn` and sets its
+  `change_id` to `change_id` directly, as a change request opened before
+  changes had to be stored and approved could link any id. Returns its
+  `data` with that `change_id`.
+  """
+  def create_cr_linked_before!(conn, project, change_id, attrs \\ %{}) do
+    cr = create_cr(conn, project.slug, attrs)
+
+    GoodFlows.ChangeRequests.ChangeRequest
+    |> GoodFlows.Repo.get_by!(project_id: project.id, number: cr["number"])
+    |> Ecto.Changeset.change(change_id: change_id)
+    |> GoodFlows.Repo.update!()
+
+    Map.put(cr, "change_id", change_id)
+  end
+
+  @doc """
+  Creates the stored change `id` in project `slug` through the API, pushes
+  version 1 with a `change.md` and a `qa-scenarios.md`, and moves it to
+  `ready_for_agent` with that version. Does nothing when the project
+  already has the change. The project's approver policy must let `conn`'s
+  key approve.
+  """
+  def approve_change!(conn, slug, id) do
+    changes = "/api/v1/projects/#{slug}/changes"
+
+    if conn |> post_json(changes, %{"id" => id, "title" => id}) |> Map.fetch!(:status) == 201 do
+      files = %{
+        "change.md" => GoodFlows.StoredChangeFixtures.change_md(id),
+        "qa-scenarios.md" => GoodFlows.StoredChangeFixtures.qa_md(id)
+      }
+
+      source = %{"commit" => nil, "branch" => nil, "dirty" => false}
+
+      conn
+      |> post_json("#{changes}/#{id}/versions", %{
+        "files" => files,
+        "source" => source,
+        "base_version" => 0
+      })
+      |> json_response(201)
+
+      conn
+      |> post_json("#{changes}/#{id}/state", %{"to" => "ready_for_agent", "version" => 1})
+      |> json_response(200)
+    end
+
+    :ok
   end
 end

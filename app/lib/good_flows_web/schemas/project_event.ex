@@ -18,9 +18,10 @@ defmodule GoodFlowsWeb.Schemas.ProjectEvent do
       reasons, scenarios, coverage, counted runs or review counts), so `from` may equal `to`
     - `scenario_set_uploaded`: `source`, `digest`, `version`
     - `scenario_set_approved`: `source`, `digest` (`source` `diff` when `diff_set_weakened`
-      answers accept a diff digest); a change approval (an intent upload whose bytes an
-      approved or archived change version holds) adds `via` `change`, `change_id`,
-      `change_version`, and every other approval carries none of the three
+      answers accept a diff digest); a change approval (an intent upload whose bytes equal
+      the `qa-scenarios.md` the change's approving move approved) adds
+      `via` `change`, `change_id`, `change_version`, and every other approval carries none
+      of the three
     - `scenario_set_rejected`: `source`, `digest`, `note`
     - `answer_recorded`: `item_id`, `kind`, `head`, `answer`, `option`, `note`,
       `carried_from_head` (null unless the answer carried from that head because both
@@ -48,17 +49,43 @@ defmodule GoodFlowsWeb.Schemas.ProjectEvent do
       `open` change request whose head is the run's commit)
     - `verify_run_stored`: `run_id`, `commit`, `source`, `digest` (one per `draft` or `open`
       change request with a set version on the run's digest, when the run becomes `final`)
-    - `change_pushed`: `change_id`, `version` (a push that stored a new version of a stored
-      change; `number` is null)
+    - `change_created`: `change_id`, `title` (a stored change was created; `number` is null)
+    - `change_pushed`: `change_id`, `version`, `archived`, `valid` (a push that stored a new
+      version of a stored change, `archived` true for an archive push, `valid` the stored
+      version's validation result; `number` is null)
+    - `change_state_changed`: `change_id`, `from`, `to`, `cause` (`person`, `push` or
+      `change_request`), `version` (the version the move named, or null),
+      `change_request_number` and `verdict_state` (the change request that made a
+      `change_request` move and its verdict state after the action, else null) (a recorded
+      move of a stored change other than its creation; `number` is null, and `actor` is null
+      for a `change_request` move)
+    - `change_updated`: `change_id` and only the fields the edit changed, each with its new
+      value, from `title`, `assignee` (the member's `user_id`, or null when unassigned),
+      `priority`, `tags` (the change's tag names) and `rank` (the neighbour as sent,
+      `{"before": <id>}` or `{"after": <id>}`). A member leaving the account unassigns their
+      changes with one event each holding `assignee` null and `actor` null; `number` is null
     - `change_deleted`: `change_id` (a stored change and every version deleted; `number` is null)
+    - `tag_created`: `name`, `color` (`number` is null)
+    - `tag_updated`: `from_name`, `name`, `color` (the tag's name before the edit, and its name
+      and color after; `number` is null)
+    - `tag_deleted`: `name` (the tag was removed from every change, with no `change_updated`
+      for them; `number` is null)
+    - `release_published`: `version`, `commit`, `file_count` (a draft release was published;
+      `number` is null)
+    - `deployment_status_changed`: `deployment_id`, `version`, `environment`, `from`, `to` (a
+      deployment started, with `from` null and `to` `in_progress`, or finished, with `from`
+      `in_progress` and `to` `succeeded` or `failed`; `number` is null)
+    - `specs_uploaded`: `commit`, `files` (an upload that changed the project's current specs
+      snapshot; `files` is the number of spec files; `number` is null)
 
     `actor` is null for server-made events. Otherwise it has `user_id`, `key_id` and
     `channel`, the channel of the action that recorded the event: `cli` with the API key's
     `key_id`; `dashboard` (a signed-in member in the dashboard) or `mcp` (a member through an
     MCP client) with `key_id` null; `carried` for the `answer_recorded` event of an answer
     carried to a new head, with the key that reported that head; `change` for the
-    `scenario_set_approved` event of a change approval, with the member and key that pushed
-    the change version (the `scenario_set_uploaded` event of that upload keeps the uploader).
+    `scenario_set_approved` event of a change approval, with the member and key that made the
+    change's approving move into `ready_for_agent`, not the pusher of the version (the
+    `scenario_set_uploaded` event of that upload keeps the uploader).
     New channel values may be added; accept unknown ones. `channel` is null for events
     recorded before it was stored; treat a missing `channel` like null. After the member or key
     is deleted, `user_id` or `key_id` is null; an event without a `channel` whose member and key
@@ -78,7 +105,8 @@ defmodule GoodFlowsWeb.Schemas.ProjectEvent do
           answer_withdrawn
           task_created task_completed policy_version_created lease_acquired lease_renewed
           lease_expired lease_released merge_resolution_reported defect_recorded workflow_run_stored verify_run_stored
-          change_pushed change_deleted)
+          change_created change_pushed change_state_changed change_updated change_deleted release_published
+          deployment_status_changed specs_uploaded tag_created tag_updated tag_deleted)
       },
       number: %Schema{type: :integer, nullable: true, description: "Change request number"},
       data: %Schema{type: :object},

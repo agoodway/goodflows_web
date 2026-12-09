@@ -617,6 +617,38 @@
     letter-spacing: 0;
   }
 
+  /* A change's tag in its color. The hue comes from the tag's color name;
+     the text and fill are mixed from that hue and the theme's own text and
+     surface, so the name stays readable in both themes. */
+  .change-tag {
+    --tag-hue: 270;
+    --tag-chroma: 0.02;
+    --tag-tone: oklch(var(--tag-l) var(--tag-chroma) var(--tag-hue));
+    --tag-l: 55%;
+    display: inline-flex;
+    align-items: center;
+    max-width: 100%;
+    padding: 0.1875rem 0.5rem;
+    border: 1px solid color-mix(in oklch, var(--tag-tone) 35%, transparent);
+    border-radius: 0.125rem;
+    background: color-mix(in oklch, var(--tag-tone) 14%, transparent);
+    color: color-mix(in oklch, var(--tag-tone) 55%, var(--color-base-content));
+    font-family: var(--font-mono);
+    font-size: 0.6875rem;
+    font-weight: 500;
+    letter-spacing: 0;
+    overflow-wrap: break-word;
+  }
+
+  .change-tag[data-color="red"] { --tag-hue: 25; --tag-chroma: 0.2; }
+  .change-tag[data-color="orange"] { --tag-hue: 50; --tag-chroma: 0.17; }
+  .change-tag[data-color="yellow"] { --tag-hue: 90; --tag-chroma: 0.15; }
+  .change-tag[data-color="green"] { --tag-hue: 145; --tag-chroma: 0.17; }
+  .change-tag[data-color="teal"] { --tag-hue: 190; --tag-chroma: 0.12; }
+  .change-tag[data-color="blue"] { --tag-hue: 250; --tag-chroma: 0.17; }
+  .change-tag[data-color="purple"] { --tag-hue: 300; --tag-chroma: 0.18; }
+  .change-tag[data-color="pink"] { --tag-hue: 350; --tag-chroma: 0.17; }
+
   /* ---- Sections ---- */
 
   .section-card {

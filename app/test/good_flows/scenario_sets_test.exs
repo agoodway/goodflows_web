@@ -21,6 +21,8 @@ defmodule GoodFlows.ScenarioSetsTest do
     {member_key, _} = api_key_fixture(member, %{type: :private})
     project = project_fixture(account)
 
+    GoodFlows.StoredChangeFixtures.approved_change!(project, key, "add-export")
+
     {:ok, cr} =
       ChangeRequests.create(account, project, key, %{
         "title" => "Export",

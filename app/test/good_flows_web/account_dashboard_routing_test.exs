@@ -14,7 +14,6 @@ defmodule GoodFlowsWeb.AccountDashboardRoutingTest do
   alias GoodFlows.ChangeRequests
   alias GoodFlows.Repo
   alias GoodFlows.ScenarioSets
-  alias GoodFlows.StoredChanges
   alias GoodFlows.VerifyRuns
   alias GoodFlows.WorkflowRuns
   alias GoodFlowsWeb.UserAuth
@@ -188,6 +187,8 @@ defmodule GoodFlowsWeb.AccountDashboardRoutingTest do
 
   describe "verify-run artifact download" do
     setup ctx do
+      GoodFlows.StoredChangeFixtures.approved_change!(ctx.project, ctx.key, "add-export")
+
       {:ok, cr} =
         ChangeRequests.create(ctx.acme, ctx.project, ctx.key, %{
           "title" => "Export",
@@ -230,13 +231,7 @@ defmodule GoodFlowsWeb.AccountDashboardRoutingTest do
 
   describe "links to account pages carry the slug" do
     setup ctx do
-      change_md = "---\nformat: goodflows-change/1\nid: add-export\nstatus: proposed\n---\n"
-
-      {:ok, :created, _version, _replaced} =
-        StoredChanges.push(ctx.project, ctx.key, %{
-          "files" => %{"change.md" => change_md},
-          "source" => %{"commit" => nil, "branch" => nil, "dirty" => false}
-        })
+      GoodFlows.StoredChangeFixtures.approved_change!(ctx.project, ctx.key, "add-export")
 
       {:ok, cr} =
         ChangeRequests.create(ctx.acme, ctx.project, ctx.key, %{

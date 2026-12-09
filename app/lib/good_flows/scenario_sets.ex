@@ -11,8 +11,8 @@ defmodule GoodFlows.ScenarioSets do
   `change_id`. `decide/5` records an `approve` or `reject` decision on the
   current intent digest, under the policy's `scenarios.approver`. An
   intent upload with `"approval": "change"` records an approval with
-  channel `change` when a stored `approved` or `archived` version of the
-  linked change holds the same `qa-scenarios.md` bytes
+  channel `change`, credited to the approving move, when the version that
+  approves the linked stored change holds the same `qa-scenarios.md` bytes
   (`change_approval/3`). A digest
   is approved when its latest decision is `approve` (`approved_digests/1`),
   so the approval follows the bytes, not the head.
@@ -39,6 +39,8 @@ defmodule GoodFlows.ScenarioSets do
   alias GoodFlows.Review
   alias GoodFlows.ReviewPolicies
   alias GoodFlows.ScenarioSets.{Decision, Document, Version}
+  alias GoodFlows.StoredChanges.Change, as: StoredChange
+  alias GoodFlows.StoredChanges.Transition
   alias GoodFlows.StoredChanges.Version, as: ChangeVersion
   alias GoodFlows.TestReports.Shape
 
@@ -174,18 +176,20 @@ defmodule GoodFlows.ScenarioSets do
   `t:change_approval/0` and whether a decision row was added.
 
   Checked in order: the digest's latest decision is `reject`
-  (`:digest_rejected`); no version of the stored change named by the
-  change request's `change_id` is `approved` or `archived`, or there is no
-  such stored change (`:no_approved_change_version`); none of those holds
-  `qa-scenarios.md` equal to `content` byte for byte (`:content_differs`).
-  The newest matching version counts, whatever the status of later ones.
-  When the digest's latest decision is a change approval linked to that
-  version, it stands: recorded, with nothing new and no approver check.
-  Otherwise the version's pushing membership must still exist, its key
-  must be active and unexpired, and the current `scenarios.approver`
-  must allow the membership (`:approver_forbidden`). Then an `approve`
-  decision with channel `change`, the pusher's membership and key and
-  the version's `change_id` and `change_version` is recorded.
+  (`:digest_rejected`); it is a change approval of the change request's
+  linked change, which stands: recorded, with nothing new and no further
+  check. Then the version that approves the stored change named by the
+  change request's `change_id`: its `approved_version`, else its archived
+  version with the newest approving move (a move into `ready_for_agent`)
+  recorded before the archive push. None, or no stored change, is
+  `:no_approved_change_version`; a `qa-scenarios.md` not equal to
+  `content` byte for byte is `:content_differs`. The approving move's
+  membership must still exist, its key must be active and unexpired, and
+  the current `scenarios.approver` must allow the membership, where
+  `other_member` compares it with the membership that pushed the version
+  the move named (`:approver_forbidden`). Then an `approve` decision with
+  channel `change`, the mover's membership and key, and the change id and
+  approving version is recorded. Nothing here changes the change's state.
   """
   @spec change_approval(ChangeRequest.t(), String.t(), String.t()) ::
           {change_approval(), boolean()}
@@ -193,9 +197,10 @@ defmodule GoodFlows.ScenarioSets do
     latest = latest_decision(change_request.id, digest)
 
     with :ok <- check_not_rejected(latest),
-         {:ok, version} <- matching_change_version(change_request, content),
-         :new <- standing_change_approval(latest, change_request, version),
-         {:ok, actor} <- change_actor(change_request, version) do
+         :new <- standing_change_approval(latest, change_request),
+         {:ok, version, move} <- approving_change_version(change_request),
+         :ok <- check_change_bytes(version, content),
+         {:ok, actor} <- change_actor(change_request, move) do
       {:created, _decision} =
         record_decision(change_request, actor, %{
           decision: "approve",
@@ -215,56 +220,96 @@ defmodule GoodFlows.ScenarioSets do
   defp check_not_rejected(%Decision{decision: "reject"}), do: {:error, :digest_rejected}
   defp check_not_rejected(_latest), do: :ok
 
-  defp matching_change_version(%ChangeRequest{} = change_request, content) do
-    approved =
-      from v in ChangeVersion,
-        join: c in assoc(v, :stored_change),
-        where: c.project_id == ^change_request.project_id,
-        where: c.change_id == ^change_request.change_id,
-        where: v.status in ["approved", "archived"]
-
-    cond do
-      not Repo.exists?(approved) ->
-        {:error, :no_approved_change_version}
-
-      version =
-          Repo.one(
-            from v in approved,
-              where: fragment("? ->> 'qa-scenarios.md'", v.files) == ^content,
-              order_by: [desc: v.version],
-              limit: 1,
-              select: struct(v, [:id, :version, :account_user_id, :api_key_id])
-          ) ->
-        {:ok, version}
-
-      true ->
-        {:error, :content_differs}
-    end
-  end
-
-  defp standing_change_approval(latest, change_request, version) do
+  defp standing_change_approval(latest, change_request) do
     if change_approval?(latest) and latest.decision == "approve" and
-         latest.change_id == change_request.change_id and
-         latest.change_version == version.version,
+         latest.change_id == change_request.change_id,
        do: :standing,
        else: :new
   end
 
-  defp change_actor(_change_request, %ChangeVersion{account_user_id: nil}),
-    do: {:error, :approver_forbidden}
+  # The version that approves the linked change, with its approving move.
+  defp approving_change_version(%ChangeRequest{} = change_request) do
+    change =
+      Repo.one(
+        from c in StoredChange,
+          where: c.project_id == ^change_request.project_id,
+          where: c.change_id == ^change_request.change_id
+      )
 
-  defp change_actor(_change_request, %ChangeVersion{api_key_id: nil}),
-    do: {:error, :approver_forbidden}
-
-  defp change_actor(change_request, %ChangeVersion{} = version) do
-    account_user = Repo.get(AccountUser, version.account_user_id)
-    api_key = Repo.get(ApiKey, version.api_key_id)
-
-    with true <- account_user != nil and usable_key?(api_key),
-         :ok <- check_approver(change_request, account_user) do
-      {:ok, %{account_user: account_user, api_key: api_key, channel: "change"}}
+    with %StoredChange{} <- change,
+         %ChangeVersion{} = version <- approving_version(change),
+         %Transition{} = move <- approving_move(change, version) do
+      {:ok, version, move}
     else
-      _refused -> {:error, :approver_forbidden}
+      _none -> {:error, :no_approved_change_version}
+    end
+  end
+
+  defp approving_version(%StoredChange{approved_version: nil} = change) do
+    Repo.one(
+      from v in ChangeVersion,
+        where: v.stored_change_id == ^change.id and v.archived,
+        order_by: [desc: v.version],
+        limit: 1
+    )
+  end
+
+  defp approving_version(%StoredChange{approved_version: number} = change),
+    do: Repo.get_by(ChangeVersion, stored_change_id: change.id, version: number)
+
+  # The newest move into `ready_for_agent`: of the approved version, or,
+  # for an archived version, recorded before its archive push.
+  defp approving_move(change, %ChangeVersion{} = version) do
+    moves =
+      from t in Transition,
+        where: t.stored_change_id == ^change.id and t.to_state == "ready_for_agent",
+        order_by: [desc: t.id],
+        limit: 1
+
+    moves =
+      if change.approved_version,
+        do: where(moves, [t], t.version == ^version.version),
+        else: where(moves, [t], t.inserted_at <= ^version.inserted_at)
+
+    Repo.one(moves)
+  end
+
+  defp check_change_bytes(%ChangeVersion{files: files}, content) do
+    if Map.get(files, "qa-scenarios.md") == content,
+      do: :ok,
+      else: {:error, :content_differs}
+  end
+
+  defp change_actor(change_request, %Transition{} = move) do
+    account_user = move.account_user_id && Repo.get(AccountUser, move.account_user_id)
+    api_key = move.api_key_id && Repo.get(ApiKey, move.api_key_id)
+
+    if account_user != nil and usable_key?(api_key) and
+         change_approver?(change_request, move, account_user),
+       do: {:ok, %{account_user: account_user, api_key: api_key, channel: "change"}},
+       else: {:error, :approver_forbidden}
+  end
+
+  # The current `scenarios.approver` applied to the mover; `other_member`
+  # compares the mover with the pusher of the version the move named, and
+  # a deleted pusher is someone else.
+  defp change_approver?(change_request, move, account_user) do
+    case ReviewPolicies.compiled(change_request.project_id).effective["scenarios"]["approver"] do
+      "any" ->
+        true
+
+      "admin" ->
+        AccountUser.admin?(account_user)
+
+      "other_member" ->
+        pusher =
+          Repo.one(
+            from v in ChangeVersion,
+              where: v.stored_change_id == ^move.stored_change_id and v.version == ^move.version,
+              select: v.account_user_id
+          )
+
+        pusher != account_user.id
     end
   end
 
