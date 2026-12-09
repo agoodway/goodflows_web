@@ -13,6 +13,9 @@ defmodule GoodFlowsWeb.StoredChangeComponents do
     changes, explaining creating a change through the API and then
     pushing its files.
   - `not_given/1`: the muted text of a field the server stored as null.
+  - `change_priority/1`, `change_assignee/1` and `change_tags/1`: the
+    work fields, `Unassigned` and `No tags` when unset. Each tag is a
+    `.change-tag` chip colored by its `data-color`, its name as text.
   """
   use Phoenix.Component
   use GoodFlowsWeb, :verified_routes
@@ -89,5 +92,79 @@ defmodule GoodFlowsWeb.StoredChangeComponents do
 
   def not_given(assigns) do
     ~H|<span class="text-muted">{@label}</span>|
+  end
+
+  @priorities %{
+    none: "None",
+    low: "Low",
+    medium: "Medium",
+    high: "High",
+    urgent: "Urgent"
+  }
+
+  @doc "A priority (`:none` to `:urgent`) in words."
+  @spec priority_label(atom() | String.t()) :: String.t()
+  def priority_label(priority) when is_binary(priority),
+    do: priority |> String.to_existing_atom() |> priority_label()
+
+  def priority_label(priority), do: Map.fetch!(@priorities, priority)
+
+  @doc "Renders a change's priority in words, `None` muted."
+  attr :id, :string, required: true
+  attr :priority, :atom, required: true
+
+  def change_priority(assigns) do
+    ~H"""
+    <span id={@id} class={["whitespace-nowrap text-xs", @priority == :none && "text-muted"]}>
+      {priority_label(@priority)}
+    </span>
+    """
+  end
+
+  @doc "Renders a change's assignee email, or that it is unassigned."
+  attr :id, :string, required: true
+  attr :assignee, :any, required: true
+
+  def change_assignee(assigns) do
+    ~H"""
+    <span id={@id} class="break-all text-xs">
+      <%= if @assignee do %>
+        {@assignee.user.email}
+      <% else %>
+        <span class="whitespace-nowrap text-muted">Unassigned</span>
+      <% end %>
+    </span>
+    """
+  end
+
+  @doc """
+  Renders a change's tags by name ignoring case, as the API lists them,
+  each in its color with its name as text, or `No tags`.
+  """
+  attr :id, :string, required: true
+  attr :tags, :list, required: true
+  attr :class, :any, default: nil
+
+  def change_tags(assigns) do
+    assigns =
+      update(
+        assigns,
+        :tags,
+        &Enum.sort_by(&1, fn tag -> {String.downcase(tag.name), tag.name} end)
+      )
+
+    ~H"""
+    <span id={@id} class={["flex flex-wrap gap-1", @class]}>
+      <span
+        :for={tag <- @tags}
+        class="change-tag"
+        data-color={tag.color}
+        title={"#{tag.name} (#{tag.color})"}
+      >
+        {tag.name}
+      </span>
+      <span :if={@tags == []} class="text-xs text-muted">No tags</span>
+    </span>
+    """
   end
 end

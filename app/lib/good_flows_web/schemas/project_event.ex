@@ -59,7 +59,17 @@ defmodule GoodFlowsWeb.Schemas.ProjectEvent do
       `change_request` move and its verdict state after the action, else null) (a recorded
       move of a stored change other than its creation; `number` is null, and `actor` is null
       for a `change_request` move)
+    - `change_updated`: `change_id` and only the fields the edit changed, each with its new
+      value, from `title`, `assignee` (the member's `user_id`, or null when unassigned),
+      `priority`, `tags` (the change's tag names) and `rank` (the neighbour as sent,
+      `{"before": <id>}` or `{"after": <id>}`). A member leaving the account unassigns their
+      changes with one event each holding `assignee` null and `actor` null; `number` is null
     - `change_deleted`: `change_id` (a stored change and every version deleted; `number` is null)
+    - `tag_created`: `name`, `color` (`number` is null)
+    - `tag_updated`: `from_name`, `name`, `color` (the tag's name before the edit, and its name
+      and color after; `number` is null)
+    - `tag_deleted`: `name` (the tag was removed from every change, with no `change_updated`
+      for them; `number` is null)
     - `release_published`: `version`, `commit`, `file_count` (a draft release was published;
       `number` is null)
     - `deployment_status_changed`: `deployment_id`, `version`, `environment`, `from`, `to` (a
@@ -95,8 +105,8 @@ defmodule GoodFlowsWeb.Schemas.ProjectEvent do
           answer_withdrawn
           task_created task_completed policy_version_created lease_acquired lease_renewed
           lease_expired lease_released merge_resolution_reported defect_recorded workflow_run_stored verify_run_stored
-          change_created change_pushed change_state_changed change_deleted release_published
-          deployment_status_changed specs_uploaded)
+          change_created change_pushed change_state_changed change_updated change_deleted release_published
+          deployment_status_changed specs_uploaded tag_created tag_updated tag_deleted)
       },
       number: %Schema{type: :integer, nullable: true, description: "Change request number"},
       data: %Schema{type: :object},

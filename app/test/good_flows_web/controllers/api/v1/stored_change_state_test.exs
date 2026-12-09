@@ -948,7 +948,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeStateTest do
       now = DateTime.utc_now()
 
       rows =
-        for i <- 1..2_000 do
+        for i <- 1..10_000 do
           at = DateTime.add(now, -i, :second)
 
           %{
@@ -957,12 +957,14 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeStateTest do
             change_id: "c-#{i}",
             title: "c-#{i}",
             state: if(rem(i, 100) == 0, do: "abandoned", else: "backlog"),
+            rank: i,
             listed_at: at,
+            updated_at: at,
             inserted_at: at
           }
         end
 
-      Repo.insert_all(Change, rows)
+      for chunk <- Enum.chunk_every(rows, 2_000), do: Repo.insert_all(Change, chunk)
       Repo.query!("ANALYZE stored_changes")
 
       for state <- ~w(abandoned backlog) do
@@ -973,7 +975,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeStateTest do
         plan = Enum.map_join(plan, "\n", &hd/1)
         assert plan =~ "Index Scan", plan
         refute plan =~ "Seq Scan", plan
-        if state == "abandoned", do: assert(plan =~ "state_listed_at_index", plan)
+        if state == "abandoned", do: assert(plan =~ "state_updated_at_index", plan)
       end
     end
   end

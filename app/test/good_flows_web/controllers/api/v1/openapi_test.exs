@@ -131,6 +131,7 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
     {"/api/v1/projects/{project}/changes/validate", "post"},
     {"/api/v1/projects/{project}/changes/{change_id}", "get"},
     {"/api/v1/projects/{project}/changes/{change_id}", "delete"},
+    {"/api/v1/projects/{project}/changes/{change_id}", "patch"},
     {"/api/v1/projects/{project}/changes/{change_id}/versions", "get"},
     {"/api/v1/projects/{project}/changes/{change_id}/versions", "post"},
     {"/api/v1/projects/{project}/changes/{change_id}/state", "post"},
@@ -138,6 +139,10 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
     {"/api/v1/projects/{project}/changes/{change_id}/versions/{n}", "get"},
     {"/api/v1/projects/{project}/changes/{change_id}/versions/{n}/artifacts/{path}", "get"},
     {"/api/v1/projects/{project}/changes/pushes/{push_id}/commit", "post"},
+    {"/api/v1/projects/{project}/tags", "get"},
+    {"/api/v1/projects/{project}/tags", "post"},
+    {"/api/v1/projects/{project}/tags/{name}", "patch"},
+    {"/api/v1/projects/{project}/tags/{name}", "delete"},
     {"/api/v1/projects/{project}/webhooks", "get"},
     {"/api/v1/projects/{project}/webhooks", "post"},
     {"/api/v1/projects/{project}/webhooks/{id}", "delete"},
@@ -190,6 +195,47 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
 
     assert schemas["ProjectEvent"]["description"] =~
              "`release_published`: `version`, `commit`, `file_count`"
+  end
+
+  test "documents every tag route with its parameters, body and responses", %{conn: conn} do
+    doc = conn |> get(~p"/api/v1/openapi") |> json_response(200)
+    base = "/api/v1/projects/{project}/tags"
+
+    expected = [
+      {base, "get", ~w(project), ~w(200 401 403 404 406 422)},
+      {base, "post", ~w(project), ~w(201 400 401 403 404 406 408 409 413 415 422)},
+      {base <> "/{name}", "patch", ~w(project name),
+       ~w(200 400 401 403 404 406 408 409 413 415 422)},
+      {base <> "/{name}", "delete", ~w(project name), ~w(204 401 403 404 406 422)}
+    ]
+
+    for {path, verb, params, codes} <- expected do
+      op = doc["paths"][path][verb]
+      assert op, "#{verb} #{path} is not documented"
+      assert Enum.sort(Enum.map(op["parameters"], & &1["name"])) == Enum.sort(params), path
+      assert Enum.sort(Map.keys(op["responses"])) == Enum.sort(codes), "#{verb} #{path}"
+    end
+
+    body = fn verb, path ->
+      doc["paths"][path][verb]["requestBody"]["content"]["application/json"]["schema"]["$ref"]
+    end
+
+    assert body.("post", base) =~ "ChangeTagCreateRequest"
+    assert body.("patch", base <> "/{name}") =~ "ChangeTagUpdateRequest"
+
+    schemas = doc["components"]["schemas"]
+    assert schemas["ChangeTagCreateRequest"]["required"] == ["name"]
+
+    assert schemas["ChangeTagColor"]["enum"] ==
+             ~w(gray red orange yellow green teal blue purple pink)
+
+    assert schemas["ChangeTagConflictResponse"]["properties"]["errors"]["properties"]["error"][
+             "enum"
+           ] == ["tag_exists"]
+
+    assert schemas["ChangeTagLimitResponse"]["properties"]["errors"]["properties"]["error"][
+             "enum"
+           ] == ["tag_limit"]
   end
 
   test "documents every deployment and environment route", %{conn: conn} do

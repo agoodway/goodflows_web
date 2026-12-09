@@ -26,10 +26,13 @@ defmodule GoodFlows.Migrations.CreateProjectsMigrationTest do
   # Cache entries and cache-key columns also reference `projects`, so they
   # are rolled back (newest first) before `projects` and migrated up after.
   # Change request, review, event, merge lease, defect, stored change, webhook
-  # release, deployment and specs snapshot tables and the review policy
+  # release, deployment, specs snapshot and tag tables and the review policy
   # versions reference `projects` too (and the last index is on
   # `workflow_runs`), so they come first.
   @cache_migrations [
+    {20_261_208_220_000, GoodFlows.Repo.Migrations.AddWorkFieldsToStoredChanges,
+     "add_work_fields_to_stored_changes"},
+    {20_261_208_210_434, GoodFlows.Repo.Migrations.CreateChangeTags, "create_change_tags"},
     {20_261_208_180_000, GoodFlows.Repo.Migrations.AddValidationToStoredChanges,
      "add_validation_to_stored_changes"},
     {20_261_208_170_000, GoodFlows.Repo.Migrations.CreateSpecsSnapshots,

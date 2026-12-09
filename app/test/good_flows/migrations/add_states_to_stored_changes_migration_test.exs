@@ -14,22 +14,39 @@ defmodule GoodFlows.Migrations.AddStatesToStoredChangesMigrationTest do
   @version 20_261_208_100_000
   @migration GoodFlows.Repo.Migrations.AddStatesToStoredChanges
 
+  # The work fields migration replaces this one's list indexes, so it is
+  # rolled back first and migrated up again after.
+  @work_fields_version 20_261_208_220_000
+  @work_fields GoodFlows.Repo.Migrations.AddWorkFieldsToStoredChanges
+
   setup_all do
-    unless Code.ensure_loaded?(@migration) do
-      Code.require_file(
-        "#{@version}_add_states_to_stored_changes.exs",
-        Migrator.migrations_path(Repo)
-      )
+    for {module, file} <- [
+          {@migration, "#{@version}_add_states_to_stored_changes.exs"},
+          {@work_fields, "#{@work_fields_version}_add_work_fields_to_stored_changes.exs"}
+        ],
+        not Code.ensure_loaded?(module) do
+      Code.require_file(file, Migrator.migrations_path(Repo))
     end
 
     :ok
   end
 
+  defp migrate(:down) do
+    [@work_fields_version] = run(@work_fields_version, @work_fields, :down)
+    run(@version, @migration, :down)
+  end
+
+  defp migrate(:up) do
+    result = run(@version, @migration, :up)
+    [@work_fields_version] = run(@work_fields_version, @work_fields, :up)
+    result
+  end
+
   # `migration_lock: false`: the lock would hold the shared sandbox
   # connection in this process while the migrator's task waits for it.
-  defp migrate(direction) do
-    Migrator.run(Repo, [{@version, @migration}], direction,
-      to: @version,
+  defp run(version, migration, direction) do
+    Migrator.run(Repo, [{version, migration}], direction,
+      to: version,
       log: false,
       migration_lock: false
     )

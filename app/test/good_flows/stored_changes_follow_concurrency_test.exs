@@ -240,4 +240,125 @@ defmodule GoodFlows.StoredChangesFollowConcurrencyTest do
       end
     end
   end
+
+  # Creates lock-3, lock-2 and lock-1 in that order, so the rank order and
+  # the rows' order on disk are the reverse of the change id order, with no
+  # room between lock-3 and lock-2. `setup` runs on each change in that
+  # order after its ranks are set.
+  defp reversed_changes!(ctx, setup) do
+    ids = ~w(lock-3 lock-2 lock-1)
+
+    for id <- ids do
+      {:ok, _} =
+        unboxed(fn ->
+          StoredChanges.create(ctx.project, ctx.api_key, %{"id" => id, "title" => id})
+        end)
+    end
+
+    unboxed(fn ->
+      for {id, rank} <- Enum.zip(ids, [10, 11, 20]) do
+        Repo.update_all(
+          from(c in Change, where: c.project_id == ^ctx.project.id and c.change_id == ^id),
+          set: [rank: rank]
+        )
+      end
+
+      Enum.each(ids, setup)
+    end)
+  end
+
+  # A change request transaction holds lock-1 (the lowest change id) while
+  # `racer` runs until it waits on a row lock, then locks lock-1 and lock-2
+  # as `Follow.lock/2` does. Returns `racer`'s and the transaction's results,
+  # `{:raised, error}` for either that raised (a deadlock aborts one).
+  defp against_follow_lock(ctx, racer) do
+    parent = self()
+
+    racing =
+      Task.async(fn ->
+        rescued(fn ->
+          send(parent, {:backend, Repo.query!("SELECT pg_backend_pid()").rows})
+          receive do: (:go -> racer.())
+        end)
+      end)
+
+    following = Task.async(fn -> rescued(fn -> hold_then_lock_two(ctx, parent) end) end)
+
+    [[backend]] = receive(do: ({:backend, rows} -> rows))
+    receive do: (:holding -> :ok)
+    send(racing.pid, :go)
+    wait_on_lock(backend, 500)
+    send(following.pid, :go)
+    Task.await_many([racing, following], 15_000)
+  end
+
+  defp rescued(fun) do
+    unboxed(fun)
+  rescue
+    error -> {:raised, error}
+  end
+
+  defp hold_then_lock_two(ctx, parent) do
+    Repo.transaction(fn ->
+      Follow.lock(ctx.project.id, ["lock-1"])
+      send(parent, :holding)
+      receive do: (:go -> Follow.lock(ctx.project.id, ["lock-1", "lock-2"]))
+    end)
+  end
+
+  defp wait_on_lock(_backend, 0), do: flunk("the racer never waited on a lock")
+
+  defp wait_on_lock(backend, tries) do
+    query = "SELECT wait_event_type FROM pg_stat_activity WHERE pid = $1"
+
+    case unboxed(fn -> Repo.query!(query, [backend]).rows end) do
+      [["Lock"]] ->
+        :ok
+
+      _running ->
+        Process.sleep(10)
+        wait_on_lock(backend, tries - 1)
+    end
+  end
+
+  test "a renumbering placement and a lock of several changes both commit", ctx do
+    reversed_changes!(ctx, fn _id -> :ok end)
+
+    place = fn ->
+      StoredChanges.update(ctx.project, ctx.api_key, "lock-1", %{"rank" => %{"after" => "lock-3"}})
+    end
+
+    assert [{:ok, %Change{}}, {:ok, :ok}] = against_follow_lock(ctx, place)
+
+    order =
+      unboxed(fn ->
+        Repo.all(
+          from c in Change,
+            where: c.project_id == ^ctx.project.id,
+            order_by: c.rank,
+            select: c.change_id
+        )
+      end)
+
+    assert order == ~w(lock-3 lock-1 lock-2)
+  end
+
+  test "unassigning a removed member and a lock of several changes both commit", ctx do
+    reversed_changes!(ctx, fn id ->
+      {:ok, _} =
+        StoredChanges.update(ctx.project, ctx.api_key, id, %{"assignee" => ctx.user.email})
+    end)
+
+    unassign = fn ->
+      Repo.transaction(fn -> StoredChanges.unassign_member(ctx.account_user) end)
+    end
+
+    assert [{:ok, [_, _, _]}, {:ok, :ok}] = against_follow_lock(ctx, unassign)
+
+    assert unboxed(fn ->
+             Repo.all(
+               from c in Change, where: c.project_id == ^ctx.project.id, select: c.assignee_id
+             )
+           end) == [nil, nil, nil]
+  end
 end

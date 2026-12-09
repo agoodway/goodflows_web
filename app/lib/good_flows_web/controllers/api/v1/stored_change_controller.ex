@@ -2,14 +2,15 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
   @moduledoc """
   Stored goodflows changes under `/api/v1/projects/:project/changes`.
 
-  Any `sk_` key of the account creates, pushes, moves, reads and deletes
-  (project write pipeline for create, push, move and delete); the
-  approving move to `ready_for_agent` also passes the project's
-  `scenarios.approver`. `pk_` keys list changes and versions,
-  with the pusher null; a `pk_` read of a change or a version is `403`
-  whether or not the id exists, as is a read of its moves. `ck_` keys are
-  `403`. Create, push and move bodies are strict JSON read after the
-  project is resolved, up to 16 MiB.
+  Any `sk_` key of the account creates, pushes, moves, edits the fields
+  of, reads and deletes (project write pipeline for create, push, move,
+  field edit and delete); the approving move to `ready_for_agent` also
+  passes the project's `scenarios.approver`. `pk_` keys list changes and
+  versions, with the pusher null and each assignee's email null; a `pk_`
+  read of a change or a version is `403` whether or not the id exists, as
+  is a read of its moves, and so is a `pk_` list filtered by an assignee
+  email. `ck_` keys are `403`. Create, push, move and field edit bodies are
+  strict JSON read after the project is resolved, up to 16 MiB.
 
   A push declaring artifact digests the project does not store answers
   `202` with a pending push, which only the pushing key commits under
@@ -23,7 +24,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
   alias GoodFlows.Accounts.ApiKey
   alias GoodFlows.Caches.ObjectStore
   alias GoodFlows.StoredChanges
-  alias GoodFlows.StoredChanges.Push
+  alias GoodFlows.StoredChanges.{Change, Push}
   alias GoodFlowsWeb.{ApiParams, FallbackController}
   alias GoodFlowsWeb.Plugs.{JsonBody, LoadChangeRequest}
 
@@ -41,6 +42,8 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
     StoredChangeResponse,
     StoredChangeStateResponse,
     StoredChangeTransitionListResponse,
+    StoredChangeUpdateErrorResponse,
+    StoredChangeUpdateRequest,
     StoredChangeUploadsMissingResponse,
     StoredChangeValidateRequest,
     StoredChangeValidationResponse,
@@ -57,7 +60,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
          default: 16_777_216,
          errors: {Push, :json_errors}
        ]
-       when action in [:create, :push, :move, :validate]
+       when action in [:create, :push, :move, :update, :validate]
 
   action_fallback GoodFlowsWeb.FallbackController
 
@@ -110,7 +113,69 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
          {:ok, found} <- StoredChanges.get(project, change.change_id) do
       conn
       |> put_status(:created)
-      |> render(:show, change: change, version: nil, change_requests: found.change_requests)
+      |> render(:show, change: found.change, version: nil, change_requests: found.change_requests)
+    end
+  end
+
+  operation(:update,
+    summary: "Edit a stored change's work fields",
+    description: """
+    Sets the fields the body sends, any of `title`, `assignee`, `priority`, `tags` and `rank`,
+    in every state, `done` and `abandoned` included, and answers `200` with the change as
+    `GET /changes/{change_id}` returns it, without `files`. A field edit never stores a
+    version, records a move, or changes the state or `approved_version`. One that changes a
+    field sets `updated_at`; one that changes nothing, such as placing a change where it
+    already is, answers `200` and records nothing. Edits of different fields sent at once all
+    stick, and for one field the edit that takes effect last wins.
+
+    `title` follows the rules of creation. `assignee` is a member's email, matched ignoring
+    case, or null to unassign. `priority` is `none`, `low`, `medium`, `high` or `urgent`.
+    `tags` is the full list of tag names, matched ignoring case, at most 20; it replaces the
+    change's tags and never creates a tag. `rank` is `{"before": id}` or `{"after": id}` and
+    places the change directly before or after that change in the project's one board order;
+    the position itself is never shown.
+
+    Decided in this order: `403` for a public key, `404` for an unknown id, `422` on the body
+    (the field at fault), `422` `unknown_assignee`, `422` `unknown_tag` naming every unknown
+    name, then `422` `unknown_neighbor` for a `rank` that names no other change of the
+    project. Any private key may edit, without the approver policy.
+    """,
+    parameters: ApiParams.project() ++ @change_id,
+    request_body:
+      {"The fields to set", "application/json", StoredChangeUpdateRequest, required: true},
+    responses: [
+      ok: {"The change after the edit, without files", "application/json", StoredChangeResponse},
+      bad_request: {"Malformed JSON or unreadable body", "application/json", ErrorResponse},
+      unauthorized: @unauthorized,
+      forbidden: {"Public or cache keys", "application/json", ErrorResponse},
+      not_found: {"No such project or change", "application/json", ErrorResponse},
+      not_acceptable: @not_acceptable,
+      request_timeout: {"Body was not received in time", "application/json", ErrorResponse},
+      request_entity_too_large: {"Body exceeds 16 MiB", "application/json", ErrorResponse},
+      unsupported_media_type:
+        {"Not `application/json`, or a `Content-Encoding` other than `identity`",
+         "application/json", ErrorResponse},
+      unprocessable_entity:
+        {"Invalid body, `unknown_assignee`, `unknown_tag` or `unknown_neighbor`, or project slug",
+         "application/json",
+         %Schema{oneOf: [StoredChangeUpdateErrorResponse, ValidationErrorResponse]}}
+    ]
+  )
+
+  @doc "Edits a stored change's work fields."
+  def update(conn, %{"change_id" => change_id}) do
+    %{project: project, current_api_key: api_key} = conn.assigns
+
+    with {:ok, change} <-
+           project
+           |> StoredChanges.update(api_key, change_id, conn.private.json_body)
+           |> named(change_id),
+         {:ok, found} <- project |> StoredChanges.get(change.change_id) |> named(change_id) do
+      render(conn, :edited,
+        change: found.change,
+        version: found.version,
+        change_requests: found.change_requests
+      )
     end
   end
 
@@ -467,11 +532,22 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
 
   operation(:index,
     summary: "List stored changes",
-    description:
-      "Newest first by latest push time, or creation time for a change with no version, ties " <>
-        "by id. Each row has the change's `state`, `title` and `approved_version` and lists the " <>
-        "project's change requests whose `change_id` is the row's id, by number. `state` " <>
-        "filters by one or more comma-separated states; `status` is `422`. Public keys may list.",
+    description: """
+    One page of the project's changes in the order `sort` names: `updated` (the default,
+    `updated_at` newest first, then id), `rank` (the board order) or `priority` (`urgent`
+    first and `none` last, ties by `updated_at` newest first, then id). Each row has the
+    change's `state`, `title`, `approved_version`, work fields and latest version's listing
+    fields, and lists the project's change requests whose `change_id` is the row's id, by
+    number.
+
+    `state`, `tag` and `priority` take one or more comma-separated values; a change must have
+    every tag named. `assignee` is a member's email, or `none` for unassigned changes. An
+    unknown state, priority or sort, an email of no member, a tag name the project does not
+    have, a cursor of another sort and a `status` parameter are `422`. Cursors are opaque and
+    belong to one sort; a change moved while a client pages may be missed or repeated. Public
+    keys may list, with each assignee's email null; a public key filtering by an assignee
+    email is `403`, while `assignee=none` is allowed.
+    """,
     parameters:
       ApiParams.project() ++
         ApiParams.version_page() ++
@@ -483,39 +559,85 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
               "One or more comma-separated states of " <>
                 Enum.join(StoredChanges.states(), ", "),
             required: false
+          ],
+          assignee: [
+            in: :query,
+            schema: %OpenApiSpex.Schema{type: :string},
+            description:
+              "A member's email, matched ignoring case (private keys only), or `none` for " <>
+                "unassigned changes",
+            required: false
+          ],
+          tag: [
+            in: :query,
+            schema: %OpenApiSpex.Schema{type: :string},
+            description:
+              "One or more comma-separated tag names, matched ignoring case; a change must " <>
+                "have every one",
+            required: false
+          ],
+          priority: [
+            in: :query,
+            schema: %OpenApiSpex.Schema{type: :string},
+            description:
+              "One or more comma-separated priorities of " <>
+                Enum.join(Change.priorities(), ", "),
+            required: false
+          ],
+          sort: [
+            in: :query,
+            schema: %OpenApiSpex.Schema{type: :string, enum: ~w(updated rank priority)},
+            description: "`updated` (the default), `rank` or `priority`",
+            required: false
           ]
         ],
     responses: [
       ok: {"One page of changes", "application/json", StoredChangeListResponse},
       unauthorized: @unauthorized,
-      forbidden: {"Cache keys", "application/json", ErrorResponse},
+      forbidden:
+        {"Cache keys, or a public key filtering by an assignee email", "application/json",
+         ErrorResponse},
       not_found: {"No such project in this account", "application/json", ErrorResponse},
       not_acceptable: @not_acceptable,
       unprocessable_entity:
-        {"Invalid limit, cursor or state, a status parameter, or project slug",
-         "application/json", ValidationErrorResponse}
+        {"Invalid limit, cursor, state, assignee, tag, priority or sort, a status parameter, " <>
+           "or project slug", "application/json", ValidationErrorResponse}
     ]
   )
 
   @doc "Lists stored changes."
   def index(conn, params) do
-    with {:ok, page} <-
+    public? = not ApiKey.can_write?(conn.assigns.current_api_key)
+
+    with :ok <- check_assignee_filter(public?, params["assignee"]),
+         {:ok, page} <-
            StoredChanges.list(
              conn.assigns.project,
-             Map.take(params, ~w(limit cursor state status))
+             Map.take(params, ~w(limit cursor state status assignee tag priority sort))
            ) do
       render(conn, :index,
         changes: page.changes,
         change_requests: page.change_requests,
-        next_cursor: page.next_cursor
+        next_cursor: page.next_cursor,
+        redact?: public?
       )
     end
   end
 
+  defp check_assignee_filter(true, assignee) when assignee not in [nil, "none"] do
+    {:error,
+     {:forbidden,
+      "Public (pk_) keys cannot filter by an assignee's email; use a private (sk_) key, or " <>
+        "assignee=none for unassigned changes"}}
+  end
+
+  defp check_assignee_filter(_public?, _assignee), do: :ok
+
   operation(:show,
     summary: "Show a stored change",
     description:
-      "The change's `state`, `title` and `approved_version`, its latest version with every " <>
+      "The change's `state`, `title`, `approved_version`, `assignee`, `priority`, `tags` and " <>
+        "`updated_at`, its latest version with every " <>
         "file (every version field null for a change with no version), and the project's " <>
         "change requests whose `change_id` is the id. Private keys only.",
     parameters: ApiParams.project() ++ @change_id,

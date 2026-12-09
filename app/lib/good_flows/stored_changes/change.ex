@@ -5,14 +5,22 @@ defmodule GoodFlows.StoredChanges.Change do
   `approved_version` an approving move set (nil when no approval
   stands), and the latest version's number, listing fields and push
   time (all nil for a change with no version yet), so the change list
-  reads one row per change. `listed_at` orders the lists: the latest push
-  time, or the creation time for a change with no version. `valid` is the
-  latest version's `validation` `valid` (nil when not validated), and
-  `approval_snapshot_id` the specs snapshot the standing approval's
-  approving move validated against.
+  reads one row per change. `valid` is the latest version's `validation`
+  `valid` (nil when not validated), and `approval_snapshot_id` the specs
+  snapshot the standing approval's approving move validated against.
+
+  The work fields: the `assignee` (a membership of the account, nil when
+  unassigned), the `priority` (see `priorities/0`), the `tags` linked
+  through `stored_change_tags`, the `rank` that places the change in the
+  project's one board order (never shown to a client), and `updated_at`,
+  the time of the last field edit, push or move, which orders the lists.
+  `listed_at`, the latest push time or the creation time, is still
+  written for the previous release.
   """
   use Ecto.Schema
 
+  alias GoodFlows.Accounts.AccountUser
+  alias GoodFlows.ChangeTags.Tag
   alias GoodFlows.Projects.Project
   alias GoodFlows.StoredChanges.Version
 
@@ -23,6 +31,12 @@ defmodule GoodFlows.StoredChanges.Change do
   @doc "Every change state, in board order."
   @spec states() :: [String.t()]
   def states, do: @states
+
+  @priorities [none: 0, low: 1, medium: 2, high: 3, urgent: 4]
+
+  @doc "Every priority, lowest first; sorting by priority puts `urgent` first."
+  @spec priorities() :: [String.t()]
+  def priorities, do: Enum.map(@priorities, fn {name, _order} -> Atom.to_string(name) end)
 
   @primary_key {:id, :binary_id, autogenerate: true}
   @foreign_key_type :binary_id
@@ -40,10 +54,19 @@ defmodule GoodFlows.StoredChanges.Change do
     field :last_pushed_at, :utc_datetime_usec
     field :listed_at, :utc_datetime_usec
     field :valid, :boolean
+    field :priority, Ecto.Enum, values: @priorities, default: :none
+    field :rank, :integer
+    field :updated_at, :utc_datetime_usec
 
     belongs_to :approval_snapshot, GoodFlows.SpecsSnapshots.Snapshot
 
     belongs_to :project, Project
+    belongs_to :assignee, AccountUser
+
+    many_to_many :tags, Tag,
+      join_through: "stored_change_tags",
+      join_keys: [stored_change_id: :id, tag_id: :id]
+
     has_many :versions, Version, foreign_key: :stored_change_id
 
     timestamps(type: :utc_datetime_usec, updated_at: false)

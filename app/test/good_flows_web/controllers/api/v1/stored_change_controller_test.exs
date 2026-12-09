@@ -885,7 +885,10 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeControllerTest do
            ~w(200 400 401 403 404 406 408 409 413 415 422)},
           {base <> "/{change_id}/transitions", "get", ~w(project change_id limit cursor),
            ~w(200 401 403 404 422)},
-          {base, "get", ~w(project limit cursor state), ~w(200 401 403 404 422)},
+          {base, "get", ~w(project limit cursor state assignee tag priority sort),
+           ~w(200 401 403 404 422)},
+          {base <> "/{change_id}", "patch", ~w(project change_id),
+           ~w(200 400 401 403 404 406 408 413 415 422)},
           {base <> "/{change_id}", "get", ~w(project change_id), ~w(200 401 403 404)},
           {base <> "/{change_id}", "delete", ~w(project change_id), ~w(204 401 403 404 409)},
           {base <> "/{change_id}/versions", "get", ~w(project change_id limit cursor),
@@ -901,7 +904,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeControllerTest do
       for status <- statuses,
           do: assert(Map.has_key?(op["responses"], status), "#{verb} #{path} #{status}")
 
-      if verb == "post", do: assert(op["requestBody"]["required"])
+      if verb in ~w(post patch), do: assert(op["requestBody"]["required"])
     end
 
     for path <- [base, base <> "/{change_id}/versions", base <> "/{change_id}/state"] do
