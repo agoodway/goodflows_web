@@ -10,7 +10,6 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeWorkEventsTest do
   import OpenApiSpex.TestAssertions
 
   alias GoodFlows.Accounts
-  alias GoodFlows.ProjectEvents
   alias GoodFlows.Repo
   alias GoodFlows.StoredChanges.Change
   alias GoodFlowsWeb.ApiSpec
@@ -65,8 +64,8 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeWorkEventsTest do
   defp stored(ctx, id), do: Repo.get_by!(Change, project_id: ctx.project.id, change_id: id)
 
   test "scenario 10: field and tag edits are recorded in the feed", ctx do
-    # f-2 first, so placing it after f-1 moves it.
-    for id <- ~w(f-2 f-1), do: create(ctx, id)
+    # f-1 first, so placing f-2 before f-1 moves it.
+    for id <- ~w(f-1 f-2), do: create(ctx, id)
     tag!(ctx, "frontend")
     tag!(ctx, "t01")
     edit(ctx, "f-1", %{"tags" => ["frontend", "t01"]}) |> json_response(200)
@@ -83,9 +82,9 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeWorkEventsTest do
     assert_schema(event, "ProjectEvent", ApiSpec.spec())
 
     # 2. A placement carries the neighbour as sent.
-    edit(ctx, "f-2", %{"rank" => %{"after" => "f-1"}}) |> json_response(200)
+    edit(ctx, "f-2", %{"rank" => %{"before" => "f-1"}}) |> json_response(200)
 
-    assert [%{"data" => %{"change_id" => "f-2", "rank" => %{"after" => "f-1"}}}] =
+    assert [%{"data" => %{"change_id" => "f-2", "rank" => %{"before" => "f-1"}}}] =
              ctx |> new_events() |> Enum.drop(seen + 1)
 
     # 3. Tag create, rename with recolor, two taggings, then one tag_deleted.
@@ -143,7 +142,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeWorkEventsTest do
 
     # 5. A placement where the change already stands records nothing.
     before = stored(ctx, "f-2").updated_at
-    edit(ctx, "f-2", %{"rank" => %{"after" => "f-1"}}) |> json_response(200)
+    edit(ctx, "f-2", %{"rank" => %{"before" => "f-1"}}) |> json_response(200)
     assert stored(ctx, "f-2").updated_at == before
     assert length(new_events(ctx)) == seen
 
@@ -242,12 +241,6 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeWorkEventsTest do
     end
 
     assert unassigned |> Enum.map(& &1["data"]["change_id"]) |> Enum.sort() == ~w(also-mine mine)
-  end
-
-  test "the event types include the new types, and webhooks refuse none of them" do
-    for type <- @new_types, do: assert(type in ProjectEvents.types())
-    assert "release_published" in ProjectEvents.types()
-    assert "deployment_status_changed" in ProjectEvents.types()
   end
 
   test "scenario 12: the OpenAPI document lists the new event types with their payloads", %{

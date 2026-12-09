@@ -27,6 +27,9 @@ defmodule GoodFlowsWeb.Api.V1.ChangeTagControllerTest do
     |> patch(path, Jason.encode!(body))
   end
 
+  defp dispatch_body(conn, :post, path, body), do: post(conn, path, body)
+  defp dispatch_body(conn, :patch, path, body), do: patch(conn, path, body)
+
   defp list(ctx), do: ctx.sk_conn |> get(tpath(ctx)) |> json_response(200) |> Map.fetch!("data")
 
   defp tag_count(project),
@@ -195,6 +198,63 @@ defmodule GoodFlowsWeb.Api.V1.ChangeTagControllerTest do
       assert list(ctx) == [
                %{"name" => "Backend", "color" => "gray"},
                %{"name" => "ui", "color" => "blue"}
+             ]
+    end
+  end
+
+  describe "strict JSON bodies" do
+    setup ctx do
+      ctx.sk_conn |> create(ctx, %{"name" => "ui"}) |> json_response(201)
+      :ok
+    end
+
+    test "create and rename refuse oversized, non-JSON, encoded and malformed bodies", ctx do
+      huge = Jason.encode!(%{"name" => "big", "color" => String.duplicate("x", 70_000)})
+      valid = Jason.encode!(%{"name" => "fresh"})
+
+      for {method, path} <- [{:post, tpath(ctx)}, {:patch, tpath(ctx, "/ui")}] do
+        send_body = fn conn, type, body ->
+          conn |> put_req_header("content-type", type) |> dispatch_body(method, path, body)
+        end
+
+        assert send_body.(ctx.sk_conn, "application/json", huge) |> json_response(413)
+        assert send_body.(ctx.sk_conn, "text/plain", valid) |> json_response(415)
+
+        assert ctx.sk_conn
+               |> put_req_header("content-encoding", "gzip")
+               |> send_body.("application/json", valid)
+               |> json_response(415)
+
+        assert send_body.(ctx.sk_conn, "application/json", "{") |> json_response(400)
+      end
+
+      assert list(ctx) == [%{"name" => "ui", "color" => "gray"}]
+    end
+  end
+
+  describe "rename decision order" do
+    setup ctx do
+      for name <- ~w(ui Backend),
+          do: ctx.sk_conn |> create(ctx, %{"name" => name}) |> json_response(201)
+
+      :ok
+    end
+
+    test "403, then 404, then 422, then 409 tag_exists", ctx do
+      bad = %{"name" => "Backend", "color" => "#fff"}
+
+      assert ctx.pk_conn |> patch_json(tpath(ctx, "/no-such"), bad) |> json_response(403)
+      assert ctx.sk_conn |> patch_json(tpath(ctx, "/no-such"), bad) |> json_response(404)
+      assert ctx.sk_conn |> patch_json(tpath(ctx, "/ui"), bad) |> json_response(422)
+
+      assert %{"errors" => %{"error" => "tag_exists"}} =
+               ctx.sk_conn
+               |> patch_json(tpath(ctx, "/ui"), %{"name" => "backend"})
+               |> json_response(409)
+
+      assert list(ctx) == [
+               %{"name" => "Backend", "color" => "gray"},
+               %{"name" => "ui", "color" => "gray"}
              ]
     end
   end

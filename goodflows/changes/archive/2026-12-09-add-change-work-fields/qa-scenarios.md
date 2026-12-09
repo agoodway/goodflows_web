@@ -277,13 +277,13 @@ Run these against the isolated server the verify-goodflows skill launches, with 
 
 1. PATCH `f-2` with `{"priority": "medium", "tags": ["frontend"]}` while `f-2` already has tag `frontend`.
    - Expect: one `change_updated` event with `number` null and `data` `{"change_id": "f-2", "priority": "medium"}`, and the teammate's key as `actor`.
-2. PATCH `f-2` with `{"rank": {"after": "f-1"}}`.
-   - Expect: one `change_updated` with `data` `change_id` `f-2` and `rank` `{"after": "f-1"}`.
+2. PATCH `f-2` with `{"rank": {"before": "f-1"}}`.
+   - Expect: one `change_updated` with `data` `change_id` `f-2` and `rank` `{"before": "f-1"}`.
 3. Create tag `ops`, rename it to `infra` with color `teal`, PATCH `f-1` with `{"tags": ["frontend", "t01", "infra"]}` and `f-2` with `{"tags": ["frontend", "infra"]}`, then delete `infra`.
    - Expect: `tag_created` with `name` `ops` and `color` `gray`; `tag_updated` with `from_name` `ops`, `name` `infra`, `color` `teal`; two `change_updated` events for the tagging; then one `tag_deleted` with `name` `infra` and no further `change_updated` for `f-1` or `f-2`.
 4. PATCH `/tags/frontend` with `{"color": "purple"}`, its current color.
    - Expect: `200`; no `tag_updated` event is recorded.
-5. PATCH `f-2` with `{"rank": {"after": "f-1"}}` again.
+5. PATCH `f-2` with `{"rank": {"before": "f-1"}}` again.
    - Expect: `200`; no event is recorded and `f-2`'s `updated_at` is unchanged.
 6. Register a webhook through `POST /webhooks` with `types` `["change_updated", "tag_created", "tag_updated", "tag_deleted"]`.
    - Expect: `201` with those types.

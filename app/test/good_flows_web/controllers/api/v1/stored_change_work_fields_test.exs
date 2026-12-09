@@ -683,6 +683,17 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeWorkFieldsTest do
       assert ids(ctx, "?sort=rank&limit=5&cursor=#{page["next_cursor"]}") == ~w(f-2 f-3 f-1)
     end
 
+    test "a rank cursor read a year ago still answers the next page", ctx do
+      cursor = rank_page(ctx, 1)["next_cursor"]
+      secret = Application.fetch_env!(:good_flows, GoodFlowsWeb.Endpoint)[:secret_key_base]
+      salt = "stored change list cursor"
+      {:ok, position} = Plug.Crypto.decrypt(secret, salt, cursor, max_age: :infinity)
+      year_ago = System.os_time(:second) - 366 * 86_400
+      old = Plug.Crypto.encrypt(secret, salt, position, signed_at: year_ago)
+
+      assert ids(ctx, "?sort=rank&limit=5&cursor=#{old}") == ~w(f-2 f-3)
+    end
+
     test "every cursor is opaque", ctx do
       for sort <- ~w(updated rank priority) do
         page = ctx.sk_conn |> get(cpath(ctx, "?sort=#{sort}&limit=1")) |> json_response(200)

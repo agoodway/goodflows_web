@@ -1,7 +1,7 @@
 ---
 format: goodflows-change/1
 id: add-change-work-fields
-status: approved
+status: archived
 size: project
 door: one_way
 capabilities: [stored-changes, change-tags, project-events, stored-changes-dashboard]
@@ -241,6 +241,30 @@ decisions:
     by: agent
     why: "Found while building: the delta was written on a base before add-releases-and-deployments merged, which added both types; restoring them changes nothing D10 answered and no wire contract, and dropping them would let archiving remove two types the code still emits"
     rejected: ["leave the delta's lists as written"]
+  - id: D38
+    question: Which body rules do tag create and rename follow?
+    answer: "The strict-JSON rules of change request routes: a body over 64 KiB is 413, a non-JSON Content-Type or a Content-Encoding other than identity is 415, and malformed JSON is 400"
+    by: user
+    why: "tbrewer approved the recommendation (held question 2): \"Approve 1-5 as recommended\""
+    rejected: []
+  - id: D39
+    question: In what order is a tag PATCH decided?
+    answer: "403 for a pk_ key, then 404 for a name the project has no tag for, then 422 on the body, then 409 tag_exists"
+    by: user
+    why: "tbrewer approved the recommendation (held question 3): \"Approve 1-5 as recommended\""
+    rejected: []
+  - id: D40
+    question: How long does a sort=rank cursor stay valid?
+    answer: "For the life of the project; the log of board renumberings that maps old cursors is kept as long as the project"
+    by: user
+    why: "tbrewer approved the recommendation (held question 5): \"Approve 1-5 as recommended\""
+    rejected: ["let rank cursors expire and prune the log"]
+  - id: D41
+    question: Does the feed requirement keep the change_request move fields that drive-change-state-from-change-requests added?
+    answer: "Yes. change_state_changed keeps change_request_number and verdict_state (both null unless cause is change_request), and its actor stays null for a change_request move, beside the new change_updated and tag events"
+    by: agent
+    why: "Found while building: the delta was written before drive-change-state-from-change-requests merged to main as 5372744, which added these fields; restoring them changes nothing D10 answered and no wire contract, and dropping them would let archiving remove fields the code still emits"
+    rejected: ["leave the delta's text as written"]
 links:
   threads: ["https://ampcode.com/threads/T-01a247d3-57a7-72de-aed3-6517c67221e3"]
 left_to_builder:

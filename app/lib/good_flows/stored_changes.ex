@@ -672,7 +672,11 @@ defmodule GoodFlows.StoredChanges do
   """
   @spec follow_move(Change.t(), String.t(), pos_integer(), String.t() | nil) :: Change.t()
   def follow_move(%Change{state: from} = change, to, number, verdict_state) do
-    change = change |> Ecto.Changeset.change(state: to) |> Repo.update!()
+    change =
+      change
+      |> Ecto.Changeset.change(state: to, updated_at: DateTime.utc_now())
+      |> Repo.update!()
+
     moved(change, nil, from, "change_request", nil, nil, {number, verdict_state})
     change
   end
@@ -1011,9 +1015,20 @@ defmodule GoodFlows.StoredChanges do
   """
   @spec unassign_member(AccountUser.t()) :: [Change.t()]
   def unassign_member(%AccountUser{id: id}) do
+    # Locked first in project and change id order, the order
+    # `GoodFlows.StoredChanges.Follow.lock/2` takes within a project.
+    ids =
+      Repo.all(
+        from c in Change,
+          where: c.assignee_id == ^id,
+          order_by: [c.project_id, c.change_id],
+          lock: "FOR UPDATE",
+          select: c.id
+      )
+
     {_count, changes} =
       Repo.update_all(
-        from(c in Change, where: c.assignee_id == ^id, select: c),
+        from(c in Change, where: c.id in ^ids and c.assignee_id == ^id, select: c),
         set: [assignee_id: nil, updated_at: DateTime.utc_now()]
       )
 
@@ -1075,7 +1090,7 @@ defmodule GoodFlows.StoredChanges do
         rank
 
       true ->
-        renumber(change.project_id, renumber_spot(side, neighbor, adjacent))
+        renumber(change.project_id, renumber_spot(side, neighbor, adjacent), change.id)
         placement(change, side, neighbor_id)
     end
   end
@@ -1127,8 +1142,12 @@ defmodule GoodFlows.StoredChanges do
   # `@renumber_spacing` apart. At an end of the order, the run stays a gap
   # inside `@rank_bound`, so a change can still be placed past it. The
   # unique (project, rank) constraint is deferrable, so it is checked once
-  # at the end of the statement. Call under the rank lock.
-  defp renumber(project_id, spot, run \\ @renumber_run) do
+  # at the end of the statement. The run's rows and `moving` (the change
+  # being placed, or nil) are locked first in change id order, the order
+  # `GoodFlows.StoredChanges.Follow.lock/2` takes, so a renumbering and a
+  # change request transaction never wait on each other's rows in a cycle.
+  # Call under the rank lock, holding no change row.
+  defp renumber(project_id, spot, moving \\ nil, run \\ @renumber_run) do
     run_query = fn where, order ->
       Repo.all(
         from c in Change,
@@ -1149,6 +1168,15 @@ defmodule GoodFlows.StoredChanges do
 
     if step >= @renumber_spacing do
       new_ranks = Enum.map(1..length(rows)//1, &(lower + &1 * step))
+      locked = Enum.uniq(Enum.map(rows, & &1.id) ++ List.wrap(moving))
+
+      Repo.all(
+        from c in Change,
+          where: c.project_id == ^project_id and c.id in ^locked,
+          order_by: c.change_id,
+          lock: "FOR UPDATE",
+          select: c.id
+      )
 
       Repo.query!(
         """
@@ -1170,7 +1198,7 @@ defmodule GoodFlows.StoredChanges do
         }
       ])
     else
-      renumber(project_id, spot, run * 2)
+      renumber(project_id, spot, moving, run * 2)
     end
   end
 

@@ -561,6 +561,20 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeFollowTest do
       assert change(ctx, "alone").state == "in_progress"
     end
 
+    test "a move a change request makes sets updated_at like any other move", ctx do
+      approve!(ctx, "dated")
+      start!(ctx, "dated")
+      cr = open_cr!(ctx, %{"change_id" => "dated"})
+      cr = needs_review!(ctx, cr, sha(1))
+      before = change(ctx, "dated").updated_at
+
+      transition!(cr, ctx, :ready)
+      moved = change(ctx, "dated")
+
+      assert moved.state == "in_review"
+      assert DateTime.after?(moved.updated_at, before)
+    end
+
     test "a recompute of several change requests records the lowest-numbered one", ctx do
       approve!(ctx, "policy")
       start!(ctx, "policy")
