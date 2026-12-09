@@ -164,4 +164,33 @@ defmodule GoodFlows.StoredChangeListSpeedTest do
     ids = Enum.map(page.changes, & &1.change_id)
     assert Enum.uniq(ids) == ids
   end
+
+  # add-change-board scenario 10: the board reads one page of each of its
+  # six columns. Each column's query uses an index, alone and under a tag
+  # filter: the proxy for the board's 1 second bar, which is not timed here.
+  test "add-change-board scenario 10: every board column's query uses an index", ctx do
+    columns =
+      for(
+        state <- ~w(backlog ready_for_human ready_for_agent in_progress in_review),
+        do: {%{"state" => state, "sort" => "rank"}, []}
+      ) ++ [{%{"sort" => "done"}, [sort: "done"]}]
+
+    for {params, opts} <- columns, filter <- [%{}, %{"tag" => "hot"}] do
+      params = params |> Map.merge(filter) |> Map.put("limit", "51")
+      {sql, args} = StoredChanges.list_query(ctx.project, params)
+      %{rows: plan} = Repo.query!("EXPLAIN " <> sql, args)
+      plan = Enum.map_join(plan, "\n", &hd/1)
+      assert plan =~ "Index", "#{inspect(params)}\n#{plan}"
+      refute plan =~ "Seq Scan", "#{inspect(params)}\n#{plan}"
+
+      {:ok, page} = StoredChanges.list(ctx.project, params, opts)
+      assert length(page.changes) <= 51
+    end
+
+    {:ok, done} = StoredChanges.list(ctx.project, %{"limit" => "50"}, sort: "done")
+    assert length(done.changes) == 50
+    assert Enum.all?(done.changes, &(&1.state == "done"))
+    times = Enum.map(done.changes, & &1.done_at)
+    assert times == Enum.sort(times, {:desc, DateTime})
+  end
 end

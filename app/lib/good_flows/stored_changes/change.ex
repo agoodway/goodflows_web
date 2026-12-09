@@ -15,7 +15,9 @@ defmodule GoodFlows.StoredChanges.Change do
   project's one board order (never shown to a client), and `updated_at`,
   the time of the last field edit, push or move, which orders the lists.
   `listed_at`, the latest push time or the creation time, is still
-  written for the previous release.
+  written for the previous release. `done_at`, the time the change entered
+  `done` (nil in any other state), is stamped by a database trigger and
+  orders the board's Done column.
   """
   use Ecto.Schema
 
@@ -57,6 +59,7 @@ defmodule GoodFlows.StoredChanges.Change do
     field :priority, Ecto.Enum, values: @priorities, default: :none
     field :rank, :integer
     field :updated_at, :utc_datetime_usec
+    field :done_at, :utc_datetime_usec
 
     belongs_to :approval_snapshot, GoodFlows.SpecsSnapshots.Snapshot
 

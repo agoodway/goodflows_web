@@ -194,6 +194,36 @@ decisions:
     by: agent
     why: "Tag names are unique ignoring case, and a member typing an existing name means that tag"
     rejected: ["refuse with tag_exists"]
+  - id: D30
+    question: Which field of the moves list shows that a dashboard move has no key?
+    answer: "`key_id`, the field the moves list returns. A move made in the dashboard reads `key_id` null, which is D3's answer of no key under the field's wire name"
+    by: agent
+    why: "Found while building: the requirement said `key` null, but the moves list has no `key` field; it returns `key_id` (stored_change_json.ex), and the code sends it null"
+    rejected: []
+  - id: D31
+    question: Where is a member sent when they were removed from the account while a page was open?
+    answer: "To `/dashboard`, the accounts page D15 names. It opens an account the user still belongs to, or the home page when they belong to none"
+    by: agent
+    why: "Found while building: the app has no page named the accounts page, and the code redirects to `/dashboard`, which picks an account the user still belongs to"
+    rejected: []
+  - id: D32
+    question: Where do Move up and Move down on the detail page place a change?
+    answer: "Before the change directly above it, or after the one directly below it, in its column's board order with no filter. The detail page offers neither for a change in Done or abandoned"
+    by: agent
+    why: "Found while building: the requirement placed a change only among the cards shown on the board, but the detail page shows no cards, so the code reads the change's neighbours in its column's board order when the member presses the button"
+    rejected: ["the board's filters, which the detail page does not have"]
+  - id: D33
+    question: What happens to a picked tag that the project deletes while the picker is open?
+    answer: "The picker unpicks it and names it as deleted, whether a refresh or the server's `unknown_tag` refusal finds it. The next save repeats the message"
+    by: agent
+    why: "Found while building: the requirement named a deleted tag only on the `unknown_tag` refusal, but a refresh also finds it gone before any save, and D18 asks for a message saying which tag is gone"
+    rejected: ["keep the deleted tag picked until a save is refused"]
+  - id: D34
+    question: What does closing the dialog of a move already sent do?
+    answer: "It closes the dialog and says the move was already sent and is not cancelled. The move is neither cancelled nor sent again, and its result, or the rule that refused it, is shown as a message"
+    by: agent
+    why: "Found while building: the server has no way to take back a move it is already deciding, so the code keeps the move pending and reports its result by message, and no requirement stated what Close does while a move waits"
+    rejected: ["keep Close disabled while the move waits, which traps the member in the dialog for up to 5 seconds"]
 links:
   threads: ["https://ampcode.com/threads/T-01a247d3-57a7-72de-aed3-6517c67221e3"]
 left_to_builder:

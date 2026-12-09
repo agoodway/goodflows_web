@@ -1,7 +1,7 @@
 defmodule GoodFlowsWeb.ProjectLive.Show do
   @moduledoc """
-  A project's overview. Every account member can view it; it writes
-  nothing.
+  A project's overview. Every account member can view it; its only write
+  is New change, in the Changes card's empty state.
 
   The Change requests card, at the top, counts the `draft` and `open`
   change requests by verdict state and lists the 5 most recently updated.
@@ -10,12 +10,13 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
   folded as the run list folds called runs, each saying how many runs it
   called (design D6).
 
-  The Changes card, between them, counts the stored changes in
-  `backlog`, `ready_for_human` and `ready_for_agent` and lists the 5 most
-  recently pushed or created of them, each with its title, state and
-  latest version or that it has no content yet; a project with no stored
-  change shows how to create and push one, and one with none in those
-  states says that no change waits to be built.
+  The Changes card, between them, counts the stored changes in each of the
+  board's six columns (`backlog` to `done`), lists the 5 most recently
+  updated changes in the first five of them, each with its title, state
+  and latest version or that it has no content yet, and links to the
+  board. A project with no stored change shows the Changes list's empty
+  state with New change (`GoodFlowsWeb.StoredChangeLive.Actions`), and one
+  with none in those five states says that no change is open.
 
   The Environments card lists every environment the project has a
   deployment for, with its current release (latest succeeded deployment)
@@ -30,6 +31,7 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
   use GoodFlowsWeb, :live_view
 
   alias GoodFlowsWeb.Breadcrumbs
+  alias GoodFlowsWeb.StoredChangeLive.Actions
 
   import GoodFlowsWeb.ChangeRequestComponents
   import GoodFlowsWeb.ReleaseComponents, only: [environment_dom_id: 1]
@@ -46,6 +48,8 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
   @refresh_ms 500
   @recent 5
   @verdict_order ~w(mergeable needs_review blocked pending)
+  @columns ~w(backlog ready_for_human ready_for_agent in_progress in_review done)
+  @open_states ~w(backlog ready_for_human ready_for_agent in_progress in_review)
 
   @impl true
   def mount(%{"slug" => slug}, _session, socket) do
@@ -71,6 +75,7 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
            ],
            refresh_scheduled: false
          )
+         |> Actions.init()
          |> load()}
 
       {:error, :not_found} ->
@@ -195,15 +200,15 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
       <.panel id="changes-card" title="Changes" icon="hero-document-duplicate">
         <:actions>
           <.text_link id="changes-link" navigate={changes_path(@current_account, @project)}>
-            <span class="normal-case tracking-normal">All changes</span>
+            <span class="normal-case tracking-normal">Open the board</span>
           </.text_link>
         </:actions>
         <%= if @change_counts |> Map.values() |> Enum.sum() == 0 do %>
-          <.push_empty_state id="changes-card-empty" account={@current_account} />
+          <.push_empty_state id="changes-card-empty" account={@current_account} new_change />
         <% else %>
-          <dl id="change-counts" class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <dl id="change-counts" class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
             <div
-              :for={status <- ~w(backlog ready_for_human ready_for_agent)}
+              :for={status <- columns()}
               id={"changes-count-#{status}"}
               class="rounded-sm border border-base-300 p-3"
             >
@@ -212,7 +217,7 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
             </div>
           </dl>
           <p :if={@active_changes == []} id="no-active-changes" class="mt-4 text-sm text-muted">
-            No change waits to be built: none is in Backlog, Ready for human or Ready for agent.
+            No change is open: none is in Backlog, Ready for human, Ready for agent, In progress or In review.
           </p>
           <ul :if={@active_changes != []} id="active-changes" class="mt-4 list-table">
             <li
@@ -238,12 +243,14 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
               </span>
               <span class="flex flex-col items-end gap-1">
                 <.change_status_badge status={change.state} />
-                <span class="font-mono text-xs text-muted">{format_time(change.listed_at)}</span>
+                <span class="font-mono text-xs text-muted">{format_time(change.updated_at)}</span>
               </span>
             </li>
           </ul>
         <% end %>
       </.panel>
+
+      <Actions.dialogs dialog={@dialog} />
 
       <.panel id="environments-card" title="Environments" icon="hero-rocket-launch">
         <p :if={@environments == []} id="environments-empty" class="text-sm text-muted">
@@ -369,6 +376,11 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
   end
 
   @impl true
+  def handle_event(event, params, socket)
+      when event in ~w(new_change create_change cancel_dialog),
+      do: Actions.handle_event(event, params, socket, &load/1)
+
+  @impl true
   def handle_info(:refresh, socket),
     do: {:noreply, socket |> assign(refresh_scheduled: false) |> load()}
 
@@ -384,10 +396,12 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
 
   defp verdict_order, do: @verdict_order
 
+  defp columns, do: @columns
+
   defp active_changes(project) do
     {:ok, %{changes: changes}} =
-      StoredChanges.list(project, %{"limit" => @recent},
-        states: ~w(backlog ready_for_human ready_for_agent)
+      StoredChanges.list(project, %{"limit" => @recent, "sort" => "updated"},
+        states: @open_states
       )
 
     changes

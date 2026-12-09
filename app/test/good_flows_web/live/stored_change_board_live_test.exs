@@ -1,0 +1,815 @@
+defmodule GoodFlowsWeb.StoredChangeBoardLiveTest do
+  @moduledoc """
+  The Changes board and the dashboard's writes (add-change-board QA 1 to
+  9, 11 and 12): the six columns, moves from the card menu, by a drop and
+  from the detail page, the approve dialog, board order, inline field
+  edits, New change, and the credit of every write to the signed-in
+  member with no key.
+  """
+  use GoodFlowsWeb.ConnCase, async: true
+
+  import Ecto.Query, only: [from: 2]
+  import GoodFlows.AccountsFixtures
+  import GoodFlows.SpryFixtures
+  import Phoenix.LiveViewTest
+
+  alias GoodFlows.ChangeRequests
+  alias GoodFlows.ChangeRequests.ChangeRequest
+  alias GoodFlows.ChangeTags
+  alias GoodFlows.ProjectEvents
+  alias GoodFlows.ProjectEvents.Event
+  alias GoodFlows.Repo
+  alias GoodFlows.StoredChangeFixtures
+  alias GoodFlows.StoredChanges
+  alias GoodFlows.StoredChanges.{Change, Transition}
+
+  setup :register_and_log_in_user
+
+  setup %{user: user} do
+    account = account_fixture()
+    member = account_user_fixture(account, user, :member)
+
+    owner_user =
+      user_fixture(%{email: "pusher-#{System.unique_integer([:positive])}@example.com"})
+
+    owner = account_user_fixture(account, owner_user, :owner)
+    {key, _token} = api_key_fixture(owner, %{type: :private})
+    {member_key, _token} = api_key_fixture(member, %{type: :private})
+    project = project_fixture(account, %{slug: "web"})
+
+    %{
+      account: account,
+      member: member,
+      owner: owner,
+      owner_email: owner_user.email,
+      email: user.email,
+      key: key,
+      member_key: member_key,
+      project: project
+    }
+  end
+
+  defp board_path(ctx, query \\ ""),
+    do: "/dashboard/accounts/#{ctx.account.slug}/projects/web/changes#{query}"
+
+  defp show_path(ctx, id),
+    do: "/dashboard/accounts/#{ctx.account.slug}/projects/web/changes/#{id}"
+
+  defp create!(ctx, id, title \\ nil) do
+    {:ok, _change} =
+      StoredChanges.create(ctx.project, ctx.key, %{"id" => id, "title" => title || id})
+
+    :ok
+  end
+
+  # Pushes a version that validates, with its qa-scenarios.md, by `key`.
+  defp push_version!(ctx, id, key \\ nil, files \\ nil) do
+    files =
+      files ||
+        %{
+          "change.md" =>
+            StoredChangeFixtures.change_md(id) <>
+              "\nPush #{System.unique_integer([:positive])}.\n",
+          "qa-scenarios.md" => StoredChangeFixtures.qa_md(id)
+        }
+
+    {:ok, %{change: change}} = StoredChanges.get(ctx.project, id)
+
+    {:ok, :created, version, _replaced} =
+      StoredChanges.push(ctx.project, key || ctx.key, id, %{
+        "files" => files,
+        "source" => %{"commit" => nil, "branch" => nil, "dirty" => false},
+        "base_version" => change.latest_version || 0
+      })
+
+    version
+  end
+
+  defp tag!(ctx, name, color \\ "blue") do
+    {:ok, tag} = ChangeTags.create(ctx.project, ctx.key, %{"name" => name, "color" => color})
+    tag
+  end
+
+  defp edit!(ctx, id, body) do
+    {:ok, change} = StoredChanges.update(ctx.project, ctx.key, id, body)
+    change
+  end
+
+  defp api_move!(ctx, id, body) do
+    {:ok, change} = StoredChanges.move(ctx.project, ctx.key, id, body)
+    change
+  end
+
+  defp change!(ctx, id) do
+    {:ok, %{change: change}} = StoredChanges.get(ctx.project, id)
+    change
+  end
+
+  defp moves(ctx, id) do
+    {:ok, %{transitions: moves}} = StoredChanges.list_transitions(ctx.project, id, %{})
+    moves
+  end
+
+  defp rank_ids(ctx) do
+    {:ok, page} = StoredChanges.list(ctx.project, %{"sort" => "rank", "limit" => "200"})
+    Enum.map(page.changes, & &1.change_id)
+  end
+
+  defp policy!(ctx, approver) do
+    {:ok, :created, _} =
+      GoodFlows.ReviewPolicies.write(ctx.project, ctx.owner, ctx.key, %{
+        "previous_version" => GoodFlows.ReviewPolicies.current(ctx.project).version,
+        "policy" => %{"format" => "review-policy/1", "scenarios" => %{"approver" => approver}}
+      })
+  end
+
+  defp cr!(ctx, change_id, state) do
+    {:ok, cr} =
+      ChangeRequests.create(ctx.account, ctx.project, ctx.key, %{
+        "title" => "Change #{System.unique_integer([:positive])}",
+        "source_branch" => "feat/#{System.unique_integer([:positive])}"
+      })
+
+    Repo.update_all(from(c in ChangeRequest, where: c.id == ^cr.id),
+      set: [state: state, change_id: change_id]
+    )
+
+    cr
+  end
+
+  defp card_ids(view, state) do
+    view
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query("#column-#{state}-cards > [data-change-id]")
+    |> LazyHTML.attribute("data-change-id")
+  end
+
+  defp text(view, selector) do
+    view
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query(selector)
+    |> LazyHTML.text()
+  end
+
+  defp drop(view, params), do: view |> element("#board") |> render_hook("drop", params)
+
+  defp project_event(view, ctx) do
+    :erlang.trace(view.pid, true, [:receive])
+
+    Phoenix.PubSub.broadcast(
+      GoodFlows.PubSub,
+      ProjectEvents.topic(ctx.project.id),
+      {:project_event, ctx.project.id}
+    )
+
+    assert_receive {:trace, _pid, :receive, :refresh}, 2_000
+    :erlang.trace(view.pid, false, [:receive])
+  end
+
+  # b-one: no version, title <b>bold</b>, tag ui. b-two: a valid version,
+  # assigned to the signed-in member, high. b-gone: abandoned.
+  defp setup_b!(ctx) do
+    create!(ctx, "b-one", "<b>bold</b>")
+    create!(ctx, "b-two")
+    push_version!(ctx, "b-two")
+    create!(ctx, "b-gone")
+    api_move!(ctx, "b-gone", %{"to" => "abandoned"})
+    tag!(ctx, "ui", "purple")
+    edit!(ctx, "b-one", %{"tags" => ["ui"]})
+    edit!(ctx, "b-two", %{"assignee" => ctx.email, "priority" => "high"})
+    :ok
+  end
+
+  describe "the board (QA 1)" do
+    test "a project with no changes shows the list's empty state with New change", ctx do
+      {:ok, view, _html} = live(ctx.conn, board_path(ctx))
+      assert has_element?(view, "#changes-empty")
+      assert has_element?(view, "#changes-empty-new-change")
+      refute has_element?(view, "#board")
+    end
+
+    test "six columns hold the changes; cards show their fields as plain text", ctx do
+      setup_b!(ctx)
+      cr = cr!(ctx, "b-two", "draft")
+      {:ok, view, _html} = live(ctx.conn, board_path(ctx))
+
+      for state <- ~w(backlog ready_for_human ready_for_agent in_progress in_review done),
+          do: assert(has_element?(view, "#column-#{state}"))
+
+      refute has_element?(view, "#column-abandoned")
+      assert card_ids(view, "backlog") == ~w(b-one b-two)
+      refute has_element?(view, "#card-b-gone")
+
+      assert text(view, "#card-b-one-title") =~ "<b>bold</b>"
+      assert has_element?(view, "#card-b-one-tags .change-tag[data-color='purple']", "ui")
+      assert has_element?(view, "#card-b-one-validity", "Not validated")
+      assert has_element?(view, "#card-b-one-assignee", "Unassigned")
+      assert has_element?(view, "#card-b-two-assignee", ctx.email)
+      assert has_element?(view, "#card-b-two-priority", "High")
+      assert has_element?(view, "#card-b-two-validity", "Valid")
+      assert has_element?(view, "#card-b-two-cr-#{cr.number}", "##{cr.number}")
+      assert has_element?(view, "a#card-b-two-link[href='#{show_path(ctx, "b-two")}']")
+    end
+
+    test "?view=list shows the list; the board takes the filters in the URL", ctx do
+      setup_b!(ctx)
+      {:ok, list, _html} = live(ctx.conn, board_path(ctx, "?view=list"))
+      assert has_element?(list, "#changes-row-b-one")
+      refute has_element?(list, "#board")
+
+      {:ok, view, _html} = live(ctx.conn, board_path(ctx, "?tag=ui"))
+      assert card_ids(view, "backlog") == ~w(b-one)
+
+      {:ok, view, _html} = live(ctx.conn, board_path(ctx, "?priority=urgent"))
+      assert has_element?(view, "#column-backlog")
+      assert card_ids(view, "backlog") == []
+      assert has_element?(view, "#board-filter-empty", "Urgent")
+
+      {:ok, view, _html} = live(ctx.conn, board_path(ctx, "?view=other"))
+      assert has_element?(view, "#board")
+    end
+
+    test "each column shows 50 cards with Load more", ctx do
+      for i <- 1..51, do: create!(ctx, "c-#{String.pad_leading("#{i}", 2, "0")}")
+      {:ok, view, _html} = live(ctx.conn, board_path(ctx))
+      assert length(card_ids(view, "backlog")) == 50
+      view |> element("#column-backlog-more") |> render_click()
+      assert length(card_ids(view, "backlog")) == 51
+      refute has_element?(view, "#column-backlog-more")
+    end
+
+    test "Done shows the changes most recently moved into done first", ctx do
+      for id <- ~w(d-old d-new d-mid), do: create!(ctx, id)
+      now = DateTime.utc_now()
+
+      for {id, ago} <- [{"d-old", 300}, {"d-new", 10}, {"d-mid", 100}] do
+        Repo.update_all(
+          from(c in Change, where: c.project_id == ^ctx.project.id and c.change_id == ^id),
+          set: [state: "done"]
+        )
+
+        Repo.update_all(
+          from(c in Change, where: c.project_id == ^ctx.project.id and c.change_id == ^id),
+          set: [done_at: DateTime.add(now, -ago, :second)]
+        )
+      end
+
+      {:ok, view, _html} = live(ctx.conn, board_path(ctx))
+      assert card_ids(view, "done") == ~w(d-new d-mid d-old)
+      refute has_element?(view, "#card-d-new-up")
+      refute has_element?(view, "#card-d-new-down")
+
+      rank_before = change!(ctx, "d-old").rank
+      drop(view, %{"id" => "d-old", "to" => "done", "before" => "d-new"})
+      assert card_ids(view, "done") == ~w(d-new d-mid d-old)
+      assert has_element?(view, "#flash-error", "can't be reordered")
+      assert change!(ctx, "d-old").rank == rank_before
+      assert events(ctx, "change_updated") == []
+    end
+  end
+
+  describe "moving changes (QA 2)" do
+    setup ctx do
+      setup_b!(ctx)
+      ctx
+    end
+
+    test "Move to offers only the moves the server allows; a menu move is made", ctx do
+      {:ok, view, _html} = live(ctx.conn, board_path(ctx))
+
+      for to <- ~w(ready_for_human ready_for_agent abandoned),
+          do: assert(has_element?(view, "#card-b-two-move-#{to}"))
+
+      for to <- ~w(in_progress in_review done backlog),
+          do: refute(has_element?(view, "#card-b-two-move-#{to}"))
+
+      refute has_element?(view, "#card-b-one-move-ready_for_human")
+      refute has_element?(view, "#card-b-one-move-ready_for_agent")
+
+      view |> element("#card-b-two-move-ready_for_human") |> render_click()
+      render_async(view)
+      assert change!(ctx, "b-two").state == "ready_for_human"
+      assert card_ids(view, "ready_for_human") == ~w(b-two)
+      assert_push_event view, "focus_card", %{id: "b-two"}
+    end
+
+    test "a move event naming a move Move to does not offer sends nothing", ctx do
+      {:ok, view, _html} = live(ctx.conn, board_path(ctx))
+      count = length(moves(ctx, "b-two"))
+
+      for {to, message} <- [
+            {"in_progress", "Change requests drive"},
+            {"backlog", "pick a move its menu offers"}
+          ] do
+        render_hook(view, "move", %{"id" => "b-two", "to" => to})
+        assert has_element?(view, "#flash-error", message)
+        refute has_element?(view, "#move-dialog")
+      end
+
+      render_hook(view, "move", %{"id" => "b-one", "to" => "ready_for_agent"})
+      assert has_element?(view, "#flash-error", "no content yet")
+      refute has_element?(view, "#move-dialog")
+      render_async(view)
+      assert {change!(ctx, "b-two").state, change!(ctx, "b-one").state} == {"backlog", "backlog"}
+      assert length(moves(ctx, "b-two")) == count
+    end
+
+    test "a drop into a change request column sends nothing", ctx do
+      api_move!(ctx, "b-two", %{"to" => "ready_for_human"})
+      count = length(moves(ctx, "b-two"))
+      {:ok, view, _html} = live(ctx.conn, board_path(ctx))
+
+      drop(view, %{"id" => "b-two", "to" => "in_review"})
+      assert has_element?(view, "#flash-error", "Change requests drive")
+      assert card_ids(view, "ready_for_human") == ~w(b-two)
+      assert length(moves(ctx, "b-two")) == count
+    end
+
+    test "a drop out of a change request column sends nothing", ctx do
+      Repo.update_all(
+        from(c in Change, where: c.project_id == ^ctx.project.id and c.change_id == "b-two"),
+        set: [state: "in_progress"]
+      )
+
+      count = length(moves(ctx, "b-two"))
+      {:ok, view, _html} = live(ctx.conn, board_path(ctx))
+
+      drop(view, %{"id" => "b-two", "to" => "backlog", "before" => "b-one"})
+
+      assert has_element?(
+               view,
+               "#flash-error",
+               "b-two is in In progress, so it was not moved: change requests drive In " <>
+                 "progress, In review and Done. To take it out, close its change request, " <>
+                 "then abandon it from its menu."
+             )
+
+      refute has_element?(view, "#move-dialog")
+      assert card_ids(view, "in_progress") == ~w(b-two)
+      assert change!(ctx, "b-two").state == "in_progress"
+      assert length(moves(ctx, "b-two")) == count
+    end
+
+    test "a drag of a change with no version into Ready for human sends nothing", ctx do
+      {:ok, view, _html} = live(ctx.conn, board_path(ctx))
+      drop(view, %{"id" => "b-one", "to" => "ready_for_human"})
+      assert has_element?(view, "#flash-error", "no content yet")
+      assert change!(ctx, "b-one").state == "backlog"
+      assert length(moves(ctx, "b-one")) == 1
+
+      drop(view, %{"id" => "b-one", "to" => "ready_for_agent"})
+      assert has_element?(view, "#flash-error", "no content yet")
+      refute has_element?(view, "#move-dialog")
+      assert change!(ctx, "b-one").state == "backlog"
+      assert length(moves(ctx, "b-one")) == 1
+    end
+
+    test "sending back from Ready for agent takes a note and moves only on confirm", ctx do
+      api_move!(ctx, "b-two", %{"to" => "ready_for_agent", "version" => 1})
+      {:ok, view, _html} = live(ctx.conn, board_path(ctx))
+
+      view |> element("#card-b-two-move-ready_for_human") |> render_click()
+      assert has_element?(view, "#move-dialog")
+      assert change!(ctx, "b-two").state == "ready_for_agent"
+
+      view |> form("#move-dialog-form", move: %{note: "needs another look"}) |> render_submit()
+      render_async(view)
+
+      [newest | _] = moves(ctx, "b-two")
+
+      assert {newest.from_state, newest.to_state, newest.note} ==
+               {"ready_for_agent", "ready_for_human", "needs another look"}
+
+      assert change!(ctx, "b-two").approved_version == nil
+      refute has_element?(view, "#move-dialog")
+    end
+
+    test "abandon and restore from the detail page, each with a note", ctx do
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, "b-two"))
+      view |> element("#move-abandoned") |> render_click()
+      view |> form("#move-dialog-form", move: %{note: "not now"}) |> render_submit()
+      render_async(view)
+      assert change!(ctx, "b-two").state == "abandoned"
+
+      {:ok, board, _html} = live(ctx.conn, board_path(ctx))
+      refute has_element?(board, "#card-b-two")
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, "b-two"))
+      refute has_element?(view, "#move-abandoned")
+      view |> element("#move-backlog") |> render_click()
+      view |> form("#move-dialog-form", move: %{note: ""}) |> render_submit()
+      render_async(view)
+      assert change!(ctx, "b-two").state == "backlog"
+
+      [restore, abandon | _] = moves(ctx, "b-two")
+      assert {abandon.to_state, abandon.cause, abandon.note} == {"abandoned", "person", "not now"}
+      assert {restore.to_state, restore.cause, restore.note} == {"backlog", "person", nil}
+    end
+
+    test "no Abandon while a change request is draft or open", ctx do
+      cr!(ctx, "b-two", "open")
+      cr!(ctx, "b-one", "draft")
+      create!(ctx, "b-three")
+      cr!(ctx, "b-three", "closed")
+      {:ok, view, _html} = live(ctx.conn, board_path(ctx))
+      refute has_element?(view, "#card-b-two-move-abandoned")
+      refute has_element?(view, "#card-b-one-move-abandoned")
+      assert has_element?(view, "#card-b-three-move-abandoned")
+    end
+
+    test "a refused move changes nothing and says which rule refused it", ctx do
+      {:ok, view, _html} = live(ctx.conn, board_path(ctx))
+      view |> element("#card-b-one-move-abandoned") |> render_click()
+      cr!(ctx, "b-one", "open")
+      view |> form("#move-dialog-form", move: %{note: ""}) |> render_submit()
+      render_async(view)
+      assert change!(ctx, "b-one").state == "backlog"
+      assert has_element?(view, "#move-dialog-error", "still work on b-one")
+    end
+  end
+
+  describe "approving (QA 3)" do
+    setup ctx do
+      policy!(ctx, "other_member")
+      create!(ctx, "ap")
+      push_version!(ctx, "ap")
+      ctx
+    end
+
+    test "the dialog names the version and asks again after a newer push", ctx do
+      {:ok, view, _html} = live(ctx.conn, board_path(ctx))
+      drop(view, %{"id" => "ap", "to" => "ready_for_agent"})
+      assert has_element?(view, "#move-dialog-version", "1")
+      assert has_element?(view, "#move-dialog-validity", "Valid")
+      assert change!(ctx, "ap").state == "backlog"
+
+      push_version!(ctx, "ap")
+      view |> form("#move-dialog-form", move: %{note: ""}) |> render_submit()
+      render_async(view)
+      assert has_element?(view, "#move-dialog-version", "2")
+      assert has_element?(view, "#move-dialog-error")
+      assert %{state: "backlog", approved_version: nil} = change!(ctx, "ap")
+
+      view |> form("#move-dialog-form", move: %{note: ""}) |> render_submit()
+      render_async(view)
+      assert %{state: "ready_for_agent", approved_version: 2} = change!(ctx, "ap")
+      [approval | _] = moves(ctx, "ap")
+      assert {approval.account_user_id, approval.api_key_id} == {ctx.member.id, nil}
+      assert card_ids(view, "ready_for_agent") == ~w(ap)
+    end
+
+    test "the approver policy refusing the member keeps the change and says why", ctx do
+      create!(ctx, "ap-own")
+      push_version!(ctx, "ap-own", ctx.member_key)
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, "ap-own"))
+      view |> element("#approve") |> render_click()
+      assert has_element?(view, "#move-dialog-version", "1")
+      view |> form("#move-dialog-form", move: %{note: ""}) |> render_submit()
+      render_async(view)
+      assert has_element?(view, "#move-dialog-error", "approver")
+      assert change!(ctx, "ap-own").state == "backlog"
+    end
+
+    test "an invalid version shows invalid and the refusal says why", ctx do
+      create!(ctx, "ap-bad")
+
+      push_version!(ctx, "ap-bad", nil, %{
+        "change.md" => "---\nformat: goodflows-change/2\nid: ap-bad\n---\n",
+        "qa-scenarios.md" => StoredChangeFixtures.qa_md("ap-bad")
+      })
+
+      {:ok, view, _html} = live(ctx.conn, board_path(ctx))
+      view |> element("#card-ap-bad-move-ready_for_agent") |> render_click()
+      assert has_element?(view, "#move-dialog-validity", "Invalid")
+      view |> form("#move-dialog-form", move: %{note: ""}) |> render_submit()
+      render_async(view)
+      assert has_element?(view, "#move-dialog-error", "does not validate")
+      assert change!(ctx, "ap-bad").state == "backlog"
+    end
+
+    test "a detail page showing an older version offers no Approve", ctx do
+      push_version!(ctx, "ap")
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, "ap") <> "?version=1")
+      refute has_element?(view, "#approve")
+      refute has_element?(view, "#move-ready_for_agent")
+      assert has_element?(view, "#approve-latest")
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, "ap"))
+      assert has_element?(view, "#approve")
+    end
+  end
+
+  describe "ordering (QA 4, 11)" do
+    setup ctx do
+      for id <- ~w(o-1 o-2 o-3), do: create!(ctx, id)
+      ctx
+    end
+
+    test "Move up, a drop and a filtered drop place the card", ctx do
+      {:ok, view, _html} = live(ctx.conn, board_path(ctx))
+      assert card_ids(view, "backlog") == ~w(o-1 o-2 o-3)
+      refute has_element?(view, "#card-o-1-up")
+      refute has_element?(view, "#card-o-3-down")
+
+      view |> element("#card-o-3-up") |> render_click()
+      view |> element("#card-o-3-up") |> render_click()
+      assert card_ids(view, "backlog") == ~w(o-3 o-1 o-2)
+      assert rank_ids(ctx) == ~w(o-3 o-1 o-2)
+
+      drop(view, %{"id" => "o-2", "to" => "backlog", "before" => "o-3"})
+      assert card_ids(view, "backlog") == ~w(o-2 o-3 o-1)
+
+      view |> element("#card-o-2-down") |> render_click()
+      assert rank_ids(ctx) == ~w(o-3 o-2 o-1)
+
+      tag!(ctx, "ord")
+      for id <- ~w(o-1 o-2), do: edit!(ctx, id, %{"tags" => ["ord"]})
+      {:ok, view, _html} = live(ctx.conn, board_path(ctx, "?tag=ord"))
+      assert card_ids(view, "backlog") == ~w(o-2 o-1)
+      drop(view, %{"id" => "o-1", "to" => "backlog", "before" => "o-2"})
+      ranked = rank_ids(ctx)
+
+      assert Enum.find_index(ranked, &(&1 == "o-1")) + 1 ==
+               Enum.find_index(ranked, &(&1 == "o-2"))
+    end
+
+    test "the detail page offers Move up and Move down in its column, not in Done", ctx do
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, "o-1"))
+      refute has_element?(view, "#move-up")
+      view |> element("#move-down") |> render_click()
+      assert rank_ids(ctx) == ~w(o-2 o-1 o-3)
+      [placed | _] = events(ctx, "change_updated")
+      assert {placed.actor_membership_id, placed.actor_channel} == {ctx.member.id, "dashboard"}
+
+      view |> element("#move-up") |> render_click()
+      assert rank_ids(ctx) == ~w(o-1 o-2 o-3)
+      refute has_element?(view, "#move-up")
+
+      Repo.update_all(
+        from(c in Change, where: c.project_id == ^ctx.project.id and c.change_id == "o-2"),
+        set: [state: "done"]
+      )
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, "o-2"))
+      refute has_element?(view, "#move-up")
+      refute has_element?(view, "#move-down")
+    end
+
+    test "a drop into another column at a spot sends the move, then the placement", ctx do
+      create!(ctx, "b-two")
+      push_version!(ctx, "b-two")
+      push_version!(ctx, "o-1")
+      api_move!(ctx, "b-two", %{"to" => "ready_for_human"})
+      {:ok, view, _html} = live(ctx.conn, board_path(ctx))
+
+      drop(view, %{"id" => "o-1", "to" => "ready_for_human", "before" => "b-two"})
+      render_async(view)
+      assert card_ids(view, "ready_for_human") == ~w(o-1 b-two)
+      assert [%{to_state: "ready_for_human"} | _] = moves(ctx, "o-1")
+      assert [%{type: "change_updated"} | _] = events(ctx, "change_updated")
+    end
+
+    test "a placement refused after the move keeps the move and the old order", ctx do
+      push_version!(ctx, "o-2")
+      {:ok, view, _html} = live(ctx.conn, board_path(ctx))
+      rank_before = change!(ctx, "o-2").rank
+
+      drop(view, %{"id" => "o-2", "to" => "ready_for_human", "before" => "no-such"})
+      render_async(view)
+      assert change!(ctx, "o-2").state == "ready_for_human"
+      assert change!(ctx, "o-2").rank == rank_before
+      assert has_element?(view, "#flash-error", "could not be placed")
+    end
+  end
+
+  defp events(ctx, type) do
+    Repo.all(
+      from e in Event,
+        where: e.project_id == ^ctx.project.id and e.type == ^type,
+        order_by: [desc: e.id]
+    )
+  end
+
+  describe "inline field edits (QA 5)" do
+    setup ctx do
+      for id <- ~w(o-1 o-2), do: create!(ctx, id)
+      tag!(ctx, "ord", "green")
+      tag!(ctx, "ui", "purple")
+      ctx
+    end
+
+    test "title, assignee and priority are edited on the card; a refusal shows on its field",
+         ctx do
+      {:ok, view, _html} = live(ctx.conn, board_path(ctx))
+      view |> element("#card-o-2-edit") |> render_click()
+      assert has_element?(view, "#edit-dialog")
+
+      view |> form("#edit-title-form", edit: %{title: "Ordering two"}) |> render_submit()
+      view |> form("#edit-assignee-form", edit: %{assignee: ctx.owner_email}) |> render_change()
+      view |> form("#edit-priority-form", edit: %{priority: "urgent"}) |> render_change()
+
+      change = change!(ctx, "o-2")
+
+      assert {change.title, change.assignee.user.email, change.priority} ==
+               {"Ordering two", ctx.owner_email, :urgent}
+
+      assert has_element?(view, "#card-o-2-title", "Ordering two")
+      assert has_element?(view, "#card-o-2-priority", "Urgent")
+
+      view |> form("#edit-title-form", edit: %{title: "  "}) |> render_submit()
+      assert has_element?(view, "#edit-title-form", "can't be blank")
+      assert change!(ctx, "o-2").title == "Ordering two"
+    end
+
+    test "a tag deleted while the picker is open is dropped and named", ctx do
+      {:ok, view, _html} = live(ctx.conn, board_path(ctx))
+      view |> element("#card-o-2-edit") |> render_click()
+      ids = ctx.project |> ChangeTags.list() |> Enum.map(& &1.id)
+      view |> form("#tag-picker-form", %{"picked" => ids}) |> render_change()
+
+      :ok = ChangeTags.delete(ctx.project, ctx.key, "ui")
+      view |> form("#tag-picker-form", %{"picked" => ids}) |> render_submit()
+
+      assert Enum.map(change!(ctx, "o-2").tags, & &1.name) == ["ord"]
+      assert has_element?(view, "#tag-picker-message", "ui")
+
+      view |> form("#tag-picker-new-form", %{"name" => "fresh"}) |> render_submit()
+      assert Enum.any?(ChangeTags.list(ctx.project), &(&1.name == "fresh"))
+      view |> element("#tag-picker-form") |> render_submit()
+      assert change!(ctx, "o-2").tags |> Enum.map(& &1.name) |> Enum.sort() == ~w(fresh ord)
+    end
+
+    test "a picked tag deleted before a refresh is unpicked and named, then saved without",
+         ctx do
+      {:ok, view, _html} = live(ctx.conn, board_path(ctx))
+      view |> element("#card-o-2-edit") |> render_click()
+      [ord, ui] = Enum.sort_by(ChangeTags.list(ctx.project), & &1.name)
+      view |> form("#tag-picker-form", %{"picked" => [ord.id, ui.id]}) |> render_change()
+
+      :ok = ChangeTags.delete(ctx.project, ctx.key, "ui")
+      send(view.pid, :refresh)
+      assert has_element?(view, "#tag-picker-message", "ui was deleted meanwhile")
+      refute has_element?(view, "#tag-picker-form input[value='#{ui.id}']")
+      assert has_element?(view, "#tag-picker-form input[value='#{ord.id}'][checked]")
+
+      view |> form("#tag-picker-form", %{"picked" => [ord.id]}) |> render_submit()
+      assert Enum.map(change!(ctx, "o-2").tags, & &1.name) == ["ord"]
+      assert has_element?(view, "#tag-picker-message", "ui was deleted meanwhile")
+    end
+
+    test "a renamed tag stays picked; a new tag named like one ignoring case picks it", ctx do
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, "o-1"))
+      view |> element("#edit-change") |> render_click()
+      view |> form("#tag-picker-new-form", %{"name" => "ORD"}) |> render_submit()
+      assert length(ChangeTags.list(ctx.project)) == 2
+
+      {:ok, _tag} = ChangeTags.update(ctx.project, ctx.key, "ord", %{"name" => "ordered"})
+      view |> element("#tag-picker-form") |> render_submit()
+      assert Enum.map(change!(ctx, "o-1").tags, & &1.name) == ["ordered"]
+      refute has_element?(view, "#tag-picker-message")
+    end
+  end
+
+  describe "New change (QA 7)" do
+    test "refusals show on the id field; a created change opens in Backlog", ctx do
+      create!(ctx, "b-one")
+      {:ok, view, _html} = live(ctx.conn, board_path(ctx))
+      view |> element("#new-change") |> render_click()
+
+      view
+      |> form("#new-change-form", change: %{id: "Bad Id", title: "Bad"})
+      |> render_submit()
+
+      assert has_element?(view, "#new-change-form", "must be 1 to 64 bytes")
+      assert {:error, :not_found} = StoredChanges.get(ctx.project, "Bad Id")
+
+      view
+      |> form("#new-change-form", change: %{id: "b-one", title: "Again"})
+      |> render_submit()
+
+      assert has_element?(view, "#new-change-form", "change_exists")
+
+      assert {:error, {:live_redirect, %{to: to}}} =
+               view
+               |> form("#new-change-form", change: %{id: "from-ui", title: "Made in the browser"})
+               |> render_submit()
+
+      assert to == show_path(ctx, "from-ui")
+      assert %{state: "backlog", title: "Made in the browser"} = change!(ctx, "from-ui")
+
+      {:ok, list, _html} = live(ctx.conn, board_path(ctx, "?view=list"))
+      assert has_element?(list, "#new-change")
+    end
+
+    test "no page offers to delete a change", ctx do
+      create!(ctx, "b-one")
+
+      for path <- [board_path(ctx), board_path(ctx, "?view=list"), show_path(ctx, "b-one")] do
+        {:ok, view, _html} = live(ctx.conn, path)
+        refute delete_control?(view), path
+        opener = if path =~ "b-one", do: "#edit-change", else: "#new-change"
+        view |> element(opener) |> render_click()
+        refute delete_control?(view), path
+      end
+    end
+  end
+
+  # A control outside the filter bar whose text or server event deletes.
+  defp delete_control?(view) do
+    document = view |> render() |> LazyHTML.from_fragment()
+    filter = LazyHTML.query(document, "#changes-filter [phx-click], #changes-filter button")
+
+    controls =
+      LazyHTML.query(document, "button, a, [phx-click], [phx-submit]")
+      |> Enum.reject(fn control -> Enum.any?(filter, &(&1 == control)) end)
+
+    Enum.any?(controls, fn control ->
+      events =
+        LazyHTML.attribute(control, "phx-click") ++ LazyHTML.attribute(control, "phx-submit")
+
+      LazyHTML.text(control) =~ ~r/\bdelete\b/i or Enum.any?(events, &(&1 =~ ~r/delete/i))
+    end)
+  end
+
+  describe "a plain member's writes (QA 8, 12)" do
+    test "are credited to the membership with no key and channel dashboard", ctx do
+      {:ok, view, _html} = live(ctx.conn, board_path(ctx))
+      view |> element("#changes-empty-new-change") |> render_click()
+
+      {:error, {:live_redirect, _}} =
+        view
+        |> form("#new-change-form", change: %{id: "g-one", title: "G one"})
+        |> render_submit()
+
+      {:ok, view, _html} = live(ctx.conn, board_path(ctx))
+      view |> element("#card-g-one-move-abandoned") |> render_click()
+      view |> form("#move-dialog-form", move: %{note: "dropped"}) |> render_submit()
+      render_async(view)
+
+      assert [abandon, create] = moves(ctx, "g-one")
+
+      for move <- [abandon, create],
+          do: assert({move.account_user_id, move.api_key_id} == {ctx.member.id, nil})
+
+      assert abandon.note == "dropped"
+
+      for type <- ~w(change_created change_state_changed) do
+        [event | _] = events(ctx, type)
+
+        assert {event.actor_membership_id, event.actor_key_id, event.actor_channel} ==
+                 {ctx.member.id, nil, "dashboard"}
+      end
+    end
+
+    test "a removed member's write does nothing and goes to their accounts page", ctx do
+      create!(ctx, "g-one")
+      {:ok, view, _html} = live(ctx.conn, board_path(ctx))
+      Repo.delete!(ctx.member)
+
+      view |> element("#card-g-one-move-abandoned") |> render_click()
+
+      assert {:error, {:redirect, %{to: "/dashboard"}}} =
+               view |> form("#move-dialog-form", move: %{note: ""}) |> render_submit()
+
+      assert change!(ctx, "g-one").state == "backlog"
+      assert Repo.aggregate(from(t in Transition, where: t.to_state == "abandoned"), :count) == 0
+    end
+  end
+
+  describe "live updates and redirects (QA 9)" do
+    test "a move elsewhere leaves the open board, which keeps its filter, loaded cards and picks",
+         ctx do
+      ids = for i <- 1..53, do: "c-#{String.pad_leading("#{i}", 2, "0")}"
+      for id <- ids, do: create!(ctx, id)
+      edit!(ctx, "c-01", %{"priority" => "high"})
+      tag!(ctx, "ord")
+      {:ok, view, _html} = live(ctx.conn, board_path(ctx, "?priority=none"))
+      refute has_element?(view, "#card-c-01")
+      view |> element("#column-backlog-more") |> render_click()
+      assert length(card_ids(view, "backlog")) == 52
+
+      view |> element("#card-c-02-edit") |> render_click()
+      [ord] = ChangeTags.list(ctx.project)
+      view |> form("#tag-picker-form", %{"picked" => [ord.id]}) |> render_change()
+
+      api_move!(ctx, "c-53", %{"to" => "abandoned"})
+      push_version!(ctx, "c-03")
+      project_event(view, ctx)
+
+      assert card_ids(view, "backlog") == ids -- ~w(c-01 c-53)
+      refute has_element?(view, "#card-c-01")
+      assert has_element?(view, "#tag-picker-form input[value='#{ord.id}'][checked]")
+      refute_patched(view)
+    end
+
+    test "an unknown change redirects to the board with a not-found flash", ctx do
+      assert {:error, {:live_redirect, %{to: to, flash: %{"error" => message}}}} =
+               live(ctx.conn, show_path(ctx, "no-such-change"))
+
+      assert to == board_path(ctx)
+      assert message =~ "not found"
+    end
+  end
+end

@@ -836,6 +836,59 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetControllerTest do
                {ctx.mate_au.id, ctx.mate_key.id, "change"}
     end
 
+    test "scenario 3: a dashboard approving move is credited to its membership with no key",
+         ctx do
+      approver!(ctx, "other_member", 1)
+      pushed = push_change!(ctx.sk_conn, ctx, ctx.f["content"], "proposed")
+
+      {:ok, _moved} =
+        GoodFlows.StoredChanges.move(
+          ctx.project,
+          GoodFlows.Review.dashboard_actor(ctx.mate_au),
+          "add-export",
+          %{"to" => "ready_for_agent", "version" => pushed["data"]["version"]}
+        )
+
+      created = ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(201)
+      assert created["data"]["change_approval"] == %{"recorded" => true}
+
+      assert [row] = decisions_on(digest_of(ctx.f))
+      assert {row.account_user_id, row.api_key_id, row.channel} == {ctx.mate_au.id, nil, "change"}
+
+      feed =
+        ctx.sk_conn
+        |> get("/api/v1/projects/#{ctx.project.slug}/events?limit=200")
+        |> json_response(200)
+
+      assert [approved] = Enum.filter(feed["data"], &(&1["type"] == "scenario_set_approved"))
+      assert approved["data"]["via"] == "change"
+
+      assert approved["actor"] == %{
+               "user_id" => ctx.mate.id,
+               "key_id" => nil,
+               "channel" => "change"
+             }
+    end
+
+    test "a dashboard approving move whose membership the policy refuses approves nothing",
+         ctx do
+      pushed = push_change!(ctx.sk_conn, ctx, ctx.f["content"], "proposed")
+
+      {:ok, _moved} =
+        GoodFlows.StoredChanges.move(
+          ctx.project,
+          GoodFlows.Review.dashboard_actor(ctx.mate_au),
+          "add-export",
+          %{"to" => "ready_for_agent", "version" => pushed["data"]["version"]}
+        )
+
+      approver!(ctx, "admin", 1)
+
+      created = ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(201)
+      assert refused?(created, "approver_forbidden")
+      assert count(Decision) == 0
+    end
+
     test "the current policy refusing the mover approves nothing and keeps the state", ctx do
       push_change!(ctx.sk_conn, ctx, ctx.f["content"])
       approver!(ctx, "other_member", 1)
