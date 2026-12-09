@@ -137,7 +137,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeStateTest do
     end
 
     test "the create answer lists change requests already linking the id", ctx do
-      cr = create_cr(ctx.sk_conn, ctx.project.slug, %{"change_id" => "add-login"})
+      cr = create_cr_linked_before!(ctx.sk_conn, ctx.project, "add-login")
 
       created = ctx.sk_conn |> create(ctx, "add-login") |> json_response(201)
       assert_schema(created, "StoredChangeResponse", ApiSpec.spec())
@@ -345,14 +345,27 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeStateTest do
         |> push(ctx, "add-login", archive, 1, %{"archive" => true})
         |> json_response(409)
 
-      assert %{"error" => "archive_not_allowed", "state" => "backlog"} = refused["errors"]
+      assert %{"error" => "archive_not_allowed", "state" => "backlog", "detail" => detail} =
+               refused["errors"]
+
+      assert detail =~ "done while its latest version is not archived"
+      assert detail =~ "push without archive"
 
       ctx.sk_conn |> move(ctx, "add-login", %{"to" => "abandoned"}) |> json_response(200)
 
-      assert %{"errors" => %{"error" => "archive_not_allowed", "state" => "abandoned"}} =
+      assert %{
+               "errors" => %{
+                 "error" => "archive_not_allowed",
+                 "state" => "abandoned",
+                 "detail" => abandoned_detail
+               }
+             } =
                ctx.sk_conn
                |> push(ctx, "add-login", archive, 1, %{"archive" => true})
                |> json_response(409)
+
+      assert abandoned_detail =~ "restore it to backlog first, then push"
+      refute abandoned_detail =~ "push without archive"
 
       locked =
         ctx.sk_conn |> push(ctx, "add-login", files("add-login", "x\n"), 1) |> json_response(409)
@@ -441,6 +454,14 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeStateTest do
                |> push(ctx, "add-login", archive, 1, %{"archive" => true})
                |> json_response(200)
 
+      # Before done, an archived version does not freeze the change.
+      assert %{"errors" => %{"error" => "change_locked"}} =
+               ctx.sk_conn
+               |> push(ctx, "add-login", files("add-login", "z\n"), 2)
+               |> json_response(409)
+
+      set_state!(ctx, "add-login", "done")
+
       for {body, extra} <- [
             {archive, %{}},
             {files("add-login", "z\n"), %{}},
@@ -485,8 +506,12 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeStateTest do
 
       assert length(moves(ctx, "empty-one")["data"]) == 2
 
-      for to <- ~w(in_progress in_review done) do
-        assert %{"errors" => %{"error" => "transition_not_allowed", "to" => ^to}} =
+      for {to, error} <- [
+            {"in_progress", "transition_not_allowed"},
+            {"in_review", "state_derived"},
+            {"done", "state_derived"}
+          ] do
+        assert %{"errors" => %{"error" => ^error, "to" => ^to}} =
                  ctx.sk_conn |> move(ctx, "empty-one", %{"to" => to}) |> json_response(409)
       end
 
@@ -530,20 +555,28 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeStateTest do
       assert length(events(ctx, "change_state_changed")) == 3
     end
 
-    test "no one moves a change out of in_progress, in_review or done, nor to the same state",
+    test "no one moves a change back from in_progress or in_review, nor out of done",
          ctx do
       ctx.sk_conn |> create(ctx, "add-login") |> json_response(201)
       ctx.sk_conn |> push(ctx, "add-login", files("add-login"), 0) |> json_response(201)
       moves_before = length(moves(ctx, "add-login")["data"])
       events_before = length(events(ctx, "change_state_changed"))
 
-      for from <- ~w(in_progress in_review done),
-          to <- ["backlog", "ready_for_human", "abandoned", from] do
+      for {from, to, error} <- [
+            {"in_progress", "backlog", "transition_not_allowed"},
+            {"in_progress", "ready_for_human", "transition_not_allowed"},
+            {"in_review", "backlog", "transition_not_allowed"},
+            {"in_review", "ready_for_human", "transition_not_allowed"},
+            {"in_review", "in_review", "state_derived"},
+            {"done", "backlog", "transition_not_allowed"},
+            {"done", "abandoned", "transition_not_allowed"},
+            {"done", "done", "transition_not_allowed"}
+          ] do
         set_state!(ctx, "add-login", from)
 
         refused = ctx.sk_conn |> move(ctx, "add-login", %{"to" => to}) |> json_response(409)
 
-        assert %{"error" => "transition_not_allowed", "from" => ^from, "to" => ^to} =
+        assert %{"error" => ^error, "from" => ^from, "to" => ^to} =
                  refused["errors"],
                "#{from} -> #{to}"
 
@@ -949,6 +982,11 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeStateTest do
 
       ctx.sk_conn |> create(ctx, "add-login") |> json_response(201)
       ctx.sk_conn |> push(ctx, "add-login", files("add-login"), 0) |> json_response(201)
+
+      ctx.sk_conn
+      |> move(ctx, "add-login", %{"to" => "ready_for_agent", "version" => 1})
+      |> json_response(200)
+
       cr = create_cr(ctx.sk_conn, ctx.project.slug, %{"change_id" => "add-login"})
 
       assert %{"errors" => %{"change_requests" => [%{"number" => number}]}} =
@@ -1011,7 +1049,9 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeStateTest do
                   "from" => "backlog",
                   "to" => "ready_for_agent",
                   "cause" => "person",
-                  "version" => 1
+                  "version" => 1,
+                  "change_request_number" => nil,
+                  "verdict_state" => nil
                 }},
                {"change_pushed", owner,
                 %{"change_id" => "add-login", "version" => 2, "archived" => false}},
@@ -1021,7 +1061,9 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeStateTest do
                   "from" => "ready_for_agent",
                   "to" => "ready_for_human",
                   "cause" => "push",
-                  "version" => 2
+                  "version" => 2,
+                  "change_request_number" => nil,
+                  "verdict_state" => nil
                 }},
                {"change_state_changed", member,
                 %{
@@ -1029,7 +1071,9 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeStateTest do
                   "from" => "ready_for_human",
                   "to" => "abandoned",
                   "cause" => "person",
-                  "version" => nil
+                  "version" => nil,
+                  "change_request_number" => nil,
+                  "verdict_state" => nil
                 }},
                {"change_deleted", owner, %{"change_id" => "add-login"}}
              ] == Enum.map(events, &{&1["type"], &1["actor"], &1["data"]})
@@ -1040,7 +1084,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeStateTest do
       ctx.sk_conn |> create(ctx, "add-login") |> json_response(201)
       ctx.sk_conn |> push(ctx, "add-login", files("add-login"), 0) |> json_response(201)
       ctx.sk_conn |> create(ctx, "linked") |> json_response(201)
-      create_cr(ctx.sk_conn, ctx.project.slug, %{"change_id" => "linked"})
+      create_cr_linked_before!(ctx.sk_conn, ctx.project, "linked")
       before = feed(ctx)
 
       ctx.sk_conn |> create(ctx, "add-login") |> json_response(409)

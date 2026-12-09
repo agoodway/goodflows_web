@@ -164,9 +164,12 @@ defmodule GoodFlows.ProjectsTest do
       %{key: key, project: project_fixture(ctx.account)}
     end
 
-    # A verify run whose change request (and scenario set) were removed, so
+    # A verify run whose change request (and scenario set) and stored change
+    # were removed, so
     # the run is the project's only content. Options go to `run_doc/5`.
     defp only_verify_run(ctx, opts) do
+      GoodFlows.StoredChangeFixtures.approved_change!(ctx.project, ctx.key, "add-x")
+
       {:ok, cr} =
         ChangeRequests.create(ctx.account, ctx.project, ctx.key, %{
           "title" => "t",
@@ -179,6 +182,7 @@ defmodule GoodFlows.ProjectsTest do
       doc = run_doc(set.digest, "intent", String.duplicate("1", 40), [result("S1")], opts)
       {:ok, ingested} = VerifyRuns.ingest(ctx.account, ctx.project, ctx.key, doc)
       Repo.delete!(cr)
+      :ok = GoodFlows.StoredChanges.delete(ctx.project, ctx.key, "add-x")
       ingested
     end
 

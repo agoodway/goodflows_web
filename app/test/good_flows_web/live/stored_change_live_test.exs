@@ -136,16 +136,20 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
     )
   end
 
+  # Links `change_id` and sets the state directly, so the linked change
+  # keeps whatever state the test gave it.
   defp cr!(ctx, change_id, state \\ "open") do
     {:ok, cr} =
       ChangeRequests.create(ctx.account, ctx.project, ctx.key, %{
         "title" => "Change #{System.unique_integer([:positive])}",
-        "source_branch" => "feat/#{System.unique_integer([:positive])}",
-        "change_id" => change_id
+        "source_branch" => "feat/#{System.unique_integer([:positive])}"
       })
 
-    Repo.update_all(from(c in ChangeRequest, where: c.id == ^cr.id), set: [state: state])
-    cr
+    Repo.update_all(from(c in ChangeRequest, where: c.id == ^cr.id),
+      set: [state: state, change_id: change_id]
+    )
+
+    %{cr | state: state, change_id: change_id}
   end
 
   # Broadcasts a project event as the Listener does after a commit (the

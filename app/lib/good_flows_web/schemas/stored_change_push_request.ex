@@ -15,8 +15,9 @@ defmodule GoodFlowsWeb.Schemas.StoredChangePushRequest do
     at most 100 files and 2,097,152 bytes of text, and no U+0000. `change.md`'s front
     matter `id` must equal the change id in the URL. `base_version` is the latest version
     number the push was written against, 0 for a change with no version. `archive` true
-    stores the build's final version: only in `in_progress` or `in_review`, with
-    `verification.md` and the approved version's `qa-scenarios.md`. `artifacts` optionally declares the files under the
+    stores the build's final version: in `in_progress` or `in_review`, or in `done` while
+    the latest version is not archived, with `verification.md` and the approved version's
+    `qa-scenarios.md`. `artifacts` optionally declares the files under the
     change's `artifacts/` folder (at most 200, not counted toward the text limits); every
     `artifacts/<path>#sha256=<hex>` citation in `qa-scenarios.md`'s text must name one.
     """,

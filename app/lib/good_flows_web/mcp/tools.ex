@@ -324,6 +324,13 @@ defmodule GoodFlowsWeb.MCP.Tools do
     )
   end
 
+  defp error({:change_not_approved, change_id, state}, _args) do
+    Result.error(
+      "change_not_approved: #{change_id} is #{state}, so no one approved it. Move it to " <>
+        "ready_for_agent with the version you approve, then reopen the change request."
+    )
+  end
+
   defp error(:stale_digest, _args),
     do: Result.error("The item changed since it was read. Call get_review again.")
 

@@ -79,7 +79,7 @@ The create body MUST accept only `title` (required, 1 to 256 UTF-8 bytes, no con
 - **THEN** the API responds `201` with `target_branch` `trunk`
 
 #### Scenario: Linked change and links
-- **WHEN** a client creates a change request with `change_id` `add-login` and `links` `{"tickets": ["GOO-291"]}`
+- **WHEN** the project has stored change `add-login` in `ready_for_agent` and a client creates a change request with `change_id` `add-login` and `links` `{"tickets": ["GOO-291"]}`
 - **THEN** the API responds `201` and stores both as given
 
 #### Scenario: Several changes
@@ -132,7 +132,7 @@ A change request response MUST include under `data` the `id`, `number`, `title`,
 - **THEN** `description` is null and `head` is `H2`
 
 ### Requirement: Change request states and transitions
-A change request SHALL be in exactly one of `draft`, `open`, `merged` or `closed`. `POST .../change-requests/:number/ready` MUST move `draft` to `open`, `.../draft` MUST move `open` to `draft`, `.../close` MUST move `draft` or `open` to `closed`, and `.../reopen` MUST move `closed` back to the state it had when closed. A request for the current state MUST respond `200` and record nothing. Any other transition MUST respond `409`.
+A change request SHALL be in exactly one of `draft`, `open`, `merged` or `closed`. `POST .../change-requests/:number/ready` MUST move `draft` to `open`, `.../draft` MUST move `open` to `draft`, `.../close` MUST move `draft` or `open` to `closed`, and `.../reopen` MUST move `closed` back to the state it had when closed. A request for the current state MUST respond `200` and record nothing. Any other transition MUST respond `409`. A `reopen` SHALL instead be `409` where *A change request links only an approved change* requires it.
 
 #### Scenario: Ready a draft
 - **WHEN** a client with an `sk_` key posts `ready` for a `draft` change request
@@ -1510,3 +1510,6 @@ A merge report SHALL store `head_count` with the merge: the number of distinct h
 
 ### Requirement: The diff-only and proof reasons explain themselves
 The `diff_only_set` reason message SHALL say that no approved scenarios came before the change and that a person must confirm the scenarios written with it are enough. The `proof_below_minimum` reason message SHALL give the number of claims about why the change is safe whose proof is below the policy's minimum, with the right singular or plural, and name that minimum. Both reasons' rule, outcome and subject, and their items' ids, MUST stay as they are. No migration or backfill SHALL rewrite the messages of stored verdicts or merge reports; a verdict recomputed after the change carries the new messages.
+
+### Requirement: A change request links only an approved change
+Creating a change request with a `change_id` SHALL, after the body checks, be `404` with `errors.error` `change_not_found` when the project has no stored change with that id, `409` with `errors.error` `change_done` when that change is `done`, and `409` with `errors.error` `change_not_approved` naming its state when it is `backlog`, `ready_for_human` or `abandoned`, creating nothing and using no number. Reopening a closed change request whose linked change is `backlog`, `ready_for_human` or `abandoned` SHALL be `409` `change_not_approved`, changing nothing; reopening one whose linked change is `done` SHALL succeed and leave the change `done`. Reopening a closed change request whose `change_id` names no stored change SHALL succeed and move no change. A change request without `change_id` SHALL be created and reopened as before. The MCP `reopen_change_request` tool SHALL refuse the same reopens with `change_not_approved`, changing nothing.

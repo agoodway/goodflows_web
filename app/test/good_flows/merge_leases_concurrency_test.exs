@@ -16,7 +16,10 @@ defmodule GoodFlows.MergeLeasesConcurrencyTest do
   alias GoodFlows.ChangeRequests.ChangeRequest
   alias GoodFlows.MergeLeases
   alias GoodFlows.MergeLeases.Lease
+  alias GoodFlows.ProjectEvents
   alias GoodFlows.Repo
+  alias GoodFlows.StoredChanges
+  alias GoodFlows.StoredChanges.Change
 
   setup do
     ctx =
@@ -52,14 +55,19 @@ defmodule GoodFlows.MergeLeasesConcurrencyTest do
   defp unboxed(fun), do: Sandbox.unboxed_run(Repo, fun)
 
   # An open change request of `project` targeting `target`, mergeable at `head`.
-  defp mergeable(ctx, project, head, target) do
+  defp mergeable(ctx, project, head, target, attrs \\ %{}) do
     unboxed(fn ->
       {:ok, cr} =
-        ChangeRequests.create(ctx.account, project, ctx.api_key, %{
-          "title" => "t",
-          "source_branch" => "b#{System.unique_integer([:positive])}",
-          "target_branch" => target
-        })
+        ChangeRequests.create(
+          ctx.account,
+          project,
+          ctx.api_key,
+          Map.merge(attrs, %{
+            "title" => "t",
+            "source_branch" => "b#{System.unique_integer([:positive])}",
+            "target_branch" => target
+          })
+        )
 
       {:ok, cr} = ChangeRequests.transition(cr, ctx.api_key, :ready)
 
@@ -359,6 +367,37 @@ defmodule GoodFlows.MergeLeasesConcurrencyTest do
 
     assert Task.await(recompute.task, 15_000) == 3
     assert {:ok, %ChangeRequest{state: "closed"}} = Task.await(close.task, 15_000)
+  end
+
+  # An acquire locks the linked change's row right after the change
+  # request rows, so while it waits on that row it holds no event feed
+  # lock, which start, abandon and pushes take after the change row.
+  test "an acquire waits on the linked change's row before it takes the event feed lock",
+       ctx do
+    {:ok, _change} =
+      unboxed(fn ->
+        StoredChanges.create(ctx.project, ctx.api_key, %{"id" => "leased", "title" => "leased"})
+      end)
+
+    changes = from(c in Change, where: c.project_id == ^ctx.project.id)
+    on_exit(fn -> unboxed(fn -> Repo.delete_all(changes) end) end)
+    unboxed(fn -> Repo.update_all(changes, set: [state: "ready_for_agent"]) end)
+
+    cr = mergeable(ctx, ctx.project, sha(1), "main", %{"change_id" => "leased"})
+    assert unboxed(fn -> Repo.one!(changes).state end) == "in_review"
+
+    gate = gate(fn -> Repo.one!(from c in changes, lock: "FOR UPDATE") end)
+    a = actor(acquire(ctx, cr, sha(1)))
+    await_blocked(a, gate)
+
+    feed = actor(fn -> Repo.transaction(fn -> ProjectEvents.lock_feed(ctx.project.id) end) end)
+
+    assert Task.yield(feed.task, 5_000) == {:ok, {:ok, :ok}},
+           "the acquire held the event feed lock while it waited on the change row"
+
+    release(gate)
+    assert {:ok, :created, %Lease{}} = Task.await(a.task, 15_000)
+    assert unboxed(fn -> Repo.one!(changes).state end) == "in_review"
   end
 
   test "two acquires for different change requests on one branch: exactly one wins", ctx do

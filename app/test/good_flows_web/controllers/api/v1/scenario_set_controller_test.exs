@@ -18,7 +18,17 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetControllerTest do
   setup ctx do
     project = project_fixture(ctx.account)
     policy!(ctx.sk_conn, project.slug, %{"scenarios" => %{"require_approved_intent" => true}})
-    cr = create_cr(ctx.sk_conn, project.slug, %{"change_id" => "add-export"})
+    # Linked the way a change request opened before changes had to be
+    # approved is, so the tests push and approve add-export after it.
+    cr = create_cr(ctx.sk_conn, project.slug)
+
+    Repo.update_all(
+      from(c in GoodFlows.ChangeRequests.ChangeRequest,
+        where: c.project_id == ^project.id and c.number == ^cr["number"]
+      ),
+      set: [change_id: "add-export"]
+    )
+
     %{project: project, number: cr["number"]}
   end
 
@@ -494,6 +504,16 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetControllerTest do
       |> json_response(201)
     end
 
+    # The upload recomputes the draft change request linking add-export,
+    # so the approved change follows it into in_progress. Closing the
+    # change request sends the change back to ready_for_agent, where it
+    # takes pushes and moves again; reopening it starts the change again.
+    defp set_cr!(ctx, action),
+      do:
+        ctx.sk_conn
+        |> post(cr_path(ctx.project.slug, ctx.number, "/#{action}"))
+        |> json_response(200)
+
     defp change_state(ctx) do
       Repo.one!(
         from c in GoodFlows.StoredChanges.Change,
@@ -816,7 +836,7 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetControllerTest do
       created = ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(201)
       assert refused?(created, "approver_forbidden")
       assert count(Decision) == 0
-      assert change_state(ctx) == {"ready_for_agent", 1}
+      assert change_state(ctx) == {"in_progress", 1}
     end
 
     test "the approver policy is applied to the mover, not the pusher or uploader", ctx do
@@ -845,11 +865,13 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetControllerTest do
       created = ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(201)
       assert refused?(created, "approver_forbidden")
       assert count(Decision) == 0
-      assert change_state(ctx) == {"ready_for_agent", 1}
+      assert change_state(ctx) == {"in_progress", 1}
+      set_cr!(ctx, "close")
 
       {p, p_token} = GoodFlows.AccountsFixtures.api_key_fixture(ctx.owner, %{type: :private})
       push_change!(api_conn(p_token), ctx, ctx.f["content"] <> "\n", "approved", ctx.sk_conn)
       {:ok, _} = GoodFlows.Accounts.revoke_api_key(p)
+      set_cr!(ctx, "reopen")
 
       edited = Map.update!(ctx.f, "content", &(&1 <> "\n"))
       ok = ctx.k2_conn |> upload(ctx, with_approval(edited)) |> json_response(201)
@@ -975,8 +997,19 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetControllerTest do
       pushed = push_change!(ctx.sk_conn, ctx, ctx.f["content"])
       ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(201)
 
+      set_cr!(ctx, "close")
       move!(ctx.sk_conn, ctx, "backlog", pushed)
       assert change_state(ctx) == {"backlog", nil}
+
+      # A reopen is now refused while the change is in backlog; put the
+      # change request back to draft directly, as one opened before that
+      # rule can still be.
+      Repo.update_all(
+        from(c in GoodFlows.ChangeRequests.ChangeRequest,
+          where: c.project_id == ^ctx.project.id and c.number == ^ctx.number
+        ),
+        set: [state: "draft"]
+      )
 
       shown = ctx.sk_conn |> get(sets_path(ctx, "/intent/versions/1")) |> json_response(200)
       assert shown["data"]["approved"] == true
@@ -990,6 +1023,8 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetControllerTest do
       push_change!(ctx.sk_conn, ctx, ctx.f["content"])
       ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(201)
 
+      assert change_state(ctx) == {"in_progress", 1}
+      set_cr!(ctx, "close")
       assert change_state(ctx) == {"ready_for_agent", 1}
 
       ctx.sk_conn
@@ -1009,6 +1044,7 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetControllerTest do
 
       move!(ctx.sk_conn, ctx, "ready_for_agent", %{"data" => %{"version" => 2}})
       assert change_state(ctx) == {"ready_for_agent", 2}
+      set_cr!(ctx, "reopen")
 
       again = ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(200)
       assert again["data"]["change_approval"] == %{"recorded" => true}
