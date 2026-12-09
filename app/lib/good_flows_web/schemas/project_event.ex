@@ -52,9 +52,12 @@ defmodule GoodFlowsWeb.Schemas.ProjectEvent do
     - `change_created`: `change_id`, `title` (a stored change was created; `number` is null)
     - `change_pushed`: `change_id`, `version`, `archived` (a push that stored a new version of
       a stored change, `archived` true for an archive push; `number` is null)
-    - `change_state_changed`: `change_id`, `from`, `to`, `cause` (`person` or `push`),
-      `version` (the version the move named, or null) (a recorded move of a stored change
-      other than its creation; `number` is null)
+    - `change_state_changed`: `change_id`, `from`, `to`, `cause` (`person`, `push` or
+      `change_request`), `version` (the version the move named, or null),
+      `change_request_number` and `verdict_state` (the change request that made a
+      `change_request` move and its verdict state after the action, else null) (a recorded
+      move of a stored change other than its creation; `number` is null, and `actor` is null
+      for a `change_request` move)
     - `change_updated`: `change_id` and only the fields the edit changed, each with its new
       value, from `title`, `assignee` (the member's `user_id`, or null when unassigned),
       `priority`, `tags` (the change's tag names) and `rank` (the neighbour as sent,

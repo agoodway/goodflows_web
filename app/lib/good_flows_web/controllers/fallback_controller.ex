@@ -145,8 +145,9 @@ defmodule GoodFlowsWeb.FallbackController do
       error: "archive_not_allowed",
       state: state,
       detail:
-        "An archive push is accepted only while the change is in_progress or in_review; " <>
-          "this change is #{state}, so push without archive"
+        "An archive push is accepted only while the change is in_progress, in_review, or " <>
+          "done while its latest version is not archived; this change is #{state}, so " <>
+          archive_refused_detail(state)
     })
   end
 
@@ -238,6 +239,29 @@ defmodule GoodFlowsWeb.FallbackController do
       from: from,
       to: to,
       detail: transition_detail(from, to)
+    })
+  end
+
+  def call(conn, {:error, {:state_derived, from, to}}) do
+    conflict(conn, %{
+      error: "state_derived",
+      from: from,
+      to: to,
+      detail:
+        "No one moves a change from #{from} to #{to} by hand; in_review and done follow the " <>
+          "change's change requests, so open, ready or merge a change request instead"
+    })
+  end
+
+  def call(conn, {:error, {:change_request_active, change_requests}}) do
+    numbers = Enum.map_join(change_requests, ", ", &"##{&1.number} (#{&1.state})")
+
+    conflict(conn, %{
+      error: "change_request_active",
+      change_requests: change_requests,
+      detail:
+        "Change requests #{numbers} still work on this change; close them, then abandon " <>
+          "the change"
     })
   end
 
@@ -365,6 +389,38 @@ defmodule GoodFlowsWeb.FallbackController do
     conn
     |> put_status(:conflict)
     |> json(%{errors: Map.merge(%{detail: detail, error: error}, extra)})
+  end
+
+  def call(conn, {:error, {:change_not_found, change_id}}) do
+    conn
+    |> put_status(:not_found)
+    |> json(%{
+      errors: %{
+        error: "change_not_found",
+        detail:
+          "The project has no stored change #{change_id}; create it with POST /changes, push " <>
+            "it and move it to ready_for_agent, then open the change request"
+      }
+    })
+  end
+
+  def call(conn, {:error, {:change_done, change_id}}) do
+    conflict(conn, %{
+      error: "change_done",
+      detail:
+        "#{change_id} is done, which is final, so it takes no new change request; create a " <>
+          "new change with a new id for further work"
+    })
+  end
+
+  def call(conn, {:error, {:change_not_approved, change_id, state}}) do
+    conflict(conn, %{
+      error: "change_not_approved",
+      state: state,
+      detail:
+        "#{change_id} is #{state}, so no one approved it; move it to ready_for_agent with " <>
+          "the version you approve, then try again"
+    })
   end
 
   def call(conn, {:error, :invalid_transition}) do
@@ -569,12 +625,20 @@ defmodule GoodFlowsWeb.FallbackController do
   defp unprocessable(conn, errors),
     do: conn |> put_status(:unprocessable_entity) |> json(%{errors: errors})
 
-  defp transition_detail(from, to)
-       when from in ~w(in_progress in_review done) or
-              to in ~w(in_progress in_review done),
-       do:
-         "No one moves a change from #{from} to #{to}; in_progress, in_review and done follow " <>
-           "the change's change requests"
+  defp transition_detail("done", to),
+    do:
+      "The change is done, which is final, so no one moves it to #{to}; create a new " <>
+        "change with a new id for further work"
+
+  defp transition_detail(from, "in_progress"),
+    do:
+      "A change starts only from ready_for_agent, and this one is #{from}; approve it by " <>
+        "moving it to ready_for_agent, then start it"
+
+  defp transition_detail(from, to) when from in ~w(in_progress in_review),
+    do:
+      "A change in #{from} moves to #{to} only through its change requests; it can only be " <>
+        "abandoned by hand once none of them is draft or open"
 
   defp transition_detail("ready_for_agent", "ready_for_agent"),
     do:
@@ -604,6 +668,9 @@ defmodule GoodFlowsWeb.FallbackController do
     do:
       "only the build's archive push is accepted, and the state follows the change's " <>
         "change requests"
+
+  defp archive_refused_detail("abandoned"), do: locked_detail("abandoned")
+  defp archive_refused_detail(_before_build), do: "push without archive"
 
   # A move answers with the latest number only; a push with the version.
   # Reached only from backlog (to abandoned or ready_for_agent) and from

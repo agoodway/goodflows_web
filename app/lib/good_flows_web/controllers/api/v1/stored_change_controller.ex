@@ -181,20 +181,30 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
     summary: "Move a stored change to another state",
     description: """
     A person's moves: `backlog` to `ready_for_human` (only with a version) and back;
-    `ready_for_agent` to `backlog` or `ready_for_human`; `backlog`, `ready_for_human` or
-    `ready_for_agent` to `abandoned`; `abandoned` to `backlog`; and the approving move to
+    `ready_for_agent` to `backlog` or `ready_for_human`; `ready_for_agent` to `in_progress`
+    (the start move); `backlog`, `ready_for_human`, `ready_for_agent`, `in_progress` or
+    `in_review` to `abandoned`; `abandoned` to `backlog`; and the approving move to
     `ready_for_agent` from `backlog` or `ready_for_human`, which names `version`, the latest
-    version, and sets `approved_version` to it. Moving out of `ready_for_agent` clears
-    `approved_version`. Any other move, including any into or out of `in_progress`,
-    `in_review` or `done`, is `409` `transition_not_allowed`. A move to the state the change
-    is in (with the same `version` for `ready_for_agent`) answers `200` and records nothing.
+    version, and sets `approved_version` to it. A move from `ready_for_agent`, `in_progress`
+    or `in_review` to `backlog`, `ready_for_human` or `abandoned` clears `approved_version`;
+    it otherwise stays set, through the start move, `in_progress`, `in_review` and `done`.
 
-    Decided in this order: `404`; `422` on the body; `transition_not_allowed`; the `200` that
-    records nothing; `403` `approver_forbidden` when the project's `scenarios.approver`
-    refuses the approving move (`other_member`: the member who pushed the version may not
-    approve it); `409` `version_conflict` when `version` is not the latest; `422` when the
-    approved version has no `qa-scenarios.md`. Answers with the change's `state`, `title` and
-    `approved_version`.
+    The change's change requests make the other moves. Every move out of `done`, including
+    to `done`, is `409` `transition_not_allowed`. Any other move to `in_review` or `done`
+    (including `in_review` to `in_review`), or from `in_review` to `in_progress`, is `409`
+    `state_derived`. Any other move not listed is `409` `transition_not_allowed`. A move to
+    `abandoned` while a change request linking the change is `draft` or `open` is `409`
+    `change_request_active`, listing those change requests. A move to the state the change is
+    in, other than `in_review` and `done` (with the same `version` for `ready_for_agent`),
+    answers `200` and records nothing; so does a repeated start, `in_progress` to
+    `in_progress`.
+
+    Decided in this order: `404`; `422` on the body; `state_derived` and
+    `transition_not_allowed`; the `200` that records nothing; `change_request_active`; `403`
+    `approver_forbidden` when the project's `scenarios.approver` refuses the approving move
+    (`other_member`: the member who pushed the version may not approve it); `409`
+    `version_conflict` when `version` is not the latest; `422` when the approved version has
+    no `qa-scenarios.md`. Answers with the change's `state`, `title` and `approved_version`.
     """,
     parameters: ApiParams.project() ++ @change_id,
     request_body: {"The move", "application/json", StoredChangeMoveRequest, required: true},
@@ -208,8 +218,8 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
       not_acceptable: @not_acceptable,
       request_timeout: {"Body was not received in time", "application/json", ErrorResponse},
       conflict:
-        {"`transition_not_allowed` or `version_conflict`", "application/json",
-         StoredChangeConflictResponse},
+        {"`transition_not_allowed`, `state_derived`, `change_request_active` or " <>
+           "`version_conflict`", "application/json", StoredChangeConflictResponse},
       request_entity_too_large: {"Body exceeds 16 MiB", "application/json", ErrorResponse},
       unsupported_media_type:
         {"Not `application/json`, or a `Content-Encoding` other than `identity`",
@@ -275,11 +285,13 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
     `base_version` names the latest version the push was written against (0 for none); any
     other is `409` `version_conflict` with the latest version's number, files and artifacts.
     A change in `in_progress`, `in_review`, `done` or `abandoned` takes no ordinary push
-    (`409` `change_locked`). An archive push (`archive` true) is accepted only in
-    `in_progress` or `in_review` (`409` `archive_not_allowed` otherwise), must carry
-    `verification.md` and the approved version's `qa-scenarios.md` byte for byte (`422`),
-    and stores the version marked archived; after it every other push is `409`
-    `change_archived`.
+    (`409` `change_locked`). An archive push (`archive` true) is accepted in `in_progress`
+    or `in_review`, whether or not the change has an archived version, and in `done` while
+    its latest version is not archived (`409` `archive_not_allowed` in any other state). It
+    must carry `verification.md` and the approved version's `qa-scenarios.md` byte for byte
+    (`422`), stores the version marked archived, and changes no state. Once the change is
+    `done` and its latest version is archived, every push other than a duplicate is `409`
+    `change_archived`; before `done`, an archived version refuses no push.
 
     Only what the server relies on is checked (`422`, storing nothing): the body has
     `files`, `source`, `base_version` and optionally `archive` and `artifacts`, nothing else;

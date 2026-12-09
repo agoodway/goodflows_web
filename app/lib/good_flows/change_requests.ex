@@ -87,10 +87,12 @@ defmodule GoodFlows.ChangeRequests do
   alias GoodFlows.Review
   alias GoodFlows.Review.Items
   alias GoodFlows.ReviewPolicies
+  alias GoodFlows.StoredChanges.{Change, Follow}
   alias GoodFlows.WorkflowRuns.Run
   alias GoodFlows.WorkflowRuns.Validator, as: RunValidator
 
   @active_states ~w(draft open)
+  @unapproved_change_states ~w(backlog ready_for_human abandoned)
   @default_page_size 50
   @max_page_size 200
   @default_inline_recompute_limit 100
@@ -110,36 +112,86 @@ defmodule GoodFlows.ChangeRequests do
   @doc """
   Opens a draft change request in `project` from a normalized create body,
   recording `api_key` and its membership as the opener. `target_branch`
-  defaults to the project's `default_branch`.
+  defaults to the project's `default_branch`. After the body checks, a
+  `change_id` must name a stored change of the project
+  (`{:change_not_found, id}`) that is not `done` (`{:change_done, id}`)
+  and is approved, not `backlog`, `ready_for_human` or `abandoned`
+  (`{:change_not_approved, id, state}`); a refused create takes no number.
   """
   @spec create(Account.t(), Project.t(), ApiKey.t(), term()) ::
-          {:ok, ChangeRequest.t()} | {:error, :not_found | {:invalid_body, map()}}
+          {:ok, ChangeRequest.t()}
+          | {:error,
+             :not_found
+             | {:invalid_body, map()}
+             | {:change_not_found, String.t()}
+             | {:change_done, String.t()}
+             | {:change_not_approved, String.t(), String.t()}}
   def create(%Account{id: account_id}, %Project{account_id: account_id} = project, api_key, body) do
     with {:ok, attrs} <- Params.create(body) do
-      Repo.transaction(fn ->
-        lock_change_id(project.id, attrs.change_id)
-        {number, default_branch} = next_number(project)
-
-        change_request =
-          %ChangeRequest{
-            account_id: account_id,
-            project_id: project.id,
-            number: number,
-            state: "draft",
-            opened_by_account_user_id: api_key.account_user_id,
-            opened_by_api_key_id: api_key.id
-          }
-          |> ChangeRequest.create_changeset(Map.put_new(attrs, :target_branch, default_branch))
-          |> Repo.insert!()
-
-        recompute(change_request)
-        enqueue_dependents(change_request)
-        change_request
-      end)
+      Follow.transaction(fn -> create_locked(account_id, project, api_key, attrs) end)
     end
   end
 
   def create(%Account{}, %Project{}, _api_key, _body), do: {:error, :not_found}
+
+  defp create_locked(account_id, project, api_key, attrs) do
+    lock_change_id(project.id, attrs.change_id)
+    check_create_link(project.id, attrs.change_id)
+    {number, default_branch} = next_number(project)
+
+    change_request =
+      %ChangeRequest{
+        account_id: account_id,
+        project_id: project.id,
+        number: number,
+        state: "draft",
+        opened_by_account_user_id: api_key.account_user_id,
+        opened_by_api_key_id: api_key.id
+      }
+      |> ChangeRequest.create_changeset(Map.put_new(attrs, :target_branch, default_branch))
+      |> Repo.insert!()
+
+    Follow.lock(project.id, [change_request])
+    recompute(change_request)
+    Follow.touched(change_request, :action)
+    enqueue_dependents(change_request)
+    change_request
+  end
+
+  # Read under the change id lock, which every move and push of the change
+  # takes too, so the state cannot change before this transaction commits.
+  defp linked_change_state(project_id, change_id) do
+    Repo.one(
+      from c in Change,
+        where: c.project_id == ^project_id and c.change_id == ^change_id,
+        select: c.state
+    )
+  end
+
+  defp check_create_link(_project_id, nil), do: :ok
+
+  defp check_create_link(project_id, change_id) do
+    case linked_change_state(project_id, change_id) do
+      nil -> Repo.rollback({:change_not_found, change_id})
+      "done" -> Repo.rollback({:change_done, change_id})
+      state when state in @unapproved_change_states -> unapproved(change_id, state)
+      _approved -> :ok
+    end
+  end
+
+  # Only a reopen checks the link; a reopen of a change request whose
+  # change is unstored or done is allowed.
+  defp check_link(%ChangeRequest{change_id: nil}, _action), do: :ok
+  defp check_link(%ChangeRequest{}, action) when action != :reopen, do: :ok
+
+  defp check_link(%ChangeRequest{project_id: project_id, change_id: change_id}, :reopen) do
+    case linked_change_state(project_id, change_id) do
+      state when state in @unapproved_change_states -> unapproved(change_id, state)
+      _other -> :ok
+    end
+  end
+
+  defp unapproved(change_id, state), do: Repo.rollback({:change_not_approved, change_id, state})
 
   defp next_number(project) do
     query =
@@ -335,11 +387,14 @@ defmodule GoodFlows.ChangeRequests do
   Applies a state change. Asking for the current state is `{:ok, cr}`
   with nothing recorded; any other move the lifecycle does not allow is
   `{:error, :invalid_transition}`. Reopen restores the state from before
-  the close. The move is recorded with the actor (`t:GoodFlows.Review.actor/0`);
+  the close; it is `{:error, {:change_not_approved, id, state}}` while the
+  linked stored change is `backlog`, `ready_for_human` or `abandoned`. The
+  move is recorded with the actor (`t:GoodFlows.Review.actor/0`);
   an API key stands for its own membership on the `cli` channel.
   """
   @spec transition(ChangeRequest.t(), ApiKey.t() | Review.actor(), action()) ::
-          {:ok, ChangeRequest.t()} | {:error, :invalid_transition}
+          {:ok, ChangeRequest.t()}
+          | {:error, :invalid_transition | {:change_not_approved, String.t(), String.t()}}
   def transition(%ChangeRequest{} = change_request, %ApiKey{} = api_key, action),
     do: transition(change_request, Review.cli_actor(api_key), action)
 
@@ -348,7 +403,7 @@ defmodule GoodFlows.ChangeRequests do
         %{account_user: %AccountUser{}} = actor,
         action
       ) do
-    Repo.transaction(fn ->
+    Follow.transaction(fn ->
       lock_change_id(change_request.project_id, change_request.change_id)
       change_request = lock(change_request)
 
@@ -357,6 +412,7 @@ defmodule GoodFlows.ChangeRequests do
           change_request
 
         {:ok, to} ->
+          check_link(change_request, action)
           move(change_request, actor, to)
 
         :conflict ->
@@ -367,6 +423,7 @@ defmodule GoodFlows.ChangeRequests do
 
   defp move(change_request, actor, to) do
     children = lock_children(change_request)
+    Follow.lock(change_request.project_id, [change_request | children])
 
     ended =
       if to == "closed",
@@ -379,6 +436,7 @@ defmodule GoodFlows.ChangeRequests do
     record_event(change_request.state, to, change_request, actor)
     if to == "closed", do: close_open_spans(change_request, "closed", DateTime.utc_now())
     recompute(updated)
+    Follow.touched(updated, :action)
     record_state_changed(change_request, to, actor)
     MergeLeases.record_ended(ended, actor)
     recompute_children(children)
@@ -467,7 +525,7 @@ defmodule GoodFlows.ChangeRequests do
           | {:error, :invalid_transition | :merge_conflict | {:invalid_body, map()}}
   def report_merge(%ChangeRequest{} = change_request, %ApiKey{} = api_key, body) do
     with {:ok, attrs} <- Params.merge(body) do
-      Repo.transaction(fn ->
+      Follow.transaction(fn ->
         lock_change_id(change_request.project_id, change_request.change_id)
         merge_locked(lock(change_request), api_key, attrs)
       end)
@@ -484,6 +542,7 @@ defmodule GoodFlows.ChangeRequests do
   defp merge_locked(%ChangeRequest{state: state} = change_request, api_key, attrs)
        when state in @active_states do
     children = lock_children(change_request)
+    Follow.lock(change_request.project_id, [change_request | children])
     now = DateTime.utc_now()
     resolution = MergeLeases.applying_resolution(change_request)
     ended = MergeLeases.release_held(change_request, "merged", now)
@@ -520,6 +579,7 @@ defmodule GoodFlows.ChangeRequests do
     }
 
     updated = change_request |> ChangeRequest.merge_changeset(merge) |> Repo.update!()
+    Follow.touched(updated, :action)
     close_open_spans(change_request, "merged", now)
     actor = Review.cli_actor(api_key)
     record_event(state, "merged", change_request, actor)
@@ -606,6 +666,7 @@ defmodule GoodFlows.ChangeRequests do
 
   defp relink(change_request, parent_id, api_key) do
     change_request = lock(change_request)
+    Follow.lock(change_request.project_id, [change_request])
     if require_active(change_request) != :ok, do: Repo.rollback(not_editable())
 
     updated =
@@ -670,7 +731,9 @@ defmodule GoodFlows.ChangeRequests do
          :ok <- reject_own_change(change_request, change_ids) do
       Repo.transaction(fn ->
         change_ids |> Enum.sort() |> Enum.each(&lock_change_id(change_request.project_id, &1))
-        replace_dependencies(lock(change_request), change_ids, api_key)
+        change_request = lock(change_request)
+        Follow.lock(change_request.project_id, [change_request])
+        replace_dependencies(change_request, change_ids, api_key)
       end)
     end
   end
@@ -768,8 +831,9 @@ defmodule GoodFlows.ChangeRequests do
           )
 
         if change_requests != [] do
+          Follow.lock(project_id, change_requests)
           policy = ReviewPolicies.compiled(project_id)
-          Enum.each(change_requests, &recompute(&1, policy))
+          recompute_all(change_requests, policy)
         end
 
         length(change_requests)
@@ -821,6 +885,7 @@ defmodule GoodFlows.ChangeRequests do
   defp retarget_locked(change_request, target, api_key) do
     parent = change_request.parent_id && lock_parent(change_request.parent_id)
     change_request = lock(change_request)
+    Follow.lock(change_request.project_id, [change_request])
 
     cond do
       require_active(change_request) != :ok ->
@@ -943,7 +1008,8 @@ defmodule GoodFlows.ChangeRequests do
     do: Enum.map(document["commits"], fn c -> Enum.map(c["changed_files"], & &1["path"]) end)
 
   @doc """
-  Locks the change request row (`FOR UPDATE`) inside the caller's
+  Locks the change request row (`FOR UPDATE`), then its stored change's
+  row (`GoodFlows.StoredChanges.Follow.lock/2`), inside the caller's
   transaction and returns it fresh, rolling back with `:not_active` when it
   is not `draft` or `open`.
   """
@@ -951,6 +1017,7 @@ defmodule GoodFlows.ChangeRequests do
   def lock_active(change_request) do
     change_request = lock(change_request)
     if require_active(change_request) != :ok, do: Repo.rollback(:not_active)
+    Follow.lock(change_request.project_id, [change_request])
     change_request
   end
 
@@ -1246,10 +1313,16 @@ defmodule GoodFlows.ChangeRequests do
     head_kind = Keyword.get(opts, :head_kind)
     record_transition(change_request, previous, stored, head_kind)
     record_spans(change_request, previous, stored, head_kind)
+    Follow.touched(change_request, :recompute)
     :ok
   end
 
   def recompute(%ChangeRequest{}, _policy, _opts), do: :skipped
+
+  # Recomputes each of `change_requests`, then sets the state of each
+  # stored change they link once (`GoodFlows.StoredChanges.Follow.batch/1`).
+  defp recompute_all(change_requests, policy),
+    do: Follow.batch(fn -> Enum.each(change_requests, &recompute(&1, policy)) end)
 
   defp parent_input(%ChangeRequest{parent_id: nil}), do: nil
 
@@ -1557,8 +1630,9 @@ defmodule GoodFlows.ChangeRequests do
       )
 
     if change_requests != [] do
+      Follow.lock(project_id, change_requests)
       policy = ReviewPolicies.compiled(project_id)
-      Enum.each(change_requests, &recompute(&1, policy))
+      recompute_all(change_requests, policy)
       record_run_events(Enum.filter(change_requests, &(&1.head == commit)), run_event)
     end
 
@@ -1616,8 +1690,9 @@ defmodule GoodFlows.ChangeRequests do
       )
 
     if change_requests != [] do
+      Follow.lock(project_id, change_requests)
       policy = ReviewPolicies.compiled(project_id)
-      Enum.each(change_requests, &recompute(&1, policy))
+      recompute_all(change_requests, policy)
       record_run_events(change_requests, run_event)
     end
 
@@ -1675,8 +1750,9 @@ defmodule GoodFlows.ChangeRequests do
               lock: "FOR UPDATE"
           )
 
+        Follow.lock(project_id, change_requests)
         policy = ReviewPolicies.compiled(project_id)
-        Enum.each(change_requests, &recompute(&1, policy))
+        recompute_all(change_requests, policy)
         length(change_requests)
       end)
 
@@ -1731,6 +1807,7 @@ defmodule GoodFlows.ChangeRequests do
         change_request =
           Repo.one(from c in ChangeRequest, where: c.id == ^id, lock: "FOR UPDATE")
 
+        if change_request, do: Follow.lock(change_request.project_id, [change_request])
         change_request != nil and recompute(change_request) == :ok
       end)
 
