@@ -235,6 +235,12 @@ decisions:
     by: agent
     why: "The cost depends on how removal is offered, which is outside this change"
     rejected: []
+  - id: D37
+    question: Does the feed's event type list keep release_published and deployment_status_changed?
+    answer: "Yes. The event type list and the list of events with number null keep release_published and deployment_status_changed beside change_updated, tag_created, tag_updated and tag_deleted"
+    by: agent
+    why: "Found while building: the delta was written on a base before add-releases-and-deployments merged, which added both types; restoring them changes nothing D10 answered and no wire contract, and dropping them would let archiving remove two types the code still emits"
+    rejected: ["leave the delta's lists as written"]
 links:
   threads: ["https://ampcode.com/threads/T-01a247d3-57a7-72de-aed3-6517c67221e3"]
 left_to_builder:

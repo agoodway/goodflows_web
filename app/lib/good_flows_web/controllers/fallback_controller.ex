@@ -180,6 +180,58 @@ defmodule GoodFlowsWeb.FallbackController do
     })
   end
 
+  def call(conn, {:error, {:tag_exists, tag}}) do
+    conflict(conn, %{
+      error: "tag_exists",
+      name: tag.name,
+      color: tag.color,
+      detail:
+        "The project already has a tag with this name, ignoring case; use that tag, or " <>
+          "choose another name"
+    })
+  end
+
+  def call(conn, {:error, :tag_limit}) do
+    conn
+    |> put_status(:unprocessable_entity)
+    |> json(%{
+      errors: %{
+        error: "tag_limit",
+        detail:
+          "The project already holds #{GoodFlows.ChangeTags.max_tags()} tags, the most it " <>
+            "may hold; delete a tag it no longer needs, then create this one"
+      }
+    })
+  end
+
+  def call(conn, {:error, :unknown_assignee}) do
+    unprocessable(conn, %{
+      error: "unknown_assignee",
+      detail:
+        "assignee is not the email of a member of this account; give a member's email, or " <>
+          "null to unassign the change"
+    })
+  end
+
+  def call(conn, {:error, {:unknown_tag, names}}) do
+    unprocessable(conn, %{
+      error: "unknown_tag",
+      names: names,
+      detail:
+        "The project has no tag named #{Enum.join(names, ", ")}; create the tag first, or " <>
+          "fix the name"
+    })
+  end
+
+  def call(conn, {:error, :unknown_neighbor}) do
+    unprocessable(conn, %{
+      error: "unknown_neighbor",
+      detail:
+        "rank must name another change of this project to place this one next to; list the " <>
+          "changes with sort=rank to find one"
+    })
+  end
+
   def call(conn, {:error, {:transition_not_allowed, from, to}}) do
     conflict(conn, %{
       error: "transition_not_allowed",
@@ -513,6 +565,9 @@ defmodule GoodFlowsWeb.FallbackController do
 
   defp conflict(conn, errors),
     do: conn |> put_status(:conflict) |> json(%{errors: errors})
+
+  defp unprocessable(conn, errors),
+    do: conn |> put_status(:unprocessable_entity) |> json(%{errors: errors})
 
   defp transition_detail(from, to)
        when from in ~w(in_progress in_review done) or

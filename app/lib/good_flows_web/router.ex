@@ -191,6 +191,7 @@ defmodule GoodFlowsWeb.Router do
     get "/changes/:change_id/versions/:n", StoredChangeController, :show_version
     get "/changes/:change_id/versions/:n/artifacts/*path", StoredChangeController, :artifact
     get "/changes/:change_id/transitions", StoredChangeController, :transitions
+    get "/tags", ChangeTagController, :index
     get "/events", EventController, :index
     get "/webhooks", WebhookController, :index
     get "/defects", DefectController, :index
@@ -273,8 +274,12 @@ defmodule GoodFlowsWeb.Router do
     post "/changes", StoredChangeController, :create
     post "/changes/:change_id/versions", StoredChangeController, :push
     post "/changes/:change_id/state", StoredChangeController, :move
+    patch "/changes/:change_id", StoredChangeController, :update
     post "/changes/pushes/:push_id/commit", StoredChangeController, :commit
     delete "/changes/:change_id", StoredChangeController, :delete
+    post "/tags", ChangeTagController, :create
+    patch "/tags/:name", ChangeTagController, :update
+    delete "/tags/:name", ChangeTagController, :delete
     post "/releases", ReleaseController, :create
     post "/releases/:version/publish", ReleaseController, :publish
     delete "/releases/:version", ReleaseController, :delete

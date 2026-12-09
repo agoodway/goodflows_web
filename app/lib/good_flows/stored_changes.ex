@@ -25,6 +25,14 @@ defmodule GoodFlows.StoredChanges do
   creations, pushes and deletes record `change_created`, `change_pushed`
   and `change_deleted`.
 
+  `update/4` edits a change's work fields (title, assignee, priority,
+  tags and its place in the project's one board order) in any state,
+  without a version, a move or a change to the approval. Pushes, moves
+  and field edits that change a field set `updated_at`, which orders
+  `list/3` by default. Creates and placements of one project take its
+  rank lock, so no two changes share a place; a removed member's changes
+  are unassigned by `unassign_member/1`.
+
   Creates, pushes, commits, moves and deletes of an id take the change
   request lock of that (project, change id)
   (`GoodFlows.ChangeRequests.lock_change_id/2`), so they take effect one
@@ -54,6 +62,8 @@ defmodule GoodFlows.StoredChanges do
   alias GoodFlows.Caches.ObjectStore
   alias GoodFlows.ChangeRequests
   alias GoodFlows.ChangeRequests.ChangeRequest
+  alias GoodFlows.ChangeTags
+  alias GoodFlows.ChangeTags.Tag
   alias GoodFlows.DocumentErrors
   alias GoodFlows.JsonDocument
   alias GoodFlows.KeysetCursor
@@ -69,13 +79,27 @@ defmodule GoodFlows.StoredChanges do
 
   @default_page_size 50
   @max_page_size 200
-  @cursor ~r/\Av1:([0-9]{1,19}):([a-z0-9][a-z0-9-]{0,63})\z/
+  @sorts ~w(updated rank priority)
   @default_artifact_quota_bytes 53_687_091_200
   @store_timeout_ms 30_000
   @store_concurrency 16
   @max_title_chars 200
   @max_note_chars 4_000
   @control ~r/[\x{0000}-\x{001F}\x{007F}-\x{009F}]/u
+  @max_change_tags 20
+  # Board ranks: new places are `@rank_gap` apart; a placement takes the
+  # middle of the gap between its neighbours, and a run of ranks around
+  # the spot is renumbered when no gap is left. Ranks stay within
+  # `@rank_bound`; `@min_rank` and `@max_rank` stand for no change below
+  # or above a renumbered run.
+  @rank_gap 4_294_967_296
+  @rank_bound 4_611_686_018_427_387_904
+  @min_rank -9_223_372_036_854_775_808
+  @max_rank 9_223_372_036_854_775_807
+  # A renumbering widens its run, from `@renumber_run` changes on each side
+  # of the spot, until the run's ranks can be `@renumber_spacing` apart.
+  @renumber_run 16
+  @renumber_spacing 1_048_576
 
   # The moves a person makes, other than staying put.
   @moves %{
@@ -147,6 +171,7 @@ defmodule GoodFlows.StoredChanges do
     if existing = Repo.get_by(Change, project_id: project.id, change_id: id),
       do: Repo.rollback({:change_exists, existing})
 
+    lock_ranks(project.id)
     now = DateTime.utc_now()
     actor = Review.cli_actor(api_key)
 
@@ -156,7 +181,9 @@ defmodule GoodFlows.StoredChanges do
         change_id: id,
         title: title,
         state: "backlog",
+        rank: last_rank(project.id),
         listed_at: now,
+        updated_at: now,
         inserted_at: now
       })
 
@@ -357,7 +384,8 @@ defmodule GoodFlows.StoredChanges do
       capabilities: push.capabilities,
       depends_on: push.depends_on,
       last_pushed_at: now,
-      listed_at: now
+      listed_at: now,
+      updated_at: now
     }
 
     listed =
@@ -572,7 +600,11 @@ defmodule GoodFlows.StoredChanges do
 
     change =
       change
-      |> Ecto.Changeset.change(state: move.to, approved_version: approved)
+      |> Ecto.Changeset.change(
+        state: move.to,
+        approved_version: approved,
+        updated_at: DateTime.utc_now()
+      )
       |> Repo.update!()
 
     moved(change, Review.cli_actor(api_key), from, "person", move.version, move.note)
@@ -612,6 +644,464 @@ defmodule GoodFlows.StoredChanges do
       inserted_at: DateTime.utc_now()
     })
   end
+
+  ## Work fields
+
+  @typedoc "The `422`s a field edit is refused with once its body is well formed."
+  @type edit_error :: :unknown_assignee | {:unknown_tag, [String.t()]} | :unknown_neighbor
+
+  @doc """
+  Edits the work fields of the change `change_id` from a body of one or
+  more of `title`, `assignee` (a member's email, or nil to unassign),
+  `priority`, `tags` (the full list of tag names, at most
+  #{@max_change_tags}) and `rank` (exactly one of `before` and `after`,
+  naming another change of the project), and no other key. It sets only
+  the fields sent, in any state, and never stores a version, records a
+  move or touches the approval. A field edit that changes a field sets
+  `updated_at`; one that changes nothing writes nothing.
+
+  Decided in this order: `:not_found`, `{:invalid_body, errors}`,
+  `:unknown_assignee`, `{:unknown_tag, names}` naming every unknown name,
+  then `:unknown_neighbor`. The edit runs in one transaction under the
+  id's change request lock, so it takes effect one at a time with pushes
+  and moves of the change; setting tags also takes the project's tag lock
+  (`GoodFlows.ChangeTags.lock_tags/1`), and placing takes its rank lock.
+  Returns the change with its assignee (and user) and tags loaded.
+  """
+  @spec update(Project.t(), ApiKey.t(), String.t(), term()) ::
+          {:ok, Change.t()}
+          | {:error, :not_found | {:invalid_body, DocumentErrors.errors()} | edit_error()}
+  def update(%Project{} = project, %ApiKey{} = api_key, change_id, body) do
+    with {:ok, _change} <- fetch(project, change_id),
+         {:ok, edit} <- edit_params(body) do
+      Repo.transaction(fn ->
+        update_locked(project, change_id, edit, Review.cli_actor(api_key))
+      end)
+    end
+  end
+
+  defp update_locked(project, change_id, edit, actor) do
+    ChangeRequests.lock_change_id(project.id, change_id)
+    lock_project(project)
+    if Map.has_key?(edit, :tags), do: ChangeTags.lock_tags(project)
+    if Map.has_key?(edit, :rank), do: lock_ranks(project.id)
+
+    change =
+      Repo.get_by(Change, project_id: project.id, change_id: change_id) ||
+        Repo.rollback(:not_found)
+
+    change = Repo.preload(change, :tags)
+
+    # Each changed field with its new value; checked in the order the
+    # errors are decided.
+    changed =
+      %{}
+      |> put_changed(:title, edit, change.title)
+      |> put_assignee(project, change, edit)
+      |> put_changed(:priority, edit, change.priority)
+      |> put_tags(project, change, edit)
+      |> put_rank(change, edit)
+
+    if changed != %{} do
+      apply_edit(change, changed)
+
+      ProjectEvents.record(
+        project.id,
+        nil,
+        "change_updated",
+        updated_data(change, changed),
+        actor
+      )
+    end
+
+    Change |> Repo.get!(change.id) |> load_fields()
+  end
+
+  defp put_changed(changed, field, edit, current) do
+    case Map.fetch(edit, field) do
+      {:ok, value} when value != current -> Map.put(changed, field, value)
+      _same_or_absent -> changed
+    end
+  end
+
+  defp put_assignee(changed, project, change, %{assignee: email}) do
+    member =
+      if email, do: locked_member(project, email) || Repo.rollback(:unknown_assignee)
+
+    if (member && member.id) == change.assignee_id,
+      do: changed,
+      else: Map.put(changed, :assignee, member)
+  end
+
+  defp put_assignee(changed, _project, _change, _edit), do: changed
+
+  defp put_tags(changed, project, change, %{tags: names}) do
+    case resolve_tags(project.id, names) do
+      {tags, []} ->
+        if MapSet.new(tags, & &1.id) == MapSet.new(change.tags, & &1.id),
+          do: changed,
+          else: Map.put(changed, :tags, tags)
+
+      {_tags, unknown} ->
+        Repo.rollback({:unknown_tag, unknown})
+    end
+  end
+
+  defp put_tags(changed, _project, _change, _edit), do: changed
+
+  defp put_rank(changed, change, %{rank: {side, neighbor_id} = rank}) do
+    case placement(change, side, neighbor_id) do
+      :stay -> changed
+      new_rank -> Map.put(changed, :rank, {new_rank, rank})
+    end
+  end
+
+  defp put_rank(changed, _change, _edit), do: changed
+
+  defp apply_edit(change, changed) do
+    columns =
+      Enum.flat_map(changed, fn
+        {:title, title} -> [title: title]
+        {:assignee, member} -> [assignee_id: member && member.id]
+        {:priority, priority} -> [priority: priority]
+        {:rank, {rank, _neighbor}} -> [rank: rank]
+        {:tags, _tags} -> []
+      end)
+
+    # A renumbering during the placement may have moved this change's
+    # stored rank, so the new rank is written even when it equals the
+    # rank the change was read with.
+    changeset = Ecto.Changeset.change(change, [{:updated_at, DateTime.utc_now()} | columns])
+
+    changeset =
+      case changed do
+        %{rank: {rank, _neighbor}} -> Ecto.Changeset.force_change(changeset, :rank, rank)
+        _no_placement -> changeset
+      end
+
+    Repo.update!(changeset)
+
+    if tags = changed[:tags] do
+      Repo.delete_all(
+        from l in "stored_change_tags", where: l.stored_change_id == type(^change.id, :binary_id)
+      )
+
+      Repo.insert_all(
+        "stored_change_tags",
+        Enum.map(
+          tags,
+          &%{stored_change_id: Ecto.UUID.dump!(change.id), tag_id: Ecto.UUID.dump!(&1.id)}
+        )
+      )
+    end
+  end
+
+  # The `change_updated` data of an edit: each changed field with its new
+  # value, the assignee by user_id, tags by name and rank as the neighbour sent.
+  defp updated_data(change, changed) do
+    Map.new(changed, fn
+      {:title, title} ->
+        {"title", title}
+
+      {:assignee, member} ->
+        {"assignee", member && member.user_id}
+
+      {:priority, priority} ->
+        {"priority", Atom.to_string(priority)}
+
+      {:tags, tags} ->
+        {"tags", tags |> Enum.map(& &1.name) |> Enum.sort_by(&{String.downcase(&1), &1})}
+
+      {:rank, {_rank, {side, neighbor_id}}} ->
+        {"rank", %{Atom.to_string(side) => neighbor_id}}
+    end)
+    |> Map.put("change_id", change.change_id)
+  end
+
+  defp edit_params(body) do
+    spec =
+      {:object,
+       %{
+         "title" => {:omit, {:fun, &title_shape/2, :title}},
+         "assignee" => {:optional, {:nullable, {:string, []}}},
+         "priority" => {:omit, {:enum, Change.priorities()}},
+         "tags" => {:omit, {:fun, &tags_shape/2, :tag_names}},
+         "rank" => {:omit, {:fun, &rank_shape/2, :rank}}
+       }}
+
+    case Shape.check(body, spec, []) do
+      [] when body == %{} ->
+        {:error,
+         {:invalid_body,
+          %{
+            "body" => [
+              "must hold one or more of title, assignee, priority, tags and rank; send the fields to change"
+            ]
+          }}}
+
+      [] ->
+        {:ok, Map.new(body, &edit_param/1)}
+
+      errors ->
+        {:error, {:invalid_body, DocumentErrors.render(errors)}}
+    end
+  end
+
+  defp edit_param({"title", title}), do: {:title, String.trim(title)}
+  defp edit_param({"assignee", email}), do: {:assignee, email}
+  defp edit_param({"priority", priority}), do: {:priority, String.to_existing_atom(priority)}
+  defp edit_param({"tags", names}), do: {:tags, Enum.uniq_by(names, &String.downcase/1)}
+  defp edit_param({"rank", %{"before" => id}}), do: {:rank, {:before, id}}
+  defp edit_param({"rank", %{"after" => id}}), do: {:rank, {:after, id}}
+
+  defp tags_shape(names, path) when is_list(names) do
+    cond do
+      not Enum.all?(names, &is_binary/1) ->
+        [{path, "must be an array of tag names"}]
+
+      names |> Enum.uniq_by(&String.downcase/1) |> length() > @max_change_tags ->
+        [{path, "must name at most #{@max_change_tags} tags; remove some"}]
+
+      true ->
+        []
+    end
+  end
+
+  defp tags_shape(_names, path), do: [{path, "must be an array of tag names"}]
+
+  defp rank_shape(%{} = rank, path) when map_size(rank) == 1 do
+    case Map.to_list(rank) do
+      [{side, id}] when side in ["before", "after"] and is_binary(id) -> []
+      _other -> rank_error(path)
+    end
+  end
+
+  defp rank_shape(_rank, path), do: rank_error(path)
+
+  defp rank_error(path),
+    do: [
+      {path,
+       "must hold exactly one of before and after, the id of the change to place this one next to"}
+    ]
+
+  # The membership of the project's account with `email` (ignoring case),
+  # with its user; nil when there is none.
+  defp member(%Project{account_id: account_id}, email) do
+    Repo.one(
+      from au in AccountUser,
+        join: u in assoc(au, :user),
+        where: au.account_id == ^account_id and u.email == ^email,
+        preload: [user: u]
+    )
+  end
+
+  # `member/2`, holding the membership row until the transaction ends, so
+  # a removal of the member waits for the edit or the edit sees it gone.
+  defp locked_member(project, email) do
+    with %AccountUser{id: id} <- member(project, email) do
+      Repo.one(from au in AccountUser, where: au.id == ^id, lock: "FOR KEY SHARE", preload: :user)
+    end
+  end
+
+  # The project's tags for `names`, matched ignoring case, and the names
+  # it has no tag for, in the order given.
+  defp resolve_tags(_project_id, []), do: {[], []}
+
+  defp resolve_tags(project_id, names) do
+    %{rows: rows} =
+      Repo.query!(
+        """
+        SELECT n.name, t.id FROM unnest($2::text[]) WITH ORDINALITY AS n(name, i)
+        LEFT JOIN project_tags t ON t.project_id = $1 AND lower(t.name) = lower(n.name)
+        ORDER BY n.i
+        """,
+        [Ecto.UUID.dump!(project_id), names]
+      )
+
+    ids = for [_name, id] <- rows, id != nil, uniq: true, do: Ecto.UUID.load!(id)
+    unknown = for [name, nil] <- rows, do: name
+    {Repo.all(from t in Tag, where: t.id in ^ids), unknown}
+  end
+
+  @doc """
+  Unassigns every change assigned to the membership, setting each one's
+  `updated_at` and recording one `change_updated` event per change with
+  `assignee` null and a null actor, and returns those changes. Call it in
+  the transaction that removes the membership, after locking its row.
+  """
+  @spec unassign_member(AccountUser.t()) :: [Change.t()]
+  def unassign_member(%AccountUser{id: id}) do
+    {_count, changes} =
+      Repo.update_all(
+        from(c in Change, where: c.assignee_id == ^id, select: c),
+        set: [assignee_id: nil, updated_at: DateTime.utc_now()]
+      )
+
+    # Project by project in one order, so two removals take the feed
+    # locks of the projects they share in the same order.
+    for change <- Enum.sort_by(changes, &{&1.project_id, &1.change_id}) do
+      ProjectEvents.record(
+        change.project_id,
+        nil,
+        "change_updated",
+        %{"change_id" => change.change_id, "assignee" => nil},
+        nil
+      )
+    end
+
+    changes
+  end
+
+  ## Board order
+
+  # Serializes creates and placements of one project's changes.
+  defp lock_ranks(project_id) do
+    Repo.query!(
+      "SELECT pg_advisory_xact_lock(hashtextextended('stored_change_ranks:' || $1, 0))",
+      [project_id],
+      log: false
+    )
+  end
+
+  # The rank after the project's last change; call under the rank lock.
+  defp last_rank(project_id) do
+    last = Repo.one(from c in Change, where: c.project_id == ^project_id, select: max(c.rank))
+
+    cond do
+      last == nil ->
+        @rank_gap
+
+      last + @rank_gap <= @rank_bound ->
+        last + @rank_gap
+
+      true ->
+        renumber(project_id, last)
+        last_rank(project_id)
+    end
+  end
+
+  # The rank that puts `change` directly `side` (`:before` or `:after`) the
+  # change `neighbor_id`, or `:stay` when it is there already. Call under
+  # the rank lock, so the neighbour is read where it stands now.
+  defp placement(change, side, neighbor_id) do
+    neighbor = neighbor!(change, neighbor_id)
+    adjacent = adjacent(change.project_id, side, neighbor.rank)
+
+    cond do
+      adjacent && adjacent.id == change.id ->
+        :stay
+
+      rank = between(side, neighbor.rank, adjacent && adjacent.rank) ->
+        rank
+
+      true ->
+        renumber(change.project_id, renumber_spot(side, neighbor, adjacent))
+        placement(change, side, neighbor_id)
+    end
+  end
+
+  # The change `neighbor_id` of the project, rolling the transaction back
+  # with `:unknown_neighbor` when there is none or it is `change` itself.
+  defp neighbor!(change, neighbor_id) do
+    neighbor = Repo.get_by(Change, project_id: change.project_id, change_id: neighbor_id)
+    if neighbor == nil or neighbor.id == change.id, do: Repo.rollback(:unknown_neighbor)
+    neighbor
+  end
+
+  # The change directly `side` the rank `rank`, or nil.
+  defp adjacent(project_id, side, rank) do
+    {next, order} =
+      if side == :before,
+        do: {dynamic([c], c.rank < ^rank), [desc: :rank]},
+        else: {dynamic([c], c.rank > ^rank), [asc: :rank]}
+
+    Repo.one(
+      from c in Change,
+        where: c.project_id == ^project_id,
+        where: ^next,
+        order_by: ^order,
+        limit: 1,
+        select: %{id: c.id, rank: c.rank}
+    )
+  end
+
+  defp renumber_spot(:after, neighbor, _adjacent), do: neighbor.rank
+  defp renumber_spot(:before, neighbor, nil), do: neighbor.rank - 1
+  defp renumber_spot(:before, _neighbor, adjacent), do: adjacent.rank
+
+  defp between(:before, rank, nil), do: in_bounds(rank - @rank_gap)
+  defp between(:before, rank, lower), do: middle(lower, rank)
+  defp between(:after, rank, nil), do: in_bounds(rank + @rank_gap)
+  defp between(:after, rank, upper), do: middle(rank, upper)
+
+  defp middle(lower, upper) when upper - lower >= 2, do: lower + div(upper - lower, 2)
+  defp middle(_lower, _upper), do: nil
+
+  defp in_bounds(rank) when abs(rank) <= @rank_bound, do: rank
+  defp in_bounds(_rank), do: nil
+
+  # Spaces out the run of ranks around `spot` (the `run` changes at or
+  # below it and the `run` above it) evenly between the changes just
+  # outside the run, keeping their order, and records the renumbering for
+  # `sort=rank` cursors. The run doubles until its ranks can be
+  # `@renumber_spacing` apart. At an end of the order, the run stays a gap
+  # inside `@rank_bound`, so a change can still be placed past it. The
+  # unique (project, rank) constraint is deferrable, so it is checked once
+  # at the end of the statement. Call under the rank lock.
+  defp renumber(project_id, spot, run \\ @renumber_run) do
+    run_query = fn where, order ->
+      Repo.all(
+        from c in Change,
+          where: c.project_id == ^project_id,
+          where: ^where,
+          order_by: ^order,
+          limit: ^(run + 1),
+          select: %{id: c.id, rank: c.rank}
+      )
+    end
+
+    {below, lo} = run_edge(run_query.(dynamic([c], c.rank <= ^spot), desc: :rank), run)
+    {above, hi} = run_edge(run_query.(dynamic([c], c.rank > ^spot), asc: :rank), run)
+    rows = Enum.reverse(below) ++ above
+    lower = lo || -@rank_bound + @rank_gap
+    upper = hi || @rank_bound - @rank_gap
+    step = div(upper - lower, length(rows) + 1)
+
+    if step >= @renumber_spacing do
+      new_ranks = Enum.map(1..length(rows)//1, &(lower + &1 * step))
+
+      Repo.query!(
+        """
+        UPDATE stored_changes c SET rank = v.rank
+        FROM unnest($1::uuid[], $2::bigint[]) AS v(id, rank)
+        WHERE c.id = v.id
+        """,
+        [Enum.map(rows, &Ecto.UUID.dump!(&1.id)), new_ranks]
+      )
+
+      Repo.insert_all("stored_change_rank_renumbers", [
+        %{
+          project_id: Ecto.UUID.dump!(project_id),
+          lo: lo || @min_rank,
+          hi: hi || @max_rank,
+          old_ranks: Enum.map(rows, & &1.rank),
+          new_ranks: new_ranks,
+          inserted_at: DateTime.utc_now()
+        }
+      ])
+    else
+      renumber(project_id, spot, run * 2)
+    end
+  end
+
+  # The first `run` rows, and the rank of the row past them (nil when none).
+  defp run_edge(rows, run) when length(rows) > run,
+    do: {Enum.take(rows, run), Enum.at(rows, run).rank}
+
+  defp run_edge(rows, _run), do: {rows, nil}
+
+  # Loads the assignee (with its user) and the tags of one change or a page.
+  defp load_fields(changes), do: Repo.preload(changes, [:tags, assignee: :user], force: true)
 
   @doc """
   One page of the change's recorded moves, newest first, each with its
@@ -657,13 +1147,23 @@ defmodule GoodFlows.StoredChanges do
   end
 
   @doc """
-  One page of the project's stored changes, newest first by `listed_at`
-  (the latest push time, or the creation time of a change with no
-  version), then by id. Params: `"limit"` (1 to #{@max_page_size}, default
-  #{@default_page_size}), `"cursor"` and `"state"`, one or more
-  comma-separated states; `"status"` is refused. `change_requests` maps
-  each listed id to its linked change requests, by number; an id with
-  none is absent.
+  One page of the project's stored changes, each with its assignee (and
+  user) and tags loaded. Params: `"limit"` (1 to #{@max_page_size},
+  default #{@default_page_size}), `"cursor"`, `"state"` (one or more
+  comma-separated states), `"assignee"` (a member's email, or `none` for
+  unassigned changes), `"tag"` (one or more comma-separated tag names; a
+  change must have every one), `"priority"` (one or more comma-separated
+  priorities) and `"sort"`: `updated` (the default, `updated_at` newest
+  first, then id), `rank` (the board order) or `priority` (`urgent` first,
+  ties by `updated_at` newest first, then id). `"status"` is refused, and
+  so are an email that is no member of the account and a tag name the
+  project does not have.
+
+  Cursors are encrypted, so none shows a position, and each is accepted
+  only with the sort it was made for. The next page continues after the
+  place the cursor's change held when its page was read.
+  `change_requests` maps each listed id to its linked change requests,
+  by number; an id with none is absent.
 
   The option `states:`, which the API never sets, keeps only changes in
   one of the given states (the dashboard's filters pass it).
@@ -677,11 +1177,17 @@ defmodule GoodFlows.StoredChanges do
            }}
           | {:error, Ecto.Changeset.t()}
   def list(%Project{id: project_id} = project, params, opts \\ []) do
-    with {:ok, params} <- list_params(params) do
-      changes = project |> page_query(params, opts) |> Repo.all()
+    with {:ok, params} <- list_params(project, params) do
+      {changes, generation} = page_rows(project, params, opts)
       {page, rest} = Enum.split(changes, params.limit)
-      next = if rest != [], do: encode_cursor(List.last(page))
-      {:ok, %{changes: page, change_requests: page_links(project_id, page), next_cursor: next}}
+      next = if rest != [], do: encode_cursor(params.sort, List.last(page), generation)
+
+      {:ok,
+       %{
+         changes: load_fields(page),
+         change_requests: page_links(project_id, page),
+         next_cursor: next
+       }}
     end
   end
 
@@ -691,9 +1197,31 @@ defmodule GoodFlows.StoredChanges do
   """
   @spec list_query(Project.t(), map()) :: {String.t(), list()}
   def list_query(%Project{} = project, params) do
-    {:ok, params} = list_params(params)
+    {:ok, params} = list_params(project, params)
     Repo.to_sql(:all, page_query(project, params, []))
   end
+
+  # The page's rows and, for sort=rank, the id of the project's newest
+  # renumbering, read in the same statement so the ranks and the
+  # generation match.
+  defp page_rows(project, %{sort: "rank"} = params, opts) do
+    rows =
+      project
+      |> page_query(params, opts)
+      |> select(
+        [c],
+        {c,
+         fragment(
+           "(SELECT coalesce(max(r.id), 0) FROM stored_change_rank_renumbers r WHERE r.project_id = ?)",
+           type(^project.id, :binary_id)
+         )}
+      )
+      |> Repo.all()
+
+    {Enum.map(rows, &elem(&1, 0)), rows |> Enum.map(&elem(&1, 1)) |> Enum.max(fn -> 0 end)}
+  end
+
+  defp page_rows(project, params, opts), do: {Repo.all(page_query(project, params, opts)), nil}
 
   defp page_query(%Project{id: project_id}, params, opts) do
     states = Keyword.get(opts, :states)
@@ -702,9 +1230,111 @@ defmodule GoodFlows.StoredChanges do
     |> where(project_id: ^project_id)
     |> then(&if params.state, do: where(&1, [c], c.state in ^params.state), else: &1)
     |> then(&if states, do: where(&1, [c], c.state in ^states), else: &1)
-    |> after_cursor(params.cursor)
-    |> order_by([c], desc: c.listed_at, asc: c.change_id)
+    |> then(&if params.priority, do: where(&1, [c], c.priority in ^params.priority), else: &1)
+    |> filter_assignee(params.assignee)
+    |> filter_tags(params.tag)
+    |> sorted(params.sort, page_cursor(project_id, params.cursor))
     |> limit(^(params.limit + 1))
+  end
+
+  defp page_cursor(project_id, {:rank, rank, generation}), do: {project_id, rank, generation}
+
+  defp page_cursor(_project_id, cursor), do: cursor
+
+  defp filter_assignee(query, nil), do: query
+  defp filter_assignee(query, :none), do: where(query, [c], is_nil(c.assignee_id))
+  defp filter_assignee(query, id), do: where(query, [c], c.assignee_id == ^id)
+
+  defp filter_tags(query, nil), do: query
+
+  # Each tag's changes are read from the link index into an array, and the
+  # changes themselves by primary key.
+  defp filter_tags(query, tag_ids) do
+    Enum.reduce(tag_ids, query, fn tag_id, query ->
+      where(
+        query,
+        [c],
+        fragment(
+          "? = ANY(ARRAY(SELECT l.stored_change_id FROM stored_change_tags l WHERE l.tag_id = ?))",
+          c.id,
+          type(^tag_id, :binary_id)
+        )
+      )
+    end)
+  end
+
+  defp sorted(query, "updated", cursor) do
+    query
+    |> order_by([c], desc: c.updated_at, asc: c.change_id)
+    |> then(fn query ->
+      case cursor do
+        nil ->
+          query
+
+        {at, id} ->
+          where(query, [c], c.updated_at < ^at or (c.updated_at == ^at and c.change_id > ^id))
+      end
+    end)
+  end
+
+  defp sorted(query, "rank", cursor) do
+    query
+    |> order_by([c], asc: c.rank)
+    |> then(fn query ->
+      case cursor do
+        nil ->
+          query
+
+        # Where a cursor read when the project's newest renumbering was
+        # `generation` continues now: each later renumbering, in order,
+        # moves a rank inside its window (lo, hi) to the new rank of the
+        # last change of its run at or before it, or to lo when none is.
+        # The mapping is a subquery of the page's statement, so it reads
+        # the renumberings in the page's snapshot. The aggregate folds the
+        # later renumberings of one scan, so it reads each of them once
+        # whatever plan the planner picks.
+        {project_id, rank, generation} ->
+          where(
+            query,
+            [c],
+            c.rank >
+              fragment(
+                """
+                (SELECT coalesce(
+                   stored_change_rank_through_renumbers(
+                     ?::bigint, lo, hi, old_ranks, new_ranks ORDER BY id),
+                   ?::bigint)
+                 FROM stored_change_rank_renumbers
+                 WHERE project_id = ? AND id > ?::bigint)
+                """,
+                ^rank,
+                ^rank,
+                type(^project_id, :binary_id),
+                ^generation
+              )
+          )
+      end
+    end)
+  end
+
+  defp sorted(query, "priority", cursor) do
+    query
+    |> order_by([c], desc: c.priority, desc: c.updated_at, asc: c.change_id)
+    |> then(fn query ->
+      case cursor do
+        nil ->
+          query
+
+        {priority, at, id} ->
+          where(
+            query,
+            [c],
+            c.priority < ^priority or
+              (c.priority == ^priority and
+                 (c.updated_at < ^at or (c.updated_at == ^at and c.change_id > ^id)))
+          )
+      end
+    end)
   end
 
   @doc """
@@ -736,18 +1366,35 @@ defmodule GoodFlows.StoredChanges do
     )
   end
 
-  defp list_params(params) do
-    types = %{limit: :integer, cursor: :string, state: :string, status: :string}
+  defp list_params(project, params) do
+    types = %{
+      limit: :integer,
+      cursor: :string,
+      state: :string,
+      status: :string,
+      assignee: :string,
+      tag: :string,
+      priority: :string,
+      sort: :string
+    }
 
-    {%{limit: @default_page_size, cursor: nil, state: nil, status: nil}, types}
+    defaults = Map.new(Map.keys(types), &{&1, nil})
+
+    {%{defaults | limit: @default_page_size, sort: "updated"}, types}
     |> Ecto.Changeset.cast(params, Map.keys(types), empty_values: [])
     |> Ecto.Changeset.validate_number(:limit,
       greater_than_or_equal_to: 1,
       less_than_or_equal_to: @max_page_size
     )
+    |> Ecto.Changeset.validate_inclusion(:sort, @sorts,
+      message: "must be one of #{Enum.join(@sorts, ", ")}"
+    )
     |> refuse_status()
     |> cast_states()
-    |> KeysetCursor.put_cursor(&decode_cursor/1)
+    |> cast_priorities()
+    |> cast_assignee(project)
+    |> cast_tags(project)
+    |> cast_cursor()
     |> Ecto.Changeset.apply_action(:list)
   end
 
@@ -762,58 +1409,149 @@ defmodule GoodFlows.StoredChanges do
       else: changeset
   end
 
-  defp cast_states(changeset) do
-    case Ecto.Changeset.get_change(changeset, :state) do
+  defp cast_states(changeset), do: cast_list(changeset, :state, Change.states(), "states")
+
+  defp cast_priorities(changeset) do
+    changeset = cast_list(changeset, :priority, Change.priorities(), "priorities")
+
+    case Ecto.Changeset.get_change(changeset, :priority) do
+      priorities when is_list(priorities) ->
+        Ecto.Changeset.put_change(
+          changeset,
+          :priority,
+          Enum.map(priorities, &String.to_existing_atom/1)
+        )
+
+      _none ->
+        changeset
+    end
+  end
+
+  defp cast_list(changeset, field, allowed, noun) do
+    case Ecto.Changeset.get_change(changeset, field) do
       nil ->
         changeset
 
       text ->
-        states = String.split(text, ",")
+        values = String.split(text, ",")
 
-        if Enum.all?(states, &(&1 in Change.states())),
-          do: Ecto.Changeset.put_change(changeset, :state, Enum.uniq(states)),
+        if Enum.all?(values, &(&1 in allowed)),
+          do: Ecto.Changeset.put_change(changeset, field, Enum.uniq(values)),
           else:
             Ecto.Changeset.add_error(
               changeset,
-              :state,
-              "must be one or more comma-separated states of #{Enum.join(Change.states(), ", ")}"
+              field,
+              "must be one or more comma-separated #{noun} of #{Enum.join(allowed, ", ")}"
             )
     end
   end
 
-  defp after_cursor(query, nil), do: query
+  defp cast_assignee(changeset, project) do
+    case Ecto.Changeset.get_change(changeset, :assignee) do
+      nil ->
+        changeset
 
-  defp after_cursor(query, {at, change_id}) do
-    where(
-      query,
-      [c],
-      c.listed_at < ^at or (c.listed_at == ^at and c.change_id > ^change_id)
+      "none" ->
+        Ecto.Changeset.put_change(changeset, :assignee, :none)
+
+      email ->
+        case member(project, email) do
+          %AccountUser{id: id} ->
+            Ecto.Changeset.put_change(changeset, :assignee, id)
+
+          nil ->
+            Ecto.Changeset.add_error(
+              changeset,
+              :assignee,
+              "is not the email of a member of this account; give a member's email, or none " <>
+                "for unassigned changes"
+            )
+        end
+    end
+  end
+
+  defp cast_tags(changeset, project) do
+    case Ecto.Changeset.get_change(changeset, :tag) do
+      nil ->
+        changeset
+
+      text ->
+        case resolve_tags(project.id, String.split(text, ",")) do
+          {tags, []} ->
+            Ecto.Changeset.put_change(changeset, :tag, Enum.map(tags, & &1.id))
+
+          {_tags, unknown} ->
+            Ecto.Changeset.add_error(
+              changeset,
+              :tag,
+              "names no tag of this project: #{Enum.join(unknown, ", ")}; list the project's " <>
+                "tags to find their names"
+            )
+        end
+    end
+  end
+
+  defp cast_cursor(changeset) do
+    sort = Ecto.Changeset.get_field(changeset, :sort)
+
+    KeysetCursor.put_cursor(
+      changeset,
+      &decode_cursor(sort, &1),
+      "is not a cursor of this list with sort=#{sort}; pass the next_cursor of a page read " <>
+        "with the same sort"
     )
   end
 
-  defp encode_cursor(%Change{listed_at: at, change_id: change_id}),
-    do: Base.url_encode64("v1:#{DateTime.to_unix(at, :microsecond)}:#{change_id}", padding: false)
+  @cursor_salt "stored change list cursor"
 
-  defp decode_cursor(cursor) do
-    with {:ok, decoded} <- Base.url_decode64(cursor, padding: false),
-         [_all, micros, change_id] <- Regex.run(@cursor, decoded),
-         {:ok, at} <- DateTime.from_unix(String.to_integer(micros), :microsecond) do
-      {:ok, {at, change_id}}
-    else
+  defp encode_cursor("updated", %Change{} = change, _generation),
+    do: seal({"updated", change.updated_at, change.change_id})
+
+  # A rank cursor carries the project's newest renumbering when its page
+  # was read, so a later renumbering maps its rank to the same place.
+  defp encode_cursor("rank", %Change{} = change, generation),
+    do: seal({"rank", change.rank, generation})
+
+  defp encode_cursor("priority", %Change{} = change, _generation),
+    do: seal({"priority", change.priority, change.updated_at, change.change_id})
+
+  defp seal(position), do: Plug.Crypto.encrypt(cursor_secret(), @cursor_salt, position)
+
+  defp decode_cursor(sort, cursor) do
+    case Plug.Crypto.decrypt(cursor_secret(), @cursor_salt, cursor, max_age: :infinity) do
+      {:ok, position} -> decode_position(sort, position)
       _other -> :error
     end
   end
 
+  defp decode_position("updated", {"updated", %DateTime{} = at, id}) when is_binary(id),
+    do: {:ok, {at, id}}
+
+  defp decode_position("rank", {"rank", rank, generation})
+       when is_integer(rank) and is_integer(generation),
+       do: {:ok, {:rank, rank, generation}}
+
+  defp decode_position("priority", {"priority", priority, %DateTime{} = at, id})
+       when is_atom(priority) and is_binary(id),
+       do: {:ok, {priority, at, id}}
+
+  defp decode_position(_sort, _position), do: :error
+
+  defp cursor_secret,
+    do: Application.fetch_env!(:good_flows, GoodFlowsWeb.Endpoint)[:secret_key_base]
+
   @doc """
-  The stored change `change_id`, its latest version (nil for a change with
-  no version) and the change requests of the project linking it, or
-  `:not_found`.
+  The stored change `change_id` with its assignee (and user) and tags, its
+  latest version (nil for a change with no version) and the change
+  requests of the project linking it, or `:not_found`.
   """
   @spec get(Project.t(), String.t()) ::
           {:ok, %{change: Change.t(), version: Version.t() | nil, change_requests: [link()]}}
           | {:error, :not_found}
   def get(%Project{} = project, change_id) do
     with {:ok, change} <- fetch(project, change_id) do
+      change = load_fields(change)
+
       version =
         if change.latest_version do
           Version

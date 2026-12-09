@@ -7,9 +7,14 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeJSON do
   version number, `archived`, `approved`, `pushed_at`, `source` and
   `latest`; they never reach a render with files. No render carries
   `status`.
+
+  The change read, the field edit's answer and list rows carry the work
+  fields: `assignee` (`{user_id, email}` or null; `email` null for public
+  keys), `priority`, `tags` (`name` and `color`, by name ignoring case)
+  and `updated_at`. No render carries the board rank.
   """
 
-  alias GoodFlows.Accounts.AccountUser
+  alias GoodFlows.Accounts.{AccountUser, User}
   alias GoodFlows.StoredChanges.{Change, Version}
 
   @public_version_fields [:version, :archived, :approved, :pushed_at, :source, :pushed_by]
@@ -49,11 +54,16 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeJSON do
   end
 
   @doc "Renders one page of stored changes."
-  def index(%{changes: changes, change_requests: links, next_cursor: next_cursor}) do
+  def index(%{changes: changes, change_requests: links, next_cursor: next_cursor} = assigns) do
+    redact? = Map.get(assigns, :redact?, false)
+
     %{
       data:
         Enum.map(changes, fn change ->
-          change |> listed() |> Map.put(:change_requests, Map.get(links, change.change_id, []))
+          change
+          |> listed()
+          |> Map.merge(work_fields(change, redact?))
+          |> Map.put(:change_requests, Map.get(links, change.change_id, []))
         end),
       next_cursor: next_cursor
     }
@@ -70,6 +80,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeJSON do
         @version_fields
         |> Map.new(&{&1, nil})
         |> Map.merge(change_state(change))
+        |> Map.merge(work_fields(change, false))
         |> Map.merge(%{
           change_id: change.change_id,
           title: change.title,
@@ -87,6 +98,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeJSON do
         version
         |> data(false)
         |> Map.merge(change_state(change))
+        |> Map.merge(work_fields(change, false))
         |> Map.merge(%{
           title: change.title,
           links: version.links,
@@ -97,7 +109,10 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeJSON do
     }
   end
 
-  @doc "Renders the change after a move, or the change a create made."
+  @doc "Renders the change after a field edit: the change read without its files."
+  def edited(assigns), do: Map.update!(show(assigns), :data, &Map.delete(&1, :files))
+
+  @doc "Renders the change after a move."
   def change(%{change: %Change{} = change}) do
     %{data: Map.merge(change_state(change), %{change_id: change.change_id, title: change.title})}
   end
@@ -124,6 +139,23 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeJSON do
 
   defp member(%AccountUser{user_id: id}), do: %{user_id: id}
   defp member(_account_user), do: nil
+
+  defp work_fields(%Change{} = change, redact?) do
+    %{
+      assignee: assignee(change.assignee, redact?),
+      priority: Atom.to_string(change.priority),
+      tags:
+        change.tags
+        |> Enum.sort_by(&{String.downcase(&1.name), &1.name})
+        |> Enum.map(&%{name: &1.name, color: &1.color}),
+      updated_at: DateTime.to_iso8601(change.updated_at)
+    }
+  end
+
+  defp assignee(nil, _redact?), do: nil
+
+  defp assignee(%AccountUser{user: %User{} = user}, redact?),
+    do: %{user_id: user.id, email: if(redact?, do: nil, else: user.email)}
 
   defp change_state(%Change{} = change),
     do: %{state: change.state, approved_version: change.approved_version}

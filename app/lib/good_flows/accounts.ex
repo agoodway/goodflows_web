@@ -423,12 +423,31 @@ defmodule GoodFlows.Accounts do
     create_account_user(account, user, %{role: role})
   end
 
-  @doc "Removes `user` from `account`, deleting their API keys for it."
+  @doc """
+  Removes `user` from `account`, deleting their API keys for it and
+  unassigning every stored change assigned to them, in one transaction.
+  The membership row is locked first, so a field edit assigning the member
+  either commits before the removal, which then unassigns that change too,
+  or finds the member gone.
+  """
   def remove_user_from_account(%Account{} = account, %User{} = user) do
-    case get_account_user(user, account) do
-      nil -> {:error, :not_found}
-      account_user -> Repo.delete(account_user)
-    end
+    Repo.transaction(fn ->
+      locked =
+        Repo.one(
+          from au in AccountUser,
+            where: au.user_id == ^user.id and au.account_id == ^account.id,
+            lock: "FOR UPDATE"
+        )
+
+      case locked do
+        nil ->
+          Repo.rollback(:not_found)
+
+        account_user ->
+          GoodFlows.StoredChanges.unassign_member(account_user)
+          Repo.delete!(account_user)
+      end
+    end)
   end
 
   @doc "Changes a member's role."
