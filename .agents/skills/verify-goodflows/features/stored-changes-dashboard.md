@@ -28,6 +28,11 @@ paths:
   - ".agents/skills/verify-goodflows/scripts/object-store"
   - "goodflows/changes/add-change-editing/**"
   - "goodflows/changes/archive/*-add-change-editing/**"
+  - "app/assets/js/app.js"
+  - ".agents/skills/verify-goodflows/scripts/check-editor-hook"
+  - "app/test/good_flows/stored_changes/dashboard_push_test.exs"
+  - "app/test/good_flows_web/plugs/csp_nonce_test.exs"
+  - "app/priv/repo/migrations/*_add_account_user_to_stored_change_pushes.exs"
 ---
 
 # Stored changes dashboard

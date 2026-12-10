@@ -8,6 +8,7 @@ paths:
   - "app/priv/repo/migrations/*_create_stored_change_artifacts.exs"
   - "app/priv/repo/migrations/*_add_states_to_stored_changes.exs"
   - "app/lib/good_flows/caches/object_store.ex"
+  - "app/lib/good_flows/caches/object_store/s3.ex"
   - "app/lib/good_flows/caches/sweep_job.ex"
   - "app/lib/good_flows_web/api_spec.ex"
   - "app/test/good_flows/stored_changes*.exs"
