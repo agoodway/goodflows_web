@@ -69,8 +69,8 @@ defmodule GoodFlows.Caches.ObjectStore.Fake do
   end
 
   @impl ObjectStore
-  def presign_get(object_key, %{expires_in: expires_in}),
-    do: url(object_key, expires_in, "host", [])
+  def presign_get(object_key, %{expires_in: expires_in} = opts),
+    do: url(object_key, expires_in, "host", Map.get(opts, :query, []))
 
   @impl ObjectStore
   def head(object_key) do

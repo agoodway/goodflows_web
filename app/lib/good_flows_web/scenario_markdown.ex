@@ -26,20 +26,71 @@ defmodule GoodFlowsWeb.ScenarioMarkdown do
   @schemes ~w(http: https: mailto:)
   @image_schemes ~w(http: https:)
 
-  @doc "The sanitized HTML of Markdown `text`, marked safe for HEEx."
+  @doc """
+  The sanitized HTML of Markdown `text`, marked safe for HEEx.
+
+  Option `:images`, with `only_scheme_links: true`, is a function given
+  each Markdown image's URL and alt text before the link rules apply: when
+  it returns HTML (`t:Phoenix.HTML.safe/0`), that HTML stands in for the
+  image after sanitizing, and when it returns nil the image follows the
+  rules above. The change editor uses it for cited artifacts.
+  """
   @spec to_html(String.t(), keyword()) :: Phoenix.HTML.safe()
   # sobelow_skip ["XSS.Raw"]
   def to_html(text, opts \\ []) when is_binary(text) do
-    source =
-      if Keyword.get(opts, :only_scheme_links, false),
-        do: text |> MDEx.parse_document!(@options) |> unlink(),
-        else: text
+    images = Keyword.get(opts, :images)
+
+    {source, swaps} =
+      if Keyword.get(opts, :only_scheme_links, false) do
+        document = MDEx.parse_document!(text, @options)
+        {document, swaps} = if images, do: swap_images(document, images), else: {document, []}
+        {unlink(document), swaps}
+      else
+        {text, []}
+      end
 
     source
     |> MDEx.to_html!(@options)
     |> HtmlSanitizeEx.markdown_html()
+    |> put_swaps(swaps)
     |> Phoenix.HTML.raw()
   end
+
+  # Replaces each image `images` answers with a token of letters and
+  # digits, which the renderer and the sanitizer pass through as text.
+  defp swap_images(document, images) do
+    prefix = "gfimage" <> Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)
+    {document, {swaps, _n}} = swap(document, images, prefix, {[], 0})
+    {document, swaps}
+  end
+
+  defp swap(%MDEx.Image{url: url, nodes: nodes} = image, images, prefix, {swaps, n} = acc) do
+    case images.(url, plain_text(nodes)) do
+      nil ->
+        {image, acc}
+
+      html ->
+        token = "#{prefix}x#{n}x"
+
+        {%MDEx.Text{literal: token},
+         {[{token, Phoenix.HTML.safe_to_string(html)} | swaps], n + 1}}
+    end
+  end
+
+  defp swap(%{nodes: nodes} = node, images, prefix, acc) when is_list(nodes) do
+    {nodes, acc} = Enum.map_reduce(nodes, acc, &swap(&1, images, prefix, &2))
+    {%{node | nodes: nodes}, acc}
+  end
+
+  defp swap(node, _images, _prefix, acc), do: {node, acc}
+
+  defp plain_text(nodes) when is_list(nodes), do: Enum.map_join(nodes, &plain_text/1)
+  defp plain_text(%{literal: literal}) when is_binary(literal), do: literal
+  defp plain_text(%{nodes: nodes}), do: plain_text(nodes)
+  defp plain_text(_node), do: ""
+
+  defp put_swaps(html, swaps),
+    do: Enum.reduce(swaps, html, fn {token, swap}, html -> String.replace(html, token, swap) end)
 
   defp unlink(%{nodes: nodes} = node) when is_list(nodes),
     do: %{node | nodes: Enum.flat_map(nodes, &unlinked/1)}

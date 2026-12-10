@@ -52,8 +52,8 @@ defmodule GoodFlows.Caches.ObjectStore.S3 do
   end
 
   @impl ObjectStore
-  def presign_get(object_key, %{expires_in: expires_in}) do
-    presign(object_key, method: :get, expires: expires_in)
+  def presign_get(object_key, %{expires_in: expires_in} = opts) do
+    presign(object_key, method: :get, expires: expires_in, query: Map.get(opts, :query, []))
   end
 
   @impl ObjectStore

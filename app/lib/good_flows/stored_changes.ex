@@ -264,8 +264,16 @@ defmodule GoodFlows.StoredChanges do
   of the `t:artifact_error/0` errors. Option `:body_sha256`, the SHA-256
   of the raw body, identifies the same push sent again (default: the
   canonical JSON digest of `body`).
+
+  `by` is the pushing `sk_` key, or for a dashboard save the signed-in
+  member's `GoodFlows.Review.dashboard_actor/1`, which stores the version
+  with that membership and no key and records `change_pushed` with
+  channel `dashboard`. A pending push belongs to its key, or to the
+  membership of a dashboard save: only the same owner's push of the same
+  body reuses it, and only that owner commits it (`commit/3`). A
+  dashboard push or commit whose membership is gone is `:not_found`.
   """
-  @spec push(Project.t(), ApiKey.t(), String.t(), term(), keyword()) ::
+  @spec push(Project.t(), ApiKey.t() | Review.actor(), String.t(), term(), keyword()) ::
           {:ok, :created | :duplicate, Version.t(), pos_integer() | nil}
           | {:ok, :pending, pending()}
           | {:error,
@@ -273,11 +281,13 @@ defmodule GoodFlows.StoredChanges do
              | {:invalid_body, DocumentErrors.errors()}
              | push_conflict()
              | artifact_error()}
-  def push(%Project{} = project, %ApiKey{} = api_key, change_id, body, opts \\ []) do
+  def push(%Project{} = project, by, change_id, body, opts \\ []) do
+    pusher = pusher(by)
+
     with {:ok, change} <- fetch(project, change_id),
          {:ok, push} <- Push.validate(body, change_id) do
       if push.artifacts == [] do
-        with_push_check(project, change, push, &push_files(project, api_key, push, &1))
+        with_push_check(project, change, push, &push_files(project, pusher, push, &1))
       else
         body_sha256 = opts[:body_sha256] || JsonDocument.digest(body)
 
@@ -285,12 +295,44 @@ defmodule GoodFlows.StoredChanges do
           project,
           change,
           push,
-          &push_with_artifacts(project, api_key, push, body, body_sha256, &1),
+          &push_with_artifacts(project, pusher, push, body, body_sha256, &1),
           artifacts_stored?(project.id, push)
         )
       end
     end
   end
+
+  # The actor of a push or commit: an `sk_` key (its own membership), or a
+  # signed-in member saving in the dashboard with no key.
+  defp pusher(%ApiKey{} = api_key), do: Review.cli_actor(api_key)
+  defp pusher(%{api_key: %ApiKey{}, account_user: %AccountUser{}} = actor), do: actor
+
+  defp pusher(%{api_key: nil, channel: "dashboard", account_user: %AccountUser{}} = actor),
+    do: actor
+
+  # A dashboard push or commit holds its membership `FOR KEY SHARE` until
+  # the transaction ends, so the member is checked again under the locks
+  # and cannot be removed before the version names them; a key's push was
+  # checked when its key authenticated.
+  defp lock_pusher(%{api_key: %ApiKey{}}), do: :ok
+
+  defp lock_pusher(%{api_key: nil, account_user: %AccountUser{id: id}}) do
+    query = from au in AccountUser, where: au.id == ^id, lock: "FOR KEY SHARE", select: au.id
+    if Repo.one(query) == nil, do: Repo.rollback(:not_found), else: :ok
+  end
+
+  # The pending pushes `pusher` owns: its key's, or a dashboard save's
+  # membership's.
+  defp owned_by(query, %{api_key: %ApiKey{id: id}}),
+    do: where(query, [p], p.api_key_id == ^id)
+
+  defp owned_by(query, %{api_key: nil, account_user: %AccountUser{id: id}}),
+    do: where(query, [p], p.account_user_id == ^id and is_nil(p.api_key_id))
+
+  defp owner(%{api_key: %ApiKey{id: id}}), do: %{api_key_id: id, account_user_id: nil}
+
+  defp owner(%{api_key: nil, account_user: %AccountUser{id: id}}),
+    do: %{api_key_id: nil, account_user_id: id}
 
   # Validates the push only when the change, read now without its locks,
   # would store it (and, with `stores?` false, never: a push that opens
@@ -406,15 +448,16 @@ defmodule GoodFlows.StoredChanges do
   defp gate_archive(_push, _change, {:unfinished, _result}),
     do: {:error, :validation_unfinished}
 
-  defp push_files(project, api_key, push, checked) do
+  defp push_files(project, pusher, push, checked) do
     Repo.transaction(fn ->
       ChangeRequests.lock_change_id(project.id, push.change_id)
       lock_project(project)
+      lock_pusher(pusher)
       {change, latest} = locked_change(project, push.change_id)
 
       with :store <- decide_push(change, latest, push),
            {:ok, result} <- gate_archive(push, change, checked) do
-        store(change, latest, api_key, push, result)
+        store(change, latest, pusher, push, result)
       else
         :duplicate -> {:duplicate, preload(latest), latest.version}
         {:error, reason} -> Repo.rollback(reason)
@@ -528,10 +571,9 @@ defmodule GoodFlows.StoredChanges do
   # `ready_for_agent` (never an archive push, which `decide_push/3` only
   # lets through in `in_progress`, `in_review` or `done`) moves it to
   # `ready_for_human` and clears the approval.
-  defp store(change, latest, api_key, push, result, objects \\ %{}) do
+  defp store(change, latest, actor, push, result, objects \\ %{}) do
     now = DateTime.utc_now()
     number = (change.latest_version || 0) + 1
-    actor = Review.cli_actor(api_key)
     sent_back? = change.state == "ready_for_agent"
 
     listed = %{
@@ -576,8 +618,8 @@ defmodule GoodFlows.StoredChanges do
           commit: push.source.commit,
           branch: push.source.branch,
           dirty: push.source.dirty,
-          account_user_id: api_key.account_user_id,
-          api_key_id: api_key.id,
+          account_user_id: actor.account_user.id,
+          api_key_id: actor.api_key && actor.api_key.id,
           inserted_at: now
         },
         log: false
@@ -2157,14 +2199,14 @@ defmodule GoodFlows.StoredChanges do
         @default_artifact_quota_bytes
       )
 
-  defp push_with_artifacts(project, api_key, push, body, body_sha256, checked) do
+  defp push_with_artifacts(project, pusher, push, body, body_sha256, checked) do
     shas = push.artifacts |> Enum.map(& &1.sha256) |> Enum.uniq()
 
     with :ok <- check_sizes(push.artifacts, objects(project.id, shas)),
          :ok <- check_store(),
          {:ok, verified} <- verify_declared(project.id, push.artifacts) do
       Repo.transaction(fn ->
-        push_artifacts_locked(project, api_key, push, body, body_sha256, verified, checked)
+        push_artifacts_locked(project, pusher, push, body, body_sha256, verified, checked)
       end)
       |> case do
         {:ok, {:pending, pending}} -> {:ok, :pending, pending}
@@ -2268,9 +2310,10 @@ defmodule GoodFlows.StoredChanges do
     :ok
   end
 
-  defp push_artifacts_locked(project, api_key, push, body, body_sha256, verified, checked) do
+  defp push_artifacts_locked(project, pusher, push, body, body_sha256, verified, checked) do
     ChangeRequests.lock_change_id(project.id, push.change_id)
     lock_project(project)
+    lock_pusher(pusher)
     lock_objects(project.id)
     mark_verified(verified)
 
@@ -2289,7 +2332,7 @@ defmodule GoodFlows.StoredChanges do
 
     case decide_push(change, latest, push) do
       :duplicate ->
-        finish_resent(project, api_key, body_sha256, preload(latest), :duplicate, latest.version)
+        finish_resent(project, pusher, body_sha256, preload(latest), :duplicate, latest.version)
 
       {:error, reason} ->
         Repo.rollback(reason)
@@ -2302,19 +2345,19 @@ defmodule GoodFlows.StoredChanges do
           end
 
         objects = Map.new(objects, fn {sha, {o, _}} -> {sha, o} end)
-        {:created, version, replaced} = store(change, latest, api_key, push, result, objects)
-        finish_resent(project, api_key, body_sha256, version, :created, replaced)
+        {:created, version, replaced} = store(change, latest, pusher, push, result, objects)
+        finish_resent(project, pusher, body_sha256, version, :created, replaced)
 
       :store ->
-        {:pending, open_push(project, api_key, push, body, body_sha256, objects, missing)}
+        {:pending, open_push(project, pusher, push, body, body_sha256, objects, missing)}
     end
   end
 
   # A resend of a pending push's body that stores or matches a version
   # commits that push with this answer, so a later commit answers with its
   # status, version and replaced version and the change's current state.
-  defp finish_resent(project, api_key, body_sha256, version, status, replaced) do
-    case resendable_push(project, api_key, body_sha256) do
+  defp finish_resent(project, pusher, body_sha256, version, status, replaced) do
+    case resendable_push(project, pusher, body_sha256) do
       nil -> :ok
       pending -> finish(pending, version, Atom.to_string(status), replaced)
     end
@@ -2322,17 +2365,19 @@ defmodule GoodFlows.StoredChanges do
     {status, version, replaced}
   end
 
-  defp resendable_push(project, api_key, body_sha256) do
+  defp resendable_push(project, pusher, body_sha256) do
     now = DateTime.utc_now()
 
-    Repo.one(
-      from p in PendingPush,
-        where:
-          p.project_id == ^project.id and p.api_key_id == ^api_key.id and
-            p.body_sha256 == ^body_sha256 and p.status == "pending" and p.expires_at > ^now,
-        limit: 1,
-        lock: "FOR UPDATE"
+    PendingPush
+    |> where(
+      [p],
+      p.project_id == ^project.id and p.body_sha256 == ^body_sha256 and
+        p.status == "pending" and p.expires_at > ^now
     )
+    |> owned_by(pusher)
+    |> limit(1)
+    |> lock("FOR UPDATE")
+    |> Repo.one()
   end
 
   # New digests (not used by a stored version or unexpired pending push)
@@ -2370,29 +2415,31 @@ defmodule GoodFlows.StoredChanges do
     bytes
   end
 
-  defp open_push(project, api_key, push, body, body_sha256, objects, missing) do
+  defp open_push(project, pusher, push, body, body_sha256, objects, missing) do
     objects = reserve_objects(project.id, push.artifacts, objects)
 
     expires_at =
       DateTime.add(DateTime.utc_now(), Caches.setting(:cache_reservation_ttl_seconds), :second)
 
     pending =
-      case resendable_push(project, api_key, body_sha256) do
+      case resendable_push(project, pusher, body_sha256) do
         %PendingPush{} = reused ->
           reused |> Ecto.Changeset.change(expires_at: expires_at) |> Repo.update!()
 
         nil ->
           pending =
             Repo.insert!(
-              %PendingPush{
-                project_id: project.id,
-                change_id: push.change_id,
-                api_key_id: api_key.id,
-                body_sha256: body_sha256,
-                body: body,
-                status: "pending",
-                expires_at: expires_at
-              },
+              struct!(
+                %PendingPush{
+                  project_id: project.id,
+                  change_id: push.change_id,
+                  body_sha256: body_sha256,
+                  body: body,
+                  status: "pending",
+                  expires_at: expires_at
+                },
+                owner(pusher)
+              ),
               log: false
             )
 
@@ -2516,29 +2563,35 @@ defmodule GoodFlows.StoredChanges do
   end
 
   @doc """
-  Commits pending push `push_id` of the key that made it, answering as a
+  Commits pending push `push_id` of the owner that made it (`by`, the
+  `sk_` key, or for a dashboard save the saving member's
+  `GoodFlows.Review.dashboard_actor/1`), answering as a
   push does: `{:ok, :created | :duplicate, version, replaced}`. A push
   already committed answers with its first successful commit's status,
   version and replaced version, the version carrying the change's current
   state and approved version, and stores nothing new. Errors:
-  `:not_found` (unknown, expired or ended push, or another key's),
+  `:not_found` (unknown, expired or ended push, another key's or
+  member's, every key's commit of a dashboard save's push, or a dashboard
+  save whose membership is gone, checked again under the commit's locks),
   `{:uploads_missing, paths}` (the push stays committable),
   a `t:push_conflict/0` (the push ends), `{:invalid_body, errors}` for an
   archive push whose `qa-scenarios.md` no longer matches the approval,
   `:object_store_unconfigured` and `:object_store_unavailable`.
   """
-  @spec commit(Project.t(), ApiKey.t(), String.t()) ::
+  @spec commit(Project.t(), ApiKey.t() | Review.actor(), String.t()) ::
           {:ok, :created | :duplicate, Version.t(), pos_integer() | nil}
           | {:error,
              :not_found
              | push_conflict()
              | {:invalid_body, DocumentErrors.errors()}
              | artifact_error()}
-  def commit(%Project{} = project, %ApiKey{} = api_key, push_id) do
-    with {:ok, pending} <- fetch_push(project, api_key, push_id) do
+  def commit(%Project{} = project, by, push_id) do
+    pusher = pusher(by)
+
+    with {:ok, pending} <- fetch_push(project, pusher, push_id) do
       case pending.status do
         "committed" -> {:ok, committed(pending)}
-        "pending" -> commit_pending(project, api_key, pending)
+        "pending" -> commit_pending(project, pusher, pending)
       end
       |> case do
         {:ok, {status, version, replaced}} -> {:ok, status, version, replaced}
@@ -2547,10 +2600,13 @@ defmodule GoodFlows.StoredChanges do
     end
   end
 
-  defp fetch_push(project, %ApiKey{id: api_key_id}, push_id) do
+  defp fetch_push(project, pusher, push_id) do
     with true <- RunValidator.canonical_uuid?(push_id),
-         %PendingPush{api_key_id: ^api_key_id} = pending <-
-           Repo.get_by(PendingPush, id: push_id, project_id: project.id),
+         %PendingPush{} = pending <-
+           PendingPush
+           |> where([p], p.id == ^push_id and p.project_id == ^project.id)
+           |> owned_by(pusher)
+           |> Repo.one(),
          true <- DateTime.after?(pending.expires_at, DateTime.utc_now()) do
       {:ok, pending}
     else
@@ -2579,7 +2635,7 @@ defmodule GoodFlows.StoredChanges do
     )
   end
 
-  defp commit_pending(project, api_key, pending) do
+  defp commit_pending(project, pusher, pending) do
     artifacts = push_objects(pending.id)
 
     with :ok <- check_store(),
@@ -2598,27 +2654,27 @@ defmodule GoodFlows.StoredChanges do
             do: path
 
       if missing == [],
-        do: commit_validated(project, api_key, pending),
+        do: commit_validated(project, pusher, pending),
         else: {:error, {:uploads_missing, Enum.sort(missing)}}
     end
   end
 
   # A pending push is validated at commit, outside the locks, against the
   # snapshot current then.
-  defp commit_validated(project, api_key, pending) do
+  defp commit_validated(project, pusher, pending) do
     {:ok, push} = Push.validate(pending.body, pending.change_id)
 
     case fetch(project, pending.change_id) do
       {:ok, change} ->
-        with_push_check(project, change, push, &store_commit(project, api_key, pending, &1))
+        with_push_check(project, change, push, &store_commit(project, pusher, pending, &1))
 
       {:error, :not_found} ->
-        store_commit(project, api_key, pending, {:unfinished, Validation.unfinished(nil)})
+        store_commit(project, pusher, pending, {:unfinished, Validation.unfinished(nil)})
     end
   end
 
-  defp store_commit(project, api_key, pending, checked) do
-    Repo.transaction(fn -> commit_locked(project, api_key, pending, checked) end)
+  defp store_commit(project, pusher, pending, checked) do
+    Repo.transaction(fn -> commit_locked(project, pusher, pending, checked) end)
     |> case do
       {:ok, {:ended, reason}} -> {:error, reason}
       {:ok, {:committed, again}} -> {:ok, committed(again)}
@@ -2627,9 +2683,10 @@ defmodule GoodFlows.StoredChanges do
     end
   end
 
-  defp commit_locked(project, api_key, pending, checked) do
+  defp commit_locked(project, pusher, pending, checked) do
     ChangeRequests.lock_change_id(project.id, pending.change_id)
     lock_project(project)
+    lock_pusher(pusher)
     lock_objects(project.id)
     now = DateTime.utc_now()
 
@@ -2639,14 +2696,14 @@ defmodule GoodFlows.StoredChanges do
 
       %PendingPush{status: "pending"} = pending ->
         if not DateTime.after?(pending.expires_at, now), do: Repo.rollback(:not_found)
-        commit_checked(project, api_key, pending, checked)
+        commit_checked(project, pusher, pending, checked)
 
       nil ->
         Repo.rollback(:not_found)
     end
   end
 
-  defp commit_checked(project, api_key, pending, checked) do
+  defp commit_checked(project, pusher, pending, checked) do
     artifacts = push_objects(pending.id)
 
     case for({path, %Object{verified: false}} <- artifacts, do: path) do
@@ -2671,17 +2728,17 @@ defmodule GoodFlows.StoredChanges do
         {:ended, reason}
 
       :store ->
-        commit_store({change, latest}, api_key, pending, push, objects, checked)
+        commit_store({change, latest}, pusher, pending, push, objects, checked)
     end
   end
 
   # Stores a pending push at commit once the archive gate passes it; an
   # invalid archive push ends the pending push, and an unfinished
   # validation leaves it committable.
-  defp commit_store({change, latest}, api_key, pending, push, objects, checked) do
+  defp commit_store({change, latest}, pusher, pending, push, objects, checked) do
     case gate_archive(push, change, checked) do
       {:ok, result} ->
-        {:created, version, replaced} = store(change, latest, api_key, push, result, objects)
+        {:created, version, replaced} = store(change, latest, pusher, push, result, objects)
         finish(pending, version, "created", replaced)
         {:created, version, replaced}
 
@@ -2721,11 +2778,41 @@ defmodule GoodFlows.StoredChanges do
     end
   end
 
-  @doc "Presigns a download of an artifact object; the store serves its content type."
-  @spec download_url(Object.t()) :: String.t()
-  def download_url(%Object{object_key: object_key}),
-    do:
-      ObjectStore.presign_get(object_key, %{
-        expires_in: Caches.setting(:cache_download_url_ttl_seconds)
-      })
+  @doc """
+  The project's verified artifact objects with the SHA-256 digests
+  `shas`, by digest. The change editor previews a cited artifact the
+  project already stores through `download_url/1` of its object.
+  """
+  @spec verified_objects(Project.t(), [String.t()]) :: %{String.t() => Object.t()}
+  def verified_objects(_project, []), do: %{}
+
+  def verified_objects(%Project{id: project_id}, shas) do
+    Object
+    |> where([o], o.project_id == ^project_id and o.verified and o.sha256 in ^shas)
+    |> Repo.all()
+    |> Map.new(&{&1.sha256, &1})
+  end
+
+  @doc """
+  Presigns a download of an artifact object, valid for `download_ttl/0`
+  seconds; the store serves its content type. With `attachment: true`
+  the store serves it as an `application/octet-stream` attachment, so a
+  browser saves it instead of rendering it.
+  """
+  @spec download_url(Object.t(), keyword()) :: String.t()
+  def download_url(%Object{object_key: object_key}, opts \\ []) do
+    query =
+      if opts[:attachment],
+        do: [
+          {"response-content-disposition", "attachment"},
+          {"response-content-type", "application/octet-stream"}
+        ],
+        else: []
+
+    ObjectStore.presign_get(object_key, %{expires_in: download_ttl(), query: query})
+  end
+
+  @doc "How many seconds a presigned artifact download stays valid."
+  @spec download_ttl() :: pos_integer()
+  def download_ttl, do: Caches.setting(:cache_download_url_ttl_seconds)
 end

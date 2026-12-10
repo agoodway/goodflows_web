@@ -267,7 +267,8 @@ ENV
     # Objects live with the database, so a run on a kept database sees what
     # the earlier run uploaded.
     setsid python3 "$(dirname "${BASH_SOURCE[0]}")/object-store" "$store_port" \
-      "$evidence_root/objects/$branch_db" >"$run_dir/object-store.log" 2>&1 &
+      "$evidence_root/objects/$branch_db" "http://127.0.0.1:$port" "http://localhost:$port" \
+      >"$run_dir/object-store.log" 2>&1 &
     echo "GF_STORE_PID=$!" >>"$run_dir/instance.env"
     for _ in $(seq 20); do port_free "$store_port" || break; sleep 0.25; done
     port_free "$store_port" && { cat "$run_dir/object-store.log" >&2; die "the object store did not start"; }
@@ -284,8 +285,15 @@ ENV
 
   for _ in $(seq 180); do
     kill -0 "$pid" 2>/dev/null || { tail -30 "$run_dir/server.log" >&2; die "server exited during startup"; }
-    if grep -q 'Running GoodFlowsWeb.Endpoint' "$run_dir/server.log" &&
-      [[ $(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/users/log-in") == 200 ]]; then
+    # Bandit logs a bind failure as "Running GoodFlowsWeb.Endpoint ... failed,
+    # port N already in use"; then another process answers on the port.
+    if grep -qiE 'already in use|eaddrinuse' "$run_dir/server.log"; then
+      tail -30 "$run_dir/server.log" >&2
+      die "port $port is already in use by another process; launch again without VERIFY_PORT, or with a free one, to pick a free port"
+    fi
+    if grep 'Running GoodFlowsWeb.Endpoint' "$run_dir/server.log" | grep -qv 'failed' &&
+      [[ $(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/users/log-in") == 200 ]] &&
+      kill -0 "$pid" 2>/dev/null; then
       if [[ -n $from_run ]]; then
         # The database is this run's now: its cleanup drops it, the earlier
         # run's does not.

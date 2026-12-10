@@ -66,6 +66,39 @@ defmodule GoodFlows.ProjectEvents do
   @spec topic(Ecto.UUID.t()) :: String.t()
   def topic(project_id), do: "project_events:" <> project_id
 
+  @doc """
+  The events about the stored change `change_id` after event `after` (nil
+  for every event), oldest first, each with its `actor_membership` and
+  that membership's user, and the newest event id of the project read
+  before them, the cursor to pass next (nil while the project has none).
+  The change editor names each in a banner.
+  """
+  @spec change_events(Project.t(), String.t(), non_neg_integer() | nil) ::
+          {[Event.t()], non_neg_integer() | nil}
+  def change_events(%Project{id: project_id}, change_id, after_id) do
+    newest = latest_cursor(project_id)
+
+    events =
+      Event
+      |> where(project_id: ^project_id)
+      |> where(
+        [e],
+        e.type in ~w(change_pushed change_state_changed change_updated change_deleted)
+      )
+      |> where([e], fragment("?->>'change_id'", e.data) == ^change_id)
+      |> then(&if after_id, do: where(&1, [e], e.id > ^after_id), else: &1)
+      |> then(&if newest, do: where(&1, [e], e.id <= ^newest), else: &1)
+      |> order_by(asc: :id)
+      |> preload(actor_membership: :user)
+      |> Repo.all()
+
+    {events, newest || after_id}
+  end
+
+  @doc "The id of the project's newest event, or nil while it has none."
+  @spec newest_id(Project.t()) :: non_neg_integer() | nil
+  def newest_id(%Project{id: project_id}), do: latest_cursor(project_id)
+
   @doc "The registry of waiting reads (a child of the application)."
   @spec waiters() :: atom()
   def waiters, do: @waiters

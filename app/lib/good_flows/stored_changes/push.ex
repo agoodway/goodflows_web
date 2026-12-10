@@ -90,6 +90,17 @@ defmodule GoodFlows.StoredChanges.Push do
   def change_id?(value),
     do: is_binary(value) and byte_size(value) in 1..64 and Regex.match?(@slug, value)
 
+  @doc """
+  Whether a push may carry a file at `path`: `change.md`,
+  `qa-scenarios.md`, `verification.md` or `specs/<capability>/spec.md`, at
+  most #{@max_path_bytes} bytes.
+  """
+  @spec path?(term()) :: boolean()
+  def path?(path),
+    do:
+      is_binary(path) and byte_size(path) <= @max_path_bytes and
+        (path in @named_paths or Regex.match?(@spec_path, path))
+
   @doc "Validates a normalized push body sent to the change `change_id`."
   @spec validate(term(), String.t()) ::
           {:ok, t()} | {:error, {:invalid_body, DocumentErrors.errors()}}

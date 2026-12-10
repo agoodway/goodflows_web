@@ -18,4 +18,12 @@ defmodule GoodFlowsWeb.Plugs.CSPNonceTest do
 
     assert policy =~ "img-src 'self' https://fake-object-store.invalid data: blob:;"
   end
+
+  test "pages may connect to the object store, where the editor uploads artifacts", %{conn: conn} do
+    conn = get(conn, ~p"/")
+
+    [policy] = get_resp_header(conn, "content-security-policy")
+
+    assert policy =~ "connect-src 'self' https://fake-object-store.invalid;"
+  end
 end

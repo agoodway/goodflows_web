@@ -15,6 +15,16 @@ Deploying changes production. Deploy or roll back only when the user asked for t
 - The image is built from `app/Dockerfile`. It takes a `GIT_SHA` build arg and stores it as the `GIT_SHA` environment variable in the running machine. Releases deployed before that arg existed have no `GIT_SHA`.
 - `deploy.release_command` is `/app/bin/migrate`, which runs `GoodFlows.Release.migrate` in a temporary machine before the new release starts. If it fails, the deploy stops and the old release keeps serving.
 - Migrations are not rolled back by a rollback. A rollback to an image older than the newest migration must still work with the migrated schema.
+- The change editor uploads artifacts from the browser straight to the object store bucket (`CACHE_S3_BUCKET`) through presigned PUTs. The bucket needs a CORS rule for the dashboard's origin, or every dashboard upload fails in the browser and the editor reports that the store could not be reached or refused the origin. On R2 or S3 the rule is:
+
+  ```json
+  [{"AllowedOrigins": ["https://app.goodflows.dev"],
+    "AllowedMethods": ["PUT", "GET", "HEAD"],
+    "AllowedHeaders": ["content-type", "x-amz-checksum-sha256"],
+    "ExposeHeaders": ["ETag"], "MaxAgeSeconds": 600}]
+  ```
+
+  Before the first deploy with the editor, check that the bucket has it. Setting it changes shared infrastructure, so do it only when the user asks. `app/.env.sample` documents the same rule.
 - `/app/releases/COOKIE` in the image is a secret. Do not print it, and do not dump `/app/releases` or the environment wholesale; read only the variable you need.
 
 ## Check what is live
@@ -78,4 +88,5 @@ The release command runs migrations again, which is a no-op for an older image. 
 
 - Build fails: read the builder output; it is the same Dockerfile `mix release` path, so reproduce locally with `MIX_ENV=prod mix release` in `app/` if the error is unclear.
 - Release command fails: `fly logs -a goodflows --no-tail` shows the migration error. The previous release is still serving; fix forward with a new commit.
+- Dashboard artifact uploads fail with "could not be reached, or its CORS rule does not allow PUT": the bucket lacks the CORS rule above for `https://app.goodflows.dev`.
 - Machine fails health checks after starting: check `fly logs` for a boot error, such as a missing secret (`fly secrets list -a goodflows` shows names only). Roll back if the user wants production restored before the fix.

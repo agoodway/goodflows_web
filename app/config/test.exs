@@ -58,6 +58,9 @@ config :good_flows,
   workflow_run_read_timeout_ms: 30_000,
   workflow_run_db_timeout_ms: 15_000
 
+# The change editor validates a draft at once instead of after a 1 s pause.
+config :good_flows, draft_validation_delay_ms: 0
+
 # Remote caches use the in-memory object store (started in test_helper.exs).
 # The limits keep the defaults from config/config.exs.
 config :good_flows, GoodFlows.Caches.ObjectStore,

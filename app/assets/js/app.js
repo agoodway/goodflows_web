@@ -29,7 +29,15 @@ import topbar from "../vendor/topbar"
 const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content")
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
-  params: {_csrf_token: csrfToken},
+  // A change page holding unsaved edits (the ChangeEditor hook) says so
+  // when it joins, so a change deleted while the page was disconnected
+  // keeps the page and its draft.
+  params: () => {
+    const draft = window.goodflowsDraft
+    return draft && draft.path === location.pathname
+      ? {_csrf_token: csrfToken, draft_change_uuid: draft.change_uuid}
+      : {_csrf_token: csrfToken}
+  },
   hooks: {...colocatedHooks, ...liveFilterHooks},
 })
 

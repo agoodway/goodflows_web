@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A local S3-compatible object store for verify runs. See ../SKILL.md.
 
-Usage: object-store <port> <dir>
+Usage: object-store <port> <dir> [<dashboard-origin>...]
 
 Serves path-style URLs (/<bucket>/<key>) on 127.0.0.1:<port>, the way the
 app's S3 adapter (GoodFlows.Caches.ObjectStore.S3) talks to a store whose
@@ -9,14 +9,24 @@ CACHE_S3_ENDPOINT is set, and keeps each object as a file under <dir>, so
 a later run on the same database (launch --on-db) sees the same objects.
 
 - PUT stores the body. Like S3, it refuses a body whose SHA-256 differs
-  from the signed x-amz-checksum-sha256 (400 BadDigest) and a presigned URL
-  past its X-Amz-Date + X-Amz-Expires (403 AccessDenied).
+  from the signed x-amz-checksum-sha256 (400 BadDigest), a presigned URL
+  past its X-Amz-Date + X-Amz-Expires (403 AccessDenied), and a presigned
+  PUT that lacks a header its X-Amz-SignedHeaders names (403
+  SignatureDoesNotMatch), as S3's signature check would.
 - HEAD and GET answer with Content-Length, Content-Type, ETag and
-  x-amz-checksum-sha256, or 404 NoSuchKey.
+  x-amz-checksum-sha256, or 404 NoSuchKey. Like S3, a query's
+  response-content-type and response-content-disposition replace the
+  Content-Type and set the Content-Disposition of the answer.
 - DELETE answers 204, whether or not the object exists.
 - Anything else, multipart uploads included, answers 501 NotImplemented.
+- CORS, as a bucket's CORS rule gives it: each <dashboard-origin> (such as
+  http://127.0.0.1:4400) may PUT, GET and HEAD with the content-type and
+  x-amz-checksum-sha256 headers a presigned upload signs, so the change
+  editor uploads artifacts from the browser. An OPTIONS preflight from an
+  allowed origin answers 200; from any other origin, 403.
 
-It checks no signature: it is for disposable verify runs on 127.0.0.1 only.
+It checks no signature beyond those headers being present: it is for
+disposable verify runs on 127.0.0.1 only.
 """
 import base64
 import datetime
@@ -29,6 +39,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(sys.argv[1])
 ROOT = sys.argv[2]
+ORIGINS = set(sys.argv[3:])
+CORS_METHODS = "GET, HEAD, PUT"
+CORS_HEADERS = "content-type, x-amz-checksum-sha256"
 
 
 def object_path(url_path):
@@ -57,8 +70,16 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         sys.stderr.write("%s %s\n" % (self.command, self.path.split("?")[0]))
 
+    def _cors(self):
+        origin = self.headers.get("Origin")
+        if origin and origin in ORIGINS:
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Access-Control-Expose-Headers", "ETag, x-amz-checksum-sha256")
+            self.send_header("Vary", "Origin")
+
     def _send(self, status, headers=None, body=b"", head=False):
         self.send_response(status)
+        self._cors()
         for k, v in (headers or {}).items():
             self.send_header(k, v)
         if "Content-Length" not in (headers or {}):
@@ -90,7 +111,7 @@ class Handler(BaseHTTPRequestHandler):
         return path, query
 
     def _read(self, head):
-        path, _query = self._target(head)
+        path, query = self._target(head)
         if path is None:
             return
         try:
@@ -107,6 +128,12 @@ class Handler(BaseHTTPRequestHandler):
             "ETag": '"%s"' % meta["etag"],
             "x-amz-checksum-sha256": meta["sha256"],
         }
+        # As S3 does, a signed GET's response-* overrides replace the
+        # stored headers.
+        if "response-content-type" in query:
+            headers["Content-Type"] = query["response-content-type"][0]
+        if "response-content-disposition" in query:
+            headers["Content-Disposition"] = query["response-content-disposition"][0]
         self._send(200, headers, body, head)
 
     def do_HEAD(self):
@@ -118,8 +145,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_PUT(self):
         n = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(n) if n else b""
-        path, _query = self._target()
+        path, query = self._target()
         if path is None:
+            return
+        signed_headers = query.get("X-Amz-SignedHeaders", [""])[0].split(";")
+        if any(name and self.headers.get(name) is None for name in signed_headers):
+            self._error(403, "SignatureDoesNotMatch")
             return
         sha256 = base64.b64encode(hashlib.sha256(body).digest()).decode()
         signed = self.headers.get("x-amz-checksum-sha256")
@@ -150,6 +181,19 @@ class Handler(BaseHTTPRequestHandler):
             except FileNotFoundError:
                 pass
         self._send(204)
+
+    def do_OPTIONS(self):
+        if self.headers.get("Origin") not in ORIGINS:
+            self._error(403, "AccessForbidden")
+            return
+        self._send(
+            200,
+            {
+                "Access-Control-Allow-Methods": CORS_METHODS,
+                "Access-Control-Allow-Headers": CORS_HEADERS,
+                "Access-Control-Max-Age": "600",
+            },
+        )
 
     def do_POST(self):
         n = int(self.headers.get("Content-Length") or 0)

@@ -1,0 +1,158 @@
+#!/usr/bin/env bash
+# Drives the change editor's .ChangeEditor browser hook on a launched run and
+# fails on the first check that does not hold. mix test stands in for the hook
+# with render_hook; this is the check of the hook itself:
+#
+#   1. the browser's SHA-256 of an added file equals sha256sum's,
+#   2. Save uploads it with the signed headers (the run's store refuses a
+#      presigned PUT missing one with 403, and the commit's HEAD then finds
+#      the declared size and x-amz-checksum-sha256, so the version stores it),
+#   3. an upload that stalls fails and is reported with the artifact's path,
+#      and saving again stores the draft,
+#   4. a lost and restored connection restores the draft (reconnected()),
+#   5. beforeunload is refused and Back is guarded while the draft is dirty,
+#   6. focus moves to the draft on open and back to Edit on close,
+#   7. a change deleted while the page is disconnected keeps the dirty draft,
+#      read-only, instead of redirecting.
+#
+# Usage, from the repository root after `eval "$($C launch)"`:
+#   .agents/skills/verify-goodflows/scripts/check-editor-hook [screenshot-dir]
+# Needs the run's local object store (not VERIFY_OBJECT_STORE=none).
+set -euo pipefail
+
+C="$(dirname "${BASH_SOURCE[0]}")/control-goodflows"
+: "${RUN_ID:?launch a run first: eval \"\$($C launch)\"}"
+: "${GF_RUN_DIR:?launch a run first}"
+# shellcheck disable=SC1091
+. "$GF_RUN_DIR/instance.env"
+[[ -n ${GF_STORE_PID:-} ]] || { echo "FAIL the run has no local object store" >&2; exit 1; }
+shots=${1:-$GF_RUN_DIR/editor-hook}
+mkdir -p "$shots" "$GF_RUN_DIR/editor-hook"
+export GF_API_KEY="$(. "$GF_RUN_DIR/cli.env"; echo "$GOODFLOWS_API_KEY")"
+
+pass() { echo "ok   $*"; }
+fail() { echo "FAIL $*" >&2; kill -CONT -- "-$GF_STORE_PID" 2>/dev/null || true; exit 1; }
+b() { "$C" browser "$@"; }
+# Evaluates JavaScript in the page and prints its result without quotes.
+js() { b eval "$1" | tail -n 1 | sed -e 's/^"//' -e 's/"$//'; }
+until_js() { # until_js <js> <what>: waits up to 10 s for <js> to be true
+  for _ in $(seq 40); do [[ $(js "$1") == true ]] && return 0; sleep 0.25; done
+  fail "$2"
+}
+type_draft() { # sets #draft-text as typing does: the form and the hook read input
+  b eval "(() => { const t = document.querySelector('#draft-text'); t.focus();
+    t.value = t.value + $(printf '%s' "$1" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))');
+    t.dispatchEvent(new Event('input', {bubbles: true})); return true })()" >/dev/null
+  sleep 0.6
+}
+
+api() { "$C" api "$@" >/dev/null; }
+id="hook-$(date +%s)"
+api hook-project POST /api/v1/projects '{"slug":"hook"}' || true
+files() {
+  python3 - "$1" "$2" <<'EOF'
+import json, sys
+cid, base = sys.argv[1], int(sys.argv[2])
+change = f"---\nformat: goodflows-change/2\nid: {cid}\nsize: small\ndoor: two_way\ncapabilities: []\ndepends_on: []\ngoals: []\nnon_goals: []\nanti_goals: []\ndecisions: []\nleft_to_builder: [Everything]\n---\n\n## Why\n\nBecause.\n"
+qa = f'---\nformat: qa-scenarios/2\nsource: intent\nchange: "{cid}"\nspecs: uncommitted\nreview: null\nscenarios:\n  - id: 1\n    name: "Log in"\n    priority: must\n---\n\n## Scenarios\n\n### 1. Log in (Must)\n\n'
+print(json.dumps({"files": {"change.md": change, "qa-scenarios.md": qa},
+                  "source": {"commit": None, "branch": None, "dirty": False}, "base_version": base}))
+EOF
+}
+for c in "$id" "$id-dc"; do
+  api "hook-create-$c" POST /api/v1/projects/hook/changes "{\"id\":\"$c\",\"title\":\"$c\"}"
+  api "hook-push-$c" POST "/api/v1/projects/hook/changes/$c/versions" "$(files "$c" 0)"
+done
+
+b open "$GF_URL/dashboard" >/dev/null 2>&1 || true
+if [[ $(js 'location.pathname') == /users/log-in ]]; then
+  "$C" login >/dev/null
+  b open "$GF_URL/dashboard" >/dev/null
+fi
+account=$(js 'location.pathname.split("/")[3]')
+P="$GF_URL/dashboard/accounts/$account/projects/hook"
+
+# Reach the page by live navigation from the board, so Back is a popstate.
+b open "$P/changes" >/dev/null
+b wait "#card-$id" >/dev/null
+b click "#card-$id-link" >/dev/null
+until_js "location.pathname.endsWith('/changes/$id') && !!document.querySelector('#edit-content')" \
+  "the change page did not open from the board"
+
+# 6. Focus on open.
+b click '#edit-content' >/dev/null
+until_js "document.activeElement && document.activeElement.id === 'draft-text'" \
+  "focus did not move to #draft-text when the editor opened"
+pass "focus moves to the draft when the editor opens"
+
+# 1. The browser's digest.
+art="$GF_RUN_DIR/editor-hook/shot.png"
+python3 -c "import os,sys; sys.stdout.buffer.write(b'\x89PNG\r\n\x1a\n' + os.urandom(4000))" >"$art"
+want=$(sha256sum "$art" | cut -d' ' -f1)
+b upload '#artifact-file' "$art" >/dev/null
+b click '#artifact-add' >/dev/null
+until_js "!!document.querySelector('#draft-artifacts [data-role=citation]')" "the artifact was not added"
+got=$(js "document.querySelector('#draft-artifacts [data-role=citation]').textContent.trim()")
+[[ $got == "artifacts/shot.png#sha256=$want" ]] || fail "citation $got, sha256sum gives $want"
+pass "the browser's SHA-256 matches sha256sum"
+
+# 4. A lost and restored connection keeps the draft.
+type_draft $'\nTyped before the drop.\n'
+b eval 'liveSocket.disconnect(); true' >/dev/null
+sleep 0.5
+b eval 'liveSocket.connect(); true' >/dev/null
+until_js "liveSocket.isConnected() && !!document.querySelector('#draft-text') && document.querySelector('#draft-text').value.includes('Typed before the drop.') && document.querySelector('#change-editor').dataset.dirty === 'true'" \
+  "the draft was not restored after reconnecting"
+pass "reconnected() restores the draft, dirty"
+
+# 5. The leave guards.
+[[ $(js "(() => { const e = new Event('beforeunload', {cancelable: true}); window.dispatchEvent(e); return e.defaultPrevented })()") == true ]] ||
+  fail "beforeunload was not refused with a dirty draft"
+b eval 'window.confirm = () => false; history.back(); true' >/dev/null
+sleep 1.5
+[[ $(js "location.pathname.endsWith('/changes/$id') && document.querySelector('#draft-text').value.includes('Typed before the drop.')") == true ]] ||
+  fail "Back left the dirty editor without asking"
+pass "beforeunload and Back are guarded while the draft is dirty"
+b screenshot "$shots/fix-1-editor-dirty.png" >/dev/null
+
+# 3. A stalled upload fails, names the artifact, and keeps the draft.
+b eval 'window.goodflowsUploadStallMs = 2000; true' >/dev/null
+kill -STOP -- "-$GF_STORE_PID"
+b click '#editor-save' >/dev/null
+until_js "!!document.querySelector('#save-error') && document.querySelector('#save-error').textContent.includes('artifacts/shot.png') && document.querySelector('#save-error').textContent.includes('stalled')" \
+  "a stalled upload was not reported with its path"
+kill -CONT -- "-$GF_STORE_PID"
+[[ $(js "!document.querySelector('#editor-save').disabled && document.querySelector('#draft-text').value.includes('Typed before the drop.')") == true ]] ||
+  fail "the draft or Save was not kept after the failed upload"
+pass "a stalled upload fails, names artifacts/shot.png, and keeps the draft"
+b scrollintoview "#save-error" >/dev/null
+b screenshot "$shots/fix-1-upload-stalled.png" >/dev/null
+
+# 2. Saving again uploads with the signed headers and stores the artifact.
+b eval 'window.goodflowsUploadStallMs = 60000; true' >/dev/null
+b click '#editor-save' >/dev/null
+until_js "!document.querySelector('#change-editor')" "the save did not finish"
+"$C" api hook-get GET "/api/v1/projects/hook/changes/$id" >"$GF_RUN_DIR/editor-hook/get.txt"
+grep -q "$want" "$GF_RUN_DIR/api/hook-get.json" || fail "version 2 does not hold the artifact"
+pass "the presigned PUT carried the signed headers: version 2 holds the artifact"
+
+# 6. Focus on close.
+until_js "document.activeElement && document.activeElement.id === 'edit-content'" \
+  "focus did not return to Edit when the editor closed"
+pass "focus returns to Edit when the editor closes"
+
+# 7. Deleted while disconnected.
+b open "$P/changes/$id-dc" >/dev/null
+b wait '#edit-content' >/dev/null
+b click '#edit-content' >/dev/null
+b wait '#draft-text' >/dev/null
+type_draft $'\nMine, unsaved.\n'
+b eval 'liveSocket.disconnect(); true' >/dev/null
+"$C" api hook-delete DELETE "/api/v1/projects/hook/changes/$id-dc" >/dev/null
+b eval 'liveSocket.connect(); true' >/dev/null
+sleep 2
+until_js "location.pathname.endsWith('/changes/$id-dc') && !!document.querySelector('#editor-deleted') && document.querySelector('#draft-text').readOnly && document.querySelector('#draft-text').value.includes('Mine, unsaved.')" \
+  "the dirty draft was not kept read-only after its change was deleted while disconnected"
+pass "a change deleted while disconnected keeps the dirty draft, read-only"
+b screenshot "$shots/fix-1-deleted-while-disconnected.png" >/dev/null
+echo "all editor hook checks passed"

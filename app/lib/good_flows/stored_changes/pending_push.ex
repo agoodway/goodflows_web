@@ -6,8 +6,9 @@ defmodule GoodFlows.StoredChanges.PendingPush do
   reuses the push. `status` is `pending` until the first successful
   commit, then `committed` with the version and status that commit
   answered (`result_*`), which a repeated commit answers again until
-  `expires_at`. `api_key_id` is the pushing key, the only one that may
-  commit it.
+  `expires_at`. Its owner, the only one that may resend or commit it, is
+  `api_key_id`, the pushing key, or for a dashboard save, which has no
+  key, `account_user_id`, the membership that saved; exactly one is set.
   """
   use Ecto.Schema
 
@@ -20,6 +21,7 @@ defmodule GoodFlows.StoredChanges.PendingPush do
     field :project_id, :binary_id
     field :change_id, :string
     field :api_key_id, :binary_id
+    field :account_user_id, :binary_id
     field :body_sha256, :binary
     field :body, :map
     field :status, :string

@@ -39,7 +39,11 @@ defmodule GoodFlows.Caches.ObjectStore do
   @callback presign_put(object_key :: String.t(), opts :: map()) ::
               {String.t(), upload_headers()}
 
-  @doc "Presigns a GET of `object_key`, valid for `:expires_in` seconds."
+  @doc """
+  Presigns a GET of `object_key`, valid for `:expires_in` seconds. An
+  optional `:query`, a list of `{name, value}` such as
+  `response-content-disposition`, is signed into the URL.
+  """
   @callback presign_get(object_key :: String.t(), opts :: map()) :: String.t()
 
   @doc "Reads an object's length, recorded SHA-256 (checksum mode enabled) and ETag."

@@ -602,7 +602,7 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
       refute has_element?(view, "#history-1 [data-role=approved]")
     end
 
-    test "a change with no content shows its id, literal title and state, and no files or History",
+    test "a change with no content shows its id, literal title and state, its History and no files",
          ctx do
       {:ok, _change} =
         StoredChanges.create(ctx.project, ctx.key, %{
@@ -619,7 +619,7 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
       assert has_element?(view, "#no-content", "no content yet")
       assert has_element?(view, "#no-approval")
       refute has_element?(view, "#files-panel")
-      refute has_element?(view, "#history-panel")
+      assert has_element?(view, "#history-panel [data-kind=move]")
       refute has_element?(view, "#version-panel")
       refute has_element?(view, "#version-changes-panel")
     end
@@ -1251,7 +1251,7 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
         view
         |> render()
         |> LazyHTML.from_fragment()
-        |> LazyHTML.query("#history > li")
+        |> LazyHTML.query("#history > li[data-kind=version]")
         |> LazyHTML.attribute("id")
 
       assert ids == ["history-3", "history-2", "history-1"]
@@ -1293,9 +1293,11 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
         |> Enum.count()
       end
 
+      # History lists versions and moves together: 55 versions and the
+      # creation move.
       assert count.() == 50
       view |> element("#history-load-more") |> render_click()
-      assert count.() == 55
+      assert count.() == 56
       assert has_element?(view, "#history-1")
       refute has_element?(view, "#history-load-more")
     end

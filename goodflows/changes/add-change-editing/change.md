@@ -230,6 +230,48 @@ decisions:
     by: user
     why: "Accepted recommendation (Q19): the window is a second or two, the result is visible and reversible, and a push field would make this change one-way and need the CLI to learn it"
     rejected: ["an optional expected-state field on the push, refused with a 409 when the state differs"]
+  - id: D37
+    question: What does Cancel do to a draft with unsaved edits?
+    answer: "It asks the member to confirm discarding the draft; without unsaved edits it closes the editor at once"
+    by: agent
+    why: "Found while building: Cancel is the other way to leave the editor, and A2 forbids losing an unsaved draft to one press"
+    rejected: []
+  - id: D38
+    question: How many banners does an open editor keep?
+    answer: "The 10 most recent, oldest dropped first"
+    by: agent
+    why: "Found while building: a busy project would otherwise stack banners without end above the draft"
+    rejected: []
+  - id: D39
+    question: What does the conflict view show for a changed file the detail page gives no line diff?
+    answer: "The latest version's whole text of that file, next to the draft"
+    by: agent
+    why: "Found while building: Files.compare skips a line diff over 262,144 bytes or 1,000 changed lines, and the member must still see the other save's text before replacing it (A1)"
+    rejected: []
+  - id: D40
+    question: What do the Write the change templates preset?
+    answer: "change.md has every field goodflows-change/2 requires, with size small, door two_way and every list empty. qa-scenarios.md has specs uncommitted and one placeholder Must scenario"
+    by: agent
+    why: "Found while building: D10 names the templates but not their defaults, and a member can save the door field without noticing its preset"
+    rejected: []
+  - id: D41
+    question: What else holds while a save runs?
+    answer: "The draft takes no edits to its files or artifacts, and an upload that sends no bytes for 60 seconds fails as an upload failure, as an expired presigned URL does"
+    by: agent
+    why: "Found while building: D35 names only Save and an expired URL, so a save could drop edits made while it ran, and a stalled upload would hang the save with no failure shown"
+    rejected: []
+  - id: D42
+    question: How does the preview keep its presigned downloads safe and current?
+    answer: "A non-image artifact's download is presigned as an application/octet-stream attachment and opens in a new tab, so an expired link never replaces the editor. While the editor is open, each preview URL is signed again once it is 5 minutes or half its lifetime old, whichever is shorter, even when the member makes no edit"
+    by: agent
+    why: "Found while building: D17 says short-lived presigned download only. A link presigned with the stored type opens SVG or HTML on the store's origin, and previews on a quiet page would expire"
+    rejected: []
+  - id: D43
+    question: What does the page show for the version its address names while an editor is open?
+    answer: "The version panel and History's Viewed mark stay on the draft's base whatever ?version the address names. When the base is not the latest, the notice says the draft builds on version N, version M is the latest and Save will show its changes as a conflict; a Write the change draft, once another save stores version M, says it builds on no stored version, version M is the latest and Save will show its changes as a conflict. The notice's link and History's version links change only the address, and the page says each shows that version once the editor closes. Closing the editor shows the version the address names"
+    by: agent
+    why: "Found while building: D34 keeps the version panel on the draft's base, so a version link followed while editing changes only the address, and the page must not look as if it moved to that version. A Write the change draft has base 0, no stored version, so without its own notice nothing but a banner said a version now exists"
+    rejected: ["leave the editor or replace its base when a version link is followed"]
 links:
   threads: ["https://ampcode.com/threads/T-01a247d3-57a7-72de-aed3-6517c67221e3"]
 left_to_builder:
