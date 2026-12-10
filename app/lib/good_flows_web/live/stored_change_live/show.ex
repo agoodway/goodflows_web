@@ -14,8 +14,8 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
   colors with literal names, and the approval that stands: the
   `approved_version`, the member who made the approving move and its time
   (`GoodFlows.StoredChanges.approval/1`), or that no approval stands. A
-  change with no version says it has no content yet and shows only that
-  panel and its change requests.
+  change with no version says it has no content yet and shows that panel,
+  its change requests and its History panel, and no file panel.
 
   The Version panel shows whether the version is archived and approved, and shows the version's own fields, each null as not
   given, except its `links`: a Tickets row of tags and a Threads row of

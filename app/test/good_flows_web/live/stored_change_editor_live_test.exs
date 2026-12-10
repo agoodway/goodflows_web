@@ -248,6 +248,14 @@ defmodule GoodFlowsWeb.StoredChangeEditorLiveTest do
              )
 
       refute has_element?(view, "#conflict-title", "version 0")
+
+      assert has_element?(
+               view,
+               "#conflict > p",
+               "Below is what that save stored, next to your draft of each file"
+             )
+
+      refute has_element?(view, "#conflict > p", "since your version")
     end
 
     test "the editor takes focus when it opens and gives it back when it closes", ctx do

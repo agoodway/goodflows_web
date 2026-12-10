@@ -1,7 +1,7 @@
 ---
 format: goodflows-change/1
 id: add-change-editing
-status: approved
+status: archived
 size: project
 door: two_way
 capabilities: [stored-changes-dashboard, change-artifacts]
@@ -272,6 +272,24 @@ decisions:
     by: agent
     why: "Found while building: D34 keeps the version panel on the draft's base, so a version link followed while editing changes only the address, and the page must not look as if it moved to that version. A Write the change draft has base 0, no stored version, so without its own notice nothing but a banner said a version now exists"
     rejected: ["leave the editor or replace its base when a version link is followed"]
+  - id: D44
+    question: Does this change's copy of the Missing artifacts upload before the version exists requirement keep main's durable text?
+    answer: "Yes: it starts from main's durable paragraph, so a repeated commit and a resend whose digests are all stored still answer with that commit's or the resend's status, version and replaced_version, carrying the change's current state and approved_version, and adds only D22's dashboard-save parts: the pending push belongs to the membership that saved it, and the same body saved again by that member while it is pending reuses it"
+    by: user
+    why: "tbrewer approved the recommendation (held question 1): \"Yes to all: 1-8 on add-change-state-commands and 1-5 on add-change-editing, ship both\". This delta predates the archive of add-change-states, and archiving it as written would drop main's durable text on what a repeated commit answers"
+    rejected: []
+  - id: D45
+    question: Does this change's copy of the Dashboard writes are made as the signed-in member requirement keep main's durable text?
+    answer: "Yes: it starts from main's durable paragraph, keeping /dashboard as the accounts page and key_id null on the moves list, and adds only the save to the list of dashboard writes and that a version it stores has the member as pusher and no key"
+    by: user
+    why: "tbrewer approved the recommendation (held question 2): \"Yes to all: 1-8 on add-change-state-commands and 1-5 on add-change-editing, ship both\". This delta predates the archive of add-change-board, and archiving it as written would drop main's durable text on where a removed member is sent and the key_id field"
+    rejected: []
+  - id: D46
+    question: Does this change's copy of The detail page shows the version it opens requirement keep main's durable text?
+    answer: "Yes: it starts from main's durable paragraph, keeping the stored validation errors and warnings, their full counts, null paths and the no-specs-uploaded notice, and changes only the ending for a change with no version to show its History panel and no file panel, as D25 decided"
+    by: user
+    why: "tbrewer approved the recommendation (held question 3): \"Yes to all: 1-8 on add-change-state-commands and 1-5 on add-change-editing, ship both\". This delta predates the archive of add-server-change-validation, and archiving it as written would drop main's durable text on how stored validation is shown"
+    rejected: []
 links:
   threads: ["https://ampcode.com/threads/T-01a247d3-57a7-72de-aed3-6517c67221e3"]
 left_to_builder:

@@ -1719,7 +1719,9 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
         end}
       </h3>
       <p class="text-sm">
-        Nothing was saved and your draft is kept. Below is what that save changed since your version, next to your draft of each file. Nothing merges on its own: Keep my draft saves your files over it, Discard my draft loads it.
+        Nothing was saved and your draft is kept. {if @editor.base_version == 0,
+          do: "Below is what that save stored, next to your draft of each file.",
+          else: "Below is what that save changed since your version, next to your draft of each file."} Nothing merges on its own: Keep my draft saves your files over it, Discard my draft loads it.
       </p>
       <ul class="space-y-3">
         <li :for={entry <- @editor.conflict.entries} data-path={entry.path} class="space-y-2">
