@@ -2,7 +2,7 @@
 format: qa-scenarios/2
 source: intent
 change: "add-public-project-and-release-pages"
-specs: uncommitted
+specs: "1fc398daf8c58a55941c3277331254654c14e484"
 review: null
 scenarios:
   - id: 1
