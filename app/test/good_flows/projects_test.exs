@@ -76,6 +76,63 @@ defmodule GoodFlows.ProjectsTest do
     end
   end
 
+  test "the database defaults projects to private with no metadata", %{account: account} do
+    assert %{rows: [["private", nil, nil, nil, nil, nil]]} =
+             Repo.query!(
+               """
+               INSERT INTO projects (id, account_id, slug, inserted_at, updated_at)
+               VALUES (gen_random_uuid(), $1, 'legacy', now(), now())
+               RETURNING visibility, name, description, homepage_url, repository_url, install_command
+               """,
+               [Ecto.UUID.dump!(account.id)]
+             )
+  end
+
+  test "metadata limits count UTF-8 bytes, not characters", %{account: account} do
+    url = String.pad_trailing("https://example.com/", 2048, "a")
+
+    attrs = %{
+      name: String.duplicate("é", 60),
+      description: String.duplicate("é", 150),
+      install_command: String.duplicate("é", 256),
+      homepage_url: url,
+      repository_url: url
+    }
+
+    assert {:ok, project} = Projects.create_project(account, Map.put(attrs, :slug, "app"))
+    assert Map.take(Repo.reload!(project), Map.keys(attrs)) == attrs
+
+    over = Map.new(attrs, fn {field, value} -> {field, value <> "x"} end)
+    assert {:error, changeset} = Projects.update_project(account, project, over)
+    assert Enum.sort(Map.keys(errors_on(changeset))) == Enum.sort(Map.keys(attrs))
+  end
+
+  test "metadata rejects controls, blank text, and unsafe or incomplete URLs" do
+    for field <- [:name, :description, :install_command],
+        invalid <- ["\u2003", "x\t", "x\u0000", "x\u007F", "x\u0085", "x\ny", <<255>>] do
+      changeset = Project.update_changeset(%Project{}, %{field => invalid})
+      assert errors_on(changeset)[field], inspect({field, invalid})
+    end
+
+    for field <- [:homepage_url, :repository_url],
+        invalid <- [
+          "https:///path",
+          "https://@example.com",
+          "https://user@example.com",
+          "https://example.com/ab cd",
+          "https://example.com/a\u00A0b",
+          "https://example.com/\n",
+          "https://example.com/\u007F",
+          "https://example.com/\u009F",
+          "https://example.com:bad",
+          "//example.com",
+          "http://example.com"
+        ] do
+      changeset = Project.update_changeset(%Project{}, %{field => invalid})
+      assert errors_on(changeset)[field], inspect({field, invalid})
+    end
+  end
+
   test "valid_slug?/1 shares the slug rule" do
     assert Project.valid_slug?("goodcases")
     assert Project.valid_slug?("0app_x-y")

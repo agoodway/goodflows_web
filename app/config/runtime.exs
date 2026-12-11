@@ -141,6 +141,17 @@ if config_env() != :test do
     workflow_run_db_timeout_ms: env_int.("WORKFLOW_RUN_DB_TIMEOUT_MS", "15000")
 end
 
+positive_integer = fn name ->
+  case Integer.parse(System.get_env(name, "60")) do
+    {n, ""} when n > 0 -> n
+    _ -> raise "#{name} must be a positive integer"
+  end
+end
+
+config :good_flows, GoodFlowsWeb.PublicDownloadLimiter,
+  max: positive_integer.("PUBLIC_DOWNLOAD_RATE_LIMIT_MAX"),
+  window_seconds: positive_integer.("PUBLIC_DOWNLOAD_RATE_LIMIT_WINDOW_SECONDS")
+
 # Remote cache storage (GoodFlows.Caches). Caches are enabled only when
 # CACHE_S3_BUCKET is set; production uses Cloudflare R2. Test keeps the fake
 # store and the limits from config/test.exs and config/config.exs.

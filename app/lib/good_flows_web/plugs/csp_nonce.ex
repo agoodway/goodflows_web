@@ -10,7 +10,8 @@ defmodule GoodFlowsWeb.Plugs.CSPNonce do
   The nonce is assigned as `:csp_nonce` so inline scripts in layouts (the
   theme bootstrapper) and dev tools like LiveDashboard can opt in with
   `nonce={@csp_nonce}`. The policy itself lives in the router so Sobelow can
-  verify it; this plug only augments it. Must run after
+  verify it; this plug only augments it. Public pages pass `public: true`
+  to omit the private storage origin. Must run after
   `put_secure_browser_headers`.
   """
   @behaviour Plug
@@ -23,12 +24,13 @@ defmodule GoodFlowsWeb.Plugs.CSPNonce do
   def init(opts), do: opts
 
   @impl Plug
-  def call(conn, _opts) do
+  def call(conn, opts) do
+    store_origin = unless opts[:public], do: ObjectStore.download_origin()
     nonce = 18 |> :crypto.strong_rand_bytes() |> Base.encode64(padding: false)
 
     conn
     |> assign(:csp_nonce, nonce)
-    |> augment_policy(nonce, ObjectStore.download_origin())
+    |> augment_policy(nonce, store_origin)
   end
 
   defp augment_policy(conn, nonce, store_origin) do

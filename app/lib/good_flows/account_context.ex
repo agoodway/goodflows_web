@@ -83,6 +83,15 @@ defmodule GoodFlows.AccountContext do
     match?(%AccountUser{}, Accounts.get_account_user(user, account))
   end
 
+  @doc "Checks the user's current membership for owner or admin access."
+  @spec admin?(User.t(), Account.t()) :: boolean()
+  def admin?(%User{} = user, %Account{} = account) do
+    case Accounts.get_account_user(user, account) do
+      %AccountUser{} = membership -> AccountUser.admin?(membership)
+      nil -> false
+    end
+  end
+
   @doc """
   Picks the account to land on: the session's `last_account_id` when the user
   can still access it, otherwise the user's first account by name. The

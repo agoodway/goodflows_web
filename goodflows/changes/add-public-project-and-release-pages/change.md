@@ -192,6 +192,12 @@ decisions:
     by: user
     why: "Accepted recommendation: makes Project settings a complete place to manage project configuration without breaking the existing index Edit modal."
     rejected: [leaving default_branch editable only in the Projects index Edit modal]
+  - id: D30
+    question: Where does Project settings send a member if it cannot find the project?
+    answer: "Redirect to the current account's Projects list with a project-not-found message, whether the lookup fails on load or save."
+    by: agent
+    why: "Found while building: A project can disappear while its settings are open. The redirect matches the project overview and keeps projects in other accounts private."
+    rejected: ["Leaving members on a stale settings form"]
 left_to_builder:
   - "Wording of every error a person reads, as long as each names the field or state at fault and what to do next (except uniform 404 responses on /p, which must not reveal why a resource is unavailable)"
   - "How each requirement is tested, as long as breaking the behavior of any Must scenario fails an automated test"

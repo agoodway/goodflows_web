@@ -15,6 +15,150 @@ defmodule GoodFlowsWeb.Api.V1.ProjectControllerTest do
 
   setup :api_setup
 
+  describe "visibility and metadata" do
+    @metadata %{
+      "name" => "Pub CLI",
+      "description" => "Command line tool",
+      "homepage_url" => "https://example.com/pub-cli",
+      "repository_url" => "https://git.example.com/acme/pub-cli",
+      "install_command" => "curl -fsSL https://example.com/install.sh | sh"
+    }
+    @empty_metadata Map.new(@metadata, fn {field, _} -> {field, nil} end)
+
+    test "public metadata survives partial updates and appears in list and show", ctx do
+      attrs = Map.merge(@metadata, %{"slug" => "pub-cli", "visibility" => "public"})
+      url = "#{@endpoint.url()}/p/#{ctx.account.slug}/pub-cli"
+      body = ctx.sk_conn |> post_json(~p"/api/v1/projects", attrs) |> json_response(201)
+      assert_schema(body, "ProjectResponse", ApiSpec.spec())
+      assert Map.take(body["data"], Map.keys(attrs)) == attrs
+      assert body["data"]["public_url"] == url
+      refute Map.has_key?(body["data"], "account_id")
+
+      path = ~p"/api/v1/projects/pub-cli"
+      changes = %{"description" => "Updated tool", "homepage_url" => nil}
+      updated = ctx.sk_conn |> patch_project(path, changes) |> json_response(200)
+      expected = body["data"] |> Map.merge(changes) |> Map.delete("updated_at")
+      assert Map.delete(updated["data"], "updated_at") == expected
+
+      for {field, value} <- [
+            {"description", ""},
+            {"homepage_url", "http://example.com"},
+            {"repository_url", "https://user:pass@example.com/repo"},
+            {"install_command", "echo a\necho b"},
+            {"visibility", "unlisted"},
+            {"slug", "renamed"},
+            {"public_url", url}
+          ] do
+        error = ctx.sk_conn |> patch_project(path, %{field => value}) |> json_response(422)
+        assert error["errors"][field]
+      end
+
+      assert ctx.sk_conn |> patch_project(path, %{}) |> json_response(200) == updated
+      assert ctx.pk_conn |> get(path) |> json_response(200) == updated
+
+      assert ctx.pk_conn |> get(~p"/api/v1/projects") |> json_response(200) ==
+               %{"data" => [updated["data"]]}
+    end
+
+    test "projects default to private with null metadata; null clears and private hides the URL",
+         ctx do
+      for attrs <- [%{"slug" => "priv-app"}, Map.put(@empty_metadata, "slug", "explicit")] do
+        body = ctx.sk_conn |> post_json(~p"/api/v1/projects", attrs) |> json_response(201)
+        assert %{"visibility" => "private", "public_url" => nil} = body["data"]
+        assert Map.take(body["data"], Map.keys(@metadata)) == @empty_metadata
+      end
+
+      path = ~p"/api/v1/projects/priv-app"
+      attrs = Map.merge(@metadata, %{"visibility" => "public", "default_branch" => "trunk"})
+      public = ctx.sk_conn |> patch_project(path, attrs) |> json_response(200)
+      assert Map.take(public["data"], Map.keys(attrs)) == attrs
+      assert public["data"]["public_url"] == "#{@endpoint.url()}/p/#{ctx.account.slug}/priv-app"
+      assert ctx.sk_conn |> get(path) |> json_response(200) == public
+
+      clear = Map.put(@empty_metadata, "visibility", "private")
+      private = ctx.sk_conn |> patch_project(path, clear) |> json_response(200)
+      assert Map.take(private["data"], Map.keys(clear)) == clear
+      assert %{"public_url" => nil, "default_branch" => "trunk"} = private["data"]
+      assert ctx.sk_conn |> get(path) |> json_response(200) == private
+    end
+
+    test "POST and PATCH reject invalid metadata or visibility without storing changes", ctx do
+      project_fixture(ctx.account, %{"slug" => "existing"})
+      path = ~p"/api/v1/projects/existing"
+      original = ctx.sk_conn |> get(path) |> json_response(200)
+
+      for invalid <- [
+            Map.new(@metadata, fn {field, _} -> {field, ""} end),
+            Map.new(@metadata, fn {field, _} -> {field, " \u00A0 "} end),
+            %{"visibility" => nil},
+            %{"visibility" => "unlisted", "name" => 42, "install_command" => "a\nb"},
+            %{"homepage_url" => "http://example.com", "repository_url" => "https://me@host"}
+          ] do
+        create = Map.put(invalid, "slug", "invalid")
+        errors = ctx.sk_conn |> post_json(~p"/api/v1/projects", create) |> json_response(422)
+        update = ctx.sk_conn |> patch_project(path, invalid) |> json_response(422)
+
+        for field <- Map.keys(invalid) do
+          assert errors["errors"][field]
+          assert update["errors"][field]
+        end
+      end
+
+      assert {:error, :not_found} = Projects.get_project(ctx.account, "invalid")
+      assert ctx.sk_conn |> get(path) |> json_response(200) == original
+    end
+
+    test "only an owner or admin private key can make a project public", ctx do
+      import GoodFlows.AccountsFixtures
+      project_fixture(ctx.account, %{"slug" => "shared"})
+      path = ~p"/api/v1/projects/shared"
+      attrs = %{"visibility" => "public"}
+
+      for conn <- [ctx.pk_conn, ctx.member_sk_conn] do
+        conn |> patch_project(path, attrs) |> json_response(403)
+      end
+
+      assert %{"data" => %{"visibility" => "private"}} =
+               ctx.member_sk_conn |> get(path) |> json_response(200)
+
+      admin = account_user_fixture(ctx.account, user_fixture(), :admin)
+      {_, key} = api_key_fixture(admin, %{type: :private})
+
+      assert %{"data" => %{"visibility" => "public"}} =
+               api_conn(key) |> patch_project(path, attrs) |> json_response(200)
+    end
+
+    test "OpenAPI documents the editable fields and the response-only public URL", ctx do
+      doc = ctx.conn |> get(~p"/api/v1/openapi") |> json_response(200)
+      schemas = doc["components"]["schemas"]
+      patch = schemas["ProjectUpdateRequest"]
+      assert patch["additionalProperties"] == false
+      assert Map.get(patch, "required", []) == []
+
+      assert Enum.sort(Map.keys(patch["properties"])) ==
+               Enum.sort(["visibility", "default_branch" | Map.keys(@metadata)])
+
+      for name <- ["Project", "ProjectRequest", "ProjectUpdateRequest"] do
+        properties = schemas[name]["properties"]
+        assert properties["visibility"]["enum"] == ["private", "public"]
+        for field <- Map.keys(@metadata), do: assert(properties[field]["nullable"])
+        assert Map.has_key?(properties, "public_url") == (name == "Project")
+      end
+
+      assert schemas["Project"]["properties"]["public_url"]["nullable"]
+
+      for field <- ["visibility", "public_url" | Map.keys(@metadata)] do
+        assert field in schemas["Project"]["required"]
+      end
+    end
+
+    defp patch_project(conn, path, attrs) do
+      conn
+      |> put_req_header("content-type", "application/json")
+      |> patch(path, Jason.encode!(attrs))
+    end
+  end
+
   describe "create" do
     test "returns 201 with the slug and an id, without account_id", ctx do
       body =

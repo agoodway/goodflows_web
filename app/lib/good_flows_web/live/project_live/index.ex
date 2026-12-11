@@ -1,13 +1,15 @@
 defmodule GoodFlowsWeb.ProjectLive.Index do
   @moduledoc """
   Lists, creates, edits, and deletes the current account's projects. Every
-  member can view them; only owners and admins can change them. Only
-  `default_branch` can be edited: the slug is the project's public name.
+  member can view them; only owners and admins can change them. The Edit
+  dialog changes only the default branch. Visibility and public metadata
+  are managed in project settings.
   """
   use GoodFlowsWeb, :live_view
 
-  alias GoodFlows.Accounts
-  alias GoodFlows.Accounts.AccountUser
+  import GoodFlowsWeb.ProjectComponents
+
+  alias GoodFlows.AccountContext
   alias GoodFlows.Projects
   alias GoodFlows.Projects.Project
 
@@ -67,6 +69,9 @@ defmodule GoodFlowsWeb.ProjectLive.Index do
         </:col>
         <:col :let={{_id, project}} label="Default branch">
           <.tag>{project.default_branch}</.tag>
+        </:col>
+        <:col :let={{_id, project}} label="Visibility">
+          <.visibility_badge visibility={project.visibility} />
         </:col>
         <:col :let={{_id, project}} label="Created" class="font-mono text-xs text-muted">
           {format_datetime(project.inserted_at)}
@@ -141,14 +146,7 @@ defmodule GoodFlowsWeb.ProjectLive.Index do
           phx-debounce="300"
           hint="Lowercase letters, digits, _ and -. The slug can't be changed later."
         />
-        <.input
-          field={@create_form[:default_branch]}
-          type="text"
-          label="Default branch"
-          autocomplete="off"
-          phx-debounce="300"
-          hint="Cache lookups fall back to this branch's scope."
-        />
+        <.default_branch_input field={@create_form[:default_branch]} />
         <.dialog_actions>
           <.button type="button" variant="ghost" phx-click="hide_create_modal">Cancel</.button>
           <.button type="submit" variant="primary" phx-disable-with="Creating…">
@@ -170,12 +168,8 @@ defmodule GoodFlowsWeb.ProjectLive.Index do
         phx-change="validate_edit"
         phx-submit="update_project"
       >
-        <.input
+        <.default_branch_input
           field={@edit_form[:default_branch]}
-          type="text"
-          label="Default branch"
-          autocomplete="off"
-          phx-debounce="300"
           hint="Later cache lookups fall back to this branch's scope. No cache entries move."
         />
         <.dialog_actions>
@@ -260,7 +254,9 @@ defmodule GoodFlowsWeb.ProjectLive.Index do
   end
 
   defp manage("create_project", %{"project" => params}, socket) do
-    case Projects.create_project(socket.assigns.current_account, params) do
+    attrs = Map.take(params, ~w(slug default_branch))
+
+    case Projects.create_project(socket.assigns.current_account, attrs) do
       {:ok, project} ->
         {:noreply,
          socket
@@ -295,7 +291,7 @@ defmodule GoodFlowsWeb.ProjectLive.Index do
   defp manage("update_project", %{"project" => params}, socket) do
     %{current_account: account, edit_project: project} = socket.assigns
 
-    case Projects.update_project(account, project, params) do
+    case Projects.update_project(account, project, Map.take(params, ["default_branch"])) do
       {:ok, project} ->
         {:noreply,
          socket
@@ -364,12 +360,7 @@ defmodule GoodFlowsWeb.ProjectLive.Index do
   end
 
   defp manager?(socket) do
-    %{current_scope: scope, current_account: account} = socket.assigns
-
-    case Accounts.get_account_user(scope.user, account) do
-      %AccountUser{} = account_user -> AccountUser.admin?(account_user)
-      nil -> false
-    end
+    AccountContext.admin?(socket.assigns.current_scope.user, socket.assigns.current_account)
   end
 
   defp assign_create_form(socket, params, action \\ nil) do

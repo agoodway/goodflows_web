@@ -288,6 +288,20 @@ defmodule GoodFlowsWeb.Api.V1.ReleaseControllerTest do
   end
 
   describe "scenario 4: invalid release bodies are refused" do
+    test "latest is reserved in any letter case only as a complete version", ctx do
+      for version <- ~w(latest LATEST Latest lAtEsT) do
+        assert %{"errors" => %{"version" => [_]}} =
+                 ctx.sk_conn |> post_json(rpath(ctx), body(version, [])) |> json_response(422)
+      end
+
+      refute Repo.exists?(from r in Release, where: r.project_id == ^ctx.project.id)
+
+      doc = body("Latest-1", [file("latest", "x")])
+
+      assert %{"data" => %{"version" => "Latest-1"}} =
+               ctx.sk_conn |> post_json(rpath(ctx), doc) |> json_response(201)
+    end
+
     test "each invalid field is 422 naming it and stores nothing", ctx do
       bad = [
         {body("../x", []), "version"},

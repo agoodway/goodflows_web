@@ -31,7 +31,7 @@ defmodule GoodFlows.RuntimeConfigTest do
     end
   end
 
-  describe "cache limits" do
+  describe "storage and download limits" do
     defp read_runtime(env) do
       original = Map.new(Map.keys(env), &{&1, System.get_env(&1)})
 
@@ -44,6 +44,21 @@ defmodule GoodFlows.RuntimeConfigTest do
           {key, nil} -> System.delete_env(key)
           {key, value} -> System.put_env(key, value)
         end)
+      end
+    end
+
+    test "both public download limits must be positive integers at boot" do
+      max = "PUBLIC_DOWNLOAD_RATE_LIMIT_MAX"
+      window = "PUBLIC_DOWNLOAD_RATE_LIMIT_WINDOW_SECONDS"
+      config = read_runtime(%{max => "7", window => "90"})
+
+      assert get_in(config, [:good_flows, GoodFlowsWeb.PublicDownloadLimiter]) == [
+               max: 7,
+               window_seconds: 90
+             ]
+
+      for key <- [max, window], value <- ["-1", "0", "2.5", ""] do
+        assert_raise RuntimeError, ~r/#{key}/, fn -> read_runtime(%{key => value}) end
       end
     end
 

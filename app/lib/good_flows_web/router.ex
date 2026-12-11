@@ -20,6 +20,18 @@ defmodule GoodFlowsWeb.Router do
     plug :fetch_current_scope_for_user
   end
 
+  pipeline :public_pages do
+    plug :put_root_layout, html: {GoodFlowsWeb.Layouts, :root}
+
+    plug :put_secure_browser_headers, %{
+      "x-frame-options" => "DENY",
+      "content-security-policy" =>
+        "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https: data:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
+    }
+
+    plug GoodFlowsWeb.Plugs.CSPNonce, public: true
+  end
+
   pipeline :api do
     plug :accepts, ["json"]
 
@@ -71,6 +83,19 @@ defmodule GoodFlowsWeb.Router do
   # cookies or CSRF) and not :api (the same POST may answer JSON or SSE).
   pipeline :mcp do
     plug GoodFlowsWeb.MCP.LoadAccount
+  end
+
+  scope "/p/:account", GoodFlowsWeb do
+    pipe_through :public_pages
+
+    get "/", PublicController, :account
+    get "/:project", PublicController, :project
+    get "/:project/releases", PublicController, :releases
+    get "/:project/releases.atom", PublicController, :feed
+    get "/:project/releases/latest", PublicController, :latest
+    get "/:project/releases/latest/files/:name", PublicController, :latest_download
+    get "/:project/releases/:version", PublicController, :release
+    get "/:project/releases/:version/files/:name", PublicController, :download
   end
 
   scope "/", GoodFlowsWeb do
@@ -359,6 +384,7 @@ defmodule GoodFlowsWeb.Router do
       live "/", DashboardLive, :index
       live "/projects", ProjectLive.Index, :index
       live "/projects/:slug", ProjectLive.Show, :show
+      live "/projects/:slug/settings", ProjectLive.Settings, :edit
       live "/projects/:slug/runs", WorkflowRunLive.Index, :index
       live "/projects/:slug/runs/:run_id", WorkflowRunLive.Show, :show
       live "/projects/:slug/runs/:run_id/reports/:id", TestReportLive.Show, :show

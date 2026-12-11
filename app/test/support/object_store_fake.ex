@@ -45,6 +45,7 @@ defmodule GoodFlows.Caches.ObjectStore.Fake do
         %{
           objects: %{},
           signed: %{},
+          downloads: %{},
           failing: MapSet.new(),
           failing_calls: %{},
           uploads: %{},
@@ -69,8 +70,26 @@ defmodule GoodFlows.Caches.ObjectStore.Fake do
   end
 
   @impl ObjectStore
-  def presign_get(object_key, %{expires_in: expires_in} = opts),
-    do: url(object_key, expires_in, "host", Map.get(opts, :query, []))
+  def presign_get(object_key, %{expires_in: expires_in} = opts) do
+    location = url(object_key, expires_in, "host", Map.get(opts, :query, []))
+    Agent.update(__MODULE__, &put_in(&1, [:downloads, location], object_key))
+    location
+  end
+
+  @doc "Simulates a client GET using the complete URL issued by presign_get/2."
+  @spec get(String.t()) :: {:ok, binary()} | {:error, :signature_mismatch | :not_found}
+  def get(location) do
+    case Agent.get(__MODULE__, & &1.downloads[location]) do
+      nil ->
+        {:error, :signature_mismatch}
+
+      key ->
+        case body(key) do
+          nil -> {:error, :not_found}
+          bytes -> {:ok, bytes}
+        end
+    end
+  end
 
   @impl ObjectStore
   def head(object_key) do
@@ -211,7 +230,7 @@ defmodule GoodFlows.Caches.ObjectStore.Fake do
         {:error, :bad_digest}
 
       true ->
-        put_object(object_key, byte_size(body), checksum, hex_md5(body))
+        store(object_key, byte_size(body), checksum, hex_md5(body), body)
     end
   end
 
@@ -276,14 +295,18 @@ defmodule GoodFlows.Caches.ObjectStore.Fake do
     end)
   end
 
-  @doc "The body of a completed multipart object, or `nil`."
+  @doc "The body of an uploaded object, or `nil`."
   @spec body(String.t()) :: binary() | nil
   def body(object_key), do: Agent.get(__MODULE__, &get_in(&1, [:objects, object_key, :body]))
 
   @doc "Stores object metadata directly, as if the store had recorded it."
   @spec put_object(String.t(), non_neg_integer(), String.t() | nil, String.t() | nil) :: :ok
   def put_object(object_key, size, checksum_sha256, etag \\ nil) do
-    object = %{size: size, checksum_sha256: checksum_sha256, etag: etag, body: nil}
+    store(object_key, size, checksum_sha256, etag, nil)
+  end
+
+  defp store(object_key, size, checksum_sha256, etag, body) do
+    object = %{size: size, checksum_sha256: checksum_sha256, etag: etag, body: body}
     Agent.update(__MODULE__, &put_in(&1, [:objects, object_key], object))
   end
 

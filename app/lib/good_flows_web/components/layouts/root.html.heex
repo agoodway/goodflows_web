@@ -3,7 +3,14 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="csrf-token" content={get_csrf_token()} />
+    <meta :if={!assigns[:public_links]} name="csrf-token" content={get_csrf_token()} />
+    <link
+      :for={{label, type, url} <- assigns[:public_links] || []}
+      rel="alternate"
+      type={type}
+      href={url}
+      title={label}
+    />
     <.live_title default="GoodFlows" suffix=" · GoodFlows" phx-no-format>{assigns[:page_title]}</.live_title>
     <link rel="icon" href={~p"/favicon.ico"} sizes="48x48" />
     <link rel="icon" href={~p"/favicon.svg"} type="image/svg+xml" />

@@ -26,6 +26,8 @@ defmodule GoodFlowsWeb.Layouts do
   """
   attr :flash, :map, required: true, doc: "the map of flash messages"
 
+  attr :stateless, :boolean, default: false
+
   attr :current_scope, :map,
     default: nil,
     doc: "the current [scope](https://phoenix.hexdocs.pm/scopes.html)"
@@ -50,8 +52,8 @@ defmodule GoodFlowsWeb.Layouts do
             Log out
           </.button>
         <% else %>
-          <.button navigate={~p"/users/register"} variant="ghost" size="sm">Register</.button>
-          <.button navigate={~p"/users/log-in"} variant="primary" size="sm">Log in</.button>
+          <.button :if={!@stateless} navigate={~p"/users/register"} variant="ghost" size="sm">Register</.button>
+          <.button :if={!@stateless} navigate={~p"/users/log-in"} variant="primary" size="sm">Log in</.button>
         <% end %>
         <.theme_toggle />
       </nav>
@@ -67,7 +69,7 @@ defmodule GoodFlowsWeb.Layouts do
       </div>
     </main>
 
-    <.flash_group flash={@flash} />
+    <.flash_group :if={!@stateless} flash={@flash} />
     """
   end
 

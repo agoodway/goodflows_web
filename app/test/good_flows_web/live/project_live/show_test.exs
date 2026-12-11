@@ -89,6 +89,22 @@ defmodule GoodFlowsWeb.ProjectLive.ShowTest do
     assert has_element?(view, ~s(#sidebar a[aria-current="page"]), "Projects")
   end
 
+  test "the header links to settings for every member and to the public page only when public",
+       ctx do
+    settings = path(ctx) <> "/settings"
+    {:ok, view, _html} = live(ctx.conn, path(ctx))
+    assert has_element?(view, ~s(#main header a[href="#{settings}"]), "Settings")
+    refute has_element?(view, ~s(#main a[href*="/p/"]))
+    refute has_element?(view, "#main header .status-badge", "Public")
+
+    project_fixture(ctx.account, slug: "pub-cli", visibility: :public)
+    public = ~p"/dashboard/accounts/#{ctx.account.slug}/projects/pub-cli"
+    {:ok, view, _html} = live(ctx.conn, public)
+    assert has_element?(view, ~s(#main header a[href="#{public}/settings"]), "Settings")
+    assert has_element?(view, "#main header .status-badge", "Public")
+    assert has_element?(view, ~s(#main header a[href="/p/#{ctx.account.slug}/pub-cli"]))
+  end
+
   test "the slug crumb links to its overview and its menu switches projects", ctx do
     project_fixture(ctx.account, %{slug: "api"})
     project_fixture(account_fixture(), %{slug: "secret"})

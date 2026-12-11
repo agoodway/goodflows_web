@@ -259,7 +259,7 @@ defmodule GoodFlowsWeb.CoreComponents do
   attr :multiple, :boolean, default: false, doc: "the multiple flag for select inputs"
   attr :class, :any, default: nil, doc: "the input class to use over defaults"
   attr :error_class, :any, default: nil, doc: "the input error class to use over defaults"
-  attr :hint, :string, default: nil, doc: "help text shown below a text-like input"
+  attr :hint, :string, default: nil, doc: "help text shown below a text-like input or select"
 
   attr :rest, :global,
     include: ~w(accept autocomplete capture cols disabled form list max maxlength min minlength
@@ -310,7 +310,7 @@ defmodule GoodFlowsWeb.CoreComponents do
           {@rest}
         />{@label}
       </label>
-      <.field_errors base={@id || @name} errors={@errors} />
+      <.field_feedback base={@id || @name} errors={@errors} />
     </div>
     """
   end
@@ -329,7 +329,7 @@ defmodule GoodFlowsWeb.CoreComponents do
           ]}
           multiple={@multiple}
           aria-invalid={@errors != [] && "true"}
-          aria-describedby={error_ids(@id || @name, @errors)}
+          aria-describedby={described_by(@id || @name, @hint, @errors)}
           {@rest}
         >
           <option :if={@prompt} value="">{@prompt}</option>
@@ -337,7 +337,7 @@ defmodule GoodFlowsWeb.CoreComponents do
         </select>
         <.icon :if={!@multiple} name="hero-chevron-down-micro" class="ui-select-icon size-4" />
       </div>
-      <.field_errors base={@id || @name} errors={@errors} />
+      <.field_feedback base={@id || @name} errors={@errors} hint={@hint} />
     </div>
     """
   end
@@ -357,7 +357,7 @@ defmodule GoodFlowsWeb.CoreComponents do
         aria-describedby={error_ids(@id || @name, @errors)}
         {@rest}
       >{Form.normalize_value("textarea", @value)}</textarea>
-      <.field_errors base={@id || @name} errors={@errors} />
+      <.field_feedback base={@id || @name} errors={@errors} />
     </div>
     """
   end
@@ -380,8 +380,7 @@ defmodule GoodFlowsWeb.CoreComponents do
         aria-describedby={described_by(@id || @name, @hint, @errors)}
         {@rest}
       />
-      <p :if={@hint} id={"#{@id || @name}-hint"} class="ui-field-hint">{@hint}</p>
-      <.field_errors base={@id || @name} errors={@errors} />
+      <.field_feedback base={@id || @name} errors={@errors} hint={@hint} />
     </div>
     """
   end
@@ -393,9 +392,11 @@ defmodule GoodFlowsWeb.CoreComponents do
 
   attr :base, :string, required: true
   attr :errors, :list, required: true
+  attr :hint, :string, default: nil
 
-  defp field_errors(assigns) do
+  defp field_feedback(assigns) do
     ~H"""
+    <p :if={@hint} id={"#{@base}-hint"} class="ui-field-hint">{@hint}</p>
     <p
       :for={{msg, index} <- Enum.with_index(@errors)}
       id={error_id(@base, index)}
@@ -450,7 +451,7 @@ defmodule GoodFlowsWeb.CoreComponents do
           </p>
         </div>
       </div>
-      <div :if={@actions != []} class="flex shrink-0 flex-wrap items-center gap-2">
+      <div :if={@actions != []} class="flex max-w-full shrink-0 flex-wrap items-center gap-2">
         {render_slot(@actions)}
       </div>
     </header>
@@ -1290,7 +1291,7 @@ defmodule GoodFlowsWeb.CoreComponents do
     <script :type={Phoenix.LiveView.ColocatedHook} name=".CopyButton">
       export default {
         mounted() {
-          this.el.addEventListener("click", () => {
+          this.el.addEventListener("click", async () => {
             const status = this.el.querySelector("[data-copy-status]");
             const show = (copied, text) => {
               if (copied) this.el.dataset.copied = "true";
@@ -1301,9 +1302,12 @@ defmodule GoodFlowsWeb.CoreComponents do
                 status.textContent = "";
               }, 2000);
             };
-            navigator.clipboard.writeText(this.el.dataset.copyValue)
-              .then(() => show(true, "Copied"))
-              .catch(() => show(false, "Copy failed"));
+            try {
+              await navigator.clipboard.writeText(this.el.dataset.copyValue);
+              show(true, "Copied");
+            } catch {
+              show(false, "Copy failed. Select and copy the text manually.");
+            }
           });
         },
         destroyed() { clearTimeout(this.timer); }

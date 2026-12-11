@@ -38,8 +38,8 @@ defmodule GoodFlows.Projects do
   end
 
   @doc """
-  Changes the project's `default_branch`, its fallback cache scope. A
-  project deleted since it was loaded is `{:error, :not_found}`.
+  Updates the project's default branch, visibility, or public metadata.
+  A project deleted since it was loaded is `{:error, :not_found}`.
   """
   @spec update_project(Account.t(), Project.t(), map()) ::
           {:ok, Project.t()} | {:error, Ecto.Changeset.t() | :not_found}
@@ -54,6 +54,24 @@ defmodule GoodFlows.Projects do
   end
 
   def update_project(%Account{}, %Project{}, _attrs), do: {:error, :not_found}
+
+  @doc "Saves dashboard edits only if the project still matches the form's snapshot."
+  @spec save_settings(Account.t(), Project.t(), map()) ::
+          {:ok, Project.t()} | {:error, :not_found | {:stale, Project.t()} | Ecto.Changeset.t()}
+  def save_settings(account, project, attrs) do
+    Repo.transact(fn ->
+      query =
+        from p in Project,
+          where: p.id == ^project.id and p.account_id == ^account.id,
+          lock: "FOR UPDATE"
+
+      case Repo.one(query) do
+        nil -> {:error, :not_found}
+        current when current.updated_at != project.updated_at -> {:error, {:stale, current}}
+        current -> update_project(account, current, attrs)
+      end
+    end)
+  end
 
   # The changeset errors a refused project delete can carry, in the order
   # they are reported.

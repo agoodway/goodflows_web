@@ -30,6 +30,10 @@ defmodule GoodFlows.Migrations.CreateProjectsMigrationTest do
   # versions reference `projects` too (and the last index is on
   # `workflow_runs`), so they come first.
   @cache_migrations [
+    {20_261_211_214_952, GoodFlows.Repo.Migrations.IndexPublishedReleases,
+     "index_published_releases"},
+    {20_261_211_213_834, GoodFlows.Repo.Migrations.AddVisibilityAndMetadataToProjects,
+     "add_visibility_and_metadata_to_projects"},
     {20_261_209_120_000, GoodFlows.Repo.Migrations.AddDoneAtToStoredChanges,
      "add_done_at_to_stored_changes"},
     {20_261_208_220_000, GoodFlows.Repo.Migrations.AddWorkFieldsToStoredChanges,

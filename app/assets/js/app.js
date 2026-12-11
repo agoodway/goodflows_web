@@ -26,38 +26,50 @@ import {hooks as colocatedHooks} from "phoenix-colocated/good_flows"
 import {hooks as liveFilterHooks} from "livefilter/priv/static/live_filter.js"
 import topbar from "../vendor/topbar"
 
-const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content")
-const liveSocket = new LiveSocket("/live", Socket, {
-  longPollFallbackMs: 2500,
-  // A change page holding unsaved edits (the ChangeEditor hook) says so
-  // when it joins, so a change deleted while the page was disconnected
-  // keeps the page and its draft.
-  params: () => {
-    const draft = window.goodflowsDraft
-    return draft && draft.path === location.pathname
-      ? {_csrf_token: csrfToken, draft_change_uuid: draft.change_uuid}
-      : {_csrf_token: csrfToken}
-  },
-  hooks: {...colocatedHooks, ...liveFilterHooks},
-})
+const csrfToken = document.querySelector("meta[name='csrf-token']")?.getAttribute("content")
+if (csrfToken) {
+  const liveSocket = new LiveSocket("/live", Socket, {
+    longPollFallbackMs: 2500,
+    // A change page holding unsaved edits (the ChangeEditor hook) says so
+    // when it joins, so a change deleted while the page was disconnected
+    // keeps the page and its draft.
+    params: () => {
+      const draft = window.goodflowsDraft
+      return draft && draft.path === location.pathname
+        ? {_csrf_token: csrfToken, draft_change_uuid: draft.change_uuid}
+        : {_csrf_token: csrfToken}
+    },
+    hooks: {...colocatedHooks, ...liveFilterHooks},
+  })
 
-// Show progress bar on live navigation and form submits
-// The bar takes the theme's primary colour so it follows light and dark.
-const primaryColor = () => getComputedStyle(document.documentElement).getPropertyValue("--color-primary").trim()
-const configureTopbar = () => topbar.config({barColors: {0: primaryColor()}, shadowColor: "transparent"})
-configureTopbar()
-window.addEventListener("phx:set-theme", () => requestAnimationFrame(configureTopbar))
-window.addEventListener("phx:page-loading-start", _info => topbar.show(300))
-window.addEventListener("phx:page-loading-stop", _info => topbar.hide())
+  // Show progress bar on live navigation and form submits
+  // The bar takes the theme's primary colour so it follows light and dark.
+  const primaryColor = () => getComputedStyle(document.documentElement).getPropertyValue("--color-primary").trim()
+  const configureTopbar = () => topbar.config({barColors: {0: primaryColor()}, shadowColor: "transparent"})
+  configureTopbar()
+  window.addEventListener("phx:set-theme", () => requestAnimationFrame(configureTopbar))
+  window.addEventListener("phx:page-loading-start", _info => topbar.show(300))
+  window.addEventListener("phx:page-loading-stop", _info => topbar.hide())
 
-// connect if there are any LiveViews on the page
-liveSocket.connect()
+  // connect if there are any LiveViews on the page
+  liveSocket.connect()
 
-// expose liveSocket on window for web console debug logs and latency simulation:
-// >> liveSocket.enableDebug()
-// >> liveSocket.enableLatencySim(1000)  // enabled for duration of browser session
-// >> liveSocket.disableLatencySim()
-window.liveSocket = liveSocket
+  // expose liveSocket on window for web console debug logs and latency simulation:
+  // >> liveSocket.enableDebug()
+  // >> liveSocket.enableLatencySim(1000)  // enabled for duration of browser session
+  // >> liveSocket.disableLatencySim()
+  window.liveSocket = liveSocket
+} else {
+  // Stateless pages use the same controls without a LiveSocket.
+  document.querySelectorAll("[data-phx-theme]").forEach(button => {
+    button.addEventListener("click", () => {
+      button.dispatchEvent(new CustomEvent("phx:set-theme", {bubbles: true}))
+    })
+  })
+  document.querySelectorAll("button[data-copy-value]").forEach(el => {
+    colocatedHooks[el.getAttribute("phx-hook")].mounted.call({el})
+  })
+}
 
 // The lines below enable quality of life phoenix_live_reload
 // development features:

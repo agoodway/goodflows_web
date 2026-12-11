@@ -1,5 +1,5 @@
 defmodule GoodFlowsWeb.Schemas.ProjectUpdateRequest do
-  @moduledoc "OpenAPI schema for updating a project's default branch."
+  @moduledoc "Editable project settings shared by create, update and response schemas."
   require OpenApiSpex
 
   alias OpenApiSpex.Schema
@@ -13,17 +13,44 @@ defmodule GoodFlowsWeb.Schemas.ProjectUpdateRequest do
     example: "main"
   }
 
-  @doc "The `default_branch` property, shared with `ProjectRequest`."
-  @spec default_branch() :: Schema.t()
-  def default_branch, do: @default_branch
+  @url %Schema{
+    type: :string,
+    format: :uri,
+    nullable: true,
+    minLength: 1,
+    maxLength: 2048,
+    description:
+      "HTTPS URL of at most 2,048 bytes with a host and no userinfo, whitespace or control characters."
+  }
+
+  @text_fields (for {field, limit} <- [name: 120, description: 300, install_command: 512],
+                    into: %{} do
+                  {field,
+                   %Schema{
+                     type: :string,
+                     nullable: true,
+                     minLength: 1,
+                     maxLength: limit,
+                     description:
+                       "1 to #{limit} UTF-8 bytes. No blank values, newlines or control characters."
+                   }}
+                end)
 
   OpenApiSpex.schema(%{
     title: "ProjectUpdateRequest",
-    description: "Only `default_branch` may be sent. Any other key, `slug` included, is `422`.",
+    description: """
+    Send any subset of settings. An empty object changes nothing. Send `null` to clear
+    optional metadata. Empty strings, unknown keys and `slug` return `422`.
+    """,
     type: :object,
-    required: [:default_branch],
     additionalProperties: false,
-    properties: %{default_branch: @default_branch},
-    example: %{"default_branch" => "trunk"}
+    properties:
+      Map.merge(@text_fields, %{
+        default_branch: @default_branch,
+        visibility: %Schema{type: :string, enum: ["private", "public"]},
+        homepage_url: @url,
+        repository_url: @url
+      }),
+    example: %{"visibility" => "public", "name" => "Goodcases", "homepage_url" => nil}
   })
 end

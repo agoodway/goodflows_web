@@ -2,15 +2,14 @@ defmodule GoodFlowsWeb.Api.V1.ProjectController do
   @moduledoc """
   Create, list, show, update, and delete the account's projects. Reads
   accept any API key; writes require a private (`sk_`) key of an account
-  owner or admin. `PATCH`
-  changes only `default_branch`; there is no rename: the slug is the
-  project's public name.
+  owner or admin. `PATCH` updates settings but never renames a project.
   """
   use GoodFlowsWeb, :controller
   use OpenApiSpex.ControllerSpecs
 
   alias GoodFlows.Accounts.AccountUser
   alias GoodFlows.Projects
+  alias GoodFlows.Projects.Project
   alias GoodFlowsWeb.ApiParams
 
   alias GoodFlowsWeb.Schemas.{
@@ -30,6 +29,7 @@ defmodule GoodFlowsWeb.Api.V1.ProjectController do
   tags(["Projects"])
 
   @project_param ApiParams.project()
+  @editable_keys Enum.map(Project.editable_fields(), &Atom.to_string/1)
 
   operation(:index,
     summary: "List projects",
@@ -55,14 +55,14 @@ defmodule GoodFlowsWeb.Api.V1.ProjectController do
       forbidden:
         {"Public keys and plain members cannot write", "application/json", ErrorResponse},
       unprocessable_entity:
-        {"Invalid or duplicate slug, or invalid `default_branch`", "application/json",
+        {"Invalid or duplicate slug, default branch, visibility or metadata", "application/json",
          ValidationErrorResponse}
     ]
   )
 
   @doc "Creates a project."
   def create(conn, _params) do
-    attrs = Map.take(conn.body_params, ["slug", "default_branch"])
+    attrs = Map.take(conn.body_params, ["slug" | @editable_keys])
 
     with {:ok, project} <- Projects.create_project(conn.assigns.current_account, attrs) do
       conn
@@ -88,10 +88,12 @@ defmodule GoodFlowsWeb.Api.V1.ProjectController do
   end
 
   operation(:update,
-    summary: "Change a project's default branch",
+    summary: "Update project settings",
     description: """
-    Accepts only `default_branch`, the project's fallback cache scope. Any
-    other key, `slug` included, is `422`: a project cannot be renamed.
+    An owner or admin with a private key can change `default_branch`,
+    `visibility`, `name`, `description`, `homepage_url`, `repository_url`
+    and `install_command`. Omitted fields are unchanged. Use `null` to
+    clear optional metadata. Other keys, including `slug`, return `422`.
     Changing `default_branch` changes only which scope later cache lookups
     fall back to. It moves or deletes no cache entry.
     """,
@@ -105,16 +107,16 @@ defmodule GoodFlowsWeb.Api.V1.ProjectController do
         {"Public keys and plain members cannot write", "application/json", ErrorResponse},
       not_found: {"No such project in this account", "application/json", ErrorResponse},
       unprocessable_entity:
-        {"Invalid `default_branch`, an unknown key, or an invalid project slug",
-         "application/json", ValidationErrorResponse}
+        {"Invalid setting, unknown key, or invalid project slug", "application/json",
+         ValidationErrorResponse}
     ]
   )
 
-  @doc "Updates the project's `default_branch`; any other body key is `422`."
+  @doc "Updates project settings; unknown keys return `422`."
   def update(conn, _params) do
     body = conn.body_params
 
-    case Map.keys(body) -- ["default_branch"] do
+    case Map.keys(body) -- @editable_keys do
       [] ->
         with {:ok, project} <-
                Projects.update_project(conn.assigns.current_account, conn.assigns.project, body) do

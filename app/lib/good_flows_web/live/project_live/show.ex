@@ -22,7 +22,8 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
   deployment for, with its current release (latest succeeded deployment)
   and when it was deployed, or none when no deployment there succeeded.
 
-  The header links to the project's Releases and review policy.
+  The header links to Releases, review policy, settings and, for public
+  projects, the public project page.
 
   The cards reload 500 ms after a run of the project is stored
   (`GoodFlows.WorkflowRuns.topic/1`) or a project event is recorded
@@ -34,6 +35,7 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
   alias GoodFlowsWeb.StoredChangeLive.Actions
 
   import GoodFlowsWeb.ChangeRequestComponents
+  import GoodFlowsWeb.ProjectComponents, only: [visibility_badge: 1]
   import GoodFlowsWeb.ReleaseComponents, only: [environment_dom_id: 1]
   import GoodFlowsWeb.StoredChangeComponents
   import GoodFlowsWeb.WorkflowRunComponents
@@ -114,9 +116,24 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
     ~H"""
     <div class="mx-auto max-w-5xl space-y-4 lg:space-y-6">
       <.header icon="hero-folder">
-        <span id="project-slug" class="font-mono">{@project.slug}</span>
+        <span class="flex flex-wrap items-center gap-2">
+          <span id="project-slug" class="break-all font-mono">{@project.slug}</span>
+          <.visibility_badge :if={@project.visibility == :public} visibility={@project.visibility} />
+        </span>
         <:subtitle>
-          Default branch <code id="project-default-branch">{@project.default_branch}</code>
+          <span class="flex flex-wrap items-center gap-x-3">
+            <span>
+              Default branch
+              <code id="project-default-branch" class="break-all">{@project.default_branch}</code>
+            </span>
+            <.text_link
+              :if={@project.visibility == :public}
+              id="public-project-link"
+              href={"/p/#{@current_account.slug}/#{@project.slug}"}
+            >
+              View public page
+            </.text_link>
+          </span>
         </:subtitle>
         <:actions>
           <.button
@@ -140,6 +157,17 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
             }
           >
             Review policy
+          </.button>
+          <.button
+            id="project-settings-link"
+            variant="outline"
+            size="sm"
+            icon="hero-cog-6-tooth"
+            navigate={
+              ~p"/dashboard/accounts/#{@current_account.slug}/projects/#{@project.slug}/settings"
+            }
+          >
+            Settings
           </.button>
         </:actions>
       </.header>

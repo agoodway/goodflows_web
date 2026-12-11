@@ -29,10 +29,11 @@ defmodule GoodFlowsWeb.ProjectLiveTest do
 
     view
     |> form("#create-project-form", project: %{slug: "web-app", default_branch: "trunk"})
-    |> render_submit()
+    |> render_submit(%{"project" => %{"visibility" => "public"}})
 
     assert {:ok, project} = Projects.get_project(account, "web-app")
     assert project.default_branch == "trunk"
+    assert project.visibility == :private
     assert has_element?(view, "#projects-#{project.id}", "web-app")
     refute has_element?(view, "#create-project-modal")
     refute has_element?(view, "#projects-empty")
@@ -57,6 +58,16 @@ defmodule GoodFlowsWeb.ProjectLiveTest do
     assert [%{slug: "taken"}] = Projects.list_projects(account)
   end
 
+  test "shows each project's visibility", %{conn: conn, path: path, account: account} do
+    public = SpryFixtures.project_fixture(account, slug: "pub-cli", visibility: :public)
+    private = SpryFixtures.project_fixture(account, slug: "priv-app")
+    {:ok, view, _html} = live(conn, path)
+
+    assert has_element?(view, "#main th", "Visibility")
+    assert has_element?(view, ~s(#projects-#{public.id} [data-label="Visibility"]), "Public")
+    assert has_element?(view, ~s(#projects-#{private.id} [data-label="Visibility"]), "Private")
+  end
+
   test "edits only the default branch", %{conn: conn, path: path, account: account} do
     project = SpryFixtures.project_fixture(account, slug: "api")
     {:ok, view, _html} = live(conn, path)
@@ -68,10 +79,12 @@ defmodule GoodFlowsWeb.ProjectLiveTest do
     assert {:ok, %{default_branch: "main"}} = Projects.get_project(account, "api")
 
     render_submit(view, "update_project", %{
-      "project" => %{"default_branch" => "develop", "slug" => "renamed"}
+      "project" => %{"default_branch" => "develop", "slug" => "renamed", "visibility" => "public"}
     })
 
-    assert {:ok, %{default_branch: "develop"}} = Projects.get_project(account, "api")
+    assert {:ok, %{default_branch: "develop", visibility: :private}} =
+             Projects.get_project(account, "api")
+
     assert {:error, :not_found} = Projects.get_project(account, "renamed")
     assert has_element?(view, "#projects-#{project.id}", "develop")
     refute has_element?(view, "#edit-project-modal")

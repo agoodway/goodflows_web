@@ -191,7 +191,7 @@ defmodule GoodFlows.Releases do
     spec =
       {:object,
        %{
-         "version" => {:fun, &name_errors(&1, &2, @max_version_bytes, "version"), :version},
+         "version" => {:fun, &version_errors/2, :version},
          "commit" => {:fun, &commit_errors/2, :commit},
          "notes" => {:omit, {:fun, &notes_errors/2, :notes}},
          "files" => {:omit, {:list, file_spec(), max: @max_files}}
@@ -230,6 +230,12 @@ defmodule GoodFlows.Releases do
        "sha256" => {:fun, &sha256_errors/2, :sha256},
        "content_type" => {:fun, &content_type_errors/2, :content_type}
      }}
+  end
+
+  defp version_errors(value, path) do
+    if is_binary(value) and String.downcase(value, :ascii) == "latest",
+      do: [{path, "'latest' is reserved regardless of capitalization; choose another version"}],
+      else: name_errors(value, path, @max_version_bytes, "version")
   end
 
   defp name_errors(value, path, max, what) when is_binary(value) do

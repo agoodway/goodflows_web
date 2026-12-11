@@ -24,7 +24,15 @@ defmodule GoodFlowsWeb.MCP.Tools do
     annotations(readOnlyHint: true)
 
     run(fn _args, state ->
-      {:ok, with_account(&ProjectJSON.index(%{projects: Projects.list_projects(&1)})), state}
+      result =
+        with_account(fn account ->
+          ProjectJSON.index(%{
+            projects: Projects.list_projects(account),
+            current_account: account
+          })
+        end)
+
+      {:ok, result, state}
     end)
   end
 

@@ -16,7 +16,7 @@ defmodule GoodFlowsWeb.Schemas.ReleaseRequest do
         minLength: 1,
         maxLength: 128,
         pattern: "^[A-Za-z0-9][A-Za-z0-9._+-]*$",
-        description: "Unique per project, case-sensitive"
+        description: "Unique per project and case-sensitive. `latest` is reserved in any case."
       },
       commit: %Schema{type: :string, pattern: "^([0-9a-f]{40}|[0-9a-f]{64})$"},
       notes: %Schema{
