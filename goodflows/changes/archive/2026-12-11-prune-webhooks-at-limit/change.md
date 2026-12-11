@@ -1,7 +1,7 @@
 ---
 format: goodflows-change/1
 id: prune-webhooks-at-limit
-status: approved
+status: archived
 size: small
 door: two_way
 capabilities: [project-event-webhooks]

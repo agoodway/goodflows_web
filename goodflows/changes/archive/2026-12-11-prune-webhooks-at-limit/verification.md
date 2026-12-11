@@ -11,8 +11,7 @@ files:
   "app/test/good_flows/webhooks_concurrency_test.exs": d803758bb5afeae55ab5f35c2377bfb0c0c4558250515a75df8c425afb9a077d
   "app/test/good_flows_web/controllers/api/v1/webhook_controller_test.exs": 3354c5e08195910ca8d7410f67cf38cf5474c4856e4c8dd0dcbe1b74004a4845
   "app/test/good_flows_web/controllers/api/v1/webhook_settings_test.exs": a2ded95fbe73847d901e25ab3a0c5986a6507394f82372e98046cff254bf64de
-open:
-  - "test app/test/good_flows_web/controllers/api/v1/webhook_controller_test.exs::a full project of open change request webhooks still refuses | question | .goodflows/build/prune-webhooks-at-limit/gs-review-1.md | gs-review marks this test a duplicate and would delete it; it is the dedicated test for Must scenario 1. Delete it? | Recommend: keep it"
+open: []
 ---
 
 # Verification: prune-webhooks-at-limit
@@ -35,7 +34,7 @@ The verifier drove all five scenarios over the JSON API in run `.verify/goodflow
 
 ## Review (gs-review-1)
 
-The review confirmed one finding: no test pinned the earliest-`disabled_at` order. It also suggested deleting three comments and the test "a full project of open change request webhooks still refuses" as a duplicate. That test is the dedicated test for Must scenario 1. The deletion is held for a person and is the one open item.
+The review confirmed one finding: no test pinned the earliest-`disabled_at` order. It also suggested deleting three comments and the test "a full project of open change request webhooks still refuses" as a duplicate. The change owner chose to keep that test because it directly covers Must scenario 1.
 
 ## Fix (fix-1)
 
