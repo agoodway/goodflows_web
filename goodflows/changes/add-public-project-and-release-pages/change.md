@@ -20,7 +20,7 @@ anti_goals:
 decisions:
   - id: D1
     question: What URL structure serves public account, project, release, feed, and file download pages?
-    answer: "Use the compact /p prefix with eight GET routes: /p/:account, /p/:account/:project, /p/:account/:project/releases, /p/:account/:project/releases.atom, /p/:account/:project/releases/latest, /p/:account/:project/releases/latest/files/:name, /p/:account/:project/releases/:version, and /p/:account/:project/releases/:version/files/:name."
+    answer: "Use the compact /p prefix with eight primary GET routes plus the two legacy paths in D31: /p/:account, /p/:account/:project, /p/:account/:project/releases, /p/:account/:project/releases.atom, /p/:account/:project/releases/latest, /p/:account/:project/releases/latest/files/:name, /p/:account/:project/releases/:version, and /p/:account/:project/releases/:version/files/:name."
     by: user
     why: "User specified the compact /p URL surface for public project and release pages."
     rejected: [top-level /:account/:project routes, /public prefix]
@@ -41,7 +41,7 @@ decisions:
     answer: "No. Release creation rejects version latest case-insensitively with 422 on version so it never collides with /releases/latest."
     by: user
     why: "User locked disallowing latest case-insensitively on GoodFlows.Releases validation."
-    rejected: [escape or disambiguate a release literally named latest]
+    rejected: [allowing new releases named latest]
   - id: D5
     question: How should /p routes render and negotiate content formats?
     answer: "Use standard Phoenix controllers (not LiveView) supporting HTTP Accept negotiation for text/html, text/markdown, and application/json with Vary: Accept, plus explicit ?format=md|markdown|json|html overrides. Unknown ?format= values return 400; unsupported Accept headers return 406; Accept: */* or a missing Accept header defaults to text/html. /releases.atom always serves application/atom+xml; charset=utf-8 and ignores ?format=."
@@ -198,6 +198,24 @@ decisions:
     by: agent
     why: "Found while building: A project can disappear while its settings are open. The redirect matches the project overview and keeps projects in other accounts private."
     rejected: ["Leaving members on a stale settings form"]
+  - id: D31
+    question: How do existing published releases literally named latest keep stable URLs?
+    answer: "Use /releases/by-version/latest and its /files/:name child only for the legacy lowercase literal. Bare /releases/latest stays the newest selector."
+    by: user
+    why: "Approved item 1 to prevent redirect loops and downloads from the wrong release."
+    rejected: [renaming existing releases]
+  - id: D32
+    question: Which representation do negotiation errors use?
+    answer: "Negotiate 400 using Accept with plain text as fallback. Always use plain text for 406."
+    by: user
+    why: "Approved item 2 to document existing error representations."
+    rejected: [forcing JSON for all errors]
+  - id: D33
+    question: Which download responses prohibit storage?
+    answer: "Send Cache-Control: no-store on every file response including 404."
+    by: user
+    why: "Approved item 3 to cover missing files as well as redirects and service errors."
+    rejected: [cacheable download errors]
 left_to_builder:
   - "Wording of every error a person reads, as long as each names the field or state at fault and what to do next (except uniform 404 responses on /p, which must not reveal why a resource is unavailable)"
   - "How each requirement is tested, as long as breaking the behavior of any Must scenario fails an automated test"
