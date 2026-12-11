@@ -15,10 +15,12 @@ defmodule GoodFlowsWeb.PublicController do
   }
 
   plug :prepare
-  plug :negotiate when action in [:account, :project, :releases, :latest, :release]
+
+  plug :negotiate
+       when action in [:account, :project, :releases, :latest, :legacy_latest, :release]
 
   defp prepare(conn, _) do
-    download = action_name(conn) in [:latest_download, :download]
+    download = action_name(conn) in [:latest_download, :legacy_download, :download]
 
     conn
     |> assign(:representation, :plain)
@@ -89,6 +91,9 @@ defmodule GoodFlowsWeb.PublicController do
   @doc "Canonical redirect for browsers, direct representation for other clients."
   def latest(conn, params), do: detail(conn, params, :latest)
 
+  @doc "The literal version stored before latest became a selector."
+  def legacy_latest(conn, params), do: detail(conn, params, "latest")
+
   defp detail(conn, %{"account" => account, "project" => slug}, version) do
     with project when not is_nil(project) <- PublicProjects.project(account, slug),
          release when not is_nil(release) <- PublicProjects.release(project, version) do
@@ -129,6 +134,9 @@ defmodule GoodFlowsWeb.PublicController do
 
   @doc "Downloads from a named published release."
   def download(conn, %{"version" => version} = params), do: download(conn, params, version)
+
+  @doc "Downloads from the literal legacy version, independent of publication order."
+  def legacy_download(conn, params), do: download(conn, params, "latest")
 
   defp download(conn, %{"account" => account, "project" => slug, "name" => name}, version) do
     with :ok <- PublicDownloadLimiter.check(ClientIP.resolve(conn)),

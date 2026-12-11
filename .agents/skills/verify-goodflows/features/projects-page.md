@@ -1,5 +1,8 @@
 ---
 paths:
+  - "app/lib/good_flows_web/components/project_components.ex"
+  - "app/test/good_flows_web/live/project_live/**"
+  - "goodflows/specs/project-overview/**"
   - "app/lib/good_flows_web/live/project_live/**"
   - "app/lib/good_flows/projects.ex"
   - "app/lib/good_flows/projects/**"
@@ -17,6 +20,7 @@ A signed-in owner or admin lists, creates, edits, and deletes the current accoun
 - `projects-page-create` creates a project from `#create-project-form` with a slug and a default branch (prefilled `main`). The flash reads `Project “<slug>” created.` and a row `projects-<uuid>` appears.
 - `projects-page-validate` keeps the dialog open with the slug rule as the visitor types an invalid slug, and `has already been taken by another project in this account` after submitting a used one.
 - `projects-page-edit` changes only the default branch from `#edit-project-form`, with the flash `Project “<slug>” updated.`
+- `projects-page-settings` lets owners and admins publish a project, edit its public metadata and copy its URL. Members see the saved settings read-only.
 - `projects-page-delete` deletes a project after the `Delete project` confirmation, with the flash `Project “<slug>” deleted.` A project that still has recipes, test reports, workflow runs, change requests, or verify runs stays, and `#flash-error` reads `“<slug>” still has recipes, so it can't be deleted.` (or the matching blocker).
 - `projects-page-member-readonly` shows a member the list with no create, edit, or delete buttons, and `#projects-read-only` reads `Only account owners and admins can create, edit, or delete projects.` When the account has no projects, the empty state reads `An account owner or admin can create projects.` without a button.
 
@@ -41,6 +45,8 @@ Preconditions:
 - **Delete.** Delete the recipe through the API (204), dismiss the flash, and confirm the delete again. `#flash-info` reads `Project “verify-ui” deleted.`, `#projects-empty` returns, and `$C api page-gone GET /api/v1/projects/verify-ui` returns 404.
 - **Member view.** Switch to Globex Industries (see [Account dashboard](./account-dashboard.md)) and open `Projects`. The seeded `globex-api` row is listed with default branch `main`, `#projects-read-only` is shown, and `#new-project-btn`, `#empty-new-project-btn`, and every `Edit` or `Delete` button (`[id^=edit-]`, `[id^=delete-]`) are absent.
 - **Proof.** Keep screenshots of the empty state, the invalid and duplicate errors, the created row, the edit dialog, the delete confirmation, the blocked and deleted flashes, and the member view, plus `$C db "select slug, default_branch from projects order by slug" projects-page/db-rows.txt`.
+
+- **Visibility and settings.** With an existing private project, follow its name and then Settings. Run `$C browser select '#project_visibility' public`, `$C browser fill '#project_name' 'Public CLI'` and `$C browser click '#save-project-settings'`. Wait for `#copy-public-url` and reload. Confirm the name and public link persist, then clear the name and save as private. The link disappears. Open `/dashboard/accounts/globex-industries/projects/globex-api/settings` as the same user. The member sees Private and no Save changes button.
 
 ## Gotchas
 

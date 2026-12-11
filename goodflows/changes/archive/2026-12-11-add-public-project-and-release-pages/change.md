@@ -1,7 +1,7 @@
 ---
 format: goodflows-change/1
 id: add-public-project-and-release-pages
-status: approved
+status: archived
 size: project
 door: one_way
 capabilities: [projects, project-overview, releases, public-pages]

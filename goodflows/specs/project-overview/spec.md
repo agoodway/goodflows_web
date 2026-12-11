@@ -69,3 +69,6 @@ The overview SHALL refresh every card when a run of the project is stored or a p
 #### Scenario: New run
 - **WHEN** a member has the overview open and a run of workflow `ci` on the default branch is uploaded
 - **THEN** the `ci` line and the recent runs show that run without a reload
+
+### Requirement: The overview links to project settings and the public page
+The project overview header SHALL link to the project's Settings page at `/dashboard/accounts/:account_slug/projects/:slug/settings`. When the project's `visibility` is `public`, the overview header SHALL also show a `Public` status indicator and a link to `/p/:account_slug/:slug`; when `visibility` is `private`, the overview SHALL NOT link to `/p/:account_slug/:slug`.

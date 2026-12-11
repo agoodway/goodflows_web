@@ -5,9 +5,14 @@ base: 19854ca55b43cb9dac7573db3f0f89e6b8446bbc
 deltas:
   "project-overview": 8c4c7ab29243117ec583440251156a40101409b1f879e62035effc9725699f7f
   "projects": 94769f2e1ae5dd601b7713b53f5535ab0f2ca97a41a515fcaba2ba3beca361c2
-  "public-pages": fae0397fba06792eb6502c69979849083afe3f9997f0215768b94ab46420a9c4
+  "public-pages": 5b581ab6a93d08b7529b770f40b5025e608a8dd3f9b024e28028ee09e1411a8b
   "releases": a30d73561463330c040a1bb6b0a06e3d2519d5944247d0307b8ba89504b4a007
 files:
+  ".agents/skills/verify-goodflows/features/README.md": 5a4168b831fcdbc9515b46ab088ffef8b9f8b8d9b76f4a8e45ef7634e113bbc6
+  ".agents/skills/verify-goodflows/features/projects-api.md": 147c1943348d3bfef38d77c1f00a201c187c8d4e8c74ca8f13ffd3c580f3cb26
+  ".agents/skills/verify-goodflows/features/projects-page.md": e3abf8662caf4ab9020c3188dde66c1605c652a8e0fd1eb3767052c127acf038
+  ".agents/skills/verify-goodflows/features/public-pages.md": 8de462340a3c2c107ac84e997f9a2fd5c817aeb0853c2dbf41e262d09d13003d
+  ".agents/skills/verify-goodflows/features/releases-and-deployments.md": ca62e450a7b8e526a012c1ada43ff2516b029783c76a810ed14e5a726ac1ae35
   "app/.env.sample": 7cf9d9e9e5d8a91e2690b87dddd6e2db96d34752c07a09f68742549b2b5f8934
   "app/assets/js/app.js": e7fae30e82db2b3c4059665b3c50022e23c243d8dfe4358a487f6b4c9d5b9ff0
   "app/config/runtime.exs": 98dff5cd5b9bbf4c18796670961d46b04470e05e3462ec68e96220d711dabe66
@@ -25,18 +30,18 @@ files:
   "app/lib/good_flows_web/controllers/api/v1/project_controller.ex": 217969610b1a6fe8465e90200bb0fe0b6f68763a6d30441590befe49ebdb440e
   "app/lib/good_flows_web/controllers/api/v1/project_json.ex": 2afe3e2a0032adfc608894ccda33626eeb93c300cfcb72e07bc75ea004dc10a1
   "app/lib/good_flows_web/controllers/public_atom.ex": 1354393fc3e7d509ea86d6d781de18ff7ab557fb021147735e13e5acb726c35a
-  "app/lib/good_flows_web/controllers/public_controller.ex": 739d4b74531cc99c6d4ea523253b1157f902497f04dc9ec3a80d2cff4d31a806
+  "app/lib/good_flows_web/controllers/public_controller.ex": 9053a410ca1a160d4fab7badf512764cbe90c91ebb1abeae929bf8a37c16d9a7
   "app/lib/good_flows_web/controllers/public_format.ex": 390808b6f250730d3e9706682f38d8d59b9430d1207d5f59677fbbe329a57172
   "app/lib/good_flows_web/controllers/public_html.ex": 216df364d2ca94a2b1f9942c7e067b974f9d7a3e324e025632c2126322c25a7d
   "app/lib/good_flows_web/controllers/public_markdown.ex": 950bc6810ee539dfe8650ffdac7da491064a4cead033746ff7468f9dce44244c
-  "app/lib/good_flows_web/controllers/public_page.ex": 4a68f6f45e5d762da97576d5fa46b26268a9bb2d6afa6d338deb4cd59fb933c3
+  "app/lib/good_flows_web/controllers/public_page.ex": 2bcda799cc07f1d679d781d9879550e92f2d9be183cb2de777f5d327046ed6f2
   "app/lib/good_flows_web/live/project_live/index.ex": 1c64d6680b88d313c1bc7f9987576b5798513bb5ecf34e85319f3870269701b8
   "app/lib/good_flows_web/live/project_live/settings.ex": 010e0112ebc540a035a977e4e49f23b0d5e0007fc0b41b14eff2ec5d3083e043
   "app/lib/good_flows_web/live/project_live/show.ex": f10e9e899be40042ac6725a6c27927f4c2704bf59f488bbee5b09ee385b950c0
   "app/lib/good_flows_web/mcp/tools.ex": 13e7476db4ab7e3b66a0d18b55f2bf0660dd59e36356e4b6f6e4a59fe9ad239f
   "app/lib/good_flows_web/plugs/csp_nonce.ex": 5416f0429067737fc192d2f8dba09aa4a9f9314e3ef522789091b7f6ea47157a
   "app/lib/good_flows_web/public_download_limiter.ex": 64c588d60f12c0e6b1b5dbc0c044fae4a28c37084ac0b78457abd8b356e9b6e9
-  "app/lib/good_flows_web/router.ex": 910a46d81405e5bb35157254f9f858a351b9f7ded7a0e8f8df5430577b9a9593
+  "app/lib/good_flows_web/router.ex": d3604f786bb30282a6d1cd045b28b061b7720ecdb2ab53e18bef734dbbc8d4d2
   "app/lib/good_flows_web/schemas/project.ex": d81a56f930eb832683c444735debb05fa90c6fc50362c51f762575c9e1df0ae7
   "app/lib/good_flows_web/schemas/project_request.ex": a6208ae7ed63ebcafef96daed4288dfcfb66bc50f149dfa938cecea1dee03732
   "app/lib/good_flows_web/schemas/project_update_request.ex": 0ea0339e9a8db35640a17f0720097c24beccc91802541a3b5a9f2606b27a7e99
@@ -48,7 +53,7 @@ files:
   "app/test/good_flows/runtime_config_test.exs": 3d6e335be19c74c5a4b95d808ac83135d70cfd6663e29d113d225e2162be7d4c
   "app/test/good_flows_web/controllers/api/v1/project_controller_test.exs": 93d2c0ff4343dae7e33ecee6b61d7bda95019bbacd9eb7f11679562bac1eb04b
   "app/test/good_flows_web/controllers/api/v1/release_controller_test.exs": b79f3057a8f3517352496957ce7c60ea55a953babf1f5180389018ee2f2ff775
-  "app/test/good_flows_web/controllers/public_controller_test.exs": 707f045e9895c5981e6dd8871f704628635ba362e563474628edaaa998f3730d
+  "app/test/good_flows_web/controllers/public_controller_test.exs": b859db2ec21a5e61141d4b6df7012b59cccd559c2538e23d7786b3b375925166
   "app/test/good_flows_web/controllers/public_representation_test.exs": f2299c7cd136a8ee645e9bb2fd4d60be3af6040f87199e834bdbb922f3a7c325
   "app/test/good_flows_web/live/project_live/settings_test.exs": a5d8194fa102b08eff021ff7baf62377fb750a575b902953031d3aa29c441194
   "app/test/good_flows_web/live/project_live/show_test.exs": a84edbcdd22668037c4ec8cc480ba779bd1a857584c009b42b14d23de9550227
@@ -56,16 +61,13 @@ files:
   "app/test/good_flows_web/public_download_limiter_test.exs": 3907ae9ec712bb92d465a348705a059b4ab1e0ab0484cfcb0ea95521b9a9daf3
   "app/test/js/copy_button.test.mjs": 840983655b5098ad4daa58159df49b8b674d31a1cff88d329cb2162c54d8760e
   "app/test/support/object_store_fake.ex": fa6a5e29aebb4c4889212cae3db515723707cef558a63d9e843e3ab14531b2c7
-open:
-  - "Public latest release route | question | .goodflows/build/add-public-project-and-release-pages/verify-spec-1.md | How should existing lowercase latest releases get stable detail and file links? | Recommend: Use /releases/by-version/latest and its /files/:name child only for the legacy literal, preserving bare latest as the newest selector."
-  - "Content negotiation and discovery on public pages | question | .goodflows/build/add-public-project-and-release-pages/verify-drift-1.md | Should we specify the existing error bodies? | Recommend: Negotiate 400 via Accept with a plain-text fallback and use plain text for 406."
-  - "Public file downloads redirect to presigned GETs and are rate limited | question | .goodflows/build/add-public-project-and-release-pages/verify-drift-1.md | Should the contract explicitly cover 404 caching? | Recommend: Specify no-store for every file route response as implemented."
+open: []
 ---
 
-The spec and drift reviews compared the API, settings, and public routes with the approved decisions. They found a legacy release URL collision and two details missing from the HTTP contract. The open questions above cover those findings.
+The legacy version named latest now has a stable by-version/latest URL. Regression tests cover both publication orders, canonical headers and links, file identity, no-store on missing files, and negotiated errors. All three decisions are recorded in D31 through D33.
 
 The production review found that an old settings form could publish metadata after another admin changed visibility. The save now locks the project row and rejects stale submissions. The follow-up review checked that fix, quoted Accept parameters, Markdown escaping, and the Atom response type. The test review checked discovery links, enclosures, file bytes, and empty states.
 
 All nine Must scenarios passed against an isolated local instance. They covered project permissions, publication, the public formats, signed downloads, rate limits, and uniform privacy errors. Repeat this run at the clean pushed commit for server grading.
 
-All eight local CI jobs passed, including 2,882 tests. Both clipboard tests passed separately with Node.
+All eight local CI jobs passed, including 2,884 tests. Both clipboard tests passed separately with Node.

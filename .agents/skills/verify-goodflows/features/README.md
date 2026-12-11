@@ -41,6 +41,7 @@ Keep implementation details out of the map. Name only user paths, stable handles
 - [Account dashboard](./account-dashboard.md) covers the `/dashboard` redirect, the slug in every account URL (`/dashboard/accounts/<account-slug>`), the sidebar, switching between Acme Corp and Globex Industries, and the one refusal for any segment that names no usable account.
 - [API keys](./api-keys.md) covers creating public and private keys, the one-time token, revoking, and the API's response to each key.
 - [Projects API](./projects-api.md) covers creating, listing, reading, updating, and deleting projects with a dashboard-created key, including the owner-or-admin rule for writes.
+- [Public project and release pages](./public-pages.md) covers the anonymous account and project pages, published versions, Atom feed, content negotiation and file downloads.
 - [Projects page](./projects-page.md) covers listing, creating, editing, and deleting projects in the dashboard, and the read-only view for members.
 - [Change requests API](./change-requests-api.md) covers opening a change request with the goodflows CLI, Git facts, a diff scenario set, claims, the review packet and answers, re-applying earlier answers at a new head, the merge lease, and the merge report.
 - [Change request page](./change-request-page.md) covers reading a change request's verdict, review items and evidence in the dashboard, and answering items: one-click Approve, Approve with note, Unapprove, Request change, and re-applying answers from an earlier head.

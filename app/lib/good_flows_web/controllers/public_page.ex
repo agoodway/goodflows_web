@@ -87,8 +87,11 @@ defmodule GoodFlowsWeb.PublicPage do
       version: r.version,
       commit: r.commit,
       published_at: r.published_at,
-      url: url <> "/releases/" <> r.version
+      url: url <> "/releases/" <> version_path(r.version)
     }
+
+  defp version_path("latest"), do: "by-version/latest"
+  defp version_path(version), do: version
 
   defp detail(url, r) do
     data = common(url, r)

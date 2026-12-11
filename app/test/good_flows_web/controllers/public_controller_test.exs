@@ -86,7 +86,11 @@ defmodule GoodFlowsWeb.PublicControllerTest do
       "commit" => @commit,
       "file_count" => r.file_count,
       "published_at" => DateTime.to_iso8601(r.published_at),
-      "url" => absolute(ctx.releases <> "/" <> r.version)
+      "url" =>
+        absolute(
+          ctx.releases <>
+            "/" <> if(r.version == "latest", do: "by-version/latest", else: r.version)
+        )
     }
 
   defp detail(ctx, r) do
@@ -416,7 +420,12 @@ defmodule GoodFlowsWeb.PublicControllerTest do
       assert xml_value(newest, "content") =~ "<h2>Second</h2>"
 
       for {entry, r} <- [{first, ctx.first}, {newest, ctx.latest}] do
-        path = absolute(ctx.releases <> "/" <> r.version)
+        path =
+          absolute(
+            ctx.releases <>
+              "/" <> if(r.version == "latest", do: "by-version/latest", else: r.version)
+          )
+
         assert xml_value(entry, "id") == path
         assert xml_value(entry, "published") == DateTime.to_iso8601(r.published_at)
         assert xml_value(entry, "content/@type") == "html"
@@ -511,6 +520,51 @@ defmodule GoodFlowsWeb.PublicControllerTest do
   end
 
   def presign_get(_, _), do: raise("private-setting")
+
+  test "literal latest has stable detail and file URLs before and after a newer release", ctx do
+    selector = ctx.releases <> "/latest"
+    literal = ctx.releases <> "/by-version/latest"
+    file = literal <> "/files/legacy.gz"
+    assert fetch(literal).status == 404
+    assert header(fetch(file), "cache-control") == "no-store"
+
+    publish(ctx, "legacy", ["legacy.gz"])
+    |> Ecto.Changeset.change(version: "latest")
+    |> Repo.update!()
+
+    assert redirected_to(fetch(selector), 302) == literal
+    assert fetch(literal).status == 200
+
+    for type <- ~w(application/json text/markdown) do
+      conn = request(selector, type)
+      assert header(conn, "content-location") == absolute(literal)
+      assert response(conn, 200) =~ absolute(file)
+    end
+
+    publish(ctx, "next")
+    assert redirected_to(fetch(selector), 302) == ctx.releases <> "/next"
+    assert fetch(selector <> "/files/legacy.gz").status == 404
+    assert json(literal)["data"]["version"] == "latest"
+    assert fetch(ctx.releases <> ".atom").resp_body =~ absolute(file)
+    assert fetch(ctx.page).resp_body =~ absolute(literal)
+    assert {:ok, data} = Fake.get(header(fetch(file), "location"))
+    assert data == bytes("legacy.gz")
+  end
+
+  test "invalid overrides negotiate errors and unsupported Accept falls back to plain text",
+       ctx do
+    for type <- ~w(application/json text/markdown text/html) do
+      conn = request(ctx.page <> "?format=bad", type)
+      assert conn.status == 400
+      assert header(conn, "content-type") =~ type
+    end
+
+    for {query, status} <- [{"?format=bad", 400}, {"", 406}] do
+      conn = request(ctx.page <> query, "image/png")
+      assert conn.status == status
+      assert header(conn, "content-type") == "text/plain; charset=utf-8"
+    end
+  end
 
   test "published order wins over creation order and a legacy latest, ties use descending id, with caps",
        ctx do

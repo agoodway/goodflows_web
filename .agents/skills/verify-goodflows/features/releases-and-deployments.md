@@ -78,6 +78,8 @@ Preconditions:
 
 ## Gotchas
 
+- Release creation reserves `latest` in every letter case. Submit a valid commit with `"version":"Latest"` and an empty files list. Expect 422 on `version`. See [Public pages](./public-pages.md) for the newest published release selector.
+
 - Presigned upload and download URLs are bearer credentials. Keep them out of `run.md` and the reply; `server.log` must have no `X-Amz-Signature` match.
 - `$C db` only reads. The expire step's write goes through `psql` and is recorded in the run as setup, not proof.
 - A deployment cannot be deleted, and a release a deployment names cannot be deleted, so a project with a deployment can never be deleted. Use a scratch project for deployment steps.

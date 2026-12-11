@@ -1,5 +1,8 @@
 ---
 paths:
+  - "app/lib/good_flows_web/mcp/tools.ex"
+  - "app/priv/repo/migrations/*_add_visibility_and_metadata_to_projects.exs"
+  - "goodflows/specs/projects/**"
   - "app/lib/good_flows_web/controllers/api/v1/project_controller.ex"
   - "app/lib/good_flows_web/controllers/api/v1/project_json.ex"
   - "app/lib/good_flows_web/schemas/project*.ex"
@@ -17,14 +20,14 @@ paths:
 
 # Projects API
 
-An API client authenticated with a dashboard-created key manages the account's projects through `/api/v1/projects`: create a project by slug, list and read projects, change the default branch, and delete one. Writes need a private key of an account owner or admin: public keys and plain members' private keys can only read. The same projects are managed in the dashboard, see [Projects page](./projects-page.md).
+An API client authenticated with a dashboard-created key manages the account's projects through `/api/v1/projects`: create a project by slug, list and read projects, change the default branch, visibility and public metadata, and delete one. Writes need a private key of an account owner or admin: public keys and plain members' private keys can only read. The same projects are managed in the dashboard, see [Projects page](./projects-page.md).
 
 ## Sub-features
 
 - `projects-create` creates a project from `{"slug": …}`, with `default_branch` defaulting to `main`.
 - `projects-list` lists the account's projects ordered by slug.
 - `projects-show` reads one project at `/api/v1/projects/<slug>`.
-- `projects-update` changes only `default_branch`. The slug cannot be renamed.
+- `projects-update` changes `default_branch`, `visibility`, `name`, `description`, `homepage_url`, `repository_url` and `install_command`. Projects start private unless explicitly made public. The slug cannot be renamed.
 - `projects-delete` removes a project, after which reads return 404. It is refused with 409 while the project has recipes, test reports, workflow runs, change requests, verify runs, stored changes, releases, or deployments. Its specs snapshots, change tags, cache entries and keys, review policy, feature index, scenario sets, webhooks and events are deleted with it.
 - `projects-validation` rejects an invalid or duplicate slug, or an empty `default_branch`, with 422.
 - `projects-public-readonly` returns 403 to a `pk_` key on every write.
@@ -47,6 +50,7 @@ Preconditions:
 - **Invalid slug.** Run `$C api project-invalid POST /api/v1/projects '{"slug":"Not Valid"}'`. The result is HTTP 422 with `slug: must be 1 to 64 bytes of lowercase letters, digits, `_`, and `-`, starting with a letter or digit`. `$C api project-bad-branch PATCH /api/v1/projects/verify-proj '{"default_branch":""}'` returns 422 with `default_branch: can't be blank`.
 - **List and show.** Run `$C api project-list GET /api/v1/projects` and `$C api project-show GET /api/v1/projects/verify-proj`. Both return 200, and the list contains `verify-proj`.
 - **Update.** Run `$C api project-update PATCH /api/v1/projects/verify-proj '{"default_branch":"trunk"}'`. The result is HTTP 200 with `default_branch` set to `trunk`.
+- **Publish.** Run `$C api project-publish PATCH /api/v1/projects/verify-proj '{"visibility":"public","name":"Verify"}'`. Check that `public_url` ends in `/p/acme-corp/verify-proj` on the response, list and detail. Send `{"visibility":"private","name":null}` as a second PATCH. Both `public_url` and `name` should now be null.
 - **No rename.** Run `$C api project-rename PATCH /api/v1/projects/verify-proj '{"slug":"renamed"}'`. The result is HTTP 422 with `slug: is not allowed`.
 - **Blocked delete.** Run `$C api recipe-create POST /api/v1/projects/verify-proj/recipes '{"name":"verify-recipe"}'` (201), then `$C api project-delete-blocked DELETE /api/v1/projects/verify-proj`. The result is HTTP 409 `The project still has recipes; delete them first` and the project remains. Delete the recipe with `$C api recipe-delete DELETE /api/v1/projects/verify-proj/recipes/<recipe id>` (204). Then create a stored change, `$C api sc-create POST /api/v1/projects/verify-proj/changes '{"id":"blocker","title":"Blocks delete"}'` (201): the delete is HTTP 409 `The project has stored changes and cannot be deleted; delete them first`. Delete it with `$C api sc-delete DELETE /api/v1/projects/verify-proj/changes/blocker` (204), and create a tag, `$C api tag-create POST /api/v1/projects/verify-proj/tags '{"name":"gone-with-project"}'` (201), which does not block the delete.
 - **Delete.** Run `$C api project-delete DELETE /api/v1/projects/verify-proj`, then `$C api project-gone GET /api/v1/projects/verify-proj`. The delete returns 204 with an empty body and the read returns 404 `Not Found`.

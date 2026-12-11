@@ -94,6 +94,8 @@ defmodule GoodFlowsWeb.Router do
     get "/:project/releases.atom", PublicController, :feed
     get "/:project/releases/latest", PublicController, :latest
     get "/:project/releases/latest/files/:name", PublicController, :latest_download
+    get "/:project/releases/by-version/latest", PublicController, :legacy_latest
+    get "/:project/releases/by-version/latest/files/:name", PublicController, :legacy_download
     get "/:project/releases/:version", PublicController, :release
     get "/:project/releases/:version/files/:name", PublicController, :download
   end
