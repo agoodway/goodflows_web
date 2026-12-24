@@ -19,6 +19,12 @@ defmodule GoodFlows.ReviewPolicies.Document do
   `require_approved_intent` false and `spec_gaps` `ignore`. A project that
   links changes opts in by writing a version that turns them on.
 
+  `evidence.required_jobs` is opt-in and absent from the default. When
+  set, it names every workflow in `evidence.required_workflows` (and no
+  other) with the nonempty, distinct job names that must pass in it; a
+  workflow with a floor is judged by the strict evidence rule
+  (`GoodFlows.ChangeRequests.Evidence`).
+
   `active_settings/0` lists the dotted settings that take effect in this
   server version. Later phases add their settings to that one list; a
   setting missing from it never changes a verdict.
@@ -36,6 +42,7 @@ defmodule GoodFlows.ReviewPolicies.Document do
   @approvers ~w(any other_member admin)
   @proof_levels ~w(stated pointed walked ran)
   @max_required_workflows 32
+  @max_required_jobs 64
   @max_globs 100
   @max_note_bytes 1_024
   @lease_ttl ~r/\A([1-9][0-9]{0,6})([smh])\z/
@@ -76,6 +83,7 @@ defmodule GoodFlows.ReviewPolicies.Document do
     scenarios.approver
     scenarios.diff_only
     evidence.required_workflows
+    evidence.required_jobs
     evidence.ignore_paths
     claims.one_way_door
     claims.min_proof_level
@@ -148,7 +156,7 @@ defmodule GoodFlows.ReviewPolicies.Document do
          "note" => {:omit, {:string, min: 1, max: @max_note_bytes}}
        }}
 
-    case Shape.check(body, spec, []) do
+    case Shape.check(body, spec, []) ++ required_jobs_coverage(body) do
       [] ->
         {:ok,
          %{
@@ -177,6 +185,7 @@ defmodule GoodFlows.ReviewPolicies.Document do
        "evidence" =>
          section(%{
            "required_workflows" => {:fun, &required_workflows_errors/2, :required_workflows},
+           "required_jobs" => {:fun, &required_jobs_errors/2, :required_jobs},
            "ignore_paths" => {:list, glob_spec(), max: @max_globs}
          }),
        "claims" =>
@@ -239,6 +248,57 @@ defmodule GoodFlows.ReviewPolicies.Document do
   end
 
   defp required_workflows_errors(_value, path), do: [{path, "must be an array"}]
+
+  # `evidence.required_jobs` maps each required workflow to the jobs that
+  # must pass in it: nonempty, distinct names, at most
+  # #{@max_required_jobs} per workflow.
+  defp required_jobs_errors(value, path) when is_map(value) do
+    Enum.flat_map(Enum.sort(value), fn {workflow, jobs} ->
+      at = path ++ [workflow]
+
+      cond do
+        not RunValidator.valid_name?(workflow) ->
+          [{path, "must be keyed by workflow names"}]
+
+        not is_list(jobs) ->
+          [{at, "must be an array"}]
+
+        jobs == [] ->
+          [{at, "must not be empty"}]
+
+        length(jobs) > @max_required_jobs ->
+          [{at, "must not have more than #{@max_required_jobs} entries"}]
+
+        not Enum.all?(jobs, &RunValidator.valid_name?/1) ->
+          [{at, "must hold job names"}]
+
+        not distinct?(jobs) ->
+          [{at, "must not repeat a job"}]
+
+        true ->
+          []
+      end
+    end)
+  end
+
+  defp required_jobs_errors(_value, path), do: [{path, "must be an object"}]
+
+  # With `required_jobs`, its keys are exactly `required_workflows`.
+  defp required_jobs_coverage(%{
+         "policy" => %{"evidence" => %{"required_jobs" => jobs} = evidence}
+       })
+       when is_map(jobs) do
+    workflows = Map.get(evidence, "required_workflows", [])
+
+    if is_list(workflows) and Enum.sort(Map.keys(jobs)) == Enum.sort(Enum.uniq(workflows)),
+      do: [],
+      else: [
+        {["policy", "evidence", "required_jobs"],
+         "must name exactly the workflows in required_workflows"}
+      ]
+  end
+
+  defp required_jobs_coverage(_body), do: []
 
   defp paths_errors(value, path) do
     entry = {:object, %{"glob" => glob_spec(), "outcome" => {:enum, @outcomes}}}

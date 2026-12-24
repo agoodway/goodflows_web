@@ -84,8 +84,18 @@ defmodule GoodFlows.MergeLeases do
           | {:error, {:invalid_body, map()} | conflict()}
   def acquire(%ChangeRequest{} = change_request, %ApiKey{} = api_key, body) do
     with {:ok, attrs} <- Params.acquire(body) do
+      refresh_verdict(change_request)
       acquire_slot(change_request, api_key, attrs, 3)
     end
+  end
+
+  # A refused acquire rolls back, recompute included. Recomputing in its
+  # own transaction first keeps the stored verdict as current as the
+  # answer, such as after a producer binding was revoked.
+  defp refresh_verdict(change_request) do
+    Follow.transaction(fn ->
+      change_request |> ChangeRequests.lock_active() |> ChangeRequests.recompute()
+    end)
   end
 
   defp acquire_slot(change_request, api_key, attrs, attempts) do
@@ -226,8 +236,12 @@ defmodule GoodFlows.MergeLeases do
   # request's resolution, so with one the verdict is first recomputed
   # without it (and without a lease, which is not inserted yet); a refused
   # acquire rolls both back.
+  # Eligibility is rechecked here, never read from a cached verdict: a run
+  # stored, a producer binding revoked or a resolution dropped since the
+  # last recompute must not authorize the lease.
   defp acquirable_state(change_request) do
-    if drop_resolution(change_request) > 0, do: ChangeRequests.recompute(change_request)
+    drop_resolution(change_request)
+    ChangeRequests.recompute(change_request)
 
     current = change_request.head
 

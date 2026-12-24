@@ -44,7 +44,8 @@ defmodule GoodFlows.StoredChanges.Follow do
   @agent_rules ~w(git_facts_missing claims_missing scenario_results_missing should_not_run
                   required_workflow_missing feature_index_missing unmapped_area
                   scenario_set_missing merge_result_workflow_missing must_failed should_failed
-                  required_workflow_failed merge_result_workflow_failed)
+                  required_workflow_failed merge_result_workflow_failed
+                  required_workflow_unqualified merge_result_workflow_unqualified)
 
   @person_rules ~w(scenario_set_approval diff_set_weakened diff_set_revision one_way_door
                    undriven_feature parent_not_merged parent_closed dependency_not_merged

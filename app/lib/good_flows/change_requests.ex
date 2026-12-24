@@ -67,6 +67,7 @@ defmodule GoodFlows.ChangeRequests do
   alias GoodFlows.ChangeRequests.{ChangeRequest, Claims, ClaimsDocument, Event}
 
   alias GoodFlows.ChangeRequests.{
+    Evidence,
     GitFacts,
     GitFactsValidator,
     Grading,
@@ -88,7 +89,6 @@ defmodule GoodFlows.ChangeRequests do
   alias GoodFlows.Review.Items
   alias GoodFlows.ReviewPolicies
   alias GoodFlows.StoredChanges.{Change, Follow}
-  alias GoodFlows.WorkflowRuns.Run
   alias GoodFlows.WorkflowRuns.Validator, as: RunValidator
 
   @active_states ~w(draft open)
@@ -507,8 +507,8 @@ defmodule GoodFlows.ChangeRequests do
 
   @doc """
   Records a merge report from a normalized body. Accepted from `draft` or
-  `open`: the stored verdict's state (`pending` without a head), policy
-  version and reasons are kept with the merge, and
+  `open`: the verdict is recomputed first, and its state (`pending` without
+  a head), policy version and reasons are kept with the merge, and
   `merged_without_mergeable_verdict` is set when that state is not
   `mergeable`. A held lease is released with `release_reason: "merged"`
   (one past its time is expired), without recomputing the verdict;
@@ -543,6 +543,9 @@ defmodule GoodFlows.ChangeRequests do
        when state in @active_states do
     children = lock_children(change_request)
     Follow.lock(change_request.project_id, [change_request | children])
+    # The recorded state is the verdict as of the report, while any held
+    # lease and its resolution still apply, never a cached one.
+    recompute(change_request)
     now = DateTime.utc_now()
     resolution = MergeLeases.applying_resolution(change_request)
     ended = MergeLeases.release_held(change_request, "merged", now)
@@ -1566,35 +1569,10 @@ defmodule GoodFlows.ChangeRequests do
     )
   end
 
-  # The newest run (by `started_at`, then `run_id`) of each required
-  # workflow on `commit` (the head, or a resolution's merged commit) whose
-  # `source.dirty` is not true. Served by
-  # `workflow_runs_required_workflow_index`.
-  defp required_workflows(_change_request, nil, _policy), do: %{}
-
-  defp required_workflows(change_request, commit, policy) do
-    names = policy.effective["evidence"]["required_workflows"]
-
-    found =
-      if names == [] do
-        %{}
-      else
-        Repo.all(
-          from r in Run,
-            where:
-              r.account_id == ^change_request.account_id and
-                r.project_id == ^change_request.project_id and
-                r.source_commit == ^commit and r.workflow in ^names and
-                (is_nil(r.source_dirty) or r.source_dirty == false),
-            distinct: r.workflow,
-            order_by: [desc: r.started_at, desc: r.run_id],
-            select: {r.workflow, %{outcome: r.outcome, run_id: type(r.run_id, :string)}}
-        )
-        |> Map.new()
-      end
-
-    Map.new(names, &{&1, Map.get(found, &1)})
-  end
+  # The assessment of each required workflow on `commit` (the head, or a
+  # resolution's merged commit), from `Evidence.select/3`.
+  defp required_workflows(change_request, commit, policy),
+    do: Evidence.select(change_request, commit, policy)
 
   @typedoc """
   The project event a stored run records for each change request it

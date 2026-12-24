@@ -560,7 +560,7 @@ The verdict `state` MUST be the highest-precedence outcome of all rules that fir
 - **THEN** the verdict stays `needs_review` until the other question is answered `choose`
 
 ### Requirement: Verdict reasons are stable
-Each reason MUST have a `rule` from a stable set, the `outcome` it contributes, a `subject`, and a human-readable `message`. The same inputs and policy version MUST produce the same reasons. Phase 1 rules are `git_facts_missing`, `claims_missing`, `required_workflow_missing`, `required_workflow_failed`, `one_way_door`, `proof_below_minimum`, `open_items`, `path_match`, `max_changed_files` and `max_changed_lines`; later phases add rules to this set.
+Each reason MUST have a `rule` from a stable set, the `outcome` it contributes, a `subject`, and a human-readable `message`. The same inputs and policy version MUST produce the same reasons. Phase 1 rules are `git_facts_missing`, `claims_missing`, `required_workflow_missing`, `required_workflow_failed`, `required_workflow_unqualified`, `one_way_door`, `proof_below_minimum`, `open_items`, `path_match`, `max_changed_files` and `max_changed_lines`; later phases add rules to this set.
 
 #### Scenario: Recomputing without changes
 - **WHEN** a verdict is recomputed with the same facts, claims, workflow runs and policy version
@@ -600,7 +600,9 @@ With no Git facts for its current head and `target_branch`, the verdict MUST be 
 - **THEN** the verdict is `pending` with a `claims_missing` reason
 
 ### Requirement: Required workflows gate the verdict
-For each name in the policy's `evidence.required_workflows`, the server SHALL look at stored workflow runs of the project with that `workflow`, `source.commit` equal to the head, and `source.dirty` not true. With no such run, or a newest run (by `started_at`, then `run_id`) that is `cancelled`, it MUST add `required_workflow_missing` (`pending`). A newest run that `failed` MUST add `required_workflow_failed` (`blocked`).
+For each name in the policy's `evidence.required_workflows`, the server SHALL judge one stored run of the project with that `workflow` and `source.commit` equal to the head, and store the judgement in the verdict's `inputs.workflow_evidence` as `state` (`qualified`, `failed`, `unqualified` or `missing`), the judged `run_id` (null when `missing` or when nothing orders the newest runs), a `detail` for `unqualified`, and `strict`. `inputs.required_workflows` MUST keep each name's judged `run_id`. A `failed` judgement MUST add `required_workflow_failed` (`blocked`, `[name]`), `missing` MUST add `required_workflow_missing` (`pending`, `[name]`), and `unqualified` MUST add `required_workflow_unqualified` (`pending`, `[name, detail]`). Arrival order and `run_id` MUST NOT decide which run is newest; newest runs that start in the same second and judge differently are `unqualified` with detail `ambiguous_order`.
+
+A workflow without an `evidence.required_jobs` entry follows the legacy rule: runs whose `source.dirty` is true and runs whose `execution.scope` is `selected`, `retry` or `diagnostic` are left out, the newest remaining run decides, `passed` qualifies, `failed` fails and `cancelled` or no run is `missing`.
 
 #### Scenario: Required workflow passed
 - **WHEN** `required_workflows` is `["ci"]` and the newest `ci` run on the head `passed`
@@ -611,16 +613,47 @@ For each name in the policy's `evidence.required_workflows`, the server SHALL lo
 - **THEN** the verdict has a `required_workflow_failed` reason with `subject` `["ci"]` and is at least `blocked`
 
 #### Scenario: Retry passed
-- **WHEN** `ci` failed on the head at 10:00 and passed on the head at 11:00
+- **WHEN** `ci` failed on the head at 10:00 and a full `ci` run passed on the head at 11:00
 - **THEN** no required-workflow reason is added
+
+#### Scenario: A partial retry never clears a full failure
+- **WHEN** a full `ci` run failed on the head at 10:00 and a `ci` run with `execution.scope` `retry` passed at 10:05
+- **THEN** the verdict has a `required_workflow_failed` reason for `ci` whose evidence names the 10:00 run
 
 #### Scenario: Dirty run
 - **WHEN** the only `ci` run on the head has `source.dirty` true
 - **THEN** the verdict has a `required_workflow_missing` reason for `ci`
 
+#### Scenario: Conflicting runs in one second
+- **WHEN** a `ci` run that passed and a `ci` run that failed both start at 10:00:00 on the head
+- **THEN** the verdict has a `required_workflow_unqualified` reason with `subject` `["ci", "ambiguous_order"]`
+
 #### Scenario: No required workflows
 - **WHEN** `required_workflows` is `[]`
 - **THEN** no required-workflow reason is added
+
+### Requirement: Strict job floors count only verified, complete full runs
+A workflow named in `evidence.required_jobs` SHALL be judged by the strict rule. Called runs, runs whose `execution.scope` is `selected`, `retry` or `diagnostic`, and runs whose producer the server's producer binding does not verify MUST be left out before ranking; a client field such as `ci`, a generic write key or any claim in the document MUST NOT count as verification. Within one verified CI lineage the higher attempt is newer; otherwise the later `started_at` is. The newest run is judged and an older pass MUST NOT be used instead: `failed` fails; a run without `execution` (`legacy_record`), a cancelled run (`cancelled`), `source.dirty` true (`dirty_checkout`) or absent (`unknown_cleanliness`), a `config_mode` other than `base_only` or `reject_overrides` (`config_mode_not_approved`), requirements not enforced (`enforcement_missing`) or not complete (`enforcement_incomplete`), a floor job missing from `requirements.required` (`floor_not_covered`) or `requirements.passed` (`policy_job_not_passed`), or a required call without proof (`child_proof_incomplete`) is `unqualified` with that detail; otherwise it qualifies. Runs that exist but are all unverified are `unqualified` with `untrusted_producer`. A required call is proven only by a stored child run of the same project whose `parent_run_id`, `caller_job`, `workflow`, `source.commit`, `execution.root_run_id` and scope pair with the call, that passed and met its own floor, and that holds a passed result with `executed` true, directly or through its own calls, within 8 levels and without revisiting a run. The default producer binding verifies no run, so on a server without a binding a strict workflow is never `qualified`.
+
+#### Scenario: A fresh trusted full pass qualifies
+- **WHEN** `required_jobs` is `{"backend": ["lint", "test"]}` and a verified producer stored a full, clean, `base_only`, enforced and complete `backend` run on the head whose requirements passed `lint` and `test`
+- **THEN** no required-workflow reason is added and the evidence for `backend` is `qualified` with that run
+
+#### Scenario: An unverified producer never qualifies
+- **WHEN** the same run was stored through a key the producer binding does not verify
+- **THEN** the verdict has `required_workflow_unqualified` with `subject` `["backend", "untrusted_producer"]`
+
+#### Scenario: A newer cancellation is not filtered away
+- **WHEN** a qualifying `backend` run passed at 10:00 and a verified full `backend` run was cancelled at 10:05
+- **THEN** the verdict has `required_workflow_unqualified` with `subject` `["backend", "cancelled"]`
+
+#### Scenario: A strengthened policy recomputes against the stored floor
+- **WHEN** a qualifying run required only `lint` and a new policy version requires `lint` and `test`
+- **THEN** the recomputed verdict has `required_workflow_unqualified` with `subject` `["backend", "floor_not_covered"]`
+
+#### Scenario: A missing child invents no proof
+- **WHEN** the floor requires call job `checks` and its child run is not stored
+- **THEN** the verdict has `required_workflow_unqualified` with detail `child_proof_incomplete`, and storing the child recomputes it to `qualified`
 
 ### Requirement: One-way doors follow the policy
 When the claims have `door` `one_way` and `claims.one_way_door` is `needs_review` or `blocked`, the verdict MUST get a `one_way_door` reason with that outcome and `subject` `[]`. With `ignore`, or with `door` `two_way`, no reason is added.

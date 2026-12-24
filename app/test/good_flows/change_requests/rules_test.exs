@@ -79,7 +79,7 @@ defmodule GoodFlows.ChangeRequests.RulesTest do
     verdict =
       evaluate(
         claims: claims_with(%{"door" => "one_way"}),
-        workflows: %{"ci" => %{outcome: "failed", run_id: "r1"}, "e2e" => nil},
+        workflows: %{"ci" => assessment("failed", "r1"), "e2e" => nil},
         policy: policy(%{"evidence" => %{"required_workflows" => ["e2e", "ci"]}})
       )
 
@@ -96,7 +96,7 @@ defmodule GoodFlows.ChangeRequests.RulesTest do
     blocked =
       evaluate(
         claims: claims_with(%{"door" => "one_way"}),
-        workflows: %{"ci" => %{outcome: "failed", run_id: "r1"}},
+        workflows: %{"ci" => assessment("failed", "r1")},
         policy: policy(%{"evidence" => %{"required_workflows" => ["ci"]}})
       )
 
@@ -104,16 +104,25 @@ defmodule GoodFlows.ChangeRequests.RulesTest do
     assert "one_way_door" in rules(blocked)
   end
 
-  test "required workflows: passed, cancelled, missing and none required" do
+  test "required workflows: qualified, unqualified, missing and none required" do
     required = policy(%{"evidence" => %{"required_workflows" => ["ci"]}})
 
-    assert evaluate(policy: required, workflows: %{"ci" => %{outcome: "passed", run_id: "r"}}).reasons ==
+    assert evaluate(policy: required, workflows: %{"ci" => assessment("qualified", "r")}).reasons ==
              []
 
     assert [%{"rule" => "required_workflow_missing"}] =
+             evaluate(policy: required, workflows: %{"ci" => assessment("missing", nil)}).reasons
+
+    assert [
+             %{
+               "rule" => "required_workflow_unqualified",
+               "outcome" => "pending",
+               "subject" => ["ci", "floor_not_covered"]
+             }
+           ] =
              evaluate(
                policy: required,
-               workflows: %{"ci" => %{outcome: "cancelled", run_id: "r"}}
+               workflows: %{"ci" => assessment("unqualified", "r", "floor_not_covered")}
              ).reasons
 
     assert [%{"rule" => "required_workflow_missing", "subject" => ["ci"]}] =
@@ -428,4 +437,7 @@ defmodule GoodFlows.ChangeRequests.RulesTest do
       assert verdict.inputs["dependencies"] == []
     end
   end
+
+  defp assessment(state, run_id, detail \\ nil),
+    do: %{"state" => state, "run_id" => run_id, "detail" => detail, "strict" => detail != nil}
 end
