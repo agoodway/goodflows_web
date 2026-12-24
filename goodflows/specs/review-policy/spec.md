@@ -337,3 +337,14 @@ Every policy version object SHALL carry `builtin_ignore_paths`, the globs the se
 
 ### Requirement: review.carry chooses how review answers carry
 `review.carry` MUST be `identical_diff` or `unchanged_items`; any other value, or a null, MUST return `422` on `policy.review.carry` and store nothing. `identical_diff` SHALL carry answers only as `change-request-review` "Answers carry to a head with an identical diff" and "Answers carry across commits that touch only goodflows docs and ignored paths" require; `unchanged_items` SHALL also carry them as "Answers carry to a new head when the item did not change" requires. `active_settings` SHALL contain `review.carry`, and the OpenAPI document and the dashboard's review policy page SHALL describe it.
+
+### Requirement: The review policy page shows required jobs and says when they are advisory
+The dashboard's review policy page SHALL list `evidence.required_jobs` with each workflow's job names, or `none` when the policy sets none. When the policy has required jobs and the server's producer binding does not offer strict authorization (`GoodFlows.WorkflowRuns.Producer.strict_available?/0` is false), the page MUST show a notice that strict job floors are advisory on this server and cannot authorize a merge.
+
+#### Scenario: Advisory floors
+- **WHEN** a member opens the review policy page of a project whose policy sets `evidence.required_jobs` `{"backend": ["test"]}` on a server without producer verification
+- **THEN** the page lists `backend` with `test` and shows the notice that strict job floors are advisory and cannot authorize a merge
+
+#### Scenario: No required jobs
+- **WHEN** the policy sets no `evidence.required_jobs`
+- **THEN** the page shows `none` for them and no advisory notice

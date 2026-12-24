@@ -52,6 +52,18 @@ defmodule GoodFlows.WorkflowRunFixtures do
     normalized
   end
 
+  @doc """
+  The web document `key` of shared enforcement case `id` (`E07`), from
+  `enforcement/cases/<id>.json` (`web.documents`).
+  """
+  @spec enforcement_document(String.t(), String.t()) :: map()
+  def enforcement_document(id, key) do
+    path = Path.expand("enforcement/cases/#{id}.json", __DIR__)
+    {:ok, decoded} = path |> File.read!() |> JsonDocument.decode()
+    {:ok, normalized} = JsonDocument.normalize(decoded)
+    Map.fetch!(normalized["web"]["documents"], key)
+  end
+
   @doc "The minimal valid document."
   @spec minimal() :: map()
   def minimal, do: document("minimal")

@@ -39,7 +39,7 @@ The run list SHALL show the project's runs by `started_at` descending, then `run
 - **THEN** the list shows all 51 and the Load more button is gone
 
 ### Requirement: The run list filters match the API
-The run list SHALL accept the filters `workflow`, `outcome`, `branch`, `commit`, `environment`, `event`, `ticket`, `thread_url` and `graph_sha256` with the meaning and validation of the workflow run list API, combined with AND, and MUST keep them in the URL query under those names. Each active filter SHALL be shown and removable on its own. An invalid filter value MUST NOT be applied and SHALL show an error naming that filter.
+The run list SHALL accept the filters `workflow`, `outcome`, `scope`, `branch`, `commit`, `environment`, `event`, `ticket`, `thread_url` and `graph_sha256` with the meaning and validation of the workflow run list API, combined with AND, and MUST keep them in the URL query under those names. Each active filter SHALL be shown and removable on its own. An invalid filter value MUST NOT be applied and SHALL show an error naming that filter.
 
 #### Scenario: Filter in the URL
 - **WHEN** a member opens the run list with `?workflow=ci&outcome=failed`
@@ -52,6 +52,14 @@ The run list SHALL accept the filters `workflow`, `outcome`, `branch`, `commit`,
 #### Scenario: Remove one filter
 - **WHEN** the list has filters `workflow=ci` and `branch=main` and the member removes the branch filter
 - **THEN** the URL is `?workflow=ci` and runs of `ci` from every branch are listed
+
+#### Scenario: Scope filter
+- **WHEN** a member picks Selected in the scope filter
+- **THEN** the URL is `?scope=selected` and only runs whose `execution.scope` is `selected` are listed
+
+#### Scenario: Legacy scope filter
+- **WHEN** a member picks Legacy in the scope filter
+- **THEN** the URL is `?scope=unreported` and only runs that reported no `execution` are listed
 
 ### Requirement: The run list offers the API query
 The run list SHALL show the `GET /api/v1/projects/:slug/workflow-runs` request with the current filters as a copyable URL.
@@ -70,6 +78,21 @@ Each row SHALL show the outcome, workflow, environment when present, branch when
 #### Scenario: Local run
 - **WHEN** a run has no `ci` and no `source`
 - **THEN** its row shows the trigger `local` and no branch or commit
+
+### Requirement: Run rows show scope and required jobs apart from the outcome
+Each run row SHALL show its scope (`Full`, `Selected`, `Retry` or `Diagnostic` from `execution.scope`, or `Legacy` for a run that reported none) and a short required-jobs indicator, both apart from the outcome badge and not styled as an outcome: `Floor met` (with `· N out of scope` when required jobs were left out of scope), `N unmet` with one count per unmet job or partition, `Not enforced` for a run whose requirements are not enforced, or `Not reported` for a run that sent no `requirements`.
+
+#### Scenario: Partition failure
+- **WHEN** a full run's partitions 2/3 and 3/3 of required job `test` did not pass
+- **THEN** its row shows `Failed`, `Full` and `2 unmet`
+
+#### Scenario: Selected run
+- **WHEN** a selected run passed `lint` and left required job `test` out of scope
+- **THEN** its row shows `Passed`, `Selected` and `Floor met · 1 out of scope`
+
+#### Scenario: Legacy run
+- **WHEN** a run was stored without `execution` or `requirements`
+- **THEN** its row shows `Legacy` and `Not reported`
 
 ### Requirement: Failed rows name their failed jobs
 A row of a run with outcome `failed` SHALL name the results whose status is `failed` or `timed_out`, in result order, at most 3, followed by `+N more` when there are more.
@@ -113,6 +136,44 @@ The detail page SHALL show the run's outcome, workflow, full `run_id`, start tim
 #### Scenario: Minimal run
 - **WHEN** a member opens a run stored with only the required keys
 - **THEN** the page shows its outcome, workflow, timing and host, and no source, CI or links rows
+
+### Requirement: The detail page shows how the run executed and whether it can count
+The detail page SHALL show an Execution section with the run's scope, its root run linked to that run's detail page when the run is a called run whose root is stored, its config mode and each config layer's state in words. It SHALL say how the run stands as merge evidence before any policy (`GoodFlows.ChangeRequests.Evidence.eligibility/1`): `Could count as merge evidence`, `Informational: <called | selected | retry | diagnostic> run`, `Counts as a failure where it is the newest run`, or `Cannot count:` followed by the plain reason. It SHALL say `Producer verified` or `Producer not verified` from the server's producer binding. A run that reported no `execution` MUST show `Not reported` for its scope and config mode and MUST NOT guess them.
+
+#### Scenario: Verified full run
+- **WHEN** a member opens a passed, clean, full `base_only` run whose requirements are met and complete, uploaded through a key the producer binding verifies
+- **THEN** the page shows `Full`, `base_only`, the layers, `Could count as merge evidence` and `Producer verified`
+
+#### Scenario: Unverified producer
+- **WHEN** the same run was uploaded through a key the binding does not verify
+- **THEN** the page shows `Cannot count: this server cannot verify who produced its runs` and `Producer not verified`
+
+#### Scenario: Selected run
+- **WHEN** a member opens a run whose scope is `selected`
+- **THEN** the page shows `Informational: selected run`
+
+#### Scenario: Called run
+- **WHEN** a member opens a called run whose root run is stored
+- **THEN** the Execution section links to the root run and shows `Informational: called run`
+
+#### Scenario: Legacy run
+- **WHEN** a member opens a run stored without `execution`
+- **THEN** the scope and config mode read `Not reported`
+
+### Requirement: The detail page lists required jobs
+The detail page SHALL have a Required jobs section listing each job of `requirements.required` in order as passed, out of scope with its reason in words, or unmet. Each unmet job or partition SHALL have its own row naming the job, its exact partition as `i/n` when it has one, its status and its reason in words; a reason that only repeats the status MAY be left out. The section SHALL say where the required jobs came from and, for an incomplete record, that not every required job was in scope. A record that is not enforced SHALL say `Not enforced`, and a run with no `requirements` SHALL say `Not reported`.
+
+#### Scenario: Unmet partitions
+- **WHEN** required job `test` failed in partition 2 of 3 and partition 3 was skipped by fail-fast
+- **THEN** the section lists `test 2/3 · failed` and `test 3/3 · skipped` with `Skipped after an earlier failure stopped the run`, each marked unmet, and no row for partition 1
+
+#### Scenario: Out of scope
+- **WHEN** a selected run left required job `test` out of scope with reason `not_selected`
+- **THEN** `test` is listed as out of scope with `Not selected for this run`
+
+#### Scenario: No requirements
+- **WHEN** a run was stored without `requirements`
+- **THEN** the section says `Not reported` and lists no jobs
 
 ### Requirement: The detail page lists every job
 The detail page SHALL list every result with its status, name, partition as `i/n` when present, duration, queued and blocked time and exit code, failed and timed-out results first by default, with a control to show result order. Each result SHALL reveal its `command`, `error` and per-step costs. A graph job with no result SHALL be listed as not run.

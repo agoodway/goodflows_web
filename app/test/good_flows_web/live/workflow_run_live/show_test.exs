@@ -395,4 +395,122 @@ defmodule GoodFlowsWeb.WorkflowRunLive.ShowTest do
       assert has_element?(view, ~s(#change-request-#{cr.number} a[href="#{path}"]), "Add login")
     end
   end
+
+  describe "execution and required jobs" do
+    defp trusted_key(ctx) do
+      {key, _token} =
+        api_key_fixture(ctx.account_user, %{
+          type: :private,
+          name: GoodFlows.TrustedProducer.name_for(ctx.project.id)
+        })
+
+      key
+    end
+
+    defp ingest!(ctx, document, key \\ nil) do
+      {:ok, ack} = WorkflowRuns.ingest(ctx.account, ctx.project, key, document)
+      ack.run_id
+    end
+
+    test "a full run from a verified producer could count as merge evidence", ctx do
+      id = ingest!(ctx, enforcement_document("E04", "run"), trusted_key(ctx))
+
+      {:ok, view, _html} = live(ctx.conn, run_path(ctx, id))
+
+      assert has_element?(view, "#run-outcome", "Passed")
+      assert has_element?(view, "#execution-scope[data-scope=full]", "Full")
+      refute has_element?(view, "#execution-root")
+      assert has_element?(view, "#execution-config-mode", "base_only")
+      assert has_element?(view, "#execution-layer-base", "Applied")
+      assert has_element?(view, "#execution-layer-repo", "Skipped by base only")
+      assert has_element?(view, "#execution-eligibility", "Could count as merge evidence")
+      assert has_element?(view, "#execution-producer", "Producer verified")
+      assert has_element?(view, "#requirements-summary", "Floor met")
+      assert has_element?(view, "#requirements-sources", "From config: lint")
+      assert has_element?(view, "#required-job-lint[data-state=passed]", "Passed")
+    end
+
+    test "the same run from an unverified producer cannot count", ctx do
+      id = ingest!(ctx, enforcement_document("E04", "run"))
+
+      {:ok, view, _html} = live(ctx.conn, run_path(ctx, id))
+
+      assert has_element?(
+               view,
+               "#execution-eligibility",
+               "Cannot count: this server cannot verify who produced its runs"
+             )
+
+      assert has_element?(view, "#execution-producer", "Producer not verified")
+    end
+
+    test "a selected run is informational and lists its out-of-scope job", ctx do
+      id = ingest!(ctx, enforcement_document("E13", "run"), trusted_key(ctx))
+
+      {:ok, view, _html} = live(ctx.conn, run_path(ctx, id))
+
+      assert has_element?(view, "#execution-scope", "Selected")
+      assert has_element?(view, "#execution-eligibility", "Informational: selected run")
+      assert has_element?(view, "#required-job-lint[data-state=passed]")
+
+      assert has_element?(
+               view,
+               "#required-job-test[data-state=out_of_scope]",
+               "Not selected for this run"
+             )
+
+      assert has_element?(view, "#requirements-sources", "Not every required job was in scope")
+    end
+
+    test "unmet partitions are listed one by one with status and reason", ctx do
+      id = ingest!(ctx, enforcement_document("E07", "run"))
+
+      {:ok, view, _html} = live(ctx.conn, run_path(ctx, id))
+
+      assert has_element?(view, "#requirements-summary", "2 unmet")
+      assert has_element?(view, "#required-job-test-2[data-state=unmet]", "test 2/3 · failed")
+      assert has_element?(view, "#required-job-test-3", "test 3/3 · skipped")
+      assert has_element?(view, "#required-job-test-3", "Skipped after an earlier failure")
+      refute has_element?(view, "#required-job-test-1")
+      assert has_element?(view, "#execution-eligibility", "Counts as a failure")
+    end
+
+    test "an unmet job without partitions names its status and reason", ctx do
+      id = ingest!(ctx, enforcement_document("E01", "run"))
+
+      {:ok, view, _html} = live(ctx.conn, run_path(ctx, id))
+
+      assert has_element?(view, "#requirements-summary", "1 unmet")
+      assert has_element?(view, "[data-state=unmet]", "Skipped by its condition")
+    end
+
+    test "a called run links its root run and is informational", ctx do
+      ingest!(ctx, enforcement_document("E16", "run"))
+      id = ingest!(ctx, enforcement_document("E16", "child"))
+
+      {:ok, view, _html} = live(ctx.conn, run_path(ctx, id))
+
+      assert has_element?(
+               view,
+               ~s(#execution-root-link[href="#{run_path(ctx, "e1600001-0000-4000-8000-000000000001")}"]),
+               "e1600001"
+             )
+
+      assert has_element?(view, "#execution-eligibility", "Informational: called run")
+    end
+
+    test "a legacy run says its execution and requirements were not reported", ctx do
+      id = store!(ctx, minimal())
+
+      {:ok, view, _html} = live(ctx.conn, run_path(ctx, id))
+
+      assert has_element?(view, "#execution-scope[data-scope=unreported]", "Not reported")
+      assert has_element?(view, "#execution-config-mode", "Not reported")
+      refute has_element?(view, "#execution-config-layers")
+      assert has_element?(view, "#requirements-not-reported", "Not reported")
+      refute has_element?(view, "#requirements-summary")
+      refute has_element?(view, "#required-jobs")
+      assert has_element?(view, "#execution-producer", "Producer not verified")
+    end
+  end
 end

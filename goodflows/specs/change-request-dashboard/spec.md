@@ -131,7 +131,7 @@ For a change request in state `draft` or `open`, the detail page SHALL show the 
 
 ### Requirement: The detail page shows evidence
 The detail page SHALL show:
-- each of the policy's required workflows, with `passed`, `failed` or `missing` at the head
+- each of the policy's required workflows, with `passed`, `failed`, `missing` or `unqualified` at the head from the verdict's `workflow_evidence`, and, when the verdict has `resolution_workflow_evidence`, the same for the merge resolution's commit on a separate `On the merge resolution` row
 - the intent and diff scenario sets the verdict graded, with version and approval
 - the verify run IDs the verdict counted
 - a claims summary: door, and the number of safe-because claims, questions and open risks
@@ -140,6 +140,21 @@ The detail page SHALL show:
 #### Scenario: Missing required workflow
 - **WHEN** the policy requires workflow `ci` and the verdict has a `required_workflow_missing` reason with subject `["ci"]`
 - **THEN** the evidence shows `ci` as `missing`
+
+### Requirement: Required workflow evidence says why a run does not count and links the judged run
+An `unqualified` required workflow MUST be shown with a neutral badge reading `Unqualified`, never as passed, with its `detail` in plain words. Every required workflow whose assessment names a `run_id` SHALL link to that run's detail page at `/dashboard/accounts/:account_slug/projects/:slug/runs/:run_id`, the run the gate was judged on. In the workflow runs panel, a required workflow that is `unqualified` with no judged run SHALL say no run can count and why instead of saying there is no clean run.
+
+#### Scenario: Cancelled strict run
+- **WHEN** the newest verified run of strict workflow `backend` on the head was cancelled
+- **THEN** the evidence shows `backend` as `Unqualified` with `The newest run was cancelled.` and a link to that run
+
+#### Scenario: No verified producer
+- **WHEN** strict workflow `backend` has runs on the head but none from a verified producer
+- **THEN** the evidence shows `backend` as `Unqualified` with `This server cannot verify who produced its runs.` and no run link, and the workflow runs panel says `No run that can count: this server cannot verify who produced its runs`
+
+#### Scenario: Merge resolution
+- **WHEN** the verdict has `resolution_workflow_evidence` in which `ci` qualified
+- **THEN** the evidence shows `ci` as `Passed` on a separate `On the merge resolution` row with a link to its judged run
 
 ### Requirement: The detail page shows merge status
 For an active change request, the merge status SHALL show the lease held on it (holding key name and expiry) or `No lease held`. For a merged change request it SHALL show the merged commit, target branch, merge time, the verdict state at merge, and `Merged without a lease` when the report says so. When `merged_without_mergeable_verdict` is true, the page MUST show a warning notice naming the verdict state at merge.
