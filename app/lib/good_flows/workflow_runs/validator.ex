@@ -31,17 +31,47 @@ defmodule GoodFlows.WorkflowRuns.Validator do
   `links.tickets` entries are printable ASCII other than `,` and unique
   ignoring ASCII case.
 
+  Enforcement (contract v1) adds three omit-only fields. `execution` has
+  exactly `scope`, `root_run_id`, `config_mode` and `config_layers`
+  (`base`, `repo`, `local`). `base` is `applied`; only `local` may be
+  `skipped_ci` or `skipped_sprite`; `base_only` allows only `absent` or
+  `skipped_base_only` for `repo` and `local`, and `skipped_base_only`
+  appears only under it; `reject_overrides` applies neither. `root_run_id`
+  is `run_id` without `parent_run_id` and differs from it with one. With
+  `execution`, every result has `executed`, and without it none does;
+  `executed` is false for a skipped or unstarted result and, on a
+  non-call result with `commands`, says whether a `command` entry ran.
+
+  `requirements` needs `execution`, and a `diagnostic` scope needs it.
+  `required` is the ordered union of the distinct `sources.config` then
+  `sources.cli`. A diagnostic record is not enforced, incomplete, has a
+  null `met` and empty `passed`, `out_of_scope` and `unmet`. An enforced
+  record has a nonempty `required` that `passed`, `out_of_scope` and the
+  unmet jobs split; `met` is whether `unmet` is empty and `complete`
+  whether the scope is `full`, which has nothing out of scope. An
+  out-of-scope job has no result. Every other required job has one
+  result or partitions `1..count` of one count; it is `passed` when every
+  instance passed and executed, and otherwise `unmet` holds exactly one
+  entry per such instance, with that instance's partition and status and
+  a reason that fits the status.
+
   `validate/1` takes a decoded document (`JsonDocument.decode/1`, or a
   plain map). It normalizes first, so duplicate keys, NUL characters and
   integers outside `±(2^53 - 1)` are fixed errors whose paths are cut back
   to contract keys. The structural pass then checks presence, types and
-  bounds. Outcome consistency runs only when every result status is valid.
+  bounds. Outcome consistency runs only when every result status is valid:
+  a failed or timed-out result makes the outcome `failed`, else a
+  cancelled result makes it `cancelled`, else `cancelled` is the signal
+  snapshot, else it is `failed` exactly when enforced requirements are
+  not met. The other cross-field rules run only on objects the structural
+  pass found well formed.
 
   Instance caps live here: names are at most 64 bytes, `source.branch` and
   `ci.run_id` at most 256, `ci.url` and each thread URL at most 2,048,
   tickets 1 to 64, `command`, `error` and graph command and condition text
   at most 1,024 bytes, `requested_jobs`, `commands` and `graph.jobs` 1 to
   1,024 entries, `links.threads` and `links.tickets` 1 to 32 entries,
+  each `requirements` list at most 1,024 entries,
   `depends_on` and `steps` at most 1,024 entries, and a partition count at
   most 64. Nesting deeper than
   `max_depth/0` (8) is rejected by the body plug's `JsonDocument.check_depth/2`
@@ -79,6 +109,12 @@ defmodule GoodFlows.WorkflowRuns.Validator do
   @ci_providers ~w(github_actions)
   @condition_kinds ~w(expression shell)
   @partition_strategies ~w(index)
+  @scopes ~w(diagnostic retry selected full)
+  @config_modes ~w(layered base_only reject_overrides)
+  @layer_states ~w(applied absent skipped_ci skipped_sprite skipped_base_only)
+  @out_of_scope_reasons ~w(not_selected)
+  @unmet_reasons ~w(failed timed_out cancelled skipped_condition skipped_dependency
+                    skipped_fail_fast no_command_executed call_no_evidence)
 
   @uuid ~r/\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z/
   @sha256 ~r/\A[0-9a-f]{64}\z/
@@ -102,8 +138,11 @@ defmodule GoodFlows.WorkflowRuns.Validator do
   the document's `ci` object. `link_tickets` holds `links.tickets`
   ASCII-lowercased and `link_threads` holds `links.threads` as sent; both
   are `[]` when absent. `failed_jobs` holds the `name` of each `failed` or
-  `timed_out` result, in result order with repeats; `parent_run_id` is the
-  calling run or `nil`.
+  `timed_out` result, in result order with repeats; `parent_run_id` and
+  `caller_job` are the calling run and job or `nil`. `execution_scope`,
+  `root_run_id` and `config_mode` come from `execution`, and
+  `requirements` is the `requirements` object as sent; each is `nil`
+  when absent.
   """
   @type columns :: %{
           run_id: String.t(),
@@ -123,7 +162,12 @@ defmodule GoodFlows.WorkflowRuns.Validator do
           link_tickets: [String.t()],
           link_threads: [String.t()],
           failed_jobs: [String.t()],
-          parent_run_id: String.t() | nil
+          parent_run_id: String.t() | nil,
+          caller_job: String.t() | nil,
+          execution_scope: String.t() | nil,
+          root_run_id: String.t() | nil,
+          config_mode: String.t() | nil,
+          requirements: map() | nil
         }
 
   @doc "Maximum object and array nesting of a workflow-run body."
@@ -169,6 +213,10 @@ defmodule GoodFlows.WorkflowRuns.Validator do
   @doc "Whether `value` is `passed`, `failed` or `cancelled`."
   @spec valid_outcome?(term()) :: boolean()
   def valid_outcome?(value), do: value in @outcomes
+
+  @doc "Whether `value` is an execution scope: `diagnostic`, `retry`, `selected` or `full`."
+  @spec valid_scope?(term()) :: boolean()
+  def valid_scope?(value), do: value in @scopes
 
   @doc "Whether `value` is 40 or 64 lowercase hex characters."
   @spec valid_commit?(term()) :: boolean()
@@ -247,7 +295,9 @@ defmodule GoodFlows.WorkflowRuns.Validator do
        "ci" => {:omit, ci_spec()},
        "links" => {:omit, links_spec()},
        "results" => {:list, result_spec()},
-       "graph" => {:omit, graph_spec()}
+       "graph" => {:omit, graph_spec()},
+       "execution" => {:omit, execution_spec()},
+       "requirements" => {:omit, requirements_spec()}
      }}
   end
 
@@ -352,9 +402,17 @@ defmodule GoodFlows.WorkflowRuns.Validator do
       link_tickets: document |> link_list("tickets") |> Enum.map(&String.downcase(&1, :ascii)),
       link_threads: link_list(document, "threads"),
       failed_jobs: for(result <- document["results"], failed_status?(result), do: result["name"]),
-      parent_run_id: Map.get(document, "parent_run_id")
+      parent_run_id: Map.get(document, "parent_run_id"),
+      caller_job: Map.get(document, "caller_job"),
+      execution_scope: execution_value(document, "scope"),
+      root_run_id: execution_value(document, "root_run_id"),
+      config_mode: execution_value(document, "config_mode"),
+      requirements: Map.get(document, "requirements")
     }
   end
+
+  defp execution_value(%{"execution" => execution}, key), do: execution[key]
+  defp execution_value(_document, _key), do: nil
 
   defp link_list(%{"links" => links}, key), do: Map.get(links, key, [])
   defp link_list(_document, _key), do: []
@@ -372,7 +430,10 @@ defmodule GoodFlows.WorkflowRuns.Validator do
   # set matches merging the full lists and then taking 50.
   defp cross_field_errors(document) do
     pair_errors(document) ++
-      outcome_errors(document) ++ graph_errors(document) ++ links_errors(document)
+      outcome_errors(document) ++
+      graph_errors(document) ++
+      links_errors(document) ++
+      execution_errors(document) ++ executed_errors(document) ++ requirements_errors(document)
   end
 
   defp merge_errors(structural, extra, spec) do
@@ -479,9 +540,11 @@ defmodule GoodFlows.WorkflowRuns.Validator do
   defp present?(nil), do: false
   defp present?(_value), do: true
 
-  defp outcome_errors(%{"outcome" => outcome, "results" => results})
+  defp outcome_errors(%{"outcome" => outcome, "results" => results} = document)
        when outcome in @outcomes and is_list(results) do
-    if Enum.all?(results, &valid_status?/1), do: outcome_consistency(outcome, results), else: []
+    if Enum.all?(results, &valid_status?/1),
+      do: outcome_consistency(outcome, results, requirement_verdict(document)),
+      else: []
   end
 
   defp outcome_errors(_document), do: []
@@ -489,19 +552,304 @@ defmodule GoodFlows.WorkflowRuns.Validator do
   defp valid_status?(%{"status" => status}) when status in @statuses, do: true
   defp valid_status?(_result), do: false
 
-  defp outcome_consistency(outcome, results) do
-    failed = Enum.any?(results, &failed_status?/1)
-    cancelled = Enum.any?(results, &(&1["status"] == "cancelled"))
+  # A failure decides first, then a cancellation. A cancelled outcome with
+  # neither is the signal snapshot. Otherwise the outcome is `failed`
+  # exactly when enforced requirements are not met; unreadable
+  # requirements leave that last case unchecked.
+  defp outcome_consistency(outcome, results, verdict) do
+    expected =
+      cond do
+        Enum.any?(results, &failed_status?/1) -> "failed"
+        Enum.any?(results, &(&1["status"] == "cancelled")) -> "cancelled"
+        outcome == "cancelled" -> outcome
+        verdict == :unknown -> outcome
+        true -> verdict
+      end
+
+    if outcome == expected, do: [], else: [{["outcome"], "is invalid"}]
+  end
+
+  defp requirement_verdict(document) do
+    case Map.fetch(document, "requirements") do
+      :error ->
+        "passed"
+
+      {:ok, requirements} ->
+        cond do
+          not valid_shape?(requirements, requirements_spec()) -> :unknown
+          requirements["enforced"] and requirements["met"] == false -> "failed"
+          true -> "passed"
+        end
+    end
+  end
+
+  defp valid_shape?(value, spec), do: Shape.check(value, spec, []) == []
+
+  defp failed_status?(%{"status" => status}), do: status in ["failed", "timed_out"]
+
+  # Layer and root rules run once `execution` itself is well formed.
+  defp execution_errors(%{"execution" => execution} = document) do
+    if valid_shape?(execution, execution_spec()),
+      do: layer_errors(execution) ++ root_errors(execution, document),
+      else: []
+  end
+
+  defp execution_errors(_document), do: []
+
+  defp layer_errors(%{"config_mode" => mode, "config_layers" => layers}) do
+    for layer <- ~w(base repo local),
+        not layer_allowed?(layer, layers[layer], mode),
+        do: {["execution", "config_layers", layer], "is invalid"}
+  end
+
+  defp layer_allowed?("base", state, _mode), do: state == "applied"
+
+  defp layer_allowed?(layer, state, mode) do
+    in_mode =
+      case mode do
+        "base_only" -> state in ~w(absent skipped_base_only)
+        "reject_overrides" -> state not in ~w(applied skipped_base_only)
+        "layered" -> state != "skipped_base_only"
+      end
+
+    in_mode and (layer == "local" or state not in ~w(skipped_ci skipped_sprite))
+  end
+
+  # A root run is its own root; a called run names a different root.
+  defp root_errors(%{"root_run_id" => root}, %{"run_id" => run_id} = document) do
+    parent = Map.get(document, "parent_run_id")
 
     cond do
-      outcome == "failed" and not failed -> [{["outcome"], "is invalid"}]
-      outcome != "failed" and failed -> [{["outcome"], "is invalid"}]
-      outcome == "passed" and cancelled -> [{["outcome"], "is invalid"}]
+      not canonical_uuid?(run_id) -> []
+      is_nil(parent) and root != run_id -> [{["execution", "root_run_id"], "is invalid"}]
+      not is_nil(parent) and root == run_id -> [{["execution", "root_run_id"], "is invalid"}]
       true -> []
     end
   end
 
-  defp failed_status?(%{"status" => status}), do: status in ["failed", "timed_out"]
+  defp root_errors(_execution, _document), do: []
+
+  # `executed` is required on every result of a record with `execution`
+  # and absent from every result of one without. Each well-formed result
+  # is checked on its own.
+  defp executed_errors(%{"results" => results} = document) when is_list(results) do
+    enforced = Map.has_key?(document, "execution")
+
+    for {result, i} <- Enum.with_index(results),
+        is_map(result),
+        valid_shape?(result, result_spec()),
+        not executed_valid?(result, enforced),
+        do: {["results", i, "executed"], executed_message(result, enforced)}
+  end
+
+  defp executed_errors(_document), do: []
+
+  defp executed_message(result, true) when not is_map_key(result, "executed"), do: "is required"
+  defp executed_message(_result, _enforced), do: "is invalid"
+
+  defp executed_valid?(result, enforced) do
+    case Map.fetch(result, "executed") do
+      :error -> not enforced
+      {:ok, _executed} when not enforced -> false
+      {:ok, executed} -> executed_consistent?(result, executed)
+    end
+  end
+
+  defp executed_consistent?(result, executed) do
+    cond do
+      executed and (result["status"] == "skipped" or not result["started"]) -> false
+      Map.has_key?(result, "workflow") or not Map.has_key?(result, "commands") -> true
+      true -> executed == Enum.any?(result["commands"], &(&1["kind"] == "command"))
+    end
+  end
+
+  # `requirements` needs `execution`, and a diagnostic run must send it.
+  # The set rules read `execution`, `requirements` and every result, so
+  # they run only when all three are well formed.
+  defp requirements_errors(document) do
+    case {Map.fetch(document, "execution"), Map.fetch(document, "requirements")} do
+      {:error, {:ok, _requirements}} ->
+        [{["requirements"], "is invalid"}]
+
+      {{:ok, %{"scope" => "diagnostic"} = execution}, :error} ->
+        if valid_shape?(execution, execution_spec()),
+          do: [{["requirements"], "is required"}],
+          else: []
+
+      {{:ok, execution}, {:ok, requirements}} ->
+        if valid_shape?(execution, execution_spec()) and
+             valid_shape?(requirements, requirements_spec()) and
+             results_valid?(document),
+           do: requirement_set_errors(execution["scope"], requirements, document["results"]),
+           else: []
+
+      _other ->
+        []
+    end
+  end
+
+  defp results_valid?(%{"results" => results}) when is_list(results),
+    do: Enum.all?(results, &valid_shape?(&1, result_spec()))
+
+  defp results_valid?(_document), do: false
+
+  defp requirement_set_errors(scope, requirements, results) do
+    {coverage_ok, unmet_errors} =
+      if requirements["enforced"],
+        do: coverage(requirements, results),
+        else: {true, []}
+
+    set_ok =
+      sources_ok?(requirements) and requirements["enforced"] == (scope != "diagnostic") and
+        flags_ok?(scope, requirements) and coverage_ok
+
+    if set_ok, do: unmet_errors, else: [{["requirements"], "is invalid"} | unmet_errors]
+  end
+
+  defp sources_ok?(%{"sources" => %{"config" => config, "cli" => cli}, "required" => required}),
+    do: distinct?(config) and distinct?(cli) and required == Enum.uniq(config ++ cli)
+
+  defp flags_ok?("diagnostic", requirements) do
+    requirements["complete"] == false and is_nil(requirements["met"]) and
+      requirements["passed"] == [] and requirements["out_of_scope"] == [] and
+      requirements["unmet"] == []
+  end
+
+  defp flags_ok?(scope, %{"met" => met, "unmet" => unmet} = requirements) do
+    requirements["required"] != [] and is_boolean(met) and met == (unmet == []) and
+      requirements["complete"] == (scope == "full") and
+      (scope != "full" or requirements["out_of_scope"] == [])
+  end
+
+  defp distinct?(list), do: length(Enum.uniq(list)) == length(list)
+
+  # Returns whether the sets cover `required` as the results show, and
+  # the errors of single unmet entries. `passed`, `out_of_scope` and the
+  # unmet jobs split `required`; an out-of-scope job has no result, and
+  # every other required job has a continuous set of instances.
+  defp coverage(requirements, results) do
+    passed = requirements["passed"]
+    out_of_scope = Enum.map(requirements["out_of_scope"], & &1["job"])
+    unmet_jobs = requirements["unmet"] |> Enum.map(& &1["job"]) |> Enum.uniq()
+    by_name = Enum.group_by(results, & &1["name"])
+    in_scope = Enum.reject(requirements["required"], &(&1 in out_of_scope))
+
+    instances =
+      for name <- in_scope, continuous?(by_name[name]), into: %{}, do: {name, by_name[name]}
+
+    {matched, unmet_errors, extra} = match_unmet(requirements["unmet"], instances)
+
+    ok =
+      split_ok?(requirements["required"], passed, out_of_scope, unmet_jobs) and
+        evidence_ok?(by_name, out_of_scope, passed ++ unmet_jobs) and
+        map_size(instances) == length(in_scope) and not extra and
+        verdicts_ok?(instances, passed, matched)
+
+    {ok, unmet_errors}
+  end
+
+  defp split_ok?(required, passed, out_of_scope, unmet_jobs) do
+    distinct?(passed) and distinct?(out_of_scope) and
+      partition_of?(MapSet.new(required), [passed, out_of_scope, unmet_jobs])
+  end
+
+  defp evidence_ok?(by_name, out_of_scope, in_scope_jobs) do
+    not Enum.any?(out_of_scope, &Map.has_key?(by_name, &1)) and
+      Enum.all?(in_scope_jobs, &Map.has_key?(by_name, &1))
+  end
+
+  # `passed` names the jobs whose instances all passed and executed, and
+  # every other instance matched one unmet entry.
+  defp verdicts_ok?(instances, passed, matched) do
+    passing =
+      for {name, list} <- instances, Enum.all?(list, &passing?/1), into: MapSet.new(), do: name
+
+    failing = for {_name, list} <- instances, instance <- list, not passing?(instance), do: 1
+
+    MapSet.new(passed) == passing and MapSet.size(matched) == length(failing)
+  end
+
+  defp partition_of?(required, sets) do
+    sets = Enum.map(sets, &MapSet.new/1)
+    union = Enum.reduce(sets, MapSet.new(), &MapSet.union/2)
+
+    MapSet.equal?(union, required) and
+      Enum.sum(Enum.map(sets, &MapSet.size/1)) == MapSet.size(union)
+  end
+
+  defp passing?(result), do: result["status"] == "passed" and result["executed"] == true
+
+  # One unpartitioned instance, or partitions 1..count of one count.
+  defp continuous?([%{"partition" => %{"count" => count}} | _rest] = list) do
+    length(list) == count and
+      Enum.all?(list, &match?(%{"partition" => %{"count" => ^count}}, &1)) and
+      list |> Enum.map(& &1["partition"]["index"]) |> Enum.sort() == Enum.to_list(1..count)
+  end
+
+  defp continuous?([result]), do: not Map.has_key?(result, "partition")
+  defp continuous?(_list), do: false
+
+  # Each unmet entry must name one failing instance of an in-scope job,
+  # once. An entry for a passing instance, or a repeat, is `extra`.
+  defp match_unmet(unmet, instances) do
+    unmet
+    |> Enum.with_index()
+    |> Enum.reduce({MapSet.new(), [], false}, fn {entry, i}, {matched, errors, extra} ->
+      case instances |> Map.get(entry["job"]) |> find_instance(entry, i) do
+        :skip ->
+          {matched, errors, extra}
+
+        {:error, error} ->
+          {matched, [error | errors], extra}
+
+        {:ok, key, instance} ->
+          repeat = passing?(instance) or MapSet.member?(matched, key)
+
+          {MapSet.put(matched, key), Enum.reverse(entry_errors(entry, instance, i)) ++ errors,
+           extra or repeat}
+      end
+    end)
+    |> then(fn {matched, errors, extra} -> {matched, Enum.reverse(errors), extra} end)
+  end
+
+  defp find_instance(nil, _entry, _i), do: :skip
+
+  defp find_instance([%{"partition" => %{"count" => count}} | _rest] = list, entry, i) do
+    case entry do
+      %{"partition" => %{"index" => index, "count" => ^count}} ->
+        instance = Enum.find(list, &(&1["partition"]["index"] == index))
+        {:ok, {entry["job"], index}, instance}
+
+      %{"partition" => _partition} ->
+        {:error, {["requirements", "unmet", i, "partition"], "is invalid"}}
+
+      _unpartitioned ->
+        {:error, {["requirements", "unmet", i], "is invalid"}}
+    end
+  end
+
+  defp find_instance([instance], entry, i) do
+    if Map.has_key?(entry, "partition"),
+      do: {:error, {["requirements", "unmet", i, "partition"], "is invalid"}},
+      else: {:ok, {entry["job"], nil}, instance}
+  end
+
+  defp entry_errors(%{"status" => status, "reason" => reason}, instance, i) do
+    cond do
+      status != instance["status"] -> [{["requirements", "unmet", i, "status"], "is invalid"}]
+      reason in unmet_reasons(instance) -> []
+      true -> [{["requirements", "unmet", i, "reason"], "is invalid"}]
+    end
+  end
+
+  defp unmet_reasons(%{"status" => "skipped"}),
+    do: ~w(skipped_condition skipped_dependency skipped_fail_fast)
+
+  defp unmet_reasons(%{"status" => "passed"} = result) do
+    if Map.has_key?(result, "workflow"), do: ["call_no_evidence"], else: ["no_command_executed"]
+  end
+
+  defp unmet_reasons(%{"status" => status}), do: [status]
 
   # Graph consistency runs once `graph.jobs` is a list within bounds whose
   # jobs all have a string `name` and a list of string `depends_on`. A
@@ -759,7 +1107,54 @@ defmodule GoodFlows.WorkflowRuns.Validator do
        "started" => :boolean,
        "blocked_ms" => nonneg(),
        "queued_ms" => nonneg(),
+       "executed" => {:omit, :boolean},
        "commands" => {:omit, {:list, command_spec(), min: 1, max: @max_list_entries}}
+     }}
+  end
+
+  defp execution_spec do
+    {:object,
+     %{
+       "scope" => {:enum, @scopes},
+       "root_run_id" => uuid(),
+       "config_mode" => {:enum, @config_modes},
+       "config_layers" =>
+         {:object,
+          %{
+            "base" => {:enum, @layer_states},
+            "repo" => {:enum, @layer_states},
+            "local" => {:enum, @layer_states}
+          }}
+     }}
+  end
+
+  defp requirements_spec do
+    names = {:list, name(), max: @max_list_entries}
+
+    {:object,
+     %{
+       "enforced" => :boolean,
+       "complete" => :boolean,
+       "met" => {:nullable, :boolean},
+       "sources" => {:object, %{"config" => names, "cli" => names}},
+       "required" => names,
+       "passed" => names,
+       "out_of_scope" => {:list, out_of_scope_spec(), max: @max_list_entries},
+       "unmet" => {:list, unmet_spec(), max: @max_list_entries}
+     }}
+  end
+
+  defp out_of_scope_spec do
+    {:object, %{"job" => name(), "reason" => {:enum, @out_of_scope_reasons}}}
+  end
+
+  defp unmet_spec do
+    {:object,
+     %{
+       "job" => name(),
+       "partition" => {:omit, {:fun, &partition_errors/2, :partition}},
+       "status" => {:enum, @statuses},
+       "reason" => {:enum, @unmet_reasons}
      }}
   end
 
