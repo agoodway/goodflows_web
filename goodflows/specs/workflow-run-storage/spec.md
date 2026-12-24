@@ -204,14 +204,14 @@ A result MAY contain `workflow` (the call target; the name rule; omit-only) and 
 - **THEN** the API responds `422` with an error on `results[<index>].commands`
 
 ### Requirement: Outcome agrees with result statuses
-A document MUST be rejected with `422` on `outcome` when `outcome` is `failed` and no result is `failed` or `timed_out`, or when `outcome` is not `failed` and some result is `failed` or `timed_out`, or when `outcome` is `passed` and some result is `cancelled`. A `cancelled` outcome with no cancelled result MUST be accepted, because a signal can cancel a run after its last job finishes.
+When every result `status` is valid, the expected outcome MUST be decided in this order: `failed` when some result is `failed` or `timed_out`; else `cancelled` when some result is `cancelled`; else the sent `outcome` when it is `cancelled`, because a signal can cancel a run after its last job finishes; else `failed` exactly when `requirements` is enforced and `met` is false, and `passed` otherwise. A document whose `outcome` differs from the expected outcome MUST be rejected with `422` on `outcome`. When `requirements` is present but malformed, the last step MUST NOT be checked.
 
 #### Scenario: Passed run with a failure
 - **WHEN** a document has `outcome` `passed` and one result `failed`
 - **THEN** the API responds `422` with an error on `outcome`
 
 #### Scenario: Failed with no failure
-- **WHEN** a document has `outcome` `failed` and every result `passed`
+- **WHEN** a document without `requirements` has `outcome` `failed` and every result `passed`
 - **THEN** the API responds `422` with an error on `outcome`
 
 #### Scenario: Passed run with a cancellation
@@ -221,6 +221,83 @@ A document MUST be rejected with `422` on `outcome` when `outcome` is `failed` a
 #### Scenario: Signal after the last job
 - **WHEN** a document has `outcome` `cancelled` and every result `passed`
 - **THEN** the API responds `201`
+
+#### Scenario: Unmet requirement without a failed result
+- **WHEN** an enforced document has `met` false because a required job was skipped by its condition, no result `failed`, `timed_out` or `cancelled`, and `outcome` `failed`
+- **THEN** the API responds `201`
+
+#### Scenario: Unmet requirement reported as passed
+- **WHEN** the same document has `outcome` `passed`
+- **THEN** the API responds `422` with an error on `outcome`
+
+#### Scenario: Failure outranks met requirements
+- **WHEN** an enforced document has `met` true, an optional result `failed`, and `outcome` `passed`
+- **THEN** the API responds `422` with an error on `outcome`
+
+### Requirement: Execution records the scope and configuration layers
+A document MAY carry an omit-only `execution` object with exactly `scope` (`full`, `selected`, `retry` or `diagnostic`), `root_run_id` (a lowercase canonical UUID), `config_mode` (`layered`, `base_only` or `reject_overrides`) and `config_layers` with exactly `base`, `repo` and `local`. `config_layers.base` MUST be `applied`. Only `local` MAY be `skipped_ci` or `skipped_sprite`. Under `base_only`, `repo` and `local` MUST be `absent` or `skipped_base_only`, and `skipped_base_only` MUST NOT appear under another mode; `reject_overrides` MUST apply neither `repo` nor `local`. `root_run_id` MUST equal `run_id` on a document without `parent_run_id` and MUST differ from it on one with `parent_run_id`. A broken rule MUST be `422` on the offending path.
+
+#### Scenario: Full run with base-only layers
+- **WHEN** a document has `execution` `{"scope": "full", "root_run_id": <its run_id>, "config_mode": "base_only", "config_layers": {"base": "applied", "repo": "skipped_base_only", "local": "skipped_base_only"}}` and every result has `executed`
+- **THEN** the API responds `201`
+
+#### Scenario: Base layer not applied
+- **WHEN** `execution.config_layers.base` is `absent`
+- **THEN** the API responds `422` with an error on `execution.config_layers.base`
+
+#### Scenario: Repo layer skipped in CI
+- **WHEN** `execution.config_layers.repo` is `skipped_ci`
+- **THEN** the API responds `422` with an error on `execution.config_layers.repo`
+
+#### Scenario: Root run id of a root run
+- **WHEN** a document without `parent_run_id` has an `execution.root_run_id` other than its `run_id`
+- **THEN** the API responds `422` with an error on `execution.root_run_id`
+
+#### Scenario: Unknown scope
+- **WHEN** `execution.scope` is `partial`
+- **THEN** the API responds `422` with an error on `execution.scope`
+
+### Requirement: Results say whether they executed
+With `execution`, every result MUST have a boolean `executed`; without `execution`, no result MAY have it. `executed` MUST be false for a `skipped` result and for a result that did not start, and on a result without `workflow` that has `commands`, it MUST equal whether some `commands` entry has `kind` `command`. A broken rule MUST be `422` on `results[<index>].executed`.
+
+#### Scenario: Missing executed
+- **WHEN** a document has `execution` and a result without `executed`
+- **THEN** the API responds `422` with `is required` on `results[<index>].executed`
+
+#### Scenario: Executed without execution
+- **WHEN** a document without `execution` has a result with `executed`
+- **THEN** the API responds `422` with an error on `results[<index>].executed`
+
+#### Scenario: Skipped result that executed
+- **WHEN** a `skipped` result has `executed` true
+- **THEN** the API responds `422` with an error on `results[<index>].executed`
+
+#### Scenario: Condition-only commands
+- **WHEN** a passed result's `commands` hold only `condition` entries and it has `executed` true
+- **THEN** the API responds `422` with an error on `results[<index>].executed`
+
+### Requirement: Requirements record the required-job set
+A document MAY carry an omit-only `requirements` object with exactly `enforced`, `complete`, `met` (boolean or null), `sources` (`config` and `cli` name lists), `required`, `passed`, `out_of_scope` (entries of `job` and `reason` `not_selected`) and `unmet` (entries of `job`, an optional `partition`, `status` and a `reason` code). Each list MUST hold at most 1,024 entries. `requirements` without `execution` MUST be `422` on `requirements`, and a `diagnostic` scope without `requirements` MUST be `422` with `is required` on `requirements`. `required` MUST be the ordered union of the distinct `sources.config` then `sources.cli`. A diagnostic record MUST NOT be enforced or complete and MUST have `met` null and empty `passed`, `out_of_scope` and `unmet`. Any other scope MUST be enforced with a nonempty `required` that `passed`, `out_of_scope` and the `unmet` jobs split exactly; `met` MUST be whether `unmet` is empty and `complete` whether the scope is `full`, which has nothing out of scope. An out-of-scope job MUST have no result. Every other required job MUST have one result or partitions `1..count` of one count; it is in `passed` exactly when every instance passed and executed, and otherwise `unmet` MUST hold one entry per such instance with that instance's partition and status and a reason that fits the status. A broken set rule MUST be `422` on `requirements`, and a wrong unmet entry on `requirements.unmet[<index>]` or its `partition`, `status` or `reason`. `requirements` MUST NOT carry free text.
+
+#### Scenario: Requirements without execution
+- **WHEN** a document has `requirements` and no `execution`
+- **THEN** the API responds `422` with an error on `requirements`
+
+#### Scenario: Diagnostic run without requirements
+- **WHEN** a document has `execution.scope` `diagnostic` and no `requirements`
+- **THEN** the API responds `422` with `is required` on `requirements`
+
+#### Scenario: Required is not the union of its sources
+- **WHEN** `sources.config` is `["lint"]`, `sources.cli` is `["test"]` and `required` is `["test", "lint"]`
+- **THEN** the API responds `422` with an error on `requirements`
+
+#### Scenario: Selected run with a job out of scope
+- **WHEN** a `selected` run requires `lint` and `test`, runs and passes only `lint`, and reports `test` in `out_of_scope` with `complete` false and `met` true
+- **THEN** the API responds `201`
+
+#### Scenario: Unmet partition with the wrong reason
+- **WHEN** partition 2 of a required job `failed` and its `unmet` entry has `reason` `skipped_condition`
+- **THEN** the API responds `422` with an error on `requirements.unmet[<index>].reason`
 
 ### Requirement: Malformed or oversized uploads store nothing
 Bodies over a server-configured limit (default 4 MiB) MUST return `413`, without reading the body when the declared length is over the limit. A non-JSON Content-Type or any Content-Encoding other than `identity` MUST return `415`. Malformed JSON MUST return `400`. Duplicate keys, U+0000 in a string, nesting deeper than 8 levels, non-integer numbers, and integers above 2^53-1 MUST return `422`. A body not fully read within the server's read deadline MUST return `408`.
@@ -372,8 +449,38 @@ Each summary SHALL include `id`, `run_id`, `workflow`, `environment` (null when 
 - **WHEN** a stored document has `source.branch` `main` and `ci` `{"provider": "github_actions", "event": "push"}`
 - **THEN** its summary `source` has `branch` `main` and its `ci` is that object
 
+### Requirement: Run summaries carry the enforcement fields
+Each summary SHALL also include `scope` (`execution.scope`), `config_mode` (`execution.config_mode`), `root_run_id` (`execution.root_run_id`) and `requirements` (the document's `requirements` as stored), each null when the document did not report it. Every existing summary field MUST keep its name and shape. Public keys MUST see `requirements` as stored, because it holds only job names, partitions, statuses and reason codes.
+
+#### Scenario: Full run summary
+- **WHEN** a stored run reported `execution` with `scope` `full` and `config_mode` `base_only`, and an enforced `requirements`
+- **THEN** its summary has `scope` `full`, `config_mode` `base_only`, `root_run_id` equal to its `run_id`, and `requirements` equal to the stored object
+
+#### Scenario: Legacy run summary
+- **WHEN** a stored run reported neither `execution` nor `requirements`
+- **THEN** its summary has `scope`, `config_mode`, `root_run_id` and `requirements` null and every other field as before
+
+### Requirement: Run summaries say how the run stands as evidence
+Each summary SHALL include `eligibility` with `state` and `detail`, judged without any policy: `informational` with `detail` `child` for a called run, or with the scope for a known `selected`, `retry` or `diagnostic` run; `failed` with `detail` null for a failed root; `ineligible` with an unqualified detail (`untrusted_producer` first) for a root the strict evidence rule would not count; and `eligible` with `detail` null otherwise. While the server's producer binding offers no strict authorization, no root MUST be `eligible`.
+
+#### Scenario: Retry run
+- **WHEN** a stored run has `execution.scope` `retry`
+- **THEN** its summary `eligibility` is `{"state": "informational", "detail": "retry"}`
+
+#### Scenario: Called run
+- **WHEN** a stored run has a `parent_run_id`
+- **THEN** its summary `eligibility` is `{"state": "informational", "detail": "child"}`
+
+#### Scenario: Failed full run
+- **WHEN** a stored root run with `scope` `full` has `outcome` `failed`
+- **THEN** its summary `eligibility` is `{"state": "failed", "detail": null}`
+
+#### Scenario: Unverified producer
+- **WHEN** a passing root run, or a legacy run, was stored by a producer the server cannot verify
+- **THEN** its summary `eligibility` is `{"state": "ineligible", "detail": "untrusted_producer"}`
+
 ### Requirement: The list can be filtered
-The list SHALL accept the exact-match filters `workflow`, `environment`, `outcome`, `commit` (`source.commit`), `branch` (`source.branch`), `event` (`ci.event`), and `graph_sha256`, and the link filters `ticket` and `thread_url`, combined with AND. A run without `source.branch` never matches `branch`, and a run without `ci.event` never matches `event`. A filter value, `limit`, or `cursor` that breaks its rule MUST return `422` on that parameter. Unknown query parameters SHALL be ignored.
+The list SHALL accept the exact-match filters `workflow`, `environment`, `outcome`, `commit` (`source.commit`), `branch` (`source.branch`), `event` (`ci.event`), and `graph_sha256`, the link filters `ticket` and `thread_url`, and `scope` (`full`, `selected`, `retry` or `diagnostic` matching `execution.scope`, or `unreported` matching runs that reported no `execution`), combined with AND. A run without `source.branch` never matches `branch`, and a run without `ci.event` never matches `event`. A filter value, `limit`, or `cursor` that breaks its rule MUST return `422` on that parameter. Unknown query parameters SHALL be ignored.
 
 #### Scenario: Same graph across commits
 - **WHEN** a client lists with `workflow=ci&graph_sha256=<hex>`
@@ -407,12 +514,28 @@ The list SHALL accept the exact-match filters `workflow`, `environment`, `outcom
 - **WHEN** a client lists with a `branch` of 257 bytes, an empty `branch`, or a `branch` containing a newline
 - **THEN** the API responds `422` with an error on `branch`
 
+#### Scenario: Scope filter
+- **WHEN** a client lists with `scope=retry`
+- **THEN** only runs whose `execution.scope` is `retry` are returned
+
+#### Scenario: Unreported scope
+- **WHEN** a client lists with `scope=unreported`
+- **THEN** only runs stored without `execution` are returned
+
+#### Scenario: Invalid scope filter
+- **WHEN** a client lists with `scope=partial` or an empty `scope`
+- **THEN** the API responds `422` with an error on `scope` that does not echo the value
+
 ### Requirement: Show one workflow run
 `GET /api/v1/projects/:project/workflow-runs/:run_id` SHALL accept any valid key and return `data` with `id`, `run_id`, `inserted_at`, and `document`. For a private key, `document` MUST equal the upload as a JSON value (key order not preserved). A public key MUST follow "Public keys do not see command text or errors". A missing run, a run under another project or account, or a `run_id` that is not a lowercase canonical UUID MUST return `404` and MUST NOT be looked up after downcasing.
 
 #### Scenario: Round trip
 - **WHEN** a client with an `sk_` key shows a stored run
 - **THEN** `data.document` equals the uploaded document as a JSON value
+
+#### Scenario: Enforcement fields for a public key
+- **WHEN** a client with a `pk_` key shows a run stored with `execution`, `requirements` and `executed` on every result
+- **THEN** `execution`, `requirements` and each `executed` are as stored, and each result's `command` and `error` are null
 
 #### Scenario: Run in another project
 - **WHEN** a run is stored under project `a` and a client shows its `run_id` under project `b`

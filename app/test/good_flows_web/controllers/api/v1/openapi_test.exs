@@ -688,6 +688,71 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
       end
     end
 
+    test "documents the enforcement fields, the scope filter and verdict evidence", %{doc: doc} do
+      schemas = doc["components"]["schemas"]
+      list = doc["paths"]["/api/v1/projects/{project}/workflow-runs"]["get"]
+      query = Map.new(list["parameters"], &{&1["name"], &1})
+
+      assert query["scope"]["schema"]["enum"] ==
+               ~w(full selected retry diagnostic unreported)
+
+      summary = schemas["WorkflowRunSummary"]
+
+      for key <- ~w(scope config_mode root_run_id requirements eligibility) do
+        assert key in summary["required"], key
+      end
+
+      for key <- ~w(scope config_mode root_run_id requirements) do
+        assert summary["properties"][key]["nullable"], key
+      end
+
+      assert summary["properties"]["eligibility"]["properties"]["state"]["enum"] ==
+               ~w(eligible failed informational ineligible)
+
+      request = schemas["WorkflowRunRequest"]
+      refute "execution" in request["required"]
+      refute "requirements" in request["required"]
+      assert request["properties"]["execution"]["description"] =~ "root_run_id"
+      assert request["properties"]["requirements"]["description"] =~ "sources.config"
+      result = request["properties"]["results"]["items"]
+      refute "executed" in result["required"]
+      assert result["properties"]["executed"]["description"] =~ "execution"
+
+      shown =
+        schemas["WorkflowRunResponse"]["properties"]["data"]["properties"]["document"]
+
+      assert shown["properties"]["requirements"]["properties"]["met"]["nullable"]
+
+      inputs = schemas["Verdict"]["properties"]["inputs"]["properties"]
+      assert inputs["workflow_evidence"]["additionalProperties"]["$ref"] =~ "WorkflowEvidence"
+      assert inputs["resolution_workflow_evidence"]["nullable"]
+
+      assert schemas["WorkflowEvidence"]["properties"]["state"]["enum"] ==
+               ~w(qualified failed unqualified missing)
+
+      rules = schemas["VerdictReason"]["properties"]["rule"]["enum"]
+      assert "required_workflow_unqualified" in rules
+      assert "merge_result_workflow_unqualified" in rules
+
+      description = String.replace(doc["info"]["description"], ~r/\s+/, " ")
+      assert description =~ "`unreported` for runs without `execution`"
+      assert description =~ "`strict_authorization`"
+    end
+
+    test "enforcement case documents match the request schema" do
+      spec = ApiSpec.spec()
+      cases = Path.expand("../../../../support/fixtures/enforcement/cases", __DIR__)
+
+      for id <- ~w(E13 E14 E15 E16 E25) do
+        web =
+          cases |> Path.join(id <> ".json") |> File.read!() |> Jason.decode!() |> Map.get("web")
+
+        for {_name, document} <- web["documents"] do
+          assert_schema(document, "WorkflowRunRequest", spec)
+        end
+      end
+    end
+
     test "the API description documents upload, idempotency, redaction and the soft link", %{
       doc: doc
     } do

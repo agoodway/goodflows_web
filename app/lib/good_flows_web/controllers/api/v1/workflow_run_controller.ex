@@ -118,6 +118,15 @@ defmodule GoodFlowsWeb.Api.V1.WorkflowRunController do
                              "(1 to 64 bytes of printable ASCII other than `,`) is `422`.",
                          required: false
                        ],
+                       scope: [
+                         in: :query,
+                         schema: %Schema{type: :string, enum: WorkflowRunParts.scope_filters()},
+                         description:
+                           "Exact `execution.scope` (`full`, `selected`, `retry` or " <>
+                             "`diagnostic`), or `unreported` for runs that reported no " <>
+                             "`execution` (legacy records). Any other value is `422`.",
+                         required: false
+                       ],
                        thread_url: [
                          in: :query,
                          schema: %Schema{type: :string},
@@ -202,6 +211,16 @@ defmodule GoodFlowsWeb.Api.V1.WorkflowRunController do
     page. Unknown query parameters are ignored. Summaries do not include
     `results` or `links`. Any valid key of the account can list, and filter
     by `ticket` or `thread_url`.
+
+    Each summary carries the run's enforcement fields: `scope`,
+    `config_mode` and `root_run_id` from `execution`, and `requirements` as
+    stored (job names and codes only), each null on a run that reported
+    none, plus `eligibility` (`state` `eligible`, `failed`, `informational`
+    or `ineligible`, with a `detail`), how the run stands as merge evidence
+    before any policy floor. While the server's producer binding offers no
+    strict authorization (see `strict_authorization` on the review policy),
+    no root is `eligible`: each passing root is `ineligible` with
+    `untrusted_producer`.
     """,
     parameters: @list_parameters,
     responses: [
@@ -220,7 +239,7 @@ defmodule GoodFlowsWeb.Api.V1.WorkflowRunController do
     filters =
       Map.take(
         params,
-        ~w(limit cursor workflow environment outcome commit branch event graph_sha256 ticket thread_url)
+        ~w(limit cursor workflow environment outcome commit branch event graph_sha256 ticket thread_url scope)
       )
 
     %{current_account: account, project: project} = conn.assigns
@@ -244,7 +263,8 @@ defmodule GoodFlowsWeb.Api.V1.WorkflowRunController do
     It also receives `links.threads` as null when the run has threads; a
     `links` without threads gains no `threads` key, and `links.tickets` is
     as stored. A private key sees them as stored. The stored row does not
-    change.
+    change. `execution`, `requirements` and each result's `executed` are
+    returned as stored to every key; they hold no command text.
     """,
     parameters:
       ApiParams.project() ++

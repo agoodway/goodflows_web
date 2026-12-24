@@ -9,6 +9,13 @@ defmodule GoodFlowsWeb.Api.V1.WorkflowRunJSON do
   `failed` and `timed_out` results; public keys see it too, because job
   names are not redacted from their view of a document.
 
+  Summaries also carry the enforcement columns: `scope`
+  (`execution.scope`), `config_mode`, `root_run_id` and `requirements` (as
+  stored), each null on a run that did not report them, and `eligibility`,
+  the policy-free judgement of `GoodFlows.ChangeRequests.Evidence.eligibility/1`
+  as `%{state, detail}`. `requirements` holds only job names, partitions,
+  statuses and reason codes, so public keys see it as stored.
+
   Public keys (`redact?: true`) see each `results` entry's `command` and
   `error` as null, and in `graph` each job's and step's `command` and each
   condition's `text` as null. They also see `links.threads` as null when
@@ -22,6 +29,7 @@ defmodule GoodFlowsWeb.Api.V1.WorkflowRunJSON do
   It depends only on the stored document, not on validation or filters.
   """
 
+  alias GoodFlows.ChangeRequests.Evidence
   alias GoodFlows.TestReports.Report
   alias GoodFlows.WorkflowRuns.Run
 
@@ -67,8 +75,18 @@ defmodule GoodFlowsWeb.Api.V1.WorkflowRunJSON do
       ci: run.ci,
       host: run.host,
       failed_jobs: run.failed_jobs,
+      scope: run.execution_scope,
+      config_mode: run.config_mode,
+      root_run_id: run.root_run_id,
+      requirements: run.requirements,
+      eligibility: eligibility(run),
       inserted_at: DateTime.to_iso8601(run.inserted_at)
     }
+  end
+
+  defp eligibility(%Run{} = run) do
+    {state, detail} = Evidence.eligibility(run)
+    %{state: Atom.to_string(state), detail: detail}
   end
 
   defp source(%Run{source_commit: nil}), do: nil

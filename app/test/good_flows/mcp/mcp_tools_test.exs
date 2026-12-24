@@ -243,6 +243,30 @@ defmodule GoodFlows.MCPToolsTest do
     assert [_run] = list["data"]
   end
 
+  test "list_workflow_runs filters by scope like the API", %{
+    mcp: mcp,
+    account: account,
+    project: project,
+    api: api
+  } do
+    stored_run(account, project, %{})
+    stored_run(account, project, %{execution_scope: "retry", config_mode: "base_only"})
+    path = "/api/v1/projects/#{project.slug}/workflow-runs"
+
+    for scope <- ~w(retry unreported) do
+      assert {:ok, list} =
+               call_tool(mcp, "list_workflow_runs", %{"project" => project.slug, "scope" => scope})
+
+      assert list == api_data(api, path <> "?scope=" <> scope)
+      assert [run] = list["data"]
+      assert run["scope"] == if(scope == "retry", do: "retry")
+      assert %{"state" => _state, "detail" => _detail} = run["eligibility"]
+    end
+
+    assert {:error, "Invalid arguments" <> _} =
+             call_tool(mcp, "list_workflow_runs", %{"project" => project.slug, "scope" => "nope"})
+  end
+
   test "unknown projects, numbers and bad filters are tool errors", %{mcp: mcp, project: project} do
     assert {:error, "Not found" <> _} =
              call_tool(mcp, "list_change_requests", %{"project" => "no-such-project"})

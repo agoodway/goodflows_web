@@ -8,6 +8,7 @@ defmodule GoodFlowsWeb.Api.V1.ReviewPolicyControllerTest do
 
   alias GoodFlows.Caches.Keys
   alias GoodFlows.ReviewPolicies
+  alias GoodFlows.WorkflowRuns.Producer.Unbound
   alias GoodFlowsWeb.ApiSpec
 
   setup :api_setup
@@ -51,7 +52,7 @@ defmodule GoodFlowsWeb.Api.V1.ReviewPolicyControllerTest do
            } = data["data"]
 
     assert ctx.sk_conn |> get(rp_path(ctx.project.slug, "/versions")) |> json_response(200) ==
-             %{"data" => [], "next_cursor" => nil}
+             %{"data" => [], "next_cursor" => nil, "strict_authorization" => "available"}
   end
 
   test "an admin writes a version; a retry is 200; a stale write is 409", ctx do
@@ -341,6 +342,79 @@ defmodule GoodFlowsWeb.Api.V1.ReviewPolicyControllerTest do
 
       assert %{"data" => %{"version" => 1}} =
                put.(%{"ignore_paths" => Enum.take(too_many, 100)}) |> json_response(201)
+    end
+  end
+
+  describe "evidence.required_jobs and strict_authorization" do
+    test "reads report strict_authorization from the producer binding", ctx do
+      {conn, _au} = admin_conn(ctx)
+      slug = ctx.project.slug
+
+      shown = ctx.pk_conn |> get(rp_path(slug)) |> json_response(200)
+      assert_schema(shown, "ReviewPolicyResponse", ApiSpec.spec())
+      assert shown["strict_authorization"] == "available"
+
+      created = conn |> put_json(rp_path(slug), body()) |> json_response(201)
+      assert created["strict_authorization"] == "available"
+
+      for path <- [rp_path(slug, "/versions"), rp_path(slug, "/versions/1")] do
+        assert ctx.sk_conn |> get(path) |> json_response(200) |> Map.get("strict_authorization") ==
+                 "available"
+      end
+
+      listed = ctx.sk_conn |> get(rp_path(slug, "/versions")) |> json_response(200)
+      assert_schema(listed, "ReviewPolicyVersionListResponse", ApiSpec.spec())
+
+      refute Unbound.strict_available?()
+    end
+
+    test "required_jobs round-trips; a key set other than required_workflows is 422", ctx do
+      {conn, _au} = admin_conn(ctx)
+      slug = ctx.project.slug
+      put = &(conn |> put_json(rp_path(slug), body(0, %{"evidence" => &1})))
+      floors = %{"backend" => ["lint", "test"], "frontend" => ["build"]}
+
+      for evidence <- [
+            %{"required_workflows" => ["backend"], "required_jobs" => floors},
+            %{"required_workflows" => ["backend", "frontend"], "required_jobs" => %{}},
+            %{"required_jobs" => %{"backend" => ["test"]}}
+          ] do
+        assert %{"errors" => errors} = put.(evidence) |> json_response(422)
+        assert Map.keys(errors) == ["policy.evidence.required_jobs"]
+      end
+
+      assert ReviewPolicies.current(ctx.project).version == 0
+
+      evidence = %{"required_workflows" => ["backend", "frontend"], "required_jobs" => floors}
+      created = put.(evidence) |> json_response(201)
+      assert_schema(created, "ReviewPolicyResponse", ApiSpec.spec())
+      assert created["data"]["policy"]["evidence"] == evidence
+      assert created["data"]["effective"]["evidence"]["required_jobs"] == floors
+      assert "evidence.required_jobs" in created["data"]["active_settings"]
+
+      shown = ctx.sk_conn |> get(rp_path(slug)) |> json_response(200)
+      assert shown["data"]["policy"]["evidence"] == evidence
+    end
+
+    test "the OpenAPI document describes required_jobs and strict_authorization", ctx do
+      schemas =
+        ctx.sk_conn
+        |> get("/api/v1/openapi")
+        |> json_response(200)
+        |> get_in(["components", "schemas"])
+
+      jobs =
+        schemas["ReviewPolicyDocument"]["properties"]["evidence"]["properties"]["required_jobs"]
+
+      assert jobs["additionalProperties"]["minItems"] == 1
+      assert jobs["description"] =~ "required_workflows"
+
+      for name <- ~w(ReviewPolicyResponse ReviewPolicyVersionListResponse) do
+        assert "strict_authorization" in schemas[name]["required"]
+
+        assert schemas[name]["properties"]["strict_authorization"]["enum"] ==
+                 ["available", "unavailable"]
+      end
     end
   end
 

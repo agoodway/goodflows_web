@@ -934,8 +934,9 @@ defmodule GoodFlowsWeb.Api.V1.WorkflowRunControllerTest do
 
         for summary <- page["data"] do
           assert Map.keys(summary) |> Enum.sort() ==
-                   ~w(ci duration_ms environment failed_jobs graph_sha256 host id inserted_at
-                      max_in_flight outcome parallelism run_id source started_at workflow)
+                   ~w(ci config_mode duration_ms eligibility environment failed_jobs
+                      graph_sha256 host id inserted_at max_in_flight outcome parallelism
+                      requirements root_run_id run_id scope source started_at workflow)
         end
       end
     end
@@ -962,6 +963,146 @@ defmodule GoodFlowsWeb.Api.V1.WorkflowRunControllerTest do
           if value, do: refute(response.resp_body =~ value, query)
         end
       end
+    end
+  end
+
+  describe "enforcement fields" do
+    @cases Path.expand("../../../../support/fixtures/enforcement/cases", __DIR__)
+
+    defp case_document(id, name) do
+      @cases
+      |> Path.join(id <> ".json")
+      |> File.read!()
+      |> Jason.decode!()
+      |> get_in(["web", "documents", name])
+    end
+
+    defp summaries(conn, slug, query \\ "") do
+      page = conn |> list(slug, query) |> json_response(200)
+      assert_schema(page, "WorkflowRunListResponse", spec())
+      Map.new(page["data"], &{&1["run_id"], &1})
+    end
+
+    defp upload_all(ctx, documents) do
+      for document <- documents do
+        ctx.sk_conn |> upload(ctx.project.slug, Jason.encode!(document)) |> json_response(201)
+      end
+    end
+
+    test "summaries carry scope, config_mode, root_run_id, requirements and eligibility", ctx do
+      full = case_document("E25", "trusted")
+      failed = case_document("E14", "full")
+      retry = case_document("E14", "retry")
+      child = case_document("E16", "child")
+      upload_all(ctx, [full, failed, retry, child, minimal()])
+
+      verified = case_document("E24", "pass")
+      owner = GoodFlows.Repo.preload(ctx.sk_key, :account_user).account_user
+
+      {_key, token} =
+        GoodFlows.AccountsFixtures.api_key_fixture(owner, %{
+          type: :private,
+          name: GoodFlows.TrustedProducer.name_for(ctx.project.id)
+        })
+
+      token
+      |> api_conn()
+      |> upload(ctx.project.slug, Jason.encode!(verified))
+      |> json_response(201)
+
+      for conn <- [ctx.sk_conn, ctx.pk_conn] do
+        by_id = summaries(conn, ctx.project.slug)
+
+        assert by_id[verified["run_id"]]["eligibility"] == %{
+                 "state" => "eligible",
+                 "detail" => nil
+               }
+
+        assert %{
+                 "scope" => "full",
+                 "config_mode" => "base_only",
+                 "root_run_id" => root,
+                 "requirements" => requirements,
+                 "eligibility" => %{"state" => "ineligible", "detail" => "untrusted_producer"}
+               } = by_id[full["run_id"]]
+
+        assert root == full["run_id"]
+        assert requirements == full["requirements"]
+
+        assert %{
+                 "scope" => nil,
+                 "config_mode" => nil,
+                 "root_run_id" => nil,
+                 "requirements" => nil,
+                 "eligibility" => %{"state" => "ineligible", "detail" => "untrusted_producer"}
+               } = by_id[minimal()["run_id"]]
+
+        assert by_id[failed["run_id"]]["eligibility"] == %{"state" => "failed", "detail" => nil}
+        assert by_id[failed["run_id"]]["requirements"]["unmet"] == failed["requirements"]["unmet"]
+
+        assert by_id[retry["run_id"]]["eligibility"] ==
+                 %{"state" => "informational", "detail" => "retry"}
+
+        assert by_id[child["run_id"]]["eligibility"] ==
+                 %{"state" => "informational", "detail" => "child"}
+
+        assert by_id[child["run_id"]]["root_run_id"] == child["execution"]["root_run_id"]
+      end
+    end
+
+    test "the scope filter selects each scope, unreported selects legacy runs", ctx do
+      full = case_document("E25", "trusted")
+      retry = case_document("E14", "retry")
+      selected = case_document("E13", "run")
+      diagnostic = case_document("E15", "run")
+      upload_all(ctx, [full, retry, selected, diagnostic, minimal()])
+      slug = ctx.project.slug
+
+      for {scope, document} <- [
+            {"full", full},
+            {"retry", retry},
+            {"selected", selected},
+            {"diagnostic", diagnostic},
+            {"unreported", minimal()}
+          ] do
+        assert run_ids(ctx.pk_conn, slug, "?scope=#{scope}") == [document["run_id"]], scope
+      end
+
+      assert run_ids(ctx.sk_conn, slug, "?scope=full&outcome=failed") == []
+
+      for bad <- ["partial", "FULL", ""] do
+        body = ctx.sk_conn |> list(slug, "?scope=#{bad}") |> json_response(422)
+        assert Map.keys(body["errors"]) == ["scope"], bad
+        refute inspect(body) =~ "partial"
+      end
+    end
+
+    test "show returns execution, requirements and executed; pk_ redaction still holds", ctx do
+      sentinel = "SENTINEL-enforced-31f0"
+
+      document =
+        case_document("E25", "trusted")
+        |> put_in(["results", Access.at(0), "command"], sentinel)
+        |> put_in(["results", Access.at(0), "error"], sentinel)
+
+      upload_all(ctx, [document])
+      run_id = document["run_id"]
+
+      shown = ctx.sk_conn |> show(ctx.project.slug, run_id) |> json_response(200)
+      assert_schema(shown, "WorkflowRunResponse", spec())
+      assert shown["data"]["document"] == document
+
+      redacted = ctx.pk_conn |> show(ctx.project.slug, run_id) |> json_response(200)
+      assert_schema(redacted, "WorkflowRunResponse", spec())
+      refute inspect(redacted) =~ sentinel
+      assert redacted["data"]["document"]["execution"] == document["execution"]
+      assert redacted["data"]["document"]["requirements"] == document["requirements"]
+
+      for result <- redacted["data"]["document"]["results"] do
+        assert %{"command" => nil, "error" => nil, "executed" => true} = result
+      end
+
+      refute ctx.pk_conn |> list(ctx.project.slug) |> json_response(200) |> inspect() =~ sentinel
     end
   end
 

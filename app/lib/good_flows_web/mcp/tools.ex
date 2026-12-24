@@ -100,13 +100,19 @@ defmodule GoodFlowsWeb.MCP.Tools do
     param(:branch, :string)
     param(:commit, :string)
     param(:outcome, :string)
+
+    param(:scope, :string,
+      description:
+        "execution.scope: full, selected, retry or diagnostic, or unreported for legacy runs"
+    )
+
     param(:limit, :integer, minimum: 1, maximum: 200, description: "Page size")
     param(:cursor, :string, description: "next_cursor from the previous page")
 
     run(fn args, state ->
       result =
         with_project(args, fn account, project ->
-          params = page_params(args, ~w(workflow branch commit outcome))
+          params = page_params(args, ~w(workflow branch commit outcome scope))
 
           with {:ok, page} <- WorkflowRuns.list_runs(account, project, params) do
             {:ok, WorkflowRunJSON.index(%{runs: page.runs, next_cursor: page.next_cursor})}

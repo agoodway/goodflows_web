@@ -86,7 +86,10 @@ defmodule GoodFlows.WorkflowRuns do
     :inserted_at
   ]
 
-  @list_fields @summary_fields ++ [:parent_run_id]
+  # `account_id`, `project_id` and `api_key_id` let
+  # `GoodFlows.ChangeRequests.Evidence.eligibility/1` verify a listed run's
+  # producer; the JSON summary does not render them.
+  @list_fields @summary_fields ++ [:parent_run_id, :account_id, :project_id, :api_key_id]
 
   @filter_recent_window 500
 
