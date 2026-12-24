@@ -47,7 +47,11 @@ defmodule GoodFlows.Migrations.CreateWorkflowRunsMigrationTest do
            }
 
     refute Map.has_key?(columns, "updated_at")
-    refute Map.has_key?(columns, "caller_job")
+    assert columns["caller_job"] == %{type: "text", precision: nil, nullable: "YES"}
+    assert columns["execution_scope"] == %{type: "text", precision: nil, nullable: "YES"}
+    assert columns["root_run_id"] == %{type: "uuid", precision: nil, nullable: "YES"}
+    assert columns["config_mode"] == %{type: "text", precision: nil, nullable: "YES"}
+    assert columns["requirements"] == %{type: "jsonb", precision: nil, nullable: "YES"}
 
     assert columns["failed_jobs"] == %{type: "ARRAY", precision: nil, nullable: "NO"}
     assert columns["parent_run_id"] == %{type: "uuid", precision: nil, nullable: "YES"}

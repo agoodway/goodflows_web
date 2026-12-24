@@ -96,3 +96,7 @@ config :phoenix_live_view,
 # Sort query params output of verified routes for robust url comparisons
 config :phoenix,
   sort_verified_routes_query_params: true
+
+# Strict evidence counts runs only through a verified producer binding; the
+# suite uses a stub (test/support/trusted_producer.ex).
+config :good_flows, :workflow_run_producer, GoodFlows.TrustedProducer

@@ -14,6 +14,10 @@ defmodule GoodFlows.WorkflowRuns.Run do
   the `failed` and `timed_out` results, in result order) is part of a
   summary; `parent_run_id` (the calling run) is not, and is used only to
   fold called runs under their parent in the dashboard.
+  `execution_scope`, `root_run_id`, `config_mode` and `requirements` copy
+  the document's `execution` and `requirements` (contract v1) and are nil
+  on a record that did not report them; `caller_job` copies the calling
+  job of a called run. They are part of a summary, except `caller_job`.
   `payload_digest` is the SHA-256 of the payload's canonical JSON
   (`GoodFlows.JsonDocument.digest/1`), used to compare retries. Rows are
   inserted once and never updated.
@@ -50,6 +54,11 @@ defmodule GoodFlows.WorkflowRuns.Run do
     field :link_threads, {:array, :string}, default: []
     field :failed_jobs, {:array, :string}, default: []
     field :parent_run_id, Ecto.UUID
+    field :caller_job, :string
+    field :execution_scope, :string
+    field :root_run_id, Ecto.UUID
+    field :config_mode, :string
+    field :requirements, :map
     field :payload, :map
     field :payload_digest, :binary
 

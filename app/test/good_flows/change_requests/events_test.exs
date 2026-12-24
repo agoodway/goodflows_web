@@ -175,7 +175,8 @@ defmodule GoodFlows.ChangeRequests.EventsTest do
                "run_id" => doc["run_id"],
                "workflow" => "ci",
                "outcome" => "passed",
-               "commit" => sha(1)
+               "commit" => sha(1),
+               "scope" => nil
              }
 
       assert event.actor_key_id == ctx.api_key.id

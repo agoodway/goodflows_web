@@ -551,7 +551,8 @@ defmodule GoodFlowsWeb.Api.V1.EventControllerTest do
           "run_id" => workflow["run_id"],
           "workflow" => "ci",
           "outcome" => "passed",
-          "commit" => sha(1)
+          "commit" => sha(1),
+          "scope" => nil
         },
         "verify_run_stored" => %{
           "run_id" => verify["run_id"],

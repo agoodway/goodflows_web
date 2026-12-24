@@ -79,12 +79,18 @@ defmodule GoodFlows.WorkflowRuns do
     :ci,
     :host,
     :failed_jobs,
+    :execution_scope,
+    :root_run_id,
+    :config_mode,
+    :requirements,
     :inserted_at
   ]
 
   @list_fields @summary_fields ++ [:parent_run_id]
 
   @filter_recent_window 500
+
+  @scope_filters ~w(full selected retry diagnostic unreported)
 
   @cursor_time ~r/\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\z/
 
@@ -156,7 +162,9 @@ defmodule GoodFlows.WorkflowRuns do
   previous page's `next_cursor`) and the exact-match filters `"workflow"`,
   `"environment"`, `"outcome"`, `"commit"` (`source.commit`), `"branch"`
   (`source.branch`), `"event"` (`ci.event`) and `"graph_sha256"`, and the
-  link filters `"ticket"` and `"thread_url"`. Unknown keys are ignored. A
+  link filters `"ticket"` and `"thread_url"`, and `"scope"`: an
+  `execution.scope` (`full`, `selected`, `retry`, `diagnostic`) or
+  `unreported` for a run that reported none. Unknown keys are ignored. A
   filter, limit or cursor that breaks its rule returns a changeset (`422`).
 
   `"ticket"` follows the ticket rule and matches any of a run's
@@ -429,7 +437,8 @@ defmodule GoodFlows.WorkflowRuns do
       event: :string,
       graph_sha256: :string,
       ticket: :string,
-      thread_url: :string
+      thread_url: :string,
+      scope: :string
     }
 
     defaults = %{
@@ -443,7 +452,8 @@ defmodule GoodFlows.WorkflowRuns do
       event: nil,
       graph_sha256: nil,
       ticket: nil,
-      thread_url: nil
+      thread_url: nil,
+      scope: nil
     }
 
     # `empty_values: []` keeps a whitespace-only filter. Ecto's default
@@ -463,6 +473,7 @@ defmodule GoodFlows.WorkflowRuns do
     |> validate_filter(:branch, &Validator.valid_branch?/1)
     |> validate_filter(:event, &Validator.valid_name?/1)
     |> validate_filter(:graph_sha256, &Validator.valid_graph_sha256?/1)
+    |> validate_filter(:scope, &(&1 in @scope_filters))
     |> validate_filter(:ticket, &Validator.valid_ticket?/1)
     |> rewrite_filter(:ticket, &String.downcase(&1, :ascii))
     |> rewrite_filter(:thread_url, &normalize_thread_url/1)
@@ -578,6 +589,7 @@ defmodule GoodFlows.WorkflowRuns do
     |> filter(:event, filters.event)
     |> filter(:ticket, filters.ticket)
     |> filter(:thread_url, filters.thread_url)
+    |> filter(:scope, filters.scope)
   end
 
   defp filter(query, _field, nil), do: query
@@ -589,6 +601,9 @@ defmodule GoodFlows.WorkflowRuns do
 
   defp filter(query, :thread_url, url),
     do: where(query, [r], fragment("? @> ?::text[]", r.link_threads, ^[url]))
+
+  defp filter(query, :scope, "unreported"), do: where(query, [r], is_nil(r.execution_scope))
+  defp filter(query, :scope, scope), do: where(query, [r], r.execution_scope == ^scope)
 
   defp filter(query, :commit, commit), do: where(query, [r], r.source_commit == ^commit)
   defp filter(query, :branch, branch), do: where(query, [r], r.source_branch == ^branch)
@@ -658,7 +673,8 @@ defmodule GoodFlows.WorkflowRuns do
       "run_id" => row.run_id,
       "workflow" => row.workflow,
       "outcome" => row.outcome,
-      "commit" => row.source_commit
+      "commit" => row.source_commit,
+      "scope" => row.execution_scope
     }
 
     {"workflow_run_stored", data, api_key}
@@ -706,6 +722,11 @@ defmodule GoodFlows.WorkflowRuns do
       link_threads: columns.link_threads,
       failed_jobs: columns.failed_jobs,
       parent_run_id: columns.parent_run_id,
+      caller_job: columns.caller_job,
+      execution_scope: columns.execution_scope,
+      root_run_id: columns.root_run_id,
+      config_mode: columns.config_mode,
+      requirements: columns.requirements,
       payload: payload,
       payload_digest: JsonDocument.digest(payload),
       inserted_at: DateTime.utc_now()
