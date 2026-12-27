@@ -3,12 +3,13 @@ defmodule GoodFlowsWeb.Api.V1.DeploymentController do
   Deployments under `/api/v1/projects/:project/deployments` and the
   project's environments under `/api/v1/projects/:project/environments`.
 
-  Starting and finishing a deployment are on the project write pipeline
-  (`sk_` keys), so a public key is `403` and the project is resolved
-  before `GoodFlowsWeb.Plugs.JsonBody` reads the body, except after a
-  database failure (`GoodFlowsWeb.DeploymentStartRetry`). Listing deployments
-  and environments is on the project read pipeline (`sk_` and `pk_`
-  keys). `ck_` keys are `403` everywhere. See `GoodFlows.Deployments`.
+  Starting and finishing a deployment take `sk_` keys, so a public key is
+  `403`, and the project is resolved before `GoodFlowsWeb.Plugs.JsonBody`
+  reads the body. Finishing is on the project write pipeline. Starting has
+  its own, `GoodFlowsWeb.Plugs.DeploymentStart`, which runs the same checks
+  and reads the body earlier only after a database failure. Listing
+  deployments and environments is on the project read pipeline (`sk_` and
+  `pk_` keys). `ck_` keys are `403` everywhere. See `GoodFlows.Deployments`.
   """
   use GoodFlowsWeb, :controller
   use OpenApiSpex.ControllerSpecs
@@ -59,11 +60,13 @@ defmodule GoodFlowsWeb.Api.V1.DeploymentController do
     the project is `422` on `version`. Strict JSON, 64 KiB.
 
     Send an `external_id`, your own id for this deployment, to make a retry
-    safe: a project holds at most one deployment per `external_id`. A start
-    with the `version`, `environment` and `url` of the stored deployment is
-    `200` with that deployment in its current status, finished or not, and
-    records no event. A start that differs in any of them is `409` and
-    changes nothing. A new attempt needs a new `external_id`.
+    safe: a project holds at most one deployment per `external_id` in each
+    environment. A start with the `version` and `url` of the stored
+    deployment is `200` with that deployment in its current status, finished
+    or not, and records no event. A start that differs in either is `409`
+    and changes nothing. The same `external_id` in another environment
+    starts another deployment. A new attempt in the same environment needs a
+    new `external_id`.
 
     On `503`, which only a start with an `external_id` gets, the deployment
     may or may not be stored: send the same body again after `retry-after`.
@@ -74,16 +77,16 @@ defmodule GoodFlowsWeb.Api.V1.DeploymentController do
     responses: [
       created: {"Started", "application/json", DeploymentResponse},
       ok:
-        {"The project already has this deployment under this `external_id`", "application/json",
-         DeploymentResponse},
+        {"The environment already has this deployment under this `external_id`",
+         "application/json", DeploymentResponse},
       bad_request: @bad_request,
       unauthorized: @unauthorized,
       forbidden: @write_forbidden,
       not_found: {"No such project in this account", "application/json", ErrorResponse},
       not_acceptable: @not_acceptable,
       conflict:
-        {"The project's deployment with this `external_id` has another `version`, " <>
-           "`environment` or `url`", "application/json", DeploymentConflictResponse},
+        {"The environment's deployment with this `external_id` has another `version` or `url`",
+         "application/json", DeploymentConflictResponse},
       request_entity_too_large: @too_large,
       unsupported_media_type: @unsupported,
       unprocessable_entity:
@@ -166,8 +169,9 @@ defmodule GoodFlowsWeb.Api.V1.DeploymentController do
     summary: "List a project's deployments",
     description:
       "Newest `started_at` first, keyset-paged. Filters `environment`, `version`, " <>
-        "`status` and `external_id` are exact. A malformed `external_id` is `422`; one " <>
-        "that no deployment has is an empty list.",
+        "`status` and `external_id` are exact. An `external_id` finds up to one deployment " <>
+        "per environment. A malformed `external_id` is `422`; one that no deployment has is " <>
+        "an empty list.",
     parameters:
       ApiParams.project() ++
         [

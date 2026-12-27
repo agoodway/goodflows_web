@@ -246,7 +246,29 @@ defmodule GoodFlowsWeb.Api.V1.DeploymentControllerTest do
       assert other |> start(start_body(%{})) |> json_response(200) == third
     end
 
-    test "another version, environment or url is 409 and changes nothing", ctx do
+    test "the same external_id in another environment starts its own deployment", ctx do
+      release(ctx, "1.0.0")
+      staging_body = start_body(%{"environment" => "staging"})
+      production = ctx |> start(start_body(%{})) |> json_response(201)
+      staging = ctx |> start(staging_body) |> json_response(201)
+
+      assert %{"environment" => "production", "id" => production_id} = production["data"]
+      assert %{"environment" => "staging", "id" => staging_id} = staging["data"]
+      assert production_id != staging_id
+
+      assert ctx |> start(start_body(%{})) |> json_response(200) == production
+      assert ctx |> start(staging_body) |> json_response(200) == staging
+
+      assert %{"errors" => %{"deployment_id" => ^staging_id, "fields" => ["url"]}} =
+               ctx |> start(Map.delete(staging_body, "url")) |> json_response(409)
+
+      assert list(ctx) == [staging["data"], production["data"]]
+
+      assert for(e <- events(ctx, "deployment_status_changed"), do: e.data["deployment_id"]) ==
+               [production_id, staging_id]
+    end
+
+    test "another version or url is 409 and changes nothing", ctx do
       release(ctx, "1.0.0")
       release(ctx, "2.0.0")
       first = ctx |> start(start_body(%{})) |> json_response(201)
@@ -254,11 +276,9 @@ defmodule GoodFlowsWeb.Api.V1.DeploymentControllerTest do
 
       for {change, fields} <- [
             {%{"version" => "2.0.0"}, ["version"]},
-            {%{"environment" => "staging"}, ["environment"]},
             {%{"url" => "https://other.example.com"}, ["url"]},
             {%{"url" => nil}, ["url"]},
-            {%{"version" => "2.0.0", "environment" => "staging", "url" => nil},
-             ["version", "environment", "url"]}
+            {%{"version" => "2.0.0", "url" => nil}, ["version", "url"]}
           ] do
         conflict = ctx |> start(start_body(change)) |> json_response(409)
         assert_schema(conflict, "DeploymentConflictResponse", ApiSpec.spec())
@@ -362,6 +382,22 @@ defmodule GoodFlowsWeb.Api.V1.DeploymentControllerTest do
              |> get(ppath(ctx, "/deployments?external_id=find:1"))
              |> json_response(200)
              |> Map.fetch!("data") == [found]
+    end
+
+    test "finds one deployment per environment, or one with environment", ctx do
+      release(ctx, "1.0.0")
+
+      [production, staging] =
+        for name <- ["production", "staging"] do
+          body = start_body(%{"environment" => name})
+          (ctx |> start(body) |> json_response(201))["data"]
+        end
+
+      ctx |> start(start_body(%{"external_id" => "deploy:2"})) |> json_response(201)
+
+      assert list(ctx, "?external_id=deploy:1") == [staging, production]
+      assert list(ctx, "?external_id=deploy:1&environment=production") == [production]
+      assert list(ctx, "?external_id=deploy:1&environment=staging") == [staging]
     end
 
     test "a malformed value is 422", ctx do
@@ -491,6 +527,29 @@ defmodule GoodFlowsWeb.Api.V1.DeploymentControllerTest do
                |> get(ppath(ctx, "/deployments"))
                |> json_response(200)
                |> Map.fetch!("data")
+    end
+
+    test "a start answers 401, then 403, then the project's 422 or 404, then its body", ctx do
+      release(ctx, "1.0.0")
+      no_key = put_req_header(build_conn(), "accept", "application/json")
+      unknown = "/api/v1/projects/no-such-project/deployments"
+      invalid = "/api/v1/projects/Not%20A%20Slug/deployments"
+
+      for path <- [ppath(ctx, "/deployments"), unknown, invalid] do
+        refused = post_json(no_key, path, "{")
+        assert json_response(refused, 401)
+        assert get_resp_header(refused, "www-authenticate") == ["Bearer"]
+        assert ctx.pk_conn |> post_json(path, "{") |> json_response(403)
+      end
+
+      assert ctx.other_conn |> post_json(ppath(ctx, "/deployments"), "{") |> json_response(404)
+      assert ctx.sk_conn |> post_json(unknown, "{") |> json_response(404)
+
+      assert %{"errors" => %{"project" => [_]}} =
+               ctx.sk_conn |> post_json(invalid, "{") |> json_response(422)
+
+      assert ctx.sk_conn |> post_json(ppath(ctx, "/deployments"), "{") |> json_response(400)
+      assert list(ctx) == []
     end
 
     test "a draft or unknown version, bad environment and bad url are 422", ctx do

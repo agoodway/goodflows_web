@@ -29,7 +29,7 @@ defmodule GoodFlowsWeb.Schemas.Deployment do
       external_id: %Schema{
         type: :string,
         nullable: true,
-        description: "The caller's own id for the deployment, unique in the project"
+        description: "The caller's own id for the deployment, unique in its environment"
       },
       started_at: %Schema{type: :string, format: :"date-time"},
       finished_at: %Schema{type: :string, format: :"date-time", nullable: true}

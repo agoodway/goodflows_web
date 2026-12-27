@@ -11,13 +11,13 @@ defmodule GoodFlows.Deployments do
   event; any other change is `{:deployment_finished, status}`.
 
   A project holds at most one deployment per `external_id`, the caller's
-  own id for it. A start that repeats a stored `external_id` returns the
-  stored deployment when its version, environment and url are the same, and
-  is a conflict otherwise; neither stores or records anything. The unique
-  index decides between simultaneous starts, through
+  own id for it, in each environment. A start that repeats an `external_id`
+  its environment has returns the stored deployment when its version and url
+  are the same, and is a conflict otherwise; neither stores or records
+  anything. The unique index decides between simultaneous starts, through
   `INSERT … ON CONFLICT DO NOTHING`: a start waits for an open one with its
-  `external_id` and then repeats it, or stores its own when that one rolled
-  back.
+  `external_id` and environment and then repeats it, or stores its own when
+  that one rolled back.
 
   An environment's current release is its latest succeeded deployment:
   the one that finished last (ties by id). `in_progress` and `failed`
@@ -64,8 +64,9 @@ defmodule GoodFlows.Deployments do
 
     * `{:invalid_body, errors}` – an invalid field, or a version that names
       no published release of the project
-    * `{:external_id_conflict, deployment_id, fields}` – the project's
-      deployment with this `external_id` differs in `fields`
+    * `{:external_id_conflict, deployment_id, fields}` – the environment's
+      deployment with this `external_id` differs in `fields`, `"version"`,
+      `"url"` or both
     * `:deployment_storage_unavailable` – only with an `external_id`: the
       database timed out or failed transiently, so the deployment may or may
       not be stored, and the same body is safe to send again. Without an
@@ -140,7 +141,7 @@ defmodule GoodFlows.Deployments do
     # Null external ids never conflict, so a start without one always inserts.
     case Repo.insert_all(Deployment, [row],
            on_conflict: :nothing,
-           conflict_target: [:project_id, :external_id],
+           conflict_target: [:project_id, :external_id, :environment],
            returning: true
          ) do
       {1, [deployment]} ->
@@ -157,14 +158,15 @@ defmodule GoodFlows.Deployments do
     stored =
       Repo.one!(
         from d in Deployment,
-          where: d.project_id == ^project.id and d.external_id == ^attrs.external_id,
+          where:
+            d.project_id == ^project.id and d.external_id == ^attrs.external_id and
+              d.environment == ^attrs.environment,
           preload: :release
       )
 
     differing =
       for {field, stored_value, value} <- [
             {"version", stored.release.version, attrs.version},
-            {"environment", stored.environment, attrs.environment},
             {"url", stored.url, attrs.url}
           ],
           stored_value != value,

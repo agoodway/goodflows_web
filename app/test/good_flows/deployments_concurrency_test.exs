@@ -10,7 +10,7 @@ defmodule GoodFlows.DeploymentsConcurrencyTest do
   import GoodFlows.SpryFixtures
   import GoodFlowsWeb.ConnCase, only: [api_conn: 1]
   import Phoenix.ConnTest
-  import Plug.Conn, only: [get_resp_header: 2]
+  import Plug.Conn, only: [get_resp_header: 2, put_req_header: 3]
 
   alias Ecto.Adapters.SQL.Sandbox
   alias GoodFlows.Accounts
@@ -22,6 +22,7 @@ defmodule GoodFlows.DeploymentsConcurrencyTest do
   alias GoodFlows.Releases.Release
   alias GoodFlows.Repo
 
+  @endpoint GoodFlowsWeb.Endpoint
   @body %{"version" => "1.0.0", "environment" => "production", "external_id" => "race:1"}
 
   defp unboxed(fun), do: Sandbox.unboxed_run(Repo, fun)
@@ -148,14 +149,52 @@ defmodule GoodFlows.DeploymentsConcurrencyTest do
   test "a start waits for an open one with its external_id, then repeats it", ctx do
     {holder, id} = hold_start(ctx, @body)
     same = blocked_start(ctx, @body)
-    different = blocked_start(ctx, %{@body | "environment" => "staging"})
+    also_same = blocked_start(ctx, @body)
     commit(holder)
 
-    assert {:ok, %{created: false, deployment: %{id: ^id}}} = Task.await(same)
+    for waiter <- [same, also_same],
+        do: assert({:ok, %{created: false, deployment: %{id: ^id}}} = Task.await(waiter))
 
-    assert {:error, {:external_id_conflict, ^id, ["environment"]}} = Task.await(different)
     assert stored_ids(ctx) == [id]
     assert event_ids(ctx) == [id]
+  end
+
+  test "simultaneous starts with different urls store one, and the rest conflict", ctx do
+    url = &Map.put(@body, "url", "https://#{&1}.example.com")
+    {holder, id} = hold_start(ctx, url.("a"))
+    waiters = for name <- ["b", "c"], do: blocked_start(ctx, url.(name))
+    commit(holder)
+
+    for waiter <- waiters,
+        do: assert({:error, {:external_id_conflict, ^id, ["url"]}} = Task.await(waiter))
+
+    assert stored_ids(ctx) == [id]
+    assert event_ids(ctx) == [id]
+  end
+
+  # The others wait for the open start because events of a project are
+  # recorded one transaction at a time, not because of its external_id.
+  test "simultaneous starts with one external_id in different environments all store", ctx do
+    {holder, id} = hold_start(ctx, @body)
+
+    waiters =
+      for name <- ["staging", "qa"],
+          do: {name, blocked_start(ctx, %{@body | "environment" => name})}
+
+    commit(holder)
+
+    others =
+      for {name, waiter} <- waiters do
+        assert {:ok, %{created: true, deployment: %{environment: ^name, id: other}}} =
+                 Task.await(waiter)
+
+        other
+      end
+
+    ids = Enum.sort([id | others])
+    assert ids == Enum.uniq(ids)
+    assert Enum.sort(stored_ids(ctx)) == ids
+    assert Enum.sort(event_ids(ctx)) == ids
   end
 
   test "a start that waited for one that rolls back stores its own", ctx do
@@ -192,6 +231,15 @@ defmodule GoodFlows.DeploymentsConcurrencyTest do
       ctx.token
       |> api_conn()
       |> post_json("/api/v1/projects/#{ctx.project.slug}#{path}", body)
+    end)
+  end
+
+  defp get_with_body(ctx, repo, body, path) do
+    on_pool(repo, fn ->
+      ctx.token
+      |> api_conn()
+      |> put_req_header("content-type", "application/json")
+      |> get("/api/v1/projects/#{ctx.project.slug}#{path}", Jason.encode!(body))
     end)
   end
 
@@ -342,8 +390,11 @@ defmodule GoodFlows.DeploymentsConcurrencyTest do
           for body <- [@unnamed, Map.put(@body, "external_id", nil), "{", [@body]],
               do: assert_raises_500(ctx, pool, body)
 
-          # Another route keeps its 500, whatever its body holds.
-          assert_raises_500(ctx, pool, @body, "/releases")
+          # Every other route keeps its 500, whatever its body holds.
+          for path <- ["/releases", "/deployments/#{Ecto.UUID.generate()}/status"],
+              do: assert_raises_500(ctx, pool, @body, path)
+
+          assert_error_sent 500, fn -> get_with_body(ctx, pool, @body, "/deployments") end
         end)
 
         release_lock(holder)

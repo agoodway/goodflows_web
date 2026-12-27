@@ -34,8 +34,8 @@ defmodule GoodFlowsWeb.Schemas.DeploymentRequest do
         maxLength: 128,
         pattern: "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
         description:
-          "Your own id for this deployment, case-sensitive and unique in the project, so " <>
-            "that sending the same body again returns the stored deployment"
+          "Your own id for this deployment, case-sensitive and unique in the environment, " <>
+            "so that sending the same body again returns the stored deployment"
       }
     }
   })

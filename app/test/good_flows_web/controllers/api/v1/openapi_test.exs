@@ -289,7 +289,7 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
     assert Enum.sort(conflict["required"]) == ~w(deployment_id detail error fields)
     assert conflict["properties"]["error"]["enum"] == ["external_id_conflict"]
 
-    assert conflict["properties"]["fields"]["items"]["enum"] == ~w(version environment url)
+    assert conflict["properties"]["fields"]["items"]["enum"] == ~w(version url)
 
     assert "deployment_status_changed" in schemas["ProjectEvent"]["properties"]["type"]["enum"]
 

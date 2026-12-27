@@ -1,7 +1,7 @@
 defmodule GoodFlowsWeb.Schemas.DeploymentConflictResponse do
   @moduledoc """
-  OpenAPI schema for the `409` of a start whose `external_id` the project
-  stores with another version, environment or url.
+  OpenAPI schema for the `409` of a start whose `external_id` its
+  environment stores with another version or url.
   """
   require OpenApiSpex
 
@@ -25,7 +25,7 @@ defmodule GoodFlowsWeb.Schemas.DeploymentConflictResponse do
           fields: %Schema{
             type: :array,
             minItems: 1,
-            items: %Schema{type: :string, enum: ~w(version environment url)}
+            items: %Schema{type: :string, enum: ~w(version url)}
           }
         }
       }

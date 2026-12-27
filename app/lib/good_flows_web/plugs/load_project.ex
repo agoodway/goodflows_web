@@ -7,8 +7,7 @@ defmodule GoodFlowsWeb.Plugs.LoadProject do
   its `:require_write_access` check on write scopes), so `401` and `403`
   come before slug errors. An invalid slug halts with `422` and an error on
   `project` without querying; a valid slug with no project row halts with
-  `404`. A missing project is never created here. A database failure raises,
-  or halts with `503` as described in `GoodFlowsWeb.DeploymentStartRetry`.
+  `404`. A missing project is never created here.
   """
   @behaviour Plug
 
@@ -17,7 +16,7 @@ defmodule GoodFlowsWeb.Plugs.LoadProject do
 
   alias GoodFlows.Projects
   alias GoodFlows.Projects.Project
-  alias GoodFlowsWeb.{ChangesetJSON, DeploymentStartRetry, ErrorJSON}
+  alias GoodFlowsWeb.{ChangesetJSON, ErrorJSON}
 
   @impl Plug
   def init(opts), do: opts
@@ -27,7 +26,7 @@ defmodule GoodFlowsWeb.Plugs.LoadProject do
     slug = conn.path_params["project"]
 
     if Project.valid_slug?(slug) do
-      DeploymentStartRetry.guard(conn, fn -> load(conn, slug) end)
+      load(conn, slug)
     else
       conn
       |> put_status(:unprocessable_entity)
