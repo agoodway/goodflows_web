@@ -167,6 +167,10 @@ defmodule GoodFlows.Caches.SweepTest do
   end
 
   test "SweepJob runs a sweep" do
+    signup = GoodFlows.AccountsFixtures.unconfirmed_user_fixture()
+    old = DateTime.add(DateTime.utc_now(:second), -8, :day)
+    signup |> Ecto.Changeset.change(inserted_at: old) |> Repo.update!()
+
     pgflow_ctx = %PgFlow.Context{
       run_id: Ecto.UUID.generate(),
       step_slug: :sweep,
@@ -175,7 +179,12 @@ defmodule GoodFlows.Caches.SweepTest do
       repo: Repo
     }
 
-    assert %{"entries_evicted" => _, "objects_deleted" => _, "project_events_deleted" => _} =
+    assert %{
+             "entries_evicted" => _,
+             "objects_deleted" => _,
+             "project_events_deleted" => _,
+             "unconfirmed_signups_deleted" => 1
+           } =
              SweepJob.perform(%{}, pgflow_ctx)
   end
 

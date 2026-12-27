@@ -7,7 +7,9 @@ defmodule GoodFlows.Caches.SweepJob do
   (`GoodFlows.SpecsSnapshots.sweep/0`), the 90-day project event retention sweep
   (`GoodFlows.ProjectEvents.sweep/1`), the webhook cleanup
   (`GoodFlows.Webhooks.cleanup/1`: finished and disabled webhooks are
-  deleted 7 days on, so within minutes of their deadline) and then one
+  deleted 7 days on, so within minutes of their deadline), the deletion of
+  signups left unconfirmed for 7 days
+  (`GoodFlows.Accounts.delete_unconfirmed_signups/1`) and then one
   `GoodFlows.Caches.Sweep`. Enqueued
   every 5 minutes by `GoodFlows.Caches.SweepScheduler`.
 
@@ -16,6 +18,7 @@ defmodule GoodFlows.Caches.SweepJob do
   """
   use PgFlow.Job
 
+  alias GoodFlows.Accounts
   alias GoodFlows.Caches.Sweep
   alias GoodFlows.ProjectEvents
   alias GoodFlows.Releases.Sweep, as: ReleaseSweep
@@ -34,16 +37,18 @@ defmodule GoodFlows.Caches.SweepJob do
       snapshots = attempt(&SpecsSnapshots.sweep/0)
       events = attempt(fn -> %{project_events_deleted: ProjectEvents.sweep()} end)
       webhooks = attempt(&Webhooks.cleanup/0)
+      signups = attempt(&Accounts.delete_unconfirmed_signups/0)
       caches = Sweep.run()
 
-      case [verify_runs, stored_changes, releases, snapshots, events, webhooks] do
+      case [verify_runs, stored_changes, releases, snapshots, events, webhooks, signups] do
         [
           {:ok, runs},
           {:ok, changes},
           {:ok, expired},
           {:ok, swept},
           {:ok, deleted},
-          {:ok, cleaned}
+          {:ok, cleaned},
+          {:ok, unconfirmed}
         ] ->
           runs
           |> Map.merge(changes)
@@ -51,6 +56,7 @@ defmodule GoodFlows.Caches.SweepJob do
           |> Map.merge(swept)
           |> Map.merge(deleted)
           |> Map.merge(cleaned)
+          |> Map.merge(unconfirmed)
           |> Map.merge(caches)
           |> Map.new(fn {key, value} -> {Atom.to_string(key), value} end)
 

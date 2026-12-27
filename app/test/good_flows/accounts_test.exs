@@ -134,6 +134,46 @@ defmodule GoodFlows.AccountsTest do
     end
   end
 
+  describe "delete_unconfirmed_signups/1" do
+    defp signup(slug, days_ago, changes \\ []) do
+      {:ok, user} = Accounts.register_user(%{email: "#{slug}@example.com"}, slug)
+      at = DateTime.add(DateTime.utc_now(:second), -days_ago, :day)
+      user |> Ecto.Changeset.change([inserted_at: at] ++ changes) |> GoodFlows.Repo.update!()
+    end
+
+    test "frees the slug and email of a signup unconfirmed for over 7 days" do
+      signup("stale", 8)
+
+      assert %{unconfirmed_signups_deleted: 1} = Accounts.delete_unconfirmed_signups()
+      refute Accounts.get_account_by_slug("stale")
+      assert {:ok, _} = Accounts.register_user(%{email: "stale@example.com"}, "stale")
+    end
+
+    test "keeps recent, confirmed and operator-managed signups" do
+      signup("recent", 6)
+      signup("confirmed", 8, confirmed_at: DateTime.utc_now(:second))
+      signup("password", 8, hashed_password: "set")
+
+      signup("team", 8)
+      account_user_fixture(Accounts.get_account_by_slug("team"), user_fixture())
+
+      signup("project", 8)
+
+      {:ok, _} =
+        GoodFlows.Projects.create_project(
+          Accounts.get_account_by_slug("project"),
+          %{"slug" => "web"}
+        )
+
+      assert %{unconfirmed_signups_deleted: 0} = Accounts.delete_unconfirmed_signups()
+
+      for slug <- ~w(recent confirmed password team project) do
+        assert Accounts.get_account_by_slug(slug), "#{slug} was deleted"
+        assert Accounts.get_user_by_email("#{slug}@example.com")
+      end
+    end
+  end
+
   describe "rename_account/2" do
     setup do
       %{account: account_fixture(%{slug: "one"})}

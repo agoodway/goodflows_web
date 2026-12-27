@@ -79,6 +79,8 @@ defmodule GoodFlows.Accounts.UserNotifier do
 
     #{url}
 
+    Accounts that are not confirmed within 7 days are deleted.
+
     If you didn't create an account with us, please ignore this.
 
     ==============================

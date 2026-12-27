@@ -17,6 +17,7 @@ A visitor creates a user with an email address and an account slug, receives a c
 - `register-submit` creates an unconfirmed user, and an account they own with the chosen slug, and flashes `An email was sent to <email>, please access it to confirm your account.`
 - `register-validate` shows `must have the @ sign and no spaces` as the visitor types an invalid email, and `has already been taken` after submitting a registered one.
 - `register-confirm` confirms and signs in the new user from the mailed `/users/log-in/<token>` link.
+- `register-expire` deletes a signup, and frees its slug and email, when it is still unconfirmed after 7 days. The 5-minute sweep job does this.
 
 ## How to get to it (user POV)
 

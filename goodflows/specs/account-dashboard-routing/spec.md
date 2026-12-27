@@ -25,3 +25,6 @@ A dashboard request by a member under a former slug SHALL redirect with `302` to
 
 ### Requirement: An account holds at most three old slugs
 An account SHALL hold at most 3 former slugs, and no other account SHALL be able to take them. A rename that would add a fourth SHALL be refused. A rename back to one of the account's former slugs SHALL always be accepted, since it holds no additional slug.
+
+### Requirement: Unconfirmed signups release their slug
+A user who has not confirmed their email 7 days after registering SHALL be deleted together with their account, which frees the slug and the email. A user with a password, and a user whose account has another member or a project, SHALL be kept. The confirmation email SHALL state the 7-day limit.

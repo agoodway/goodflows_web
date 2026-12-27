@@ -4,6 +4,7 @@ defmodule GoodFlows.Accounts do
   """
 
   import Ecto.Query, warn: false
+  alias GoodFlows.Projects.Project
   alias GoodFlows.Repo
 
   alias GoodFlows.Accounts.{
@@ -17,6 +18,7 @@ defmodule GoodFlows.Accounts do
   }
 
   @max_former_slugs 3
+  @unconfirmed_retention_days 7
 
   ## Database getters
 
@@ -99,6 +101,53 @@ defmodule GoodFlows.Accounts do
         {:ok, user}
       end
     end)
+  end
+
+  @doc """
+  Deletes up to 1,000 users who have not confirmed their email 7 days after
+  they registered, with their accounts, so the slugs and emails can be used
+  again.
+
+  An unconfirmed user cannot sign in, so an account with another member or a
+  project, or a user with a password, was set up by an operator and is kept.
+  """
+  @spec delete_unconfirmed_signups(DateTime.t()) :: %{
+          unconfirmed_signups_deleted: non_neg_integer()
+        }
+  def delete_unconfirmed_signups(now \\ DateTime.utc_now()) do
+    cutoff = DateTime.add(now, -@unconfirmed_retention_days, :day)
+
+    in_use =
+      from au in AccountUser,
+        left_join: other in AccountUser,
+        on: other.account_id == au.account_id and other.user_id != au.user_id,
+        left_join: p in Project,
+        on: p.account_id == au.account_id,
+        where: au.user_id == parent_as(:user).id,
+        where: not is_nil(other.id) or not is_nil(p.id),
+        select: 1
+
+    # The lock rechecks the row, so a user confirming right now is kept.
+    expired =
+      from u in User,
+        as: :user,
+        where: is_nil(u.confirmed_at) and is_nil(u.hashed_password),
+        where: u.inserted_at < ^cutoff,
+        where: not exists(in_use),
+        limit: 1000,
+        lock: fragment("FOR UPDATE OF ? SKIP LOCKED", u),
+        select: u.id
+
+    {:ok, deleted} =
+      Repo.transact(fn ->
+        ids = Repo.all(expired)
+        accounts = from au in AccountUser, where: au.user_id in ^ids, select: au.account_id
+        Repo.delete_all(from a in Account, where: a.id in subquery(accounts))
+        {deleted, _rows} = Repo.delete_all(from u in User, where: u.id in ^ids)
+        {:ok, deleted}
+      end)
+
+    %{unconfirmed_signups_deleted: deleted}
   end
 
   ## Settings
