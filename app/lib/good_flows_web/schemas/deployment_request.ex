@@ -6,7 +6,8 @@ defmodule GoodFlowsWeb.Schemas.DeploymentRequest do
 
   OpenApiSpex.schema(%{
     title: "DeploymentRequest",
-    description: "The published release to deploy, the environment and an optional URL.",
+    description:
+      "The published release to deploy, the environment, and an optional URL and external id.",
     type: :object,
     additionalProperties: false,
     required: [:version, :environment],
@@ -25,6 +26,16 @@ defmodule GoodFlowsWeb.Schemas.DeploymentRequest do
         type: :string,
         nullable: true,
         description: "An `http` or `https` URL of at most 2,048 bytes"
+      },
+      external_id: %Schema{
+        type: :string,
+        nullable: true,
+        minLength: 1,
+        maxLength: 128,
+        pattern: "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+        description:
+          "Your own id for this deployment, case-sensitive and unique in the project, so " <>
+            "that sending the same body again returns the stored deployment"
       }
     }
   })

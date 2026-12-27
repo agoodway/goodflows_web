@@ -365,7 +365,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeControllerTest do
       assert versions_count() == 1
     end
 
-    test "a body that is not JSON is 400 and one that is not application/json is 415", ctx do
+    test "a body that is not JSON is 400, not application/json 415, too deep 422", ctx do
       create_change!(ctx)
 
       assert %{"errors" => %{"detail" => _}} =
@@ -380,6 +380,11 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeControllerTest do
                |> json_response(415),
                type
       end
+
+      too_deep = String.duplicate("[", 9) <> String.duplicate("]", 9)
+
+      assert ctx.sk_conn |> post_json(versions_path(ctx), too_deep) |> json_response(422) ==
+               %{"errors" => %{"body" => ["is nested too deeply"]}}
 
       assert versions_count() == 0
     end

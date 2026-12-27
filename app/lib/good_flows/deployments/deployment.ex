@@ -2,7 +2,8 @@ defmodule GoodFlows.Deployments.Deployment do
   @moduledoc """
   A deployment of a published release of a project to a named
   `environment`. `status` starts `in_progress` with `started_at` and is
-  set once to `succeeded` or `failed` with `finished_at`.
+  set once to `succeeded` or `failed` with `finished_at`. `external_id` is
+  the caller's own id for it, unique in the project, or nil.
   """
   use Ecto.Schema
 
@@ -18,6 +19,7 @@ defmodule GoodFlows.Deployments.Deployment do
   schema "deployments" do
     field :environment, :string
     field :url, :string
+    field :external_id, :string
     field :status, :string
     field :started_at, :utc_datetime_usec
     field :finished_at, :utc_datetime_usec

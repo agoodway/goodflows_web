@@ -7,6 +7,7 @@ defmodule GoodFlowsWeb.Api.V1.DeploymentControllerTest do
   import OpenApiSpex.TestAssertions
 
   alias GoodFlows.Caches.Keys
+  alias GoodFlows.Deployments.Deployment
   alias GoodFlows.ProjectEvents.Event
   alias GoodFlows.Releases.Release
   alias GoodFlows.Repo
@@ -177,6 +178,199 @@ defmodule GoodFlowsWeb.Api.V1.DeploymentControllerTest do
                ctx.sk_conn |> get(ppath(ctx, "/deployments?cursor=zz")) |> json_response(422)
 
       assert cursor_message =~ "pass the next_cursor of the previous page"
+    end
+  end
+
+  defp start_body(extra) do
+    Map.merge(
+      %{
+        "version" => "1.0.0",
+        "environment" => "production",
+        "url" => "https://app.example.com",
+        "external_id" => "deploy:1"
+      },
+      extra
+    )
+  end
+
+  defp start(ctx, body), do: post_json(ctx.sk_conn, ppath(ctx, "/deployments"), body)
+
+  defp list(ctx, query \\ "") do
+    ctx.sk_conn
+    |> get(ppath(ctx, "/deployments" <> query))
+    |> json_response(200)
+    |> Map.fetch!("data")
+  end
+
+  describe "repeating a start with an external_id" do
+    test "answers 200 with the stored deployment, finished or not, and one event", ctx do
+      release(ctx, "1.0.0")
+      external_id = String.duplicate("a1", 32) <> ":1"
+      body = start_body(%{"external_id" => external_id})
+
+      first = ctx |> start(body) |> json_response(201)
+      assert_schema(first, "DeploymentResponse", ApiSpec.spec())
+      assert %{"external_id" => ^external_id, "status" => "in_progress"} = first["data"]
+      assert ctx |> start(body) |> json_response(200) == first
+
+      owner = Repo.preload(ctx.sk_key, :account_user).account_user
+      {_key, sk} = GoodFlows.AccountsFixtures.api_key_fixture(owner, %{type: :private})
+      other_key = %{ctx | sk_conn: api_conn(sk)}
+      assert other_key |> start(body) |> json_response(200) == first
+
+      stored = Repo.get!(Deployment, first["data"]["id"])
+      assert stored.api_key_id == ctx.sk_key.id
+      assert list(ctx) == [first["data"]]
+      assert [event] = events(ctx, "deployment_status_changed")
+      refute Map.has_key?(event.data, "external_id")
+
+      finished = ctx |> finish(first["data"]["id"], "succeeded") |> json_response(200)
+      assert finished["data"]["external_id"] == external_id
+      assert ctx |> start(body) |> json_response(200) == finished
+      assert length(events(ctx, "deployment_status_changed")) == 2
+    end
+
+    test "another external_id, or another project, starts another deployment", ctx do
+      release(ctx, "1.0.0")
+      first = ctx |> start(start_body(%{})) |> json_response(201)
+      second = ctx |> start(start_body(%{"external_id" => "deploy:2"})) |> json_response(201)
+
+      other = %{ctx | project: project_fixture(ctx.account, %{"slug" => "dep-other"})}
+      release(other, "1.0.0")
+      third = other |> start(start_body(%{})) |> json_response(201)
+
+      ids = Enum.map([first, second, third], & &1["data"]["id"])
+      assert Enum.uniq(ids) == ids
+
+      assert ctx |> start(start_body(%{})) |> json_response(200) == first
+      assert other |> start(start_body(%{})) |> json_response(200) == third
+    end
+
+    test "another version, environment or url is 409 and changes nothing", ctx do
+      release(ctx, "1.0.0")
+      release(ctx, "2.0.0")
+      first = ctx |> start(start_body(%{})) |> json_response(201)
+      id = first["data"]["id"]
+
+      for {change, fields} <- [
+            {%{"version" => "2.0.0"}, ["version"]},
+            {%{"environment" => "staging"}, ["environment"]},
+            {%{"url" => "https://other.example.com"}, ["url"]},
+            {%{"url" => nil}, ["url"]},
+            {%{"version" => "2.0.0", "environment" => "staging", "url" => nil},
+             ["version", "environment", "url"]}
+          ] do
+        conflict = ctx |> start(start_body(change)) |> json_response(409)
+        assert_schema(conflict, "DeploymentConflictResponse", ApiSpec.spec())
+
+        assert %{
+                 "error" => "external_id_conflict",
+                 "deployment_id" => ^id,
+                 "fields" => ^fields,
+                 "detail" => detail
+               } = conflict["errors"]
+
+        assert detail =~ id
+        for field <- fields, do: assert(detail =~ field)
+      end
+
+      omitted = Map.delete(start_body(%{}), "url")
+      assert %{"errors" => %{"fields" => ["url"]}} = ctx |> start(omitted) |> json_response(409)
+
+      assert list(ctx) == [first["data"]]
+      assert length(events(ctx, "deployment_status_changed")) == 1
+    end
+
+    test "an invalid body or unpublished version is 422, not 409", ctx do
+      release(ctx, "1.0.0")
+      ctx |> start(start_body(%{})) |> json_response(201)
+
+      for {field, value} <- [{"version", "9.9.9"}, {"environment", ""}, {"url", "ftp://x"}] do
+        assert %{"errors" => %{^field => [_]}} =
+                 ctx |> start(start_body(%{field => value})) |> json_response(422)
+      end
+
+      too_deep = String.duplicate("[", 9) <> String.duplicate("]", 9)
+
+      assert ctx |> start(too_deep) |> json_response(422) ==
+               %{"errors" => %{"body" => ["is nested too deeply"]}}
+    end
+
+    test "an omitted url equals null", ctx do
+      release(ctx, "1.0.0")
+      body = Map.delete(start_body(%{}), "url")
+      first = ctx |> start(body) |> json_response(201)
+
+      assert ctx |> start(Map.put(body, "url", nil)) |> json_response(200) == first
+
+      assert %{"errors" => %{"fields" => ["url"]}} =
+               ctx |> start(start_body(%{})) |> json_response(409)
+    end
+  end
+
+  describe "external_id limits" do
+    test "1 to 128 bytes of the allowed characters, case-sensitive", ctx do
+      release(ctx, "1.0.0")
+
+      for valid <- [String.duplicate("a", 128), "7", "case:a", "case:A", "a._:-Z9"] do
+        started = ctx |> start(start_body(%{"external_id" => valid})) |> json_response(201)
+        assert started["data"]["external_id"] == valid
+      end
+
+      for invalid <- [String.duplicate("a", 129), "", ":a", "a+b", "a b", "a\n", "é", 7, ["a"]] do
+        assert %{"errors" => %{"external_id" => [_]}} =
+                 ctx |> start(start_body(%{"external_id" => invalid})) |> json_response(422)
+      end
+
+      assert length(list(ctx)) == 5
+    end
+
+    test "starts without an external_id, or with null, each store a deployment", ctx do
+      release(ctx, "1.0.0")
+      body = Map.delete(start_body(%{}), "external_id")
+
+      started =
+        for body <- [body, body, Map.put(body, "external_id", nil)] do
+          response = ctx |> start(body) |> json_response(201)
+          assert_schema(response, "DeploymentResponse", ApiSpec.spec())
+          assert {:ok, nil} = Map.fetch(response["data"], "external_id")
+          response["data"]
+        end
+
+      assert started |> Enum.uniq_by(& &1["id"]) |> length() == 3
+      assert Enum.reverse(list(ctx)) == started
+
+      finished = ctx |> finish(hd(started)["id"], "failed") |> json_response(200)
+      assert {:ok, nil} = Map.fetch(finished["data"], "external_id")
+    end
+  end
+
+  describe "the external_id filter" do
+    test "finds exactly the deployment with that external_id", ctx do
+      release(ctx, "1.0.0")
+
+      for id <- ["find:1", "find:2", nil],
+          do: ctx |> start(start_body(%{"external_id" => id})) |> json_response(201)
+
+      assert [%{"external_id" => "find:1"} = found] = list(ctx, "?external_id=find:1")
+      assert list(ctx, "?external_id=find:1&environment=production") == [found]
+      assert list(ctx, "?external_id=find:1&environment=staging") == []
+      assert list(ctx, "?external_id=find:3") == []
+      assert list(ctx, "?external_id=FIND:1") == []
+
+      assert ctx.pk_conn
+             |> get(ppath(ctx, "/deployments?external_id=find:1"))
+             |> json_response(200)
+             |> Map.fetch!("data") == [found]
+    end
+
+    test "a malformed value is 422", ctx do
+      for value <- ["a%20b", "", "a+b", "a%0A", String.duplicate("a", 129)] do
+        assert %{"errors" => %{"external_id" => [_]}} =
+                 ctx.sk_conn
+                 |> get(ppath(ctx, "/deployments?external_id=#{value}"))
+                 |> json_response(422)
+      end
     end
   end
 

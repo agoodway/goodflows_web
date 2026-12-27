@@ -6,8 +6,9 @@ defmodule GoodFlowsWeb.ReleaseLive.Show do
   SHA-256. A published release has a download link per file, which goes
   to `GoodFlowsWeb.ReleaseFileController`; the page itself never holds a
   presigned URL. The Deployments card lists every deployment of the
-  release, newest first, with its environment, status and start and
-  finish times. Every account member can view it; it writes nothing.
+  release, newest first, with its environment, the caller's `external_id`
+  when it has one, status and start and finish times. Every account member
+  can view it; it writes nothing.
   An unknown version or expired draft goes back to the Releases page.
   """
   use GoodFlowsWeb, :live_view
@@ -71,7 +72,7 @@ defmodule GoodFlowsWeb.ReleaseLive.Show do
       <.header icon="hero-archive-box">
         <span id="release-version" class="font-mono">{@release.version}</span>
         <:subtitle>
-          Commit <code id="release-commit">{@release.commit}</code>
+          Commit <code id="release-commit" class="break-all">{@release.commit}</code>
         </:subtitle>
         <:actions>
           <span id="release-status"><.release_status_badge status={@release.status} /></span>
@@ -134,9 +135,15 @@ defmodule GoodFlowsWeb.ReleaseLive.Show do
       <.panel id="release-deployments-card" title="Deployments" icon="hero-rocket-launch">
         <.table id="release-deployments" rows={@deployments} empty={@deployments == []}>
           <:col :let={d} label="Environment">
-            <span id={"deployment-environment-#{d.id}"} class="break-all font-mono text-sm">
-              {d.environment}
-            </span>
+            <div class="min-w-0 max-md:text-right">
+              <span id={"deployment-environment-#{d.id}"} class="break-all font-mono text-sm">
+                {d.environment}
+              </span>
+              <p :if={d.external_id} class="mt-1 text-xs text-muted">
+                External ID
+                <span id={"deployment-external-id-#{d.id}"} class="break-all font-mono">{d.external_id}</span>
+              </p>
+            </div>
           </:col>
           <:col :let={d} label="Status">
             <span id={"deployment-status-#{d.id}"}>

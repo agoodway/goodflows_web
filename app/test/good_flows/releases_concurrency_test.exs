@@ -103,7 +103,7 @@ defmodule GoodFlows.ReleasesConcurrencyTest do
   test "racing finishes of one deployment: one sets it, the other is 409, one event", ctx do
     published(ctx, "1.0.0")
 
-    {:ok, deployment} =
+    {:ok, %{deployment: deployment}} =
       unboxed(fn ->
         Deployments.start(ctx.project, ctx.key, %{
           "version" => "1.0.0",
@@ -150,7 +150,7 @@ defmodule GoodFlows.ReleasesConcurrencyTest do
         count(from r in Release, where: r.project_id == ^ctx.project.id and r.version == ^version)
 
       case started do
-        {:ok, %Deployment{}} ->
+        {:ok, %{deployment: %Deployment{}}} ->
           assert deleted == {:error, :release_deployed}
           assert remaining == 1
 

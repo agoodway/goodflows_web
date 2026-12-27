@@ -243,9 +243,11 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
     base = "/api/v1/projects/{project}"
 
     expected = [
-      {base <> "/deployments", "get", ~w(project limit cursor environment version status),
+      {base <> "/deployments", "get",
+       ~w(project limit cursor environment version status external_id),
        ~w(200 401 403 404 406 422)},
-      {base <> "/deployments", "post", ~w(project), ~w(201 400 401 403 404 406 413 415 422)},
+      {base <> "/deployments", "post", ~w(project),
+       ~w(200 201 400 401 403 404 406 409 413 415 422 503)},
       {base <> "/deployments/{id}/status", "post", ~w(project id),
        ~w(200 400 401 403 404 406 409 413 415 422)},
       {base <> "/environments", "get", ~w(project), ~w(200 401 403 404 406 422)}
@@ -271,7 +273,23 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
              ~w(succeeded failed)
 
     assert Enum.sort(schemas["Deployment"]["required"]) ==
-             ~w(environment finished_at id started_at status url version)
+             ~w(environment external_id finished_at id started_at status url version)
+
+    assert schemas["Deployment"]["properties"]["external_id"]["nullable"]
+    assert schemas["DeploymentRequest"]["properties"]["external_id"]["maxLength"] == 128
+
+    start_responses = doc["paths"][base <> "/deployments"]["post"]["responses"]
+
+    assert start_responses["409"]["content"]["application/json"]["schema"]["$ref"] =~
+             "DeploymentConflictResponse"
+
+    assert start_responses["503"]["headers"]["retry-after"]
+
+    conflict = schemas["DeploymentConflictResponse"]["properties"]["errors"]
+    assert Enum.sort(conflict["required"]) == ~w(deployment_id detail error fields)
+    assert conflict["properties"]["error"]["enum"] == ["external_id_conflict"]
+
+    assert conflict["properties"]["fields"]["items"]["enum"] == ~w(version environment url)
 
     assert "deployment_status_changed" in schemas["ProjectEvent"]["properties"]["type"]["enum"]
 

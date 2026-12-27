@@ -19,7 +19,7 @@ defmodule GoodFlowsWeb.Plugs.ApiAuth do
 
   alias GoodFlows.Accounts
   alias GoodFlows.Accounts.{ApiKey, Scope}
-  alias GoodFlowsWeb.ErrorJSON
+  alias GoodFlowsWeb.{DeploymentStartRetry, ErrorJSON}
   alias Plug.Conn.Status
 
   @impl Plug
@@ -40,9 +40,14 @@ defmodule GoodFlowsWeb.Plugs.ApiAuth do
   @doc """
   Authenticates the request from its `Authorization: Bearer <token>` header,
   halting with 401 when the token is missing, unknown, revoked, or expired.
+  A database failure raises, or halts with 503 as described in
+  `GoodFlowsWeb.DeploymentStartRetry`.
   """
   @spec require_api_auth(Plug.Conn.t(), term()) :: Plug.Conn.t()
-  def require_api_auth(conn, _opts) do
+  def require_api_auth(conn, _opts),
+    do: DeploymentStartRetry.guard(conn, fn -> authenticate(conn) end)
+
+  defp authenticate(conn) do
     with ["Bearer " <> token] <- get_req_header(conn, "authorization"),
          {:ok, api_key} <- Accounts.verify_api_token(token) do
       {:ok, api_key} = Accounts.touch_api_key(api_key)

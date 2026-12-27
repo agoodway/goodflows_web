@@ -69,6 +69,17 @@ defmodule GoodFlows.StorageErrorsTest do
     refute StorageErrors.transient?("23505")
   end
 
+  test "transient_error? is true for a dropped connection or a transient SQLSTATE only" do
+    assert StorageErrors.transient_error?(%DBConnection.ConnectionError{message: "closed"})
+
+    for pg_code <- ~w(40P01 55P03 57014),
+        do: assert(StorageErrors.transient_error?(postgres_error(pg_code)), pg_code)
+
+    refute StorageErrors.transient_error?(postgres_error("42P01"))
+    refute StorageErrors.transient_error?(%Postgrex.Error{postgres: nil})
+    refute StorageErrors.transient_error?(%RuntimeError{message: "boom"})
+  end
+
   test "any other database error re-raises the given module and logs only the SQLSTATE" do
     sentinel = "SENTINEL-postgres-detail-91c2"
 
