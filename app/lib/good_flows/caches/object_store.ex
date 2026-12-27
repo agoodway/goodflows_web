@@ -54,10 +54,12 @@ defmodule GoodFlows.Caches.ObjectStore do
   @callback delete(object_key :: String.t()) :: :ok | {:error, :not_found} | {:error, term()}
 
   @doc """
-  Starts a multipart upload of `object_key` (`content-type:
-  application/gzip`) and returns the store's upload id.
+  Starts a multipart upload of `object_key` with `content-type:
+  :content_type` (default `application/gzip`), which the completed object
+  carries, and returns the store's upload id.
   """
-  @callback create_multipart(object_key :: String.t()) :: {:ok, String.t()} | {:error, term()}
+  @callback create_multipart(object_key :: String.t(), opts :: map()) ::
+              {:ok, String.t()} | {:error, term()}
 
   @doc """
   Presigns the PUT of part `number` of upload `upload_id`, of `:size` bytes
@@ -187,9 +189,9 @@ defmodule GoodFlows.Caches.ObjectStore do
   @spec delete(String.t()) :: :ok | {:error, :not_found} | {:error, term()}
   def delete(object_key), do: adapter().delete(object_key)
 
-  @doc "See the `c:create_multipart/1` callback."
-  @spec create_multipart(String.t()) :: {:ok, String.t()} | {:error, term()}
-  def create_multipart(object_key), do: adapter().create_multipart(object_key)
+  @doc "See the `c:create_multipart/2` callback."
+  @spec create_multipart(String.t(), map()) :: {:ok, String.t()} | {:error, term()}
+  def create_multipart(object_key, opts \\ %{}), do: adapter().create_multipart(object_key, opts)
 
   @doc "See the `c:presign_part/4` callback."
   @spec presign_part(String.t(), String.t(), pos_integer(), map()) ::

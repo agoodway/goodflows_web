@@ -50,6 +50,23 @@ defmodule GoodFlows.Caches.ObjectStoreS3Test do
     refute url =~ @secret
   end
 
+  test "the presigned PUT signs a given content type instead of application/gzip" do
+    opts = %{size: 10, sha256: @sha256, expires_in: 900}
+    {gzip_url, gzip_headers} = S3.presign_put("k", opts)
+
+    {zstd_url, zstd_headers} =
+      S3.presign_put("k", Map.put(opts, :content_type, "application/zstd"))
+
+    assert gzip_headers["content-type"] == "application/gzip"
+    assert zstd_headers["content-type"] == "application/zstd"
+    assert Map.delete(zstd_headers, "content-type") == Map.delete(gzip_headers, "content-type")
+
+    assert query(zstd_url)["X-Amz-SignedHeaders"] ==
+             "content-length;content-type;host;x-amz-checksum-sha256"
+
+    refute query(zstd_url)["X-Amz-Signature"] == query(gzip_url)["X-Amz-Signature"]
+  end
+
   test "both URLs carry the configured TTLs" do
     {put_url, _headers} =
       S3.presign_put("caches/p/u", %{size: 1, sha256: @sha256, expires_in: 123})
@@ -96,7 +113,7 @@ defmodule GoodFlows.Caches.ObjectStoreS3Test do
           _ = S3.presign_get("caches/p/u", %{expires_in: 900})
           assert {:error, {:transport, _}} = S3.head("caches/p/u")
           assert {:error, {:transport, _}} = S3.delete("caches/p/u")
-          assert {:error, {:transport, _}} = S3.create_multipart("caches/p/u")
+          assert {:error, {:transport, _}} = S3.create_multipart("caches/p/u", %{})
           assert {:error, {:transport, _}} = S3.list_parts("caches/p/u", "id")
           assert {:error, {:transport, _}} = S3.complete_multipart("caches/p/u", "id", [{1, "e"}])
           assert {:error, {:transport, _}} = S3.abort_multipart("caches/p/u", "id")
@@ -159,6 +176,13 @@ defmodule GoodFlows.Caches.ObjectStoreS3Test do
       plug = fn conn, _opts ->
         {:ok, body, conn} = Plug.Conn.read_body(conn)
         send(test_pid, {:request, conn.method, conn.request_path, conn.query_string, body})
+
+        send(
+          test_pid,
+          {:content_type, conn.method, conn.query_string,
+           Plug.Conn.get_req_header(conn, "content-type")}
+        )
+
         auth = Plug.Conn.get_req_header(conn, "authorization")
         true = match?(["AWS4-HMAC-SHA256 " <> _], auth)
         {status, response} = respond(conn.method, conn.query_string)
@@ -177,8 +201,15 @@ defmodule GoodFlows.Caches.ObjectStoreS3Test do
 
       encoded = "abc%2Bdef%2Fghi%3D%3D"
 
-      assert {:ok, @upload_id} = S3.create_multipart("caches/p/u")
+      assert {:ok, @upload_id} = S3.create_multipart("caches/p/u", %{})
       assert_received {:request, "POST", "/caches/caches/p/u", "uploads", ""}
+      assert_received {:content_type, "POST", "uploads", ["application/gzip"]}
+
+      assert {:ok, @upload_id} =
+               S3.create_multipart("caches/p/u", %{content_type: "application/zstd"})
+
+      assert_received {:request, "POST", "/caches/caches/p/u", "uploads", ""}
+      assert_received {:content_type, "POST", "uploads", ["application/zstd"]}
 
       assert {:ok, [%{number: 1, etag: "aa", size: 5}, %{number: 2, etag: "bb", size: 3}]} =
                S3.list_parts("caches/p/u", @upload_id)

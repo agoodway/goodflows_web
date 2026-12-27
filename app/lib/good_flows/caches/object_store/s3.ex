@@ -89,10 +89,10 @@ defmodule GoodFlows.Caches.ObjectStore.S3 do
   end
 
   @impl ObjectStore
-  def create_multipart(object_key) do
+  def create_multipart(object_key, opts) do
     case request(:post, object_key,
            query: "uploads",
-           headers: [{"content-type", "application/gzip"}]
+           headers: [{"content-type", Map.get(opts, :content_type, "application/gzip")}]
          ) do
       {:ok, %Req.Response{status: 200, body: body}} ->
         case S3XML.upload_id(body) do

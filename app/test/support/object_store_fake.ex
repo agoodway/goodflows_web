@@ -16,6 +16,10 @@ defmodule GoodFlows.Caches.ObjectStore.Fake do
   with the summed size, the multipart ETag and no SHA-256; its body (the
   concatenated parts) is readable with `body/1`.
 
+  Objects record a content type (`content_type/1`): a PUT's signed
+  `content-type`, or the one a multipart upload was started with
+  (`upload_content_type/1`); `put_object/4` records none.
+
   `fail/3` makes one call fail for object keys under a prefix (tests use
   `"caches/<project_id>/"`, so async tests do not interfere).
   """
@@ -123,13 +127,14 @@ defmodule GoodFlows.Caches.ObjectStore.Fake do
   end
 
   @impl ObjectStore
-  def create_multipart(object_key) do
+  def create_multipart(object_key, opts) do
     Agent.get_and_update(__MODULE__, fn state ->
       if error = injected(state, :create_multipart, object_key) do
         {error, state}
       else
         upload_id = "fake+upload/" <> Base.encode64(:crypto.strong_rand_bytes(12))
-        upload = %{object_key: object_key, state: :open, parts: %{}}
+        content_type = Map.get(opts, :content_type, "application/gzip")
+        upload = %{object_key: object_key, state: :open, parts: %{}, content_type: content_type}
         {{:ok, upload_id}, put_in(state, [:uploads, upload_id], upload)}
       end
     end)
@@ -230,7 +235,7 @@ defmodule GoodFlows.Caches.ObjectStore.Fake do
         {:error, :bad_digest}
 
       true ->
-        store(object_key, byte_size(body), checksum, hex_md5(body), body)
+        store(object_key, byte_size(body), checksum, hex_md5(body), body, headers["content-type"])
     end
   end
 
@@ -302,13 +307,33 @@ defmodule GoodFlows.Caches.ObjectStore.Fake do
   @doc "Stores object metadata directly, as if the store had recorded it."
   @spec put_object(String.t(), non_neg_integer(), String.t() | nil, String.t() | nil) :: :ok
   def put_object(object_key, size, checksum_sha256, etag \\ nil) do
-    store(object_key, size, checksum_sha256, etag, nil)
+    store(object_key, size, checksum_sha256, etag, nil, nil)
   end
 
-  defp store(object_key, size, checksum_sha256, etag, body) do
-    object = %{size: size, checksum_sha256: checksum_sha256, etag: etag, body: body}
+  defp store(object_key, size, checksum_sha256, etag, body, content_type) do
+    object = %{
+      size: size,
+      checksum_sha256: checksum_sha256,
+      etag: etag,
+      body: body,
+      content_type: content_type
+    }
+
     Agent.update(__MODULE__, &put_in(&1, [:objects, object_key], object))
   end
+
+  @doc "The content type `upload_id` was started with, or `nil`."
+  @spec upload_content_type(String.t()) :: String.t() | nil
+  def upload_content_type(upload_id),
+    do: Agent.get(__MODULE__, &get_in(&1, [:uploads, upload_id, :content_type]))
+
+  @doc """
+  The content type the store recorded for `object_key` (the signed PUT's or
+  the multipart upload's), or `nil`.
+  """
+  @spec content_type(String.t()) :: String.t() | nil
+  def content_type(object_key),
+    do: Agent.get(__MODULE__, &get_in(&1, [:objects, object_key, :content_type]))
 
   @doc "The headers signed into the last presigned PUT of `object_key`, or `nil`."
   @spec signed_headers(String.t()) :: map() | nil
@@ -365,7 +390,8 @@ defmodule GoodFlows.Caches.ObjectStore.Fake do
       size: parts |> Enum.map(& &1.size) |> Enum.sum(),
       checksum_sha256: nil,
       etag: ObjectStore.multipart_etag(md5s),
-      body: parts |> Enum.map(& &1.body) |> IO.iodata_to_binary()
+      body: parts |> Enum.map(& &1.body) |> IO.iodata_to_binary(),
+      content_type: upload.content_type
     }
 
     state

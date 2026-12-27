@@ -98,11 +98,63 @@ defmodule GoodFlows.Caches.ObjectStoreFakeTest do
              ObjectStore.head(ctx.object_key)
 
     assert Fake.body(ctx.object_key) == Enum.join(bodies)
+    assert Fake.content_type(ctx.object_key) == "application/gzip"
     assert Fake.upload_state(ctx.upload_id) == :completed
     assert {:error, :not_found} = ObjectStore.list_parts(ctx.object_key, ctx.upload_id)
 
     assert {:error, :not_found} =
              ObjectStore.complete_multipart(ctx.object_key, ctx.upload_id, [{1, "x"}])
+  end
+
+  test "an upload defaults to gzip and a zstd upload completes into a zstd object", ctx do
+    assert Fake.upload_content_type(ctx.upload_id) == "application/gzip"
+
+    zstd_key = ctx.prefix <> "zstd"
+
+    {:ok, upload_id} =
+      ObjectStore.create_multipart(zstd_key, %{content_type: "application/zstd"})
+
+    assert Fake.upload_content_type(upload_id) == "application/zstd"
+
+    {url, headers} =
+      ObjectStore.presign_part(zstd_key, upload_id, 1, %{
+        size: 4,
+        md5: md5("part"),
+        expires_in: 7_200
+      })
+
+    assert :ok = Fake.put_part(url, headers, "part")
+    {:ok, [part]} = ObjectStore.list_parts(zstd_key, upload_id)
+    assert :ok = ObjectStore.complete_multipart(zstd_key, upload_id, [{1, part.etag}])
+
+    assert Fake.content_type(zstd_key) == "application/zstd"
+    assert Fake.content_type(ctx.object_key) == nil
+  end
+
+  test "a single PUT stores its signed content type and rejects a different one", ctx do
+    body = "archive"
+    sha256 = :sha256 |> :crypto.hash(body) |> Base.encode16(case: :lower)
+    key = ctx.prefix <> "single"
+
+    {url, headers} =
+      ObjectStore.presign_put(key, %{
+        size: byte_size(body),
+        sha256: sha256,
+        expires_in: 900,
+        content_type: "application/zstd"
+      })
+
+    assert headers["content-type"] == "application/zstd"
+
+    assert {:error, :signature_mismatch} =
+             Fake.put(url, Map.put(headers, "content-type", "application/gzip"), body)
+
+    refute Fake.exists?(key)
+    assert :ok = Fake.put(url, headers, body)
+    assert Fake.content_type(key) == "application/zstd"
+
+    Fake.put_object(key, 1, nil)
+    assert Fake.content_type(key) == nil
   end
 
   test "complete with a wrong ETag is rejected as InvalidPart", ctx do
