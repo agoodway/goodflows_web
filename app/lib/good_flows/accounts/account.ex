@@ -8,6 +8,9 @@ defmodule GoodFlows.Accounts.Account do
 
   alias GoodFlows.Accounts.AccountUser
 
+  @slug_format ~r/\A[a-z0-9]+(?:-[a-z0-9]+)*\z/
+  @max_slug_length 64
+
   @type t :: %__MODULE__{}
 
   @primary_key {:id, :binary_id, autogenerate: true}
@@ -30,16 +33,29 @@ defmodule GoodFlows.Accounts.Account do
     |> cast(attrs, [:name, :slug])
     |> validate_required([:name])
     |> maybe_generate_slug()
+    |> validate_slug()
+  end
+
+  @doc "Casts only the slug, for a slug a person chose. It is never derived."
+  def slug_changeset(account, attrs) do
+    account
+    |> cast(attrs, [:slug])
+    |> validate_slug()
+  end
+
+  defp validate_slug(changeset) do
+    changeset
     |> validate_required([:slug])
-    |> validate_format(:slug, ~r/^[a-z0-9]+(?:-[a-z0-9]+)*$/,
-      message: "must be lowercase letters, numbers, and dashes"
+    |> validate_format(:slug, @slug_format,
+      message: "must be lowercase letters, numbers, and single dashes between them"
     )
+    |> validate_length(:slug, max: @max_slug_length)
     |> unique_constraint(:slug)
   end
 
   @doc "Whether `slug` has the shape the changeset accepts."
   @spec valid_slug?(term()) :: boolean()
-  def valid_slug?(slug) when is_binary(slug), do: slug =~ ~r/\A[a-z0-9]+(?:-[a-z0-9]+)*\z/
+  def valid_slug?(slug) when is_binary(slug), do: slug =~ @slug_format
   def valid_slug?(_slug), do: false
 
   defp maybe_generate_slug(changeset) do

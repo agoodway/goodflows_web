@@ -5,6 +5,8 @@ paths:
   - "app/lib/good_flows_web/components/account_switcher.ex"
   - "app/lib/good_flows_web/components/layouts/dashboard.html.heex"
   - "app/lib/good_flows_web/plugs/load_account.ex"
+  - "app/lib/good_flows_web/former_slug.ex"
+  - "app/lib/good_flows_web/live/account_live/settings.ex"
   - "app/lib/good_flows/account_context.ex"
   - "app/lib/good_flows/accounts/account.ex"
   - "app/lib/good_flows/accounts/account_user.ex"
@@ -31,9 +33,10 @@ A signed-in user opens the dashboard for one of their accounts, named by its slu
 
 - `dash-redirect` sends `/dashboard` to `/dashboard/accounts/<account-slug>` for the last-used account, or the user's first account by name.
 - `dash-home` shows the account name as the page heading (`#dashboard h1`), with a `Make your first API call` card (`#get-started`) and an `Account` card (`#account-details`).
-- `dash-sidebar` links `Dashboard`, `Projects`, `API keys`, and `Settings`, and marks the current page with `aria-current="page"`.
+- `dash-sidebar` links `Dashboard`, `Projects`, `Account settings`, `How to`, `API keys`, and `Settings`, and marks the current page with `aria-current="page"`.
 - `dash-switch` opens the `Switch account` menu at the bottom of the sidebar, which lists the current account as plain text and each other account as a link to its slug URL with its role (`Globex Industries Member`), and loads the chosen account.
 - `dash-remember` makes `/dashboard` reopen the last account chosen.
+- `dash-rename` lets an owner change the account slug on `Account settings` (`#account-slug-form`). Old slugs (at most 3, listed in `#former-slugs`) redirect to the same page, and no other account can take them.
 - `dash-forbidden` sends any segment that names no account the user can use (an unknown slug, an account they do not belong to, a suspended account, an account's UUID, a slug in the wrong case, or a malformed segment) back to `/dashboard` with the same 302 and the same `Unable to access this account.`
 
 ## How to get to it (user POV)
@@ -47,12 +50,13 @@ A signed-in user opens the dashboard for one of their accounts, named by its slu
 Preconditions:
 
 - Baseline state, and `$C login` succeeded.
-- The seeded user belongs to three accounts, so the switcher renders as a dropdown: `Acme Corp` (slug `acme-corp`, owner), `Globex Industries` (slug `globex-industries`, member), and the user's own sign-up account (named `user`, slug `user-<6 hex>`, owner).
+- The seeded user belongs to three accounts, so the switcher renders as a dropdown: `Acme Corp` (slug `acme-corp`, owner), `Globex Industries` (slug `globex-industries`, member), and the user's own sign-up account (named `user`, slug `user`, owner).
 
 - **Redirect.** Run `$C browser open "$GF_URL/"`, `$C browser click '#home-dashboard-link'`, and `$C browser wait --url '**/dashboard/accounts/*'`. The `h1` in `#dashboard` reads `Acme Corp` or `Globex Industries`, and `#get-started` reads `Make your first API call`. `$C browser get url` ends in the account's slug, such as `/dashboard/accounts/acme-corp`, never its UUID.
-- **Sidebar.** Run `$C browser snapshot -s 'nav[aria-label=Main]'`: it lists `Dashboard`, `Projects`, `API keys`, and `Settings`. Run `$C browser click '#sidebar a[href$="/api-keys"]'`. The URL ends in `/api-keys`, `$C browser get text 'nav[aria-label=Breadcrumb]'` reads `Dashboard / API keys`, and the sidebar link has `aria-current` `page`. Return with `$C browser find role link click --name "Dashboard"` (the first match is the sidebar link).
+- **Sidebar.** Run `$C browser snapshot -s 'nav[aria-label=Main]'`: it lists `Dashboard`, `Projects`, `Account settings`, `How to`, `API keys`, and `Settings`. Run `$C browser click '#sidebar a[href$="/api-keys"]'`. The URL ends in `/api-keys`, `$C browser get text 'nav[aria-label=Breadcrumb]'` reads `Dashboard / API keys`, and the sidebar link has `aria-current` `page`. Return with `$C browser find role link click --name "Dashboard"` (the first match is the sidebar link).
 - **Switch.** Run `$C browser focus '#account-switcher [role=button]'` to open the menu, and `$C browser snapshot -s '#account-switcher'` for its proof. Every link in the menu is `/dashboard/accounts/<slug>`. Then choose Globex Industries with `$C browser focus '#account-switcher a[href="/dashboard/accounts/globex-industries"]'` and `$C browser press Enter`. The URL changes to `/dashboard/accounts/globex-industries` and the `h1` names the chosen account.
 - **Remembered.** Run `$C browser open "$GF_URL/dashboard"`. It lands on the account just chosen.
+- **Rename.** As an owner, open `$GF_URL/dashboard/accounts/user/settings`, fill `#account_slug` with `user-two`, and choose `Rename account`. The URL becomes `/dashboard/accounts/user-two/settings` and `#former-slugs` lists `user`. Opening `$GF_URL/dashboard/accounts/user/projects` lands on `/dashboard/accounts/user-two/projects`, and `curl -sI "$GF_URL/p/user"` answers `301` with `location: /p/user-two`. After three renames, a fourth new slug is refused on the form. Rename the sign-up account, not Acme Corp, whose slug other recipes use.
 - **Forbidden.** Open `$GF_URL/dashboard/accounts/no-such-account`, then the same with Acme Corp's UUID (`$C db "select id from accounts where slug = 'acme-corp'"`) and with `ACME-CORP`, each also with `/projects` appended. Each answers 302 to `/dashboard`, which lands on the remembered account, and `$C browser get text '#flash-error'` reads `Unable to access this account.` For the raw response, `curl -s -D - -o /dev/null -H "cookie: $($C browser cookies get | grep '^_good_flows_key=')" "$GF_URL/dashboard/accounts/<segment>"` shows the same status, `location: /dashboard` and body for every segment.
 - **Proof.** Keep screenshots of both accounts' dashboards with the switcher visible, and an ARIA snapshot of the open `Switch account` menu.
 

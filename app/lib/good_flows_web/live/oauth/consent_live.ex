@@ -115,7 +115,7 @@ defmodule GoodFlowsWeb.Oauth.ConsentLive do
       consent_nonce: consent_nonce,
       handle: user.email,
       account: account,
-      resource: Oauth.account_mcp_url(account.slug),
+      resource: query["resource"],
       hostname: redirect_hostname(redirect_uri),
       scopes: scopes,
       loopback_only?: uris != [] and Enum.all?(uris, &Oauth.loopback_http?/1)

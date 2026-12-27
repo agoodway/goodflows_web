@@ -777,4 +777,39 @@ defmodule GoodFlowsWeb.PublicControllerTest do
                text_response(fetch("/p/no/tool/releases.atom"), 404)
     end
   end
+
+  describe "a renamed account" do
+    test "redirects every old public URL, keeping the path and query", ctx do
+      publish(ctx, "1.0", ["app.zip"])
+      old = ctx.account.slug
+      {:ok, _} = GoodFlows.Accounts.rename_account(ctx.account, old <> "-new")
+
+      for rest <- [
+            "",
+            "/pub-cli",
+            "/pub-cli?format=json",
+            "/pub-cli/releases?limit=1&format=md",
+            "/pub-cli/releases.atom",
+            "/pub-cli/releases/latest",
+            "/pub-cli/releases/1.0",
+            "/pub-cli/releases/latest/files/app.zip",
+            "/pub-cli/releases/1.0/files/app.zip"
+          ] do
+        conn = get(build_conn(), "/p/#{old}#{rest}")
+        assert conn.status == 301, "#{rest} answered #{conn.status}"
+        assert get_resp_header(conn, "location") == ["/p/#{old}-new#{rest}"]
+      end
+
+      conn = get(build_conn(), "/p/#{old}-new/pub-cli?format=json")
+      assert json_response(conn, 200)["data"]["account"]["slug"] == old <> "-new"
+    end
+
+    test "does not redirect once suspended", ctx do
+      {:ok, renamed} =
+        GoodFlows.Accounts.rename_account(ctx.account, ctx.account.slug <> "-new")
+
+      renamed |> Ecto.Changeset.change(status: :suspended) |> Repo.update!()
+      assert get(build_conn(), ctx.root).status == 404
+    end
+  end
 end

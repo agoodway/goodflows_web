@@ -33,8 +33,8 @@ defmodule GoodFlows.AccountContext do
   end
 
   @doc """
-  Fetches the active account whose stored slug equals `slug` exactly, case
-  included, only if `user` is a member. The slug is never read as an account
+  Fetches the active account whose slug, current or former, equals `slug`
+  exactly, case included, only if `user` is a member. The slug is never read as an account
   ID. Unknown slugs, suspended accounts, non-members, and segments the
   database cannot take as text (invalid UTF-8 or a NUL byte) all return
   `{:error, :not_found}`, so a dashboard URL cannot probe for account
@@ -55,9 +55,9 @@ defmodule GoodFlows.AccountContext do
   def get_account_for_user_by_slug(_user, _slug), do: {:error, :not_found}
 
   @doc """
-  Fetches the active account whose stored slug equals `slug`, with no
-  membership check: the MCP endpoint and its OAuth metadata resolve the
-  account before they know the user. Unknown slugs, suspended accounts and
+  Fetches the active account whose slug, current or former, equals `slug`,
+  with no membership check: public pages have no user, and the MCP endpoint
+  and its OAuth metadata resolve the account before they know the user. Unknown slugs, suspended accounts and
   segments the database cannot take as text return `{:error, :not_found}`.
   """
   @spec get_active_account_by_slug(term()) :: {:ok, Account.t()} | {:error, :not_found}
@@ -88,6 +88,15 @@ defmodule GoodFlows.AccountContext do
   def admin?(%User{} = user, %Account{} = account) do
     case Accounts.get_account_user(user, account) do
       %AccountUser{} = membership -> AccountUser.admin?(membership)
+      nil -> false
+    end
+  end
+
+  @doc "Checks the user's current membership for owner access."
+  @spec owner?(User.t(), Account.t()) :: boolean()
+  def owner?(%User{} = user, %Account{} = account) do
+    case Accounts.get_account_user(user, account) do
+      %AccountUser{} = membership -> AccountUser.owner?(membership)
       nil -> false
     end
   end

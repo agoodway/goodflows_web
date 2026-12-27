@@ -16,10 +16,10 @@ email = "user@example.com"
 teammate_email = "teammate@example.com"
 password = "password1234password1234"
 
-find_or_create_user = fn email ->
+find_or_create_user = fn email, slug ->
   Accounts.get_user_by_email(email) ||
     (
-      {:ok, user} = Accounts.register_user(%{email: email})
+      {:ok, user} = Accounts.register_user(%{email: email}, slug)
 
       user
       |> User.password_changeset(%{password: password})
@@ -29,10 +29,10 @@ find_or_create_user = fn email ->
     )
 end
 
-user = find_or_create_user.(email)
+user = find_or_create_user.(email, "user")
 # A second person in Acme Corp, so a scenario can act as another member of
 # the same account. Admin, so their API key may write projects.
-teammate = find_or_create_user.(teammate_email)
+teammate = find_or_create_user.(teammate_email, "teammate")
 
 find_or_create_account = fn name ->
   case Repo.get_by(Account, name: name) do

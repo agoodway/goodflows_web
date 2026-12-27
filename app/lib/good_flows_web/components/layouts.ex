@@ -165,6 +165,12 @@ defmodule GoodFlowsWeb.Layouts do
         label="Projects"
         active={@active_nav == :projects}
       />
+      <.sidebar_nav_item
+        href={"#{@account_base}/settings"}
+        icon="hero-building-office"
+        label="Account settings"
+        active={@active_nav == :account_settings}
+      />
 
       <div class="nav-section-header">// Developers</div>
       <.sidebar_nav_item

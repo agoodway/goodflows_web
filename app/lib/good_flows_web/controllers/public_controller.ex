@@ -2,11 +2,13 @@ defmodule GoodFlowsWeb.PublicController do
   @moduledoc "Stateless public pages, Atom feed and file redirects. No session or API-key authentication."
   use GoodFlowsWeb, :controller
 
+  alias GoodFlows.AccountContext
   alias GoodFlows.Caches.ObjectStore
   alias GoodFlows.PublicProjects
 
   alias GoodFlowsWeb.{
     ClientIP,
+    FormerSlug,
     PublicAtom,
     PublicDownloadLimiter,
     PublicFormat,
@@ -185,7 +187,16 @@ defmodule GoodFlowsWeb.PublicController do
   defp markdown(conn, status, body),
     do: conn |> put_resp_content_type("text/markdown") |> send_resp(status, body)
 
-  defp missing(conn), do: error(conn, 404, "Not found")
+  # A renamed account's old URLs redirect. Checked only once the lookup fails,
+  # so requests for a current slug pay nothing for it.
+  defp missing(conn) do
+    slug = conn.path_params["account"]
+
+    case AccountContext.get_active_account_by_slug(slug) do
+      {:ok, account} when account.slug != slug -> FormerSlug.redirect(conn, account, 301)
+      _ -> error(conn, 404, "Not found")
+    end
+  end
 
   defp invalid_page(conn, changeset) do
     errors =

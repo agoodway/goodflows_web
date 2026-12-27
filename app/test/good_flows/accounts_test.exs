@@ -48,38 +48,43 @@ defmodule GoodFlows.AccountsTest do
     end
   end
 
-  describe "register_user/1" do
+  describe "register_user/2" do
     test "requires email to be set" do
-      {:error, changeset} = Accounts.register_user(%{})
+      {:error, changeset} = Accounts.register_user(%{}, "acme")
 
       assert %{email: ["can't be blank"]} = errors_on(changeset)
     end
 
     test "validates email when given" do
-      {:error, changeset} = Accounts.register_user(%{email: "not valid"})
+      {:error, changeset} = Accounts.register_user(%{email: "not valid"}, unique_account_slug())
 
       assert %{email: ["must have the @ sign and no spaces"]} = errors_on(changeset)
     end
 
     test "validates maximum values for email for security" do
       too_long = String.duplicate("db", 100)
-      {:error, changeset} = Accounts.register_user(%{email: too_long})
+      {:error, changeset} = Accounts.register_user(%{email: too_long}, unique_account_slug())
       assert "should be at most 160 character(s)" in errors_on(changeset).email
     end
 
     test "validates email uniqueness" do
       %{email: email} = user_fixture()
-      {:error, changeset} = Accounts.register_user(%{email: email})
+      {:error, changeset} = Accounts.register_user(%{email: email}, unique_account_slug())
       assert "has already been taken" in errors_on(changeset).email
 
       # Now try with the uppercased email too, to check that email case is ignored.
-      {:error, changeset} = Accounts.register_user(%{email: String.upcase(email)})
+      {:error, changeset} =
+        Accounts.register_user(%{email: String.upcase(email)}, unique_account_slug())
+
       assert "has already been taken" in errors_on(changeset).email
     end
 
     test "registers users without password" do
       email = unique_user_email()
-      {:ok, user} = Accounts.register_user(valid_user_attributes(email: email))
+
+      {:ok, user} =
+        Accounts.register_user(valid_user_attributes(email: email), unique_account_slug())
+
       assert user.email == email
       assert is_nil(user.hashed_password)
       assert is_nil(user.confirmed_at)
@@ -87,26 +92,90 @@ defmodule GoodFlows.AccountsTest do
     end
 
     test "creates a default account owned by the new user" do
-      {:ok, user} = Accounts.register_user(valid_user_attributes(email: "jo.smith@example.com"))
+      {:ok, user} =
+        Accounts.register_user(
+          valid_user_attributes(email: "jo.smith@example.com"),
+          unique_account_slug()
+        )
 
       assert [{account, :owner}] = Accounts.list_user_accounts(user)
       assert account.name == "jo.smith"
     end
 
-    test "gives users with the same email name separate accounts" do
-      {:ok, a} = Accounts.register_user(%{email: "sam@one.example.com"})
-      {:ok, b} = Accounts.register_user(%{email: "sam@two.example.com"})
+    test "gives the account the chosen slug" do
+      {:ok, user} = Accounts.register_user(%{email: unique_user_email()}, "chosen-slug")
+      assert [{%{slug: "chosen-slug"}, :owner}] = Accounts.list_user_accounts(user)
+    end
 
-      [{account_a, :owner}] = Accounts.list_user_accounts(a)
-      [{account_b, :owner}] = Accounts.list_user_accounts(b)
-      assert account_a.id != account_b.id
-      assert account_a.slug != account_b.slug
+    test "refuses an unusable slug on the account, creating no user" do
+      taken = account_fixture(%{slug: "current-slug"})
+      {:ok, _} = Accounts.rename_account(taken, "newer-slug")
+
+      for {slug, message} <- [
+            {nil, "can't be blank"},
+            {"  ", "can't be blank"},
+            {"Acme", "must be lowercase letters, numbers, and single dashes between them"},
+            {"acme\n", "must be lowercase letters, numbers, and single dashes between them"},
+            {String.duplicate("a", 65), "should be at most 64 character(s)"},
+            {"newer-slug", "has already been taken"},
+            {"current-slug", "has already been taken"}
+          ] do
+        email = unique_user_email()
+        assert {:error, changeset} = Accounts.register_user(%{email: email}, slug)
+        assert %{slug: [^message]} = errors_on(changeset)
+        refute Accounts.get_user_by_email(email)
+      end
     end
 
     test "creates no account when the email is invalid" do
       count = GoodFlows.Repo.aggregate(GoodFlows.Accounts.Account, :count)
-      {:error, _changeset} = Accounts.register_user(%{email: "not valid"})
+      {:error, _changeset} = Accounts.register_user(%{email: "not valid"}, unique_account_slug())
       assert GoodFlows.Repo.aggregate(GoodFlows.Accounts.Account, :count) == count
+    end
+  end
+
+  describe "rename_account/2" do
+    setup do
+      %{account: account_fixture(%{slug: "one"})}
+    end
+
+    test "keeps the old slug leading to the account", %{account: account} do
+      assert {:ok, %{slug: "two"}} = Accounts.rename_account(account, "two")
+      assert Accounts.get_account_by_slug("two").id == account.id
+      assert %{id: id, slug: "two"} = Accounts.get_account_by_slug("one")
+      assert id == account.id
+    end
+
+    test "keeps old slugs from other accounts, on create and on rename", %{account: account} do
+      {:ok, _} = Accounts.rename_account(account, "two")
+
+      assert {:error, changeset} = Accounts.create_account(%{name: "X", slug: "one"})
+      assert %{slug: ["has already been taken"]} = errors_on(changeset)
+
+      other = account_fixture(%{slug: "other"})
+      assert {:error, changeset} = Accounts.rename_account(other, "one")
+      assert %{slug: ["has already been taken"]} = errors_on(changeset)
+      assert Accounts.get_account_by_slug("other").id == other.id
+      assert Accounts.list_former_slugs(other) == []
+    end
+
+    test "holds at most three old slugs, but can always switch back to one", %{account: account} do
+      for slug <- ~w(two three four), do: {:ok, _} = Accounts.rename_account(account, slug)
+
+      assert {:error, changeset} = Accounts.rename_account(account, "five")
+      assert [message] = errors_on(changeset).slug
+      assert message =~ "already holds 3 old slugs"
+      assert Accounts.get_account_by_slug("four").slug == "four"
+      refute Accounts.get_account_by_slug("five")
+
+      assert {:ok, %{slug: "two"}} = Accounts.rename_account(account, "two")
+      assert Enum.sort(Accounts.list_former_slugs(account)) == ~w(four one three)
+      assert {:error, _} = Accounts.rename_account(account, "five")
+    end
+
+    test "saving the current slug holds nothing", %{account: account} do
+      assert {:ok, %{slug: "one"}} = Accounts.rename_account(account, "one")
+      assert Accounts.list_former_slugs(account) == []
     end
   end
 

@@ -2,6 +2,10 @@ defmodule GoodFlowsWeb.MCP.LoadAccount do
   @moduledoc """
   Resolves the `:account_slug` of an MCP URL to an active account.
 
+  A former slug keeps serving instead of redirecting. OAuth tokens and
+  consents are bound to the exact URL the client connects to, so the challenge,
+  the metadata and the token check all use the slug from the URL.
+
   An unknown or suspended slug gets the same generic 404 a non-member gets, so
   the response does not reveal which accounts exist.
   """

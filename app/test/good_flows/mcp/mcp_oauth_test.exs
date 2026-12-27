@@ -137,4 +137,32 @@ defmodule GoodFlows.MCPOAuthTest do
                call_tool(other_mcp, "list_change_requests", %{"project" => project.slug})
     end
   end
+
+  describe "after the account is renamed" do
+    setup %{account: account} do
+      {:ok, renamed} = GoodFlows.Accounts.rename_account(account, account.slug <> "-new")
+      %{renamed: renamed}
+    end
+
+    test "a connected client keeps working at the old URL", %{mcp: mcp} do
+      assert mcp_post(mcp, "tools/list", %{}).status == 200
+    end
+
+    test "the old URL can still be authorized from scratch", ctx do
+      conn = mcp_post(%{account: ctx.account, token: nil}, "tools/list", %{})
+      metadata_url = Oauth.protected_resource_metadata_url(ctx.account.slug)
+      assert challenge(conn) =~ ~s(resource_metadata="#{metadata_url}")
+
+      metadata = build_conn() |> get(URI.parse(metadata_url).path) |> json_response(200)
+      assert metadata["resource"] == Oauth.account_mcp_url(ctx.account.slug)
+
+      token = access_token(ctx.user, ctx.account)
+      assert mcp_post(%{account: ctx.account, token: token}, "tools/list", %{}).status == 200
+    end
+
+    test "a token stays bound to the URL it was issued for", %{mcp: mcp, renamed: renamed} do
+      conn = mcp_post(%{mcp | account: renamed}, "tools/list", %{})
+      assert error_body(conn, 401) == "invalid_token"
+    end
+  end
 end

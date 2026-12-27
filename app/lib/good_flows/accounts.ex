@@ -6,7 +6,17 @@ defmodule GoodFlows.Accounts do
   import Ecto.Query, warn: false
   alias GoodFlows.Repo
 
-  alias GoodFlows.Accounts.{Account, AccountUser, ApiKey, User, UserNotifier, UserToken}
+  alias GoodFlows.Accounts.{
+    Account,
+    AccountUser,
+    ApiKey,
+    FormerSlug,
+    User,
+    UserNotifier,
+    UserToken
+  }
+
+  @max_former_slugs 3
 
   ## Database getters
 
@@ -72,41 +82,23 @@ defmodule GoodFlows.Accounts do
   ## User registration
 
   @doc """
-  Registers a user.
+  Registers a user who owns a new account with the slug they chose. The
+  account is named after the email's local part.
 
-  ## Examples
-
-      iex> register_user(%{field: value})
-      {:ok, %User{}}
-
-      iex> register_user(%{field: bad_value})
-      {:error, %Ecto.Changeset{}}
-
+  The error changeset is the user's when the email is refused, and the
+  account's when the slug is.
   """
-  def register_user(attrs) do
+  @spec register_user(map(), String.t() | nil) :: {:ok, User.t()} | {:error, Ecto.Changeset.t()}
+  def register_user(attrs, slug) do
     Repo.transact(fn ->
       with {:ok, user} <- %User{} |> User.email_changeset(attrs) |> Repo.insert(),
-           {:ok, _account} <- create_account(user, default_account_attrs(user)) do
+           [name | _] = String.split(user.email, "@"),
+           {:ok, account} <-
+             %Account{name: name} |> Account.slug_changeset(%{slug: slug}) |> insert_account(),
+           {:ok, _owner} <- create_account_user(account, user, %{role: :owner}) do
         {:ok, user}
       end
     end)
-  end
-
-  # Named after the email's local part. The random suffix keeps the slug
-  # unique when two users share a local part.
-  defp default_account_attrs(%User{email: email}) do
-    [name | _] = String.split(email, "@")
-
-    base =
-      name
-      |> String.downcase()
-      |> String.replace(~r/[^a-z0-9]+/, "-")
-      |> String.trim("-")
-
-    base = if base == "", do: "account", else: base
-    suffix = :crypto.strong_rand_bytes(3) |> Base.encode16(case: :lower)
-
-    %{name: name, slug: "#{base}-#{suffix}"}
   end
 
   ## Settings
@@ -389,14 +381,97 @@ defmodule GoodFlows.Accounts do
   Creates an account.
   """
   def create_account(attrs \\ %{}) do
-    %Account{}
-    |> Account.changeset(attrs)
-    |> Repo.insert()
+    %Account{} |> Account.changeset(attrs) |> insert_account()
   end
 
-  @doc "Gets an account by slug, or `nil`."
+  defp insert_account(changeset) do
+    Repo.transact(fn ->
+      with {:ok, account} <- Repo.insert(changeset), do: refuse_held_slug(account, changeset)
+    end)
+  end
+
+  # Runs after the account's row is written. The unique index makes that write
+  # wait for a rename that is giving the slug up, so this query then sees the
+  # former slug the rename recorded. Checked before the write, it could miss it.
+  defp refuse_held_slug(account, changeset) do
+    held =
+      from f in FormerSlug, where: f.slug == ^account.slug and f.account_id != ^account.id
+
+    if Repo.exists?(held),
+      do: slug_error(changeset, "has already been taken"),
+      else: {:ok, account}
+  end
+
+  defp slug_error(changeset, message, opts \\ []) do
+    changeset
+    |> Ecto.Changeset.add_error(:slug, message, opts)
+    |> Ecto.Changeset.apply_action(:update)
+  end
+
+  @doc """
+  Gets an account by its slug or by one it used before a rename, or `nil`.
+  Compare the result's `slug` to tell the two apart.
+  """
   def get_account_by_slug(slug) when is_binary(slug) do
-    Repo.get_by(Account, slug: slug)
+    Repo.get_by(Account, slug: slug) ||
+      Repo.one(
+        from a in Account, join: f in FormerSlug, on: f.account_id == a.id, where: f.slug == ^slug
+      )
+  end
+
+  @doc "How many former slugs an account can hold."
+  @spec max_former_slugs() :: pos_integer()
+  def max_former_slugs, do: @max_former_slugs
+
+  @doc "The slugs the account used before, newest first."
+  @spec list_former_slugs(Account.t()) :: [String.t()]
+  def list_former_slugs(%Account{id: id}) do
+    Repo.all(
+      from f in FormerSlug,
+        where: f.account_id == ^id,
+        order_by: [desc: f.inserted_at, asc: f.slug],
+        select: f.slug
+    )
+  end
+
+  @doc """
+  Changes the account's slug and keeps the old one leading to it.
+
+  An account holds at most `max_former_slugs/0` former slugs, and none is ever
+  released to another account: links and install scripts that use it would then
+  reach a stranger's files. Once the limit is reached, only a rename back to a
+  former slug is accepted, since that holds no additional slug.
+  """
+  @spec rename_account(Account.t(), String.t() | nil) ::
+          {:ok, Account.t()} | {:error, Ecto.Changeset.t()}
+  def rename_account(%Account{id: id}, slug) do
+    Repo.transact(fn ->
+      # Locked so concurrent renames cannot both pass the limit.
+      account = Repo.one!(from a in Account, where: a.id == ^id, lock: "FOR UPDATE")
+      changeset = Account.slug_changeset(account, %{slug: slug})
+
+      with {:ok, renamed} <- Repo.update(changeset),
+           {:ok, renamed} <- refuse_held_slug(renamed, changeset),
+           do: hold_former_slug(renamed, account.slug, changeset)
+    end)
+  end
+
+  defp hold_former_slug(%Account{slug: slug} = account, slug, _changeset), do: {:ok, account}
+
+  defp hold_former_slug(account, former, changeset) do
+    held = from f in FormerSlug, where: f.account_id == ^account.id
+    Repo.delete_all(where(held, slug: ^account.slug))
+    Repo.insert!(%FormerSlug{slug: former, account_id: account.id})
+
+    if Repo.aggregate(held, :count) > @max_former_slugs do
+      slug_error(
+        changeset,
+        "can't be new: this account already holds %{max} old slugs. Choose one of those instead",
+        max: @max_former_slugs
+      )
+    else
+      {:ok, account}
+    end
   end
 
   @doc """

@@ -54,7 +54,7 @@ defmodule GoodFlowsWeb.MCP.AuthPlug do
   end
 
   defp authorize_bearer(conn) do
-    resource = Oauth.account_mcp_url(conn.assigns.mcp_account.slug)
+    resource = Oauth.account_mcp_url(conn.path_params["account_slug"])
 
     with {:ok, value} <- bearer_token(conn),
          {:ok, token} <- AccessToken.authorize(value: value),

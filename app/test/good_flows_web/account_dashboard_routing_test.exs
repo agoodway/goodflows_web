@@ -150,6 +150,36 @@ defmodule GoodFlowsWeb.AccountDashboardRoutingTest do
     end
   end
 
+  describe "a renamed account's old slug" do
+    setup ctx do
+      {:ok, renamed} = GoodFlows.Accounts.rename_account(ctx.acme, ctx.acme.slug <> "-new")
+      %{renamed: renamed}
+    end
+
+    test "redirects a member to the same page and query", ctx do
+      rest = "/projects/web/changes?state=a%20b&x=1"
+      conn = get(ctx.conn, "/dashboard/accounts/#{ctx.acme.slug}#{rest}")
+      assert redirected_to(conn) == "/dashboard/accounts/#{ctx.renamed.slug}#{rest}"
+    end
+
+    test "answers a non-member as if the account did not exist", ctx do
+      conn = log_in_user(build_conn(), user_fixture())
+      baseline = failed_access(get(conn, "/dashboard/accounts/no-such-account"))
+      assert failed_access(get(conn, "/dashboard/accounts/#{ctx.acme.slug}")) == baseline
+    end
+
+    test "still mounts a page that was open during the rename", ctx do
+      socket = %LiveView.Socket{
+        endpoint: GoodFlowsWeb.Endpoint,
+        assigns: %{__changed__: %{}, flash: %{}, current_scope: Scope.for_user(ctx.user)}
+      }
+
+      params = %{"account_slug" => ctx.acme.slug}
+      assert {:cont, socket} = UserAuth.on_mount(:load_account_context, params, %{}, socket)
+      assert socket.assigns.current_account.slug == ctx.renamed.slug
+    end
+  end
+
   describe "/dashboard opens the default account by slug" do
     test "lands on the last account opened", ctx do
       conn = get(ctx.conn, "/dashboard/accounts/#{ctx.beta.slug}")

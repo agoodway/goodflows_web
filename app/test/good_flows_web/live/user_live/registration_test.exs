@@ -28,10 +28,11 @@ defmodule GoodFlowsWeb.UserLive.RegistrationTest do
       result =
         lv
         |> element("#registration_form")
-        |> render_change(user: %{"email" => "with spaces"})
+        |> render_change(user: %{"email" => "with spaces"}, account: %{"slug" => "Not A Slug"})
 
       assert result =~ "Register"
       assert result =~ "must have the @ sign and no spaces"
+      assert result =~ "must be lowercase letters, numbers, and single dashes between them"
     end
   end
 
@@ -40,7 +41,12 @@ defmodule GoodFlowsWeb.UserLive.RegistrationTest do
       {:ok, lv, _html} = live(conn, ~p"/users/register")
 
       email = unique_user_email()
-      form = form(lv, "#registration_form", user: valid_user_attributes(email: email))
+
+      form =
+        form(lv, "#registration_form",
+          user: valid_user_attributes(email: email),
+          account: %{slug: "picked-slug"}
+        )
 
       {:ok, _lv, html} =
         render_submit(form)
@@ -48,6 +54,9 @@ defmodule GoodFlowsWeb.UserLive.RegistrationTest do
 
       assert html =~
                ~r/An email was sent to .*, please access it to confirm your account/
+
+      user = GoodFlows.Accounts.get_user_by_email(email)
+      assert [{%{slug: "picked-slug"}, :owner}] = GoodFlows.Accounts.list_user_accounts(user)
     end
 
     test "renders errors for duplicated email", %{conn: conn} do
@@ -58,11 +67,27 @@ defmodule GoodFlowsWeb.UserLive.RegistrationTest do
       result =
         lv
         |> form("#registration_form",
-          user: %{"email" => user.email}
+          user: %{"email" => user.email},
+          account: %{"slug" => "free-slug"}
         )
         |> render_submit()
 
       assert result =~ "has already been taken"
+    end
+
+    test "shows a taken slug on the slug field and keeps the email", %{conn: conn} do
+      account_fixture(%{slug: "taken-slug"})
+      {:ok, lv, _html} = live(conn, ~p"/users/register")
+
+      lv
+      |> form("#registration_form",
+        user: %{"email" => "new@example.com"},
+        account: %{"slug" => "taken-slug"}
+      )
+      |> render_submit()
+
+      assert has_element?(lv, "#account_slug[aria-invalid]")
+      assert has_element?(lv, ~s(#user_email[value="new@example.com"]))
     end
   end
 

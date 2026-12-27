@@ -10,14 +10,14 @@ defmodule GoodFlowsWeb.Oauth.MetadataController do
 
   @doc "RFC 9728 protected-resource metadata for an active account slug."
   def protected_resource(conn, %{"account_slug" => slug}) do
-    with_active_account(conn, slug, fn account ->
-      json(conn, Oauth.protected_resource_metadata(account.slug))
+    with_active_account(conn, slug, fn ->
+      json(conn, Oauth.protected_resource_metadata(slug))
     end)
   end
 
   @doc "RFC 8414 authorization-server metadata, optionally scoped to an active account slug."
   def authorization_server(conn, %{"account_slug" => slug}) do
-    with_active_account(conn, slug, fn _account ->
+    with_active_account(conn, slug, fn ->
       json(conn, Oauth.authorization_server_metadata())
     end)
   end
@@ -33,8 +33,8 @@ defmodule GoodFlowsWeb.Oauth.MetadataController do
 
   defp with_active_account(conn, slug, fun) do
     case AccountContext.get_active_account_by_slug(slug) do
-      {:ok, account} ->
-        fun.(account)
+      {:ok, _account} ->
+        fun.()
 
       {:error, :not_found} ->
         conn

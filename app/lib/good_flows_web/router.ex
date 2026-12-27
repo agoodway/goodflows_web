@@ -398,6 +398,7 @@ defmodule GoodFlowsWeb.Router do
       live "/projects/:slug/review-policy", ReviewPolicyLive.Show, :show
       live "/projects/:slug/releases", ReleaseLive.Index, :index
       live "/projects/:slug/releases/:version", ReleaseLive.Show, :show
+      live "/settings", AccountLive.Settings, :edit
       live "/how-to", HowToLive, :index
       live "/api-keys", ApiKeyLive.Index, :index
     end

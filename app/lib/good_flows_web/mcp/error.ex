@@ -65,7 +65,7 @@ defmodule GoodFlowsWeb.MCP.Error do
   end
 
   defp www_authenticate(conn, error, description, opts) do
-    slug = conn.assigns.mcp_account.slug
+    slug = conn.path_params["account_slug"]
     metadata = Oauth.protected_resource_metadata_url(slug)
 
     [

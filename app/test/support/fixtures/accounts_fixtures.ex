@@ -9,6 +9,12 @@ defmodule GoodFlows.AccountsFixtures do
   alias GoodFlows.Accounts.Scope
 
   def unique_user_email, do: "user#{System.unique_integer()}@example.com"
+
+  # Random, because unique_integer restarts with each run and tests outside the
+  # sandbox can leave accounts behind.
+  def unique_account_slug,
+    do: "account-" <> Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)
+
   def valid_user_password, do: "hello world!"
 
   def valid_user_attributes(attrs \\ %{}) do
@@ -21,7 +27,7 @@ defmodule GoodFlows.AccountsFixtures do
     {:ok, user} =
       attrs
       |> valid_user_attributes()
-      |> Accounts.register_user()
+      |> Accounts.register_user(unique_account_slug())
 
     user
   end
