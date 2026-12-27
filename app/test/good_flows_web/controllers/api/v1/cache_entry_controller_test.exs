@@ -444,6 +444,53 @@ defmodule GoodFlowsWeb.Api.V1.CacheEntryControllerTest do
       assert data["expires_at"] && data["upload_url_expires_at"]
     end
 
+    test "compression sets the signed content type; the upload commits and is found", ctx do
+      for {compression, content_type} <- [
+            {:absent, "application/gzip"},
+            {"gzip", "application/gzip"},
+            {"zstd", "application/zstd"}
+          ] do
+        key = hex({:k, compression})
+        archive = :crypto.strong_rand_bytes(100)
+        attrs = reservation_body(archive)
+
+        attrs =
+          if compression == :absent, do: attrs, else: Map.put(attrs, "compression", compression)
+
+        body = ctx.sk_conn |> reserve(ctx.project, key, attrs) |> json_response(201)
+        assert_schema(body, "CacheReservationResponse", ApiSpec.spec())
+        data = body["data"]
+        object_key = "caches/#{ctx.project.id}/#{data["upload_id"]}"
+        assert data["upload_headers"]["content-type"] == content_type
+        assert Fake.signed_headers(object_key)["content-type"] == content_type
+
+        wrong = Map.put(data["upload_headers"], "content-type", "application/octet-stream")
+        assert {:error, :signature_mismatch} = Fake.put(data["upload_url"], wrong, archive)
+
+        :ok = Fake.put(data["upload_url"], data["upload_headers"], archive)
+        assert Fake.content_type(object_key) == content_type
+        assert ctx.sk_conn |> commit(ctx.project, data["upload_id"]) |> json_response(200)
+
+        assert ctx.sk_conn
+               |> show(ctx.project, key, %{"scope" => "main"})
+               |> json_response(200)
+      end
+    end
+
+    test "a null, unknown or non-string compression is 422 and reserves nothing", ctx do
+      for compression <- [nil, "ZSTD", "br", "", 1, ["zstd"]] do
+        body =
+          ctx.sk_conn
+          |> reserve(ctx.project, hex(:a), reservation_body("x", %{"compression" => compression}))
+          |> json_response(422)
+
+        assert body["errors"]["compression"] == ["must be gzip or zstd"],
+               "#{inspect(compression)} should fail on compression"
+      end
+
+      assert entries_count(ctx.project) == 0
+    end
+
     test "409 for a committed key; 201 in another scope", ctx do
       entry = entry_fixture(ctx.project, scope: "main")
 
@@ -753,6 +800,62 @@ defmodule GoodFlowsWeb.Api.V1.CacheEntryControllerTest do
 
       assert body["errors"]["sha256"]
       assert entries_count(ctx.project) == 0
+    end
+
+    test "compression sets the multipart object's content type; absent is gzip", ctx do
+      for {compression, content_type} <- [
+            {:absent, "application/gzip"},
+            {"gzip", "application/gzip"},
+            {"zstd", "application/zstd"}
+          ] do
+        key = hex({:k, compression})
+
+        attrs =
+          if compression == :absent,
+            do: ctx.attrs,
+            else: Map.put(ctx.attrs, "compression", compression)
+
+        data = ctx.sk_conn |> reserve(ctx.project, key, attrs) |> json_response(201)
+        data = data["data"]
+        upload_id = Repo.get!(Entry, data["upload_id"]).multipart_upload_id
+        assert Fake.upload_content_type(upload_id) == content_type
+
+        for part <- data["upload_parts"],
+            do: assert(Map.keys(part["headers"]) |> Enum.sort() == ~w(content-length content-md5))
+
+        put_parts(data, ctx.chunks, [1, 2])
+        assert ctx.sk_conn |> commit(ctx.project, data["upload_id"]) |> json_response(200)
+        object_key = "#{ctx.prefix}#{data["upload_id"]}"
+        assert Fake.content_type(object_key) == content_type
+        assert Fake.body(object_key) == ctx.body
+      end
+    end
+
+    test "a bad compression starts no upload; its errors join parts and unknown keys", ctx do
+      for compression <- [nil, "ZSTD", "br", 1] do
+        body =
+          ctx.sk_conn
+          |> reserve(ctx.project, hex(:k), Map.put(ctx.attrs, "compression", compression))
+          |> json_response(422)
+
+        assert body["errors"]["compression"] == ["must be gzip or zstd"]
+      end
+
+      [m1, _m2] = ctx.attrs["parts"]["md5"]
+
+      attrs =
+        ctx.attrs
+        |> Map.put("compression", "br")
+        |> Map.put("parts", %{"size" => @part, "md5" => [m1]})
+        |> Map.put("level", 19)
+
+      body = ctx.sk_conn |> reserve(ctx.project, hex(:k), attrs) |> json_response(422)
+      assert body["errors"]["compression"] == ["must be gzip or zstd"]
+      assert body["errors"]["parts"]
+      assert body["errors"]["level"] == ["is not allowed"]
+
+      assert entries_count(ctx.project) == 0
+      assert Fake.uploads(ctx.prefix) == []
     end
 
     test "a store that cannot start the upload is 503 with retry-after", ctx do

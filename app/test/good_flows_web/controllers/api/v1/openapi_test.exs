@@ -801,6 +801,11 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
       request = schemas["CacheReservationRequest"]
       assert "parts" in Map.keys(request["properties"])
       refute "parts" in request["required"]
+      assert request["additionalProperties"] == false
+      assert request["properties"]["compression"]["enum"] == ["gzip", "zstd"]
+      refute request["properties"]["compression"]["nullable"]
+      refute "compression" in request["required"]
+      assert request["description"] =~ "`application/zstd`"
       assert schemas["CacheUploadParts"]["additionalProperties"] == false
       assert schemas["CacheUploadParts"]["properties"]["size"]["minimum"] == 5_242_880
 

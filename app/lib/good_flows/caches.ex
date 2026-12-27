@@ -36,10 +36,11 @@ defmodule GoodFlows.Caches do
   @touch_after_seconds 3_600
   @default_page_size 50
   @max_page_size 200
-  @reservation_fields ~w(name partial scope size sha256 parts)
+  @reservation_fields ~w(name partial scope size sha256 parts compression)
   @min_part_size 5_242_880
   @max_part_size 5_368_709_120
   @max_parts 10_000
+  @content_types %{"gzip" => "application/gzip", "zstd" => "application/zstd"}
 
   @typedoc "A presigned download URL and when it expires."
   @type download :: %{url: String.t(), expires_at: DateTime.t()}
@@ -219,7 +220,9 @@ defmodule GoodFlows.Caches do
 
   `attrs` is the decoded JSON body: `name`, `partial`, `scope`, `size` and
   `sha256`, all required, an optional `parts` (`size` and the base64 `md5`
-  of every part), and no other key. Errors, in order:
+  of every part), an optional `compression` (`"gzip"`, the default, or
+  `"zstd"`; it sets the object's Content-Type to `application/gzip` or
+  `application/zstd`), and no other key. Errors, in order:
   `:forbidden` when the key cannot write at all or is bound to another
   scope than the one sent, `:not_found` for a malformed `key`, an invalid
   body (changeset), `:forbidden` when
@@ -229,6 +232,9 @@ defmodule GoodFlows.Caches do
   when unexpired reservations leave no room. An expired reservation in the
   slot is replaced. Reservations of one project are serialized by a
   `FOR NO KEY UPDATE` lock on the project row.
+
+  The Content-Type is signed into the single upload URL or sent when the
+  multipart upload is created.
 
   With `parts`, the multipart upload is created before the transaction
   (`:object_store_unavailable` when the store cannot) and every part URL is
@@ -279,13 +285,14 @@ defmodule GoodFlows.Caches do
     types = %{name: :string, partial: :string, scope: :string, size: :integer, sha256: :string}
     unknown = ChangesetErrors.unknown_keys(attrs, @reservation_fields, "is not allowed")
 
-    {%{parts: nil}, Map.put(types, :parts, :any)}
+    {%{parts: nil, content_type: nil}, Map.merge(types, %{parts: :any, content_type: :string})}
     |> Changeset.cast(attrs, Map.keys(types), empty_values: [])
     |> Changeset.validate_required(Map.keys(types))
     |> validate_integer(attrs, "size", :size)
     |> Changeset.validate_number(:size, greater_than_or_equal_to: 1)
     |> Rules.validate([:name, :partial, :scope, :sha256])
     |> validate_parts(attrs["parts"])
+    |> validate_compression(attrs)
     |> ChangesetErrors.prepend(unknown)
     |> Changeset.apply_action(:reserve)
   end
@@ -329,6 +336,21 @@ defmodule GoodFlows.Caches do
       count > @max_parts -> "must have at most #{@max_parts} parts"
       length(parts["md5"]) != count -> "md5 must have #{count} entries"
       true -> nil
+    end
+  end
+
+  # `compression`: absent is gzip; `null`, another value or a non-string is
+  # an error. It sets the object's Content-Type.
+  defp validate_compression(changeset, attrs) do
+    case Map.fetch(attrs, "compression") do
+      :error ->
+        Changeset.put_change(changeset, :content_type, @content_types["gzip"])
+
+      {:ok, value} when is_map_key(@content_types, value) ->
+        Changeset.put_change(changeset, :content_type, @content_types[value])
+
+      {:ok, _value} ->
+        Changeset.add_error(changeset, :compression, "must be gzip or zstd")
     end
   end
 
@@ -378,7 +400,7 @@ defmodule GoodFlows.Caches do
     object_key = Entry.object_key(project.id, id)
     ttl = setting(:cache_reservation_ttl_seconds)
 
-    case ObjectStore.create_multipart(object_key) do
+    case ObjectStore.create_multipart(object_key, %{content_type: params.content_type}) do
       {:ok, upload_id} ->
         upload_parts =
           parts.md5
@@ -472,6 +494,7 @@ defmodule GoodFlows.Caches do
       ObjectStore.presign_put(object_key, %{
         size: params.size,
         sha256: params.sha256,
+        content_type: params.content_type,
         expires_in: ttl
       })
 

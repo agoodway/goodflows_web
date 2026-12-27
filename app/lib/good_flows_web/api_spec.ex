@@ -435,7 +435,8 @@ defmodule GoodFlowsWeb.ApiSpec do
         scope (`409` if it is committed or reserved there) and returns an
         `upload_id`, an `upload_url` and `upload_headers`. PUT the archive to
         `upload_url` sending exactly `upload_headers`
-        (`content-length`, `content-type: application/gzip`,
+        (`content-length`, `content-type`: `application/gzip`, or
+        `application/zstd` when the body has `"compression": "zstd"`, and
         `x-amz-checksum-sha256`); they are signed into the URL, so the bucket
         rejects a body whose size or SHA-256 differs. Then
         `POST …/caches/uploads/{upload_id}/commit`: the server checks the

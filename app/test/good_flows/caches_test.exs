@@ -324,7 +324,11 @@ defmodule GoodFlows.CachesTest do
         {Map.put(base, "scope", "main\n"), :scope},
         {Map.put(base, "scope", String.duplicate("s", 257)), :scope},
         {Map.put(base, "name", "   "), :name},
-        {Map.put(base, "project", "x"), "project"}
+        {Map.put(base, "project", "x"), "project"},
+        {Map.put(base, "compression", nil), :compression},
+        {Map.put(base, "compression", "ZSTD"), :compression},
+        {Map.put(base, "compression", "br"), :compression},
+        {Map.put(base, "compression", 1), :compression}
       ]
 
       for {attrs, field} <- cases do
@@ -335,6 +339,23 @@ defmodule GoodFlows.CachesTest do
       end
 
       assert Repo.aggregate(Entry, :count) == 0
+    end
+
+    test "compression sets the signed content type; absent is gzip", ctx do
+      for {compression, content_type} <- [
+            {:absent, "application/gzip"},
+            {"gzip", "application/gzip"},
+            {"zstd", "application/zstd"}
+          ] do
+        attrs = reservation_body("x")
+
+        attrs =
+          if compression == :absent, do: attrs, else: Map.put(attrs, "compression", compression)
+
+        assert {:ok, r} = reserve(ctx, hex({:k, compression}), attrs)
+        assert r.upload_headers["content-type"] == content_type
+        assert Fake.signed_headers(r.entry.object_key)["content-type"] == content_type
+      end
     end
 
     test "a scope that is not a Git ref is accepted", ctx do
@@ -461,6 +482,34 @@ defmodule GoodFlows.CachesTest do
       assert List.keymember?(cs.errors, :parts, 0), "#{inspect(attrs)} should fail on parts"
       refute Repo.exists?(from e in Entry, where: e.project_id == ^ctx.project.id)
       assert Fake.uploads(prefix(ctx)) == []
+    end
+
+    test "compression sets the multipart upload's content type; bad values start none", ctx do
+      for {compression, content_type} <- [
+            {:absent, "application/gzip"},
+            {"zstd", "application/zstd"}
+          ] do
+        attrs = parts_body(52_428_800, @mib16, 4)
+
+        attrs =
+          if compression == :absent, do: attrs, else: Map.put(attrs, "compression", compression)
+
+        assert {:ok, r} = reserve(ctx, hex({:k, compression}), attrs)
+        assert Fake.upload_content_type(r.entry.multipart_upload_id) == content_type
+      end
+
+      uploads = Fake.uploads(prefix(ctx))
+
+      assert {:error, cs} =
+               reserve(
+                 ctx,
+                 hex(:bad),
+                 parts_body(52_428_800, @mib16, 4, %{"compression" => "br"})
+               )
+
+      assert cs.errors[:compression] == {"must be gzip or zstd", []}
+      assert Fake.uploads(prefix(ctx)) == uploads
+      refute Repo.exists?(from e in Entry, where: e.key == ^hex(:bad))
     end
 
     test "valid parts reserve with part URLs and no single upload URL", ctx do

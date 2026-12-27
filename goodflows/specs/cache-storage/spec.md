@@ -231,7 +231,7 @@ A successful lookup SHALL respond `200` with `key`, `partial`, `name`, `scope`, 
 - **THEN** its last-access time becomes the time of the restore and the retention sweep keeps it
 
 ### Requirement: Reserving an upload holds the key in one scope
-`POST /api/v1/projects/:project/caches/entries/:key` SHALL accept `name`, `partial`, `scope`, `size`, `sha256` and an optional `parts`, and respond `201` with `upload_id`, the upload or part URLs, `upload_url_expires_at` and `expires_at`. Keys are unique per project and scope: reserving MUST respond `409` when the key is committed or reserved and unexpired in that scope, and MUST replace an expired reservation there. Concurrent reservations of one key in one scope MUST yield one `201`.
+`POST /api/v1/projects/:project/caches/entries/:key` SHALL accept `name`, `partial`, `scope`, `size`, `sha256`, an optional `parts` and an optional `compression`, and respond `201` with `upload_id`, the upload or part URLs, `upload_url_expires_at` and `expires_at`. Keys are unique per project and scope: reserving MUST respond `409` when the key is committed or reserved and unexpired in that scope, and MUST replace an expired reservation there. Concurrent reservations of one key in one scope MUST yield one `201`.
 
 #### Scenario: Reserve a new key
 - **WHEN** a client reserves key K in `main` with a 50 MiB size and its SHA-256
@@ -258,7 +258,7 @@ A successful lookup SHALL respond `200` with `key`, `partial`, `name`, `scope`, 
 - **THEN** the API responds `409`, and any multipart upload the attempt started is aborted no later than the next sweep
 
 ### Requirement: Reservation bodies are strict JSON
-A reservation body with a missing field, a field in the wrong format, or an unknown key MUST respond `422` and reserve nothing. A reservation whose content type is not `application/json`, compared case-insensitively and ignoring parameters such as `charset`, MUST respond `415`.
+A reservation body with a missing field, a field in the wrong format, or an unknown key MUST respond `422` and reserve nothing. `compression` MAY be omitted, `"gzip"` or `"zstd"`; `null`, any other value (compared case-sensitively) or a non-string MUST respond `422` with `errors.compression` `["must be gzip or zstd"]`, start no multipart upload, and still report every other invalid field, such as `errors.parts` and `"is not allowed"` for each unknown key. A reservation whose content type is not `application/json`, compared case-insensitively and ignoring parameters such as `charset`, MUST respond `415`.
 
 #### Scenario: Unknown body key
 - **WHEN** a reservation body includes `project`
@@ -272,12 +272,32 @@ A reservation body with a missing field, a field in the wrong format, or an unkn
 - **WHEN** a client reserves with `Content-Type: application/json; charset=utf-8` and a valid body
 - **THEN** the API responds `201`
 
+#### Scenario: Null or unknown compression
+- **WHEN** a reservation body has `compression` `null`, `"ZSTD"`, `"br"` or `1`
+- **THEN** the API responds `422` with `errors.compression` `["must be gzip or zstd"]` and reserves nothing, and a body with `parts` starts no multipart upload
+
+#### Scenario: Bad compression with other errors
+- **WHEN** a reservation body has `compression` `"br"`, too few `parts.md5` entries and an unknown key `level`
+- **THEN** the API responds `422` with `errors.compression`, `errors.parts` and `errors.level` `["is not allowed"]`
+
 ### Requirement: Upload headers are signed into the upload URL
-In a reservation without `parts`, `upload_headers` MUST contain `content-length` equal to `size`, `content-type` `application/gzip`, and `x-amz-checksum-sha256` equal to the base64 of the `sha256` digest. Those headers MUST be signed into `upload_url`, and the client MUST send them with its PUT and MUST NOT send an `Authorization` header.
+The reservation's `compression` MUST set the object's Content-Type: omitted or `"gzip"` is `application/gzip`, and `"zstd"` is `application/zstd`. In a reservation without `parts`, `upload_headers` MUST contain `content-length` equal to `size`, `content-type` equal to that type, and `x-amz-checksum-sha256` equal to the base64 of the `sha256` digest. Those headers MUST be signed into `upload_url`, and the client MUST send them with its PUT and MUST NOT send an `Authorization` header.
 
 #### Scenario: Headers carry the reservation
 - **WHEN** a client reserves 52,428,800 bytes with a given `sha256`
 - **THEN** `upload_headers` has `content-length` `52428800` and the base64 form of that digest, and `upload_url` lists both in its signed headers
+
+#### Scenario: Compression omitted
+- **WHEN** a client reserves without `compression`, as clients did before `compression` existed
+- **THEN** `upload_headers` has `content-type` `application/gzip`, signed into `upload_url`, and a multipart reservation's upload is created with `application/gzip`
+
+#### Scenario: Zstandard single PUT
+- **WHEN** a client reserves with `compression` `"zstd"` and no `parts`, PUTs the archive with `upload_headers`, and commits
+- **THEN** `upload_headers` has `content-type` `application/zstd`, signed into `upload_url`; a PUT with another content type is rejected; the commit responds `200` and a lookup finds the entry
+
+#### Scenario: Zstandard multipart upload
+- **WHEN** a client reserves with `compression` `"zstd"` and `parts`, PUTs every part, and commits
+- **THEN** the multipart upload is created with `content-type` `application/zstd`, the part headers are still only `content-length` and `content-md5`, the commit responds `200`, and the stored object's Content-Type is `application/zstd`
 
 #### Scenario: Multipart reservation has no single upload URL
 - **WHEN** a client reserves with `parts`

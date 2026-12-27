@@ -42,7 +42,10 @@ defmodule GoodFlowsWeb.Schemas.CacheReservationResponse do
             required: ["content-length", "content-type", "x-amz-checksum-sha256"],
             properties: %{
               "content-length" => %Schema{type: :string},
-              "content-type" => %Schema{type: :string, enum: ["application/gzip"]},
+              "content-type" => %Schema{
+                type: :string,
+                enum: ["application/gzip", "application/zstd"]
+              },
               "x-amz-checksum-sha256" => %Schema{
                 type: :string,
                 description: "Base64 of the SHA-256 digest"
