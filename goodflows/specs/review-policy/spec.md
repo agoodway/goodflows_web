@@ -160,6 +160,25 @@ The allowed keys SHALL be: `scenarios`: `require_approved_intent`, `should_failu
 - **WHEN** an admin writes `evidence.required_workflows` `["ci", "ci"]`
 - **THEN** the API responds `422` with an error on `policy.evidence.required_workflows`
 
+### Requirement: evidence.required_jobs sets opt-in job floors
+`evidence.required_jobs` SHALL be absent from version 0 and optional in a write. When present, it MUST be an object whose keys are exactly the workflows in `evidence.required_workflows`, each mapped to 1 to 64 distinct job names under the workflow-run name rule. A key set that differs from `required_workflows` MUST be `422` on `policy.evidence.required_jobs`, and a bad job list on `policy.evidence.required_jobs.<workflow>`. A stored `required_jobs` MUST be returned unchanged in `policy` and `effective`, and `evidence.required_jobs` MUST be listed in `active_settings`. A workflow with a floor SHALL be judged by the strict evidence rule.
+
+#### Scenario: Floors round-trip
+- **WHEN** an admin writes `required_workflows` `["backend", "frontend"]` and `required_jobs` `{"backend": ["lint", "test"], "frontend": ["build"]}`
+- **THEN** the API responds `201`, and `policy.evidence` and `effective.evidence.required_jobs` hold those values on every later read
+
+#### Scenario: Floor for a workflow that is not required
+- **WHEN** an admin writes `required_workflows` `["backend"]` and `required_jobs` with keys `backend` and `frontend`
+- **THEN** the API responds `422` with an error on `policy.evidence.required_jobs` and no version is stored
+
+#### Scenario: Required workflow without a floor
+- **WHEN** an admin writes `required_workflows` `["backend", "frontend"]` and `required_jobs` `{}`
+- **THEN** the API responds `422` with an error on `policy.evidence.required_jobs`
+
+#### Scenario: Repeated job
+- **WHEN** an admin writes a `required_jobs` entry `["test", "test"]`
+- **THEN** the API responds `422` with an error on `policy.evidence.required_jobs.<workflow>`
+
 #### Scenario: Zero file limit
 - **WHEN** an admin writes `size.max_changed_files` `0`
 - **THEN** the API responds `422` with an error on `policy.size.max_changed_files`
@@ -216,6 +235,21 @@ A policy version response MUST include under `data` the `version`, `previous_ver
 #### Scenario: Version response fields
 - **WHEN** an `sk_` client reads version `1`
 - **THEN** `data` has `version`, `previous_version`, `policy`, `effective`, `note`, `written_by`, `inserted_at`, `active_settings` and `builtin_ignore_paths`
+
+### Requirement: Policy responses say whether strict authorization is available
+Every review policy response (current version, one version, the version list and a write) SHALL include a top-level `strict_authorization` next to `data`: `available` when the server's producer binding can verify who produced a run, and `unavailable` otherwise. While it is `unavailable`, strict floors are advisory: a strict workflow's assessment is shown but never qualifies. The default binding SHALL verify nothing, so a server without a configured binding reports `unavailable`.
+
+#### Scenario: Server with a producer binding
+- **WHEN** any key reads the policy on a server whose producer binding offers strict authorization
+- **THEN** the response has `strict_authorization` `available`
+
+#### Scenario: Default binding
+- **WHEN** any key reads the policy on a server with the default producer binding
+- **THEN** the response has `strict_authorization` `unavailable`
+
+#### Scenario: Version list
+- **WHEN** a client lists policy versions
+- **THEN** the response has `data`, `next_cursor` and `strict_authorization`
 
 ### Requirement: Active settings grow by phase
 With `add-change-request-core`, `active_settings` SHALL hold every setting except `scenarios.*`, `evidence.ignore_paths`, `coverage.*` and `merge.*`. `add-change-request-grading` MUST add `scenarios.*`, `evidence.ignore_paths` and `coverage.*`, and `add-change-request-merge` MUST add `merge.*`, so a server that implements all four phases lists every setting. A setting missing from `active_settings` MUST NOT change any verdict.
@@ -303,3 +337,14 @@ Every policy version object SHALL carry `builtin_ignore_paths`, the globs the se
 
 ### Requirement: review.carry chooses how review answers carry
 `review.carry` MUST be `identical_diff` or `unchanged_items`; any other value, or a null, MUST return `422` on `policy.review.carry` and store nothing. `identical_diff` SHALL carry answers only as `change-request-review` "Answers carry to a head with an identical diff" and "Answers carry across commits that touch only goodflows docs and ignored paths" require; `unchanged_items` SHALL also carry them as "Answers carry to a new head when the item did not change" requires. `active_settings` SHALL contain `review.carry`, and the OpenAPI document and the dashboard's review policy page SHALL describe it.
+
+### Requirement: The review policy page shows required jobs and says when they are advisory
+The dashboard's review policy page SHALL list `evidence.required_jobs` with each workflow's job names, or `none` when the policy sets none. When the policy has required jobs and the server's producer binding does not offer strict authorization (`GoodFlows.WorkflowRuns.Producer.strict_available?/0` is false), the page MUST show a notice that strict job floors are advisory on this server and cannot authorize a merge.
+
+#### Scenario: Advisory floors
+- **WHEN** a member opens the review policy page of a project whose policy sets `evidence.required_jobs` `{"backend": ["test"]}` on a server without producer verification
+- **THEN** the page lists `backend` with `test` and shows the notice that strict job floors are advisory and cannot authorize a merge
+
+#### Scenario: No required jobs
+- **WHEN** the policy sets no `evidence.required_jobs`
+- **THEN** the page shows `none` for them and no advisory notice

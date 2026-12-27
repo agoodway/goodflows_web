@@ -3,8 +3,9 @@ defmodule GoodFlows.ChangeRequests.Rules do
   The pure verdict function (design D6).
 
   `evaluate/1` takes the change request's current head, the Git facts and
-  claims stored for it, the newest clean run of each required workflow on
-  the head, and the compiled effective policy, and returns the verdict
+  claims stored for it, the assessment of each required workflow on the
+  head (`GoodFlows.ChangeRequests.Evidence`), and the compiled effective
+  policy, and returns the verdict
   `state`, its `reasons`, the `head`, the `policy_version` and the
   `inputs` digests. It reads nothing else, so the same inputs always give
   the same verdict.
@@ -61,10 +62,18 @@ defmodule GoodFlows.ChangeRequests.Rules do
   `passed` adds `merge_conflict_resolved` (`needs_review`,
   `["feature:<id>", key, mapped paths…]`); `key` is the `patch_id`, or
   `commit:<commit>` without one, and these subjects keep that order. Each
-  required workflow whose newest clean run on the resolution's commit is
-  missing or `cancelled` adds `merge_result_workflow_missing` (`pending`),
-  and one that `failed` adds `merge_result_workflow_failed` (`blocked`),
-  both with subject `[name]`.
+  required workflow assessed `missing` on the resolution's commit adds
+  `merge_result_workflow_missing` (`pending`), one assessed `failed` adds
+  `merge_result_workflow_failed` (`blocked`), both with subject `[name]`,
+  and one assessed `unqualified` adds `merge_result_workflow_unqualified`
+  (`pending`, `[name, detail]`).
+
+  On the head, the same assessments add `required_workflow_missing`
+  (`pending`, `[name]`), `required_workflow_failed` (`blocked`, `[name]`)
+  and `required_workflow_unqualified` (`pending`, `[name, detail]`).
+  `inputs.required_workflows` keeps each workflow's judged run id, and
+  `inputs.workflow_evidence` (and `inputs.resolution_workflow_evidence`
+  while a resolution applies) keeps the whole assessments.
 
   Change dependencies (`add-change-request-dependencies`) read
   `inputs.dependencies`: one entry per change id the change request
@@ -97,8 +106,11 @@ defmodule GoodFlows.ChangeRequests.Rules do
           optional(:coverage_ignore) => [Regex.t()]
         }
 
-  @typedoc "The newest clean run of a required workflow on the head, or nil."
-  @type workflow_result :: %{outcome: String.t(), run_id: String.t()} | nil
+  @typedoc """
+  The assessment of a required workflow on one commit
+  (`GoodFlows.ChangeRequests.Evidence.select/3`), or nil when none was made.
+  """
+  @type workflow_result :: GoodFlows.ChangeRequests.Evidence.assessment() | nil
 
   @typedoc "Everything the verdict depends on."
   @type inputs :: %{
@@ -240,9 +252,9 @@ defmodule GoodFlows.ChangeRequests.Rules do
         do: reason
   end
 
-  defp merge_commit_workflow_reason(_name, _resolution, %{outcome: "passed"}), do: nil
+  defp merge_commit_workflow_reason(_name, _resolution, %{"state" => "qualified"}), do: nil
 
-  defp merge_commit_workflow_reason(name, resolution, %{outcome: "failed"}),
+  defp merge_commit_workflow_reason(name, resolution, %{"state" => "failed"}),
     do:
       reason(
         "merge_result_workflow_failed",
@@ -252,7 +264,21 @@ defmodule GoodFlows.ChangeRequests.Rules do
           "#{resolution.commit}. " <> failed_workflow_next_step(resolution)
       )
 
-  defp merge_commit_workflow_reason(name, resolution, _missing_or_cancelled),
+  defp merge_commit_workflow_reason(name, resolution, %{
+         "state" => "unqualified",
+         "detail" => detail
+       }),
+       do:
+         reason(
+           "merge_result_workflow_unqualified",
+           "pending",
+           [name, detail],
+           "Required workflow #{name} has no run on the resolved merge commit " <>
+             "#{resolution.commit} that can count: " <>
+             unqualified_message(detail) <> ". " <> missing_workflow_next_step(resolution)
+         )
+
+  defp merge_commit_workflow_reason(name, resolution, _missing),
     do:
       reason(
         "merge_result_workflow_missing",
@@ -710,9 +736,9 @@ defmodule GoodFlows.ChangeRequests.Rules do
         do: reason
   end
 
-  defp workflow_reason(_name, %{outcome: "passed"}), do: nil
+  defp workflow_reason(_name, %{"state" => "qualified"}), do: nil
 
-  defp workflow_reason(name, %{outcome: "failed"}),
+  defp workflow_reason(name, %{"state" => "failed"}),
     do:
       reason(
         "required_workflow_failed",
@@ -721,7 +747,17 @@ defmodule GoodFlows.ChangeRequests.Rules do
         "Required workflow #{name} failed on the head"
       )
 
-  defp workflow_reason(name, _missing_or_cancelled),
+  defp workflow_reason(name, %{"state" => "unqualified", "detail" => detail}),
+    do:
+      reason(
+        "required_workflow_unqualified",
+        "pending",
+        [name, detail],
+        "Required workflow #{name} has no run on the head that can count: " <>
+          unqualified_message(detail)
+      )
+
+  defp workflow_reason(name, _missing),
     do:
       reason(
         "required_workflow_missing",
@@ -729,6 +765,27 @@ defmodule GoodFlows.ChangeRequests.Rules do
         [name],
         "Required workflow #{name} has no clean, finished run on the head"
       )
+
+  @unqualified_messages %{
+    "untrusted_producer" => "this server cannot verify who produced its runs",
+    "legacy_record" => "the newest run did not report its scope or requirements",
+    "cancelled" => "the newest run was cancelled",
+    "dirty_checkout" => "the newest run tested a dirty checkout",
+    "unknown_cleanliness" => "the newest run did not report whether its checkout was clean",
+    "config_mode_not_approved" =>
+      "the newest run did not use base_only or reject_overrides configuration",
+    "enforcement_missing" => "the newest run did not enforce its required jobs",
+    "enforcement_incomplete" => "the newest run did not account for every required job",
+    "floor_not_covered" => "the newest run did not require every job the policy requires",
+    "policy_job_not_passed" => "a job the policy requires did not pass in the newest run",
+    "ambiguous_order" => "runs that started in the same second disagree and nothing orders them",
+    "child_proof_incomplete" =>
+      "a required call's child run is not stored or does not prove a passing job"
+  }
+
+  @doc "The plain-language reason for an `unqualified` assessment's `detail`."
+  @spec unqualified_message(String.t()) :: String.t()
+  def unqualified_message(detail), do: Map.fetch!(@unqualified_messages, detail)
 
   defp facts_reasons(%{git_facts: %{document: document}, policy: policy}) do
     files = document["diff"]["files"]
@@ -848,7 +905,13 @@ defmodule GoodFlows.ChangeRequests.Rules do
       "git_facts" => hex(inputs[:git_facts]),
       "claims" => hex(inputs[:claims]),
       "required_workflows" =>
-        Map.new(inputs.workflows, fn {name, result} -> {name, result && result.run_id} end),
+        Map.new(inputs.workflows, fn {name, result} -> {name, result && result["run_id"]} end),
+      "workflow_evidence" => inputs.workflows,
+      "resolution_workflow_evidence" =>
+        case inputs[:resolution] do
+          %{workflows: workflows} -> workflows
+          _none -> nil
+        end,
       "approved_intent_digest" =>
         if(grading.intent && grading.intent.approved, do: grading.intent.digest),
       "diff_baseline_digest" => grading.diff && grading.diff[:baseline][:digest],

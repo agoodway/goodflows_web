@@ -404,12 +404,24 @@ defmodule GoodFlows.Review.Packet do
 
   @doc """
   Each required workflow of `verdict` with its status at the head, by
-  name: `failed` or `missing` when a `required_workflow_failed` or
-  `required_workflow_missing` reason names it, else `passed` when the
-  verdict counted a run of it. The packet's `passed.workflows` are the
-  `passed` names.
+  name: the state of its assessment in `inputs.workflow_evidence`, with
+  `qualified` shown as `passed` (`failed`, `missing` or `unqualified`
+  otherwise). A verdict computed before assessments were stored reads its
+  `required_workflow_failed` and `required_workflow_missing` reasons, and
+  counts `passed` where it counted a run. The packet's `passed.workflows`
+  are the `passed` names.
   """
   @spec workflows(Verdict.t()) :: [{String.t(), String.t()}]
+  def workflows(%Verdict{inputs: %{"workflow_evidence" => evidence}}) when is_map(evidence) do
+    for {name, assessment} <- Enum.sort(evidence) do
+      case assessment do
+        %{"state" => "qualified"} -> {name, "passed"}
+        %{"state" => state} -> {name, state}
+        nil -> {name, "missing"}
+      end
+    end
+  end
+
   def workflows(%Verdict{} = verdict) do
     subjects = fn rule ->
       for %{"rule" => ^rule, "subject" => [name]} <- verdict.reasons,

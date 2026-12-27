@@ -28,8 +28,9 @@ defmodule GoodFlows.StoredChanges.FollowTest do
 
     assert Enum.sort(Follow.agent_rules()) ==
              ~w(claims_missing feature_index_missing git_facts_missing
-                merge_result_workflow_failed merge_result_workflow_missing must_failed
-                required_workflow_failed required_workflow_missing scenario_results_missing
+                merge_result_workflow_failed merge_result_workflow_missing
+                merge_result_workflow_unqualified must_failed required_workflow_failed
+                required_workflow_missing required_workflow_unqualified scenario_results_missing
                 scenario_set_missing should_failed should_not_run unmapped_area)
 
     assert Enum.sort(Follow.person_rules()) ==

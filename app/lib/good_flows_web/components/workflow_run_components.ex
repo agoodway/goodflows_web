@@ -16,6 +16,10 @@ defmodule GoodFlowsWeb.WorkflowRunComponents do
   - `ci_url/1`: the run's `ci.url`, or nil.
   - `short_sha/1`: the first 7 characters of a commit.
   - `failed_jobs/1`: up to 3 failed job names, then `+N more`.
+  - `scope_label/1`: a run's `execution.scope` in words, `Legacy` when it
+    reported none. It is apart from the outcome: what ran, not how it went.
+  - `requirements_indicator/1`: a run's required-job floor in a few words
+    (`Floor met`, `2 unmet`, `Not enforced`, `Not reported`).
   - `run_row/1`: one run of a list, with its filters, failed jobs and the
     runs it called.
   """
@@ -75,6 +79,78 @@ defmodule GoodFlowsWeb.WorkflowRunComponents do
   defp status_kind("passed"), do: "primary"
   defp status_kind(status) when status in ~w(failed errored timed_out), do: "error"
   defp status_kind(_status), do: "neutral"
+
+  @scopes %{
+    "full" => "Full",
+    "selected" => "Selected",
+    "retry" => "Retry",
+    "diagnostic" => "Diagnostic"
+  }
+
+  @doc "The label of an `execution.scope`; nil (a legacy record) is `Legacy`."
+  @spec scope_name(String.t() | nil) :: String.t()
+  def scope_name(nil), do: "Legacy"
+  def scope_name(scope), do: Map.get(@scopes, scope, scope)
+
+  @doc """
+  Renders a run's scope as a label with a scope icon, unlike the outcome
+  badge, so what ran and how it went read apart.
+  """
+  attr :id, :string, default: nil
+  attr :scope, :string, default: nil
+
+  def scope_label(assigns) do
+    assigns = assign(assigns, :label, scope_name(assigns.scope))
+
+    ~H"""
+    <span id={@id} data-scope={@scope || "unreported"} class="inline-flex items-center gap-1">
+      <.icon name="hero-viewfinder-circle-micro" class="size-3.5 shrink-0" />
+      <span class="sr-only">Scope</span>
+      <span class="font-mono">{@label}</span>
+    </span>
+    """
+  end
+
+  @doc """
+  Renders a run's `requirements` in a few words: `Floor met` (with how
+  many required jobs were out of scope), `N unmet` (one per job or
+  partition that did not pass), `Not enforced` for a diagnostic run, and
+  `Not reported` for a run that sent none.
+  """
+  attr :id, :string, default: nil
+  attr :requirements, :map, default: nil
+
+  def requirements_indicator(assigns) do
+    {icon, label} = requirements_summary(assigns.requirements)
+    assigns = assign(assigns, icon: icon, label: label)
+
+    ~H"""
+    <span id={@id} class="inline-flex items-center gap-1">
+      <.icon name={@icon} class="size-3.5 shrink-0" />
+      <span class="sr-only">Required jobs</span>
+      {@label}
+    </span>
+    """
+  end
+
+  @doc "The icon and words of `requirements_indicator/1`."
+  @spec requirements_summary(map() | nil) :: {String.t(), String.t()}
+  def requirements_summary(nil), do: {"hero-minus-circle-micro", "Not reported"}
+
+  def requirements_summary(%{"enforced" => false}),
+    do: {"hero-minus-circle-micro", "Not enforced"}
+
+  def requirements_summary(%{"met" => true} = requirements) do
+    case length(requirements["out_of_scope"] || []) do
+      0 -> {"hero-check-circle-micro", "Floor met"}
+      n -> {"hero-check-circle-micro", "Floor met · #{n} out of scope"}
+    end
+  end
+
+  def requirements_summary(%{"unmet" => unmet}) when is_list(unmet),
+    do: {"hero-x-circle-micro", "#{length(unmet)} unmet"}
+
+  def requirements_summary(_requirements), do: {"hero-minus-circle-micro", "Not reported"}
 
   @doc "`1 one` or `n many`."
   @spec count_label(integer(), String.t(), String.t()) :: String.t()
@@ -140,8 +216,8 @@ defmodule GoodFlowsWeb.WorkflowRunComponents do
 
   @doc """
   Renders one run as a list row (`<li>`): outcome, run id linking to `to`,
-  workflow, environment, branch, commit with a dirty mark, trigger, CI
-  link, start time, duration and failed jobs.
+  workflow, environment, scope, required-job floor, branch, commit with a
+  dirty mark, trigger, CI link, start time, duration and failed jobs.
 
   `filter_to` (a function of the filter name and value returning a URL)
   turns the workflow, branch and commit into links that apply that
@@ -193,6 +269,8 @@ defmodule GoodFlowsWeb.WorkflowRunComponents do
         </span>
       </div>
       <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
+        <.scope_label id={"#{@id}-scope"} scope={@run.execution_scope} />
+        <.requirements_indicator id={"#{@id}-requirements"} requirements={@run.requirements} />
         <span :if={@run.source_branch} class="inline-flex min-w-0 items-center gap-1">
           <.icon name="hero-arrow-path-rounded-square-micro" class="size-3.5 shrink-0" />
           <span class="sr-only">Branch</span>

@@ -700,8 +700,122 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
 
       {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
       assert has_element?(view, "#evidence-panel", "Evidence at head")
-      assert has_element?(view, "#workflow-ci", "missing")
+      assert has_element?(view, "#workflow-ci", "Missing")
       assert has_element?(view, "#claims-summary", "Two-way door")
+    end
+
+    test "an unqualified strict workflow says why and links the run it was judged on", ctx do
+      policy!(ctx.sk_conn, ctx.slug, %{
+        "evidence" => %{
+          "required_workflows" => ["backend"],
+          "required_jobs" => %{"backend" => ["lint", "test"]}
+        }
+      })
+
+      owner = Repo.preload(ctx.sk_key, :account_user).account_user
+
+      {_key, token} =
+        api_key_fixture(owner, %{
+          type: :private,
+          name: GoodFlows.TrustedProducer.name_for(ctx.project.id)
+        })
+
+      document = GoodFlows.WorkflowRunFixtures.enforcement_document("E06", "run")
+
+      token
+      |> api_conn()
+      |> post_json("/api/v1/projects/#{ctx.slug}/workflow-runs", document)
+      |> json_response(201)
+
+      cr = create!(ctx)
+      head = document["source"]["commit"]
+      facts!(ctx.sk_conn, ctx.slug, cr.number, head)
+      claims!(ctx.sk_conn, ctx.slug, cr.number, head, %{"cr" => cr.number})
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+
+      assert has_element?(view, "#workflow-backend[data-state=unqualified]", "Unqualified")
+      refute has_element?(view, "#workflow-backend .status-badge-primary")
+      refute has_element?(view, "#workflow-backend", "Passed")
+      assert has_element?(view, "#workflow-backend-detail", "The newest run was cancelled.")
+
+      run_path =
+        "/dashboard/accounts/#{ctx.account.slug}/projects/#{ctx.slug}/runs/#{document["run_id"]}"
+
+      assert has_element?(view, ~s(#workflow-backend-run[href="#{run_path}"]), "e0600001")
+      refute has_element?(view, "[id^=resolution-workflow-]")
+      assert has_element?(view, "#workflow-backend-run", "Judged run e0600001")
+    end
+
+    test "a passed run that cannot count is neither counted nor shown as clean evidence", ctx do
+      policy!(ctx.sk_conn, ctx.slug, %{
+        "evidence" => %{
+          "required_workflows" => ["backend"],
+          "required_jobs" => %{"backend" => ["lint", "test"]}
+        }
+      })
+
+      owner = Repo.preload(ctx.sk_key, :account_user).account_user
+
+      {_key, token} =
+        api_key_fixture(owner, %{
+          type: :private,
+          name: GoodFlows.TrustedProducer.name_for(ctx.project.id)
+        })
+
+      # Outcome passed, but its floor required only lint.
+      document = GoodFlows.WorkflowRunFixtures.enforcement_document("E33", "pass")
+
+      token
+      |> api_conn()
+      |> post_json("/api/v1/projects/#{ctx.slug}/workflow-runs", document)
+      |> json_response(201)
+
+      cr = create!(ctx)
+      head = document["source"]["commit"]
+      facts!(ctx.sk_conn, ctx.slug, cr.number, head)
+      claims!(ctx.sk_conn, ctx.slug, cr.number, head, %{"cr" => cr.number})
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+
+      assert has_element?(view, "#workflow-backend[data-state=unqualified]")
+      assert has_element?(view, "#workflow-runs-summary", "0 of 1 required passed")
+
+      assert has_element?(
+               view,
+               "#workflow-run-backend-uncounted",
+               "Cannot count: the newest run did not require every job the policy requires"
+             )
+    end
+
+    test "a strict workflow with only unverified runs says none can count", ctx do
+      policy!(ctx.sk_conn, ctx.slug, %{
+        "evidence" => %{
+          "required_workflows" => ["backend"],
+          "required_jobs" => %{"backend" => ["lint"]}
+        }
+      })
+
+      document = GoodFlows.WorkflowRunFixtures.enforcement_document("E04", "run")
+
+      ctx.sk_conn
+      |> post_json("/api/v1/projects/#{ctx.slug}/workflow-runs", document)
+      |> json_response(201)
+
+      cr = create!(ctx)
+      facts!(ctx.sk_conn, ctx.slug, cr.number, document["source"]["commit"])
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+
+      assert has_element?(view, "#workflow-backend[data-state=unqualified]")
+      assert has_element?(view, "#workflow-backend-detail", "cannot verify who produced its runs")
+      refute has_element?(view, "#workflow-backend-run")
+
+      assert has_element?(
+               view,
+               "#workflow-run-backend-missing",
+               "No run that can count: this server cannot verify who produced its runs"
+             )
     end
 
     test "a diff scenario set shows whether it is accepted", ctx do
@@ -3114,6 +3228,17 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
       |> json_response(200)
 
       number
+    end
+
+    test "the evidence panel shows the merge resolution's workflows on their own row", ctx do
+      number = resolved!(ctx, [@plain])
+      resolution_ci!(ctx, sha(900), "passed")
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, number))
+
+      assert has_element?(view, "#workflow-ci[data-state=passed]", "Passed")
+      assert has_element?(view, "#evidence-panel", "On the merge resolution")
+      assert has_element?(view, "#resolution-workflow-ci[data-state=passed]", "Passed")
+      assert has_element?(view, "#resolution-workflow-ci-run", "Judged run")
     end
 
     test "QA 3: a resolved migration path is a review item with its glob, path and commit",

@@ -10,6 +10,7 @@ defmodule GoodFlowsWeb.Schemas.WorkflowRunParts do
   required and `nullable`.
   """
 
+  alias GoodFlows.ChangeRequests.Evidence
   alias GoodFlows.JsonDocument
   alias GoodFlows.TestReports.Validator, as: TestReportValidator
   alias GoodFlows.WorkflowRuns.Validator
@@ -17,7 +18,10 @@ defmodule GoodFlowsWeb.Schemas.WorkflowRunParts do
 
   # Summaries copy document properties (string keys) into a new schema.
   # Dialyzer widens those structs past `Schema.t()`.
-  @dialyzer {:nowarn_function, summary: 0, report_summary: 0}
+  @dialyzer {:nowarn_function, summary: 0, report_summary: 0, eligibility: 0}
+
+  @partial_scopes ~w(selected retry diagnostic)
+  @scope_filters ~w(full selected retry diagnostic unreported)
 
   @started_at_pattern "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
 
@@ -27,7 +31,7 @@ defmodule GoodFlowsWeb.Schemas.WorkflowRunParts do
 
   @doc "Schema of a run-history document, without a title."
   @spec document() :: Schema.t()
-  def document, do: to_schema(Validator.document_spec())
+  def document, do: Validator.document_spec() |> to_schema() |> describe_enforcement()
 
   @doc """
   Schema of a stored document as shown. Every `command` and condition
@@ -35,7 +39,57 @@ defmodule GoodFlowsWeb.Schemas.WorkflowRunParts do
   them as null.
   """
   @spec shown_document() :: Schema.t()
-  def shown_document, do: Validator.document_spec() |> redactable() |> to_schema()
+  def shown_document,
+    do: Validator.document_spec() |> redactable() |> to_schema() |> describe_enforcement()
+
+  @execution_description """
+  Enforcement contract v1, omit-only. `scope` is `full`, `selected`, `retry` or \
+  `diagnostic`. `root_run_id` equals `run_id` on a run without `parent_run_id` and \
+  differs from it on a called run. `config_layers.base` is `applied`; only `local` \
+  may be `skipped_ci` or `skipped_sprite`; under `config_mode` `base_only`, `repo` \
+  and `local` are `absent` or `skipped_base_only`, which appears only there. With \
+  `execution`, every result has `executed`; without it, none does.\
+  """
+
+  @requirements_description """
+  Enforcement contract v1, omit-only; needs `execution`, and a `diagnostic` scope \
+  needs it. `required` is the ordered union of the distinct `sources.config` then \
+  `sources.cli`. A diagnostic record is not `enforced`, not `complete`, has `met` \
+  null and empty `passed`, `out_of_scope` and `unmet`. An enforced record has a \
+  nonempty `required` split by `passed`, `out_of_scope` and the jobs in `unmet`; \
+  `met` is whether `unmet` is empty and `complete` whether the scope is `full`, \
+  which has nothing out of scope. `unmet` holds one entry per failing instance with \
+  its `partition` (when partitioned), `status` and a `reason` code that fits it. \
+  Every entry holds job names and codes only, never free text.\
+  """
+
+  @executed_description """
+  Required on every result when the document has `execution`, and absent \
+  otherwise. False for a skipped or unstarted result; on a non-call result with \
+  `commands`, whether a `command` entry ran.\
+  """
+
+  defp describe_enforcement(%Schema{properties: props} = schema) do
+    results = props["results"]
+    result = results.items
+
+    result = %{
+      result
+      | properties:
+          Map.update!(result.properties, "executed", &describe(&1, @executed_description))
+    }
+
+    props =
+      props
+      |> Map.update!("execution", &describe(&1, @execution_description))
+      |> Map.update!("requirements", &describe(&1, @requirements_description))
+      |> Map.put("results", %{results | items: result})
+
+    %{schema | properties: props}
+  end
+
+  defp describe(schema, text),
+    do: %{schema | description: join_description(schema.description, text)}
 
   @doc "A minimal document, used as the request example."
   @spec example() :: map()
@@ -59,6 +113,7 @@ defmodule GoodFlowsWeb.Schemas.WorkflowRunParts do
   @spec summary() :: Schema.t()
   def summary do
     props = document().properties
+    execution = props["execution"]
 
     %Schema{
       type: :object,
@@ -69,7 +124,8 @@ defmodule GoodFlowsWeb.Schemas.WorkflowRunParts do
           "present only when the document included them.",
       required: ~w(
         id run_id workflow environment outcome started_at duration_ms parallelism
-        max_in_flight graph_sha256 source ci host failed_jobs inserted_at
+        max_in_flight graph_sha256 source ci host failed_jobs scope config_mode root_run_id
+        requirements eligibility inserted_at
       ),
       properties: %{
         "id" => %Schema{type: :string, format: :uuid, description: "Stable server id"},
@@ -97,10 +153,61 @@ defmodule GoodFlowsWeb.Schemas.WorkflowRunParts do
             "The `name` of each result whose `status` is `failed` or `timed_out`, in " <>
               "result order, with repeats kept for partitions. Empty when none failed."
         },
+        "scope" =>
+          nullable(
+            execution.properties["scope"],
+            "`execution.scope`. Null on a run that reported no `execution` (unreported)."
+          ),
+        "config_mode" =>
+          nullable(
+            execution.properties["config_mode"],
+            "`execution.config_mode`. Null on a run that reported no `execution`."
+          ),
+        "root_run_id" =>
+          nullable(
+            execution.properties["root_run_id"],
+            "`execution.root_run_id`. Null on a run that reported no `execution`."
+          ),
+        "requirements" =>
+          nullable(
+            props["requirements"],
+            "The document's `requirements` as stored: job names, partitions, statuses and " <>
+              "reason codes only. Null on a run that reported none."
+          ),
+        "eligibility" => eligibility(),
         "inserted_at" => %Schema{
           type: :string,
           format: :"date-time",
           description: "When the server stored the run"
+        }
+      }
+    }
+  end
+
+  @doc "The scope values of the list `scope` filter; `unreported` selects runs without one."
+  @spec scope_filters() :: [String.t()]
+  def scope_filters, do: @scope_filters
+
+  defp eligibility do
+    %Schema{
+      type: :object,
+      additionalProperties: false,
+      required: ~w(state detail),
+      description:
+        "How this run stands as merge evidence before any policy floor. `informational`: " <>
+          "a called run (`detail` `child`) or a known `selected`, `retry` or `diagnostic` " <>
+          "run (`detail` is the scope), which never decides a check. `failed`: a failed " <>
+          "root. `ineligible`: a root the strict rule would not count, `detail` naming why " <>
+          "(`untrusted_producer` whenever the server's producer binding cannot verify it, " <>
+          "which is every run when strict authorization is unavailable). `eligible`: a " <>
+          "root that qualifies wherever its requirements cover the policy floor and its " <>
+          "required calls are proven. `detail` is null for `failed` and `eligible`.",
+      properties: %{
+        "state" => %Schema{type: :string, enum: ~w(eligible failed informational ineligible)},
+        "detail" => %Schema{
+          type: :string,
+          nullable: true,
+          enum: ["child" | @partial_scopes] ++ Evidence.details()
         }
       }
     }

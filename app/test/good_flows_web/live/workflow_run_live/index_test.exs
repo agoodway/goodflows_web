@@ -460,4 +460,66 @@ defmodule GoodFlowsWeb.WorkflowRunLive.IndexTest do
       assert row_ids(view) == ["run-#{document["run_id"]}"]
     end
   end
+
+  describe "scope and requirements" do
+    setup ctx do
+      ingest = fn document ->
+        {:ok, ack} = WorkflowRuns.ingest(ctx.account, ctx.project, nil, document)
+        ack.run_id
+      end
+
+      %{
+        full_pass: ingest.(enforcement_document("E04", "run")),
+        skipped: ingest.(enforcement_document("E01", "run")),
+        partitions: ingest.(enforcement_document("E07", "run")),
+        selected: ingest.(enforcement_document("E13", "run")),
+        diagnostic: ingest.(enforcement_document("E15", "run")),
+        legacy: store!(ctx, %{"started_at" => at(0)})
+      }
+    end
+
+    test "each row shows its scope and required-job floor apart from its outcome", ctx do
+      {:ok, view, _html} = live(ctx.conn, list_path(ctx))
+
+      assert has_element?(view, "#run-#{ctx.full_pass}-scope[data-scope=full]", "Full")
+      assert has_element?(view, "#run-#{ctx.full_pass}-requirements", "Floor met")
+      assert has_element?(view, "#run-#{ctx.full_pass} .status-badge", "Passed")
+
+      assert has_element?(view, "#run-#{ctx.selected}-scope", "Selected")
+      assert has_element?(view, "#run-#{ctx.selected}-requirements", "Floor met · 1 out of scope")
+
+      assert has_element?(view, "#run-#{ctx.partitions}-scope", "Full")
+      assert has_element?(view, "#run-#{ctx.partitions}-requirements", "2 unmet")
+      assert has_element?(view, "#run-#{ctx.partitions} .status-badge", "Failed")
+
+      assert has_element?(view, "#run-#{ctx.skipped}-requirements", "1 unmet")
+      assert has_element?(view, "#run-#{ctx.diagnostic}-scope", "Diagnostic")
+      assert has_element?(view, "#run-#{ctx.diagnostic}-requirements", "Not enforced")
+
+      assert has_element?(view, "#run-#{ctx.legacy}-scope[data-scope=unreported]", "Legacy")
+      assert has_element?(view, "#run-#{ctx.legacy}-requirements", "Not reported")
+    end
+
+    test "the scope filter lists runs of one scope, and Legacy lists unreported runs", ctx do
+      {:ok, view, _html} = live(ctx.conn, list_path(ctx, "?scope=selected"))
+
+      assert row_ids(view) == ["run-#{ctx.selected}"]
+      assert has_element?(view, selected("scope", "selected"))
+      assert has_element?(view, "#api-query-url", "scope=selected")
+
+      view
+      |> element("#select-opt-scope-0")
+      |> render_hook("select_option_value", %{"id" => "scope", "selected" => "unreported"})
+
+      assert_patch(view, list_path(ctx, "?scope=unreported"))
+      assert row_ids(view) == ["run-#{ctx.legacy}"]
+    end
+
+    test "an unknown scope is not applied and says which values it takes", ctx do
+      {:ok, view, _html} = live(ctx.conn, list_path(ctx, "?scope=partial"))
+
+      assert has_element?(view, "#filter-error-scope", "Scope must be full, selected")
+      assert length(row_ids(view)) == 6
+    end
+  end
 end

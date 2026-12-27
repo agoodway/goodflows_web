@@ -10,6 +10,10 @@ defmodule GoodFlowsWeb.WorkflowRunLive.Index do
   error shows under the bar and the other filters stay applied. The page
   shows the matching API request as a copyable URL.
 
+  The scope filter picks runs by `execution.scope`; its Legacy option is
+  the API's `unreported`, a run that reported no scope. Each row shows its
+  scope and required-job floor apart from its outcome.
+
   With no filter applied, a run called by a run stored in the project is
   folded under its parent (design D3), whose row expands to show it. A
   run whose parent is not stored is marked as called by a run that was
@@ -34,12 +38,13 @@ defmodule GoodFlowsWeb.WorkflowRunLive.Index do
   @refresh_ms 500
   @child_depth 3
 
-  @filters_in_api_order ~w(workflow environment outcome commit branch event graph_sha256 ticket thread_url)
+  @filters_in_api_order ~w(workflow environment outcome scope commit branch event graph_sha256 ticket thread_url)
 
   @labels %{
     "workflow" => "Workflow",
     "environment" => "Environment",
     "outcome" => "Outcome",
+    "scope" => "Scope",
     "commit" => "Commit",
     "branch" => "Branch",
     "event" => "CI event",
@@ -52,6 +57,7 @@ defmodule GoodFlowsWeb.WorkflowRunLive.Index do
     "workflow" => "Workflow must be a workflow name of 1 to 64 characters.",
     "environment" => "Environment must be a name of 1 to 64 characters.",
     "outcome" => "Outcome must be passed, failed or cancelled.",
+    "scope" => "Scope must be full, selected, retry, diagnostic or unreported.",
     "commit" => "Commit must be a full 40- or 64-character SHA.",
     "branch" => "Branch must be a branch name of 1 to 256 characters.",
     "event" => "CI event must be a name of 1 to 64 characters.",
@@ -393,6 +399,15 @@ defmodule GoodFlowsWeb.WorkflowRunLive.Index do
       ),
       filter_config(&LiveFilter.select/2, :outcome,
         options: [{"Passed", "passed"}, {"Failed", "failed"}, {"Cancelled", "cancelled"}]
+      ),
+      filter_config(&LiveFilter.select/2, :scope,
+        options: [
+          {"Full", "full"},
+          {"Selected", "selected"},
+          {"Retry", "retry"},
+          {"Diagnostic", "diagnostic"},
+          {"Legacy", "unreported"}
+        ]
       ),
       filter_config(&LiveFilter.select/2, :branch,
         options: options(values.branches, raw["branch"])

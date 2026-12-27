@@ -159,4 +159,33 @@ defmodule GoodFlowsWeb.ReviewPolicyLiveTest do
     assert has_element?(view, "#setting-review-carry .tag-badge", "unchanged_items")
     refute has_element?(view, "#setting-review-carry", "default")
   end
+
+  test "required jobs are listed per workflow, with no notice where strict evidence works",
+       ctx do
+    write!(
+      ctx,
+      0,
+      %{
+        "evidence" => %{
+          "required_workflows" => ["backend", "ci"],
+          "required_jobs" => %{"backend" => ["lint", "test"], "ci" => ["build"]}
+        }
+      },
+      "Strict floors"
+    )
+
+    {:ok, view, _html} = live(ctx.conn, policy_path(ctx))
+
+    assert has_element?(view, "#required-jobs-backend", "lint")
+    assert has_element?(view, "#required-jobs-backend", "test")
+    assert has_element?(view, "#required-jobs-ci", "build")
+    refute has_element?(view, "#strict-advisory-notice")
+  end
+
+  test "a policy without required jobs shows none for them", ctx do
+    {:ok, view, _html} = live(ctx.conn, policy_path(ctx))
+
+    assert has_element?(view, "#setting-evidence-required_jobs", "none")
+    refute has_element?(view, "#strict-advisory-notice")
+  end
 end

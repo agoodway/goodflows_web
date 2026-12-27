@@ -54,7 +54,7 @@ Each project SHALL have at most one active merge lease per target branch. Two ac
 - **THEN** the API responds `204` and the slot is free
 
 ### Requirement: Acquiring a lease requires an open, mergeable change request at the named head
-An acquire body SHALL carry `head` and `base`, each a SHA of 40 or 64 lowercase hex characters; `base` is the target branch commit the client will merge onto. A missing or malformed value MUST return `422` on that field. The change request MUST be `open` (else `409` `not_open`), `head` MUST equal its last reported head (else `409` `stale_head`), and its verdict MUST be `mergeable` (else `409` `not_mergeable` with the verdict `state`). When a resolution applies to the change request, the verdict checked SHALL be the one recomputed in the acquire's transaction without that resolution and without a lease, and a successful acquire ends the resolution.
+An acquire body SHALL carry `head` and `base`, each a SHA of 40 or 64 lowercase hex characters; `base` is the target branch commit the client will merge onto. A missing or malformed value MUST return `422` on that field. The change request MUST be `open` (else `409` `not_open`), `head` MUST equal its last reported head (else `409` `stale_head`), and its verdict MUST be `mergeable` (else `409` `not_mergeable` with the verdict `state`). The verdict checked MUST be recomputed for the acquire, never read from the stored verdict, and a refused acquire MUST still store the recomputed verdict. When a resolution applies to the change request, the verdict checked SHALL be the one recomputed in the acquire's transaction without that resolution and without a lease, and a successful acquire ends the resolution.
 
 #### Scenario: Acquire succeeds
 
@@ -171,7 +171,7 @@ When an acquire answers from the re-read change request after losing every race,
 
 ### Requirement: A merge report naming the lease frees the slot
 
-A merge report for a change request SHALL accept an optional `lease_id`. When it names the change request's active, unexpired lease, the merge is recorded as leased and the lease becomes `released` with `release_reason: "merged"`. A merge report for a change request that holds an active lease MUST release that lease with `release_reason: "merged"` whether or not it names it.
+A merge report for a change request SHALL accept an optional `lease_id`. When it names the change request's active, unexpired lease, the merge is recorded as leased and the lease becomes `released` with `release_reason: "merged"`. A merge report for a change request that holds an active lease MUST release that lease with `release_reason: "merged"` whether or not it names it. The verdict recorded with the merge, and `merge.merged_without_mergeable_verdict`, MUST come from a recompute in the report's transaction while any lease and resolution still apply.
 
 #### Scenario: Leased merge
 
@@ -311,7 +311,22 @@ While a resolution applies, for each policy `paths` entry whose outcome is not `
 While a resolution applies, for each feature of the current feature index that a resolved path maps to, under the feature-index rule for mapping changed files to features, and that a verify run counted for the change request at its head drove with `result` `passed`, the verdict SHALL add a `merge_conflict_resolved` reason with outcome `needs_review` and subject `["feature:<id>", <key>, <each mapped resolved path, sorted>...]`, one flat list of strings in that order, `<key>` as for the glob rule. A mapped feature that no counted run drove adds no reason through this rule.
 
 ### Requirement: Required workflows gate a resolved merge commit
-While a resolution applies, for each name in `evidence.required_workflows` the server SHALL look at stored workflow runs of the project with that `workflow`, `source.commit` equal to the resolution's `commit`, and `source.dirty` not true. With no such run, or a newest run (by `started_at`, then `run_id`) that is `cancelled`, it MUST add `merge_result_workflow_missing` (`pending`, subject `[<name>]`). A newest run that `failed` MUST add `merge_result_workflow_failed` (`blocked`, subject `[<name>]`). Without an applying resolution neither rule fires, whether or not the base moved. Storing a workflow run whose `source.commit` is the `commit` of an applying resolution SHALL recompute that change request's verdict in the same transaction.
+While a resolution applies, for each name in `evidence.required_workflows` the server SHALL judge the workflow's runs on the resolution's `commit` by the same rules as on the head (`change-requests`, legacy or strict), store the judgements in `inputs.resolution_workflow_evidence`, and add `merge_result_workflow_missing` (`pending`, subject `[<name>]`) for `missing`, `merge_result_workflow_failed` (`blocked`, subject `[<name>]`) for `failed` and `merge_result_workflow_unqualified` (`pending`, subject `[<name>, <detail>]`) for `unqualified`. Without an applying resolution neither rule fires, whether or not the base moved. Storing a workflow run whose `source.commit` is the `commit` of an applying resolution SHALL recompute that change request's verdict in the same transaction.
+
+#### Scenario: A late failure on the resolved commit
+- **WHEN** a resolution applies with commit `M`, a qualifying `ci` run passed on `M` at 10:00, and a full `ci` run failed on `M` at 10:05
+- **THEN** the verdict has `merge_result_workflow_failed` for `ci`
+
+### Requirement: Merge authorization is rechecked, never cached
+Acquiring a lease and reporting a merge SHALL recompute the verdict first, so a run stored, a policy version written or a producer binding revoked since the last recompute decides the answer.
+
+#### Scenario: A revoked producer refuses the lease
+- **WHEN** CR 42 was `mergeable` on a strict workflow's qualifying run and the producer binding of that run is then revoked
+- **THEN** acquiring a lease returns `409` `not_mergeable`, and the stored verdict has `required_workflow_unqualified` with detail `untrusted_producer`
+
+#### Scenario: A failure that races the lease
+- **WHEN** a failing full run on CR 42's head is stored while CR 42 acquires a lease
+- **THEN** the acquire either returns `409` `not_mergeable` or the lease is created, and in both cases the merge report records `merge.merged_without_mergeable_verdict` true
 
 ### Requirement: A heartbeat while the verdict needs review releases the lease
 A heartbeat on an active, unexpired lease whose change request's verdict is `needs_review` SHALL mark the lease `released` with `release_reason: "needs_review"`, free the slot, record `lease_released`, recompute the verdict, commit those changes, and respond `409` with `error: "needs_review"`. A `pending` or `blocked` verdict MUST NOT release a lease this way. The default `merge.lease_ttl` stays 10 minutes.

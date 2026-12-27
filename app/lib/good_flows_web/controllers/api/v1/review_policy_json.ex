@@ -6,18 +6,34 @@ defmodule GoodFlowsWeb.Api.V1.ReviewPolicyJSON do
   `effective.evidence.ignore_paths`. Public keys
   (`redact?: true`) see `note` and `written_by` as null. Version 0 has
   `written_by`, `note` and `inserted_at` null.
+
+  Every response also carries a top-level `strict_authorization`:
+  `available` when the server's producer binding
+  (`GoodFlows.WorkflowRuns.Producer.strict_available?/0`) can authorize
+  strict evidence, else `unavailable`, in which case `evidence.required_jobs`
+  floors are advisory and a strict workflow never qualifies.
   """
 
   alias GoodFlows.Accounts.AccountUser
   alias GoodFlows.ReviewPolicies.{Document, Version}
+  alias GoodFlows.WorkflowRuns.Producer
 
   @doc "Renders one version."
-  def show(%{version: version, redact?: redact?}), do: %{data: data(version, redact?)}
+  def show(%{version: version, redact?: redact?}) do
+    %{data: data(version, redact?), strict_authorization: strict_authorization()}
+  end
 
   @doc "Renders one page of versions."
   def index(%{versions: versions, next_cursor: next_cursor, redact?: redact?}) do
-    %{data: Enum.map(versions, &data(&1, redact?)), next_cursor: next_cursor}
+    %{
+      data: Enum.map(versions, &data(&1, redact?)),
+      next_cursor: next_cursor,
+      strict_authorization: strict_authorization()
+    }
   end
+
+  defp strict_authorization,
+    do: if(Producer.strict_available?(), do: "available", else: "unavailable")
 
   defp data(%Version{} = version, redact?) do
     %{

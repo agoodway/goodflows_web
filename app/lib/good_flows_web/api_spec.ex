@@ -262,6 +262,17 @@ defmodule GoodFlowsWeb.ApiSpec do
         that breaks its rule is `422`. Summaries do not include `results`
         or `links`.
 
+        A document may also carry the enforcement fields of contract v1:
+        `execution` (`scope`, `root_run_id`, `config_mode`,
+        `config_layers`), `requirements` (the required-job set and how it
+        was met) and each result's `executed`. The `scope` filter selects
+        `full`, `selected`, `retry` or `diagnostic` runs, or `unreported`
+        for runs without `execution`. Summaries carry `scope`,
+        `config_mode`, `root_run_id` and `requirements`, null on a run that
+        reported none, and `eligibility` (`state` `eligible`, `failed`,
+        `informational` or `ineligible`, with a `detail`): how the run
+        stands as merge evidence before any policy floor.
+
         `GET /api/v1/projects/{project}/workflow-runs/{run_id}` returns the
         stored document. The run id must be a lowercase canonical UUID; any
         other spelling, including uppercase, is `404` and is not looked up
@@ -300,6 +311,14 @@ defmodule GoodFlowsWeb.ApiSpec do
         `review-policy/1` document. Version 0 is the default. Any `sk_…` or
         `pk_…` key reads it; only private keys of owners and admins write a
         new version, naming the version they replace.
+        `evidence.required_jobs` opts required workflows into job floors and
+        the strict evidence rule. Every policy response carries
+        `strict_authorization`: `unavailable` means this server cannot
+        verify who produced a run, so strict floors are advisory and never
+        qualify. A verdict's `inputs.workflow_evidence` (and
+        `inputs.resolution_workflow_evidence` while a merge resolution
+        applies) holds each required workflow's `state`, judged `run_id`,
+        `detail` and `strict` flag.
 
         Private keys of any role write change requests. Public keys read
         them with user ids, thread links, descriptions, claims documents,

@@ -2,7 +2,7 @@ defmodule GoodFlowsWeb.Schemas.Verdict do
   @moduledoc "OpenAPI schema for a change request verdict."
   require OpenApiSpex
 
-  alias GoodFlowsWeb.Schemas.VerdictReason
+  alias GoodFlowsWeb.Schemas.{VerdictReason, WorkflowEvidence}
   alias OpenApiSpex.Schema
 
   OpenApiSpex.schema(%{
@@ -15,7 +15,32 @@ defmodule GoodFlowsWeb.Schemas.Verdict do
       head: %Schema{type: :string, nullable: true},
       policy_version: %Schema{type: :integer, minimum: 0},
       reasons: %Schema{type: :array, items: VerdictReason},
-      inputs: %Schema{type: :object, description: "Digests of the inputs"},
+      inputs: %Schema{
+        type: :object,
+        description:
+          "Digests of the inputs. Other keys (`git_facts`, `claims`, `required_workflows`, " <>
+            "`approved_intent_digest`, `diff_baseline_digest`, `counted_runs`, " <>
+            "`feature_index_version`, `dependencies`) are as before. `workflow_evidence` and " <>
+            "`resolution_workflow_evidence` are absent on a verdict stored before they existed.",
+        properties: %{
+          workflow_evidence: %Schema{
+            type: :object,
+            additionalProperties: WorkflowEvidence,
+            description:
+              "Each required workflow (key) assessed on the head: the run that decides it " <>
+                "and how it stands. Empty when the policy requires no workflow or the change " <>
+                "request has no head."
+          },
+          resolution_workflow_evidence: %Schema{
+            type: :object,
+            nullable: true,
+            additionalProperties: WorkflowEvidence,
+            description:
+              "The same assessments on the applying merge resolution's commit. Null when " <>
+                "no resolution applies."
+          }
+        }
+      },
       scenarios: %Schema{
         type: :object,
         description:

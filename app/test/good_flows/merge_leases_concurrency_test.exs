@@ -20,6 +20,7 @@ defmodule GoodFlows.MergeLeasesConcurrencyTest do
   alias GoodFlows.Repo
   alias GoodFlows.StoredChanges
   alias GoodFlows.StoredChanges.Change
+  alias GoodFlows.WorkflowRuns
 
   setup do
     ctx =
@@ -432,5 +433,86 @@ defmodule GoodFlows.MergeLeasesConcurrencyTest do
     assert active(ctx.project.id, "main") == 1
     assert active(ctx.project.id, "release/1.2") == 1
     assert active(ctx.other_project.id, "main") == 1
+  end
+
+  describe "a strict pass raced by a late failing upload (enforcement case E36)" do
+    @e36 "test/support/fixtures/enforcement/cases/E36.json" |> File.read!() |> Jason.decode!()
+
+    defp on_commit(document, head) do
+      id = Ecto.UUID.generate()
+
+      document
+      |> Map.put("run_id", id)
+      |> put_in(["execution", "root_run_id"], id)
+      |> put_in(["source", "commit"], head)
+    end
+
+    test "neither the lease nor the merge report authorizes from the stale pass", ctx do
+      account_user = unboxed(fn -> Accounts.get_account_user(ctx.user, ctx.account) end)
+
+      {trusted, _token} =
+        unboxed(fn ->
+          api_key_fixture(account_user, %{
+            type: :private,
+            name: GoodFlows.TrustedProducer.name_for(ctx.project.id)
+          })
+        end)
+
+      policy = %{
+        "previous_version" => 0,
+        "policy" => @e36["web"]["policies"]["strict"]
+      }
+
+      {:ok, :created, _version} =
+        unboxed(fn ->
+          GoodFlows.ReviewPolicies.write(ctx.project, account_user, ctx.api_key, policy)
+        end)
+
+      outcomes =
+        for round <- 1..6 do
+          head = sha(600 + round)
+          target = "strict-#{round}"
+          docs = @e36["web"]["documents"]
+
+          {:ok, _ack} =
+            unboxed(fn ->
+              WorkflowRuns.ingest(
+                ctx.account,
+                ctx.project,
+                trusted,
+                on_commit(docs["pass"], head)
+              )
+            end)
+
+          cr = mergeable(ctx, ctx.project, head, target)
+          late = on_commit(docs["late_failure"], head)
+
+          [{:ok, _ack}, acquired] =
+            race([
+              fn -> WorkflowRuns.ingest(ctx.account, ctx.project, trusted, late) end,
+              acquire(ctx, cr, head)
+            ])
+
+          assert unboxed(fn -> ChangeRequests.verdict(cr).state end) == "blocked"
+
+          lease_id =
+            case acquired do
+              {:ok, :created, lease} -> lease.id
+              {:error, {:coded_conflict, "not_mergeable", _}} -> nil
+            end
+
+          {:ok, merged} =
+            unboxed(fn ->
+              body = %{"merged_commit" => sha(700 + round), "target_branch" => target}
+              body = if lease_id, do: Map.put(body, "lease_id", lease_id), else: body
+              ChangeRequests.report_merge(cr, ctx.api_key, body)
+            end)
+
+          assert merged.merged_without_mergeable_verdict
+          if lease_id, do: :lease_then_failure, else: :failure_then_refusal
+        end
+
+      assert Enum.all?(outcomes, &(&1 in [:lease_then_failure, :failure_then_refusal]))
+    end
   end
 end

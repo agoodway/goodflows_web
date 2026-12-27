@@ -7,6 +7,7 @@ defmodule GoodFlows.WorkflowRuns.ValidatorTest do
   import GoodFlows.WorkflowRunFixtures, only: [goodflows: 1, goodflows_names: 0]
 
   @fixtures Path.expand("../../support/fixtures/workflow_runs", __DIR__)
+  @enforcement Path.expand("../../support/fixtures/enforcement/cases", __DIR__)
   @golden Path.expand(
             "../../../../openspec/changes/archive/2026-11-09-add-workflow-run-storage/fixtures",
             __DIR__
@@ -91,7 +92,7 @@ defmodule GoodFlows.WorkflowRuns.ValidatorTest do
       assert child_columns.workflow == "suite"
       assert child_columns.run_id == @child
       assert child_columns.parent_run_id == @uuid
-      refute Map.has_key?(child_columns, :caller_job)
+      assert child_columns.caller_job == "call-suite"
     end
 
     test "a full document copies the comparison columns and keeps the payload" do
@@ -1064,6 +1065,466 @@ defmodule GoodFlows.WorkflowRuns.ValidatorTest do
       assert Map.keys(errors) |> Enum.sort() == ["links.threads[1]", "links.tickets[1]"]
       refute errors |> inspect() |> String.downcase() |> String.contains?("sentinel")
     end
+  end
+
+  describe "enforcement cases (contract v1)" do
+    test "every case document validates, and each E20 document fails at its path" do
+      files = @enforcement |> Path.join("E*.json") |> Path.wildcard() |> Enum.sort()
+      assert length(files) == 36
+
+      for file <- files do
+        case file |> File.read!() |> Jason.decode!() do
+          %{"id" => "E20", "web" => %{"documents" => documents, "steps" => steps}} ->
+            assert map_size(documents) == length(steps)
+
+            for %{"upload" => name, "expect" => %{"error_path" => path}} <- steps do
+              assert {:error, {:invalid, errors}} =
+                       documents |> Map.fetch!(name) |> validate_doc()
+
+              assert Map.has_key?(errors, path), "E20 #{name}: #{inspect(errors)}"
+            end
+
+          %{"id" => id, "web" => %{"documents" => documents}} ->
+            for {name, document} <- documents do
+              assert {:ok, _document, _columns} = validate_doc(document), "#{id} #{name}"
+            end
+
+          %{"id" => _id} ->
+            :ok
+        end
+      end
+    end
+  end
+
+  describe "execution" do
+    test "an enforced record copies its execution columns" do
+      columns = assert_accepted(enforced())
+      assert columns.execution_scope == "full"
+      assert columns.root_run_id == minimal()["run_id"]
+      assert columns.config_mode == "layered"
+      assert columns.requirements == enforced()["requirements"]
+      assert columns.caller_job == nil
+      assert Validator.valid_scope?("retry")
+      refute Validator.valid_scope?("partial")
+    end
+
+    test "a legacy record has no execution columns" do
+      columns = assert_accepted(minimal())
+      assert columns.execution_scope == nil
+      assert columns.root_run_id == nil
+      assert columns.config_mode == nil
+      assert columns.requirements == nil
+    end
+
+    test "an unknown execution key lands on execution and is not echoed" do
+      document = put_in(enforced(), ["execution", "SENTINEL_KEY_e1"], true)
+      errors = assert_error(document, "execution", "has an unknown field")
+      refute sentinel?(errors, "SENTINEL")
+    end
+
+    test "execution fields are required and typed" do
+      assert_error(
+        update_in(enforced(), ["execution"], &Map.delete(&1, "config_mode")),
+        "execution.config_mode",
+        "is required"
+      )
+
+      assert_error(
+        put_in(enforced(), ["execution", "scope"], "partial"),
+        "execution.scope",
+        "is invalid"
+      )
+
+      assert_error(
+        put_in(enforced(), ["execution", "config_layers", "base"], "on"),
+        "execution.config_layers.base",
+        "is invalid"
+      )
+    end
+
+    test "layer states follow the config mode" do
+      accepted = [
+        {"layered", "applied", "applied", "skipped_ci"},
+        {"layered", "applied", "absent", "skipped_sprite"},
+        {"base_only", "applied", "skipped_base_only", "absent"},
+        {"reject_overrides", "applied", "absent", "skipped_ci"}
+      ]
+
+      for {mode, base, repo, local} <- accepted,
+          do: assert_accepted(layers(mode, base, repo, local))
+
+      rejected = [
+        {"layered", "absent", "absent", "absent", "base"},
+        {"layered", "applied", "skipped_ci", "absent", "repo"},
+        {"layered", "applied", "absent", "skipped_base_only", "local"},
+        {"base_only", "applied", "applied", "absent", "repo"},
+        {"base_only", "applied", "absent", "skipped_ci", "local"},
+        {"reject_overrides", "applied", "absent", "applied", "local"},
+        {"reject_overrides", "applied", "skipped_base_only", "absent", "repo"}
+      ]
+
+      for {mode, base, repo, local, bad} <- rejected do
+        errors =
+          assert_error(
+            layers(mode, base, repo, local),
+            "execution.config_layers.#{bad}",
+            "is invalid"
+          )
+
+        assert map_size(errors) == 1, inspect({mode, base, repo, local, errors})
+      end
+    end
+
+    test "a root run is its own root and a called run is not" do
+      other = put_in(enforced(), ["execution", "root_run_id"], @uuid)
+      assert_error(other, "execution.root_run_id", "is invalid")
+
+      child = with_caller(enforced())
+      assert_error(child, "execution.root_run_id", "is invalid")
+      assert_accepted(put_in(child, ["execution", "root_run_id"], @child))
+    end
+
+    test "executed is required with execution and rejected without it" do
+      missing = update_in(enforced(), ["results", at(0)], &Map.delete(&1, "executed"))
+      assert_error(missing, "results[0].executed", "is required")
+
+      legacy = put_result(minimal(), result(%{"executed" => true}))
+      assert_error(legacy, "results[0].executed", "is invalid")
+    end
+
+    test "executed is false on a skipped or unstarted result and matches its commands" do
+      skipped =
+        result(%{"name" => "lint", "status" => "skipped", "started" => false, "executed" => true})
+
+      assert_error(
+        enforced([skipped, ran("test")], ["test"]),
+        "results[0].executed",
+        "is invalid"
+      )
+
+      unstarted = ran("test", %{"started" => false, "commands" => nil})
+      unstarted = Map.delete(unstarted, "commands")
+      assert_error(enforced([unstarted]), "results[0].executed", "is invalid")
+
+      conditions_only = ran("test", %{"commands" => [command("condition")]})
+      assert_error(enforced([conditions_only]), "results[0].executed", "is invalid")
+
+      claims_none = ran("test", %{"executed" => false})
+      assert_error(enforced([claims_none]), "results[0].executed", "is invalid")
+    end
+  end
+
+  describe "requirements" do
+    test "requirements without execution are rejected, and diagnostic needs them" do
+      document = Map.delete(enforced(), "execution")
+      document = update_in(document, ["results", at(0)], &Map.delete(&1, "executed"))
+      assert_error(document, "requirements", "is invalid")
+
+      diagnostic =
+        enforced()
+        |> Map.delete("requirements")
+        |> put_in(["execution", "scope"], "diagnostic")
+
+      assert_error(diagnostic, "requirements", "is required")
+      assert_accepted(Map.delete(enforced(), "requirements"))
+    end
+
+    test "met is required and may be null" do
+      document = update_in(enforced(), ["requirements"], &Map.delete(&1, "met"))
+      assert_error(document, "requirements.met", "is required")
+    end
+
+    test "a diagnostic record is unenforced, incomplete and records no verdict" do
+      diagnostic =
+        enforced()
+        |> put_in(["execution", "scope"], "diagnostic")
+        |> update_in(
+          ["requirements"],
+          &Map.merge(&1, %{"enforced" => false, "complete" => false, "met" => nil, "passed" => []})
+        )
+
+      assert_accepted(diagnostic)
+      assert_error(put_in(diagnostic, ["requirements", "enforced"], true), "requirements", nil)
+      assert_error(put_in(diagnostic, ["requirements", "passed"], ["test"]), "requirements", nil)
+      assert_error(put_in(diagnostic, ["requirements", "met"], false), "requirements", nil)
+      assert_error(put_in(enforced(), ["requirements", "enforced"], false), "requirements", nil)
+    end
+
+    test "required is the union of config then cli, in that order" do
+      results = [ran("a"), ran("b")]
+      base = enforced(results, ["b", "a"])
+
+      document =
+        put_in(base, ["requirements", "sources"], %{"config" => ["b"], "cli" => ["a", "b"]})
+
+      assert_accepted(document)
+
+      swapped = put_in(document, ["requirements", "required"], ["a", "b"])
+      assert_error(swapped, "requirements", "is invalid")
+
+      repeated = put_in(document, ["requirements", "sources", "cli"], ["a", "a"])
+      assert_error(repeated, "requirements", "is invalid")
+    end
+
+    test "an enforced record is complete exactly in full scope" do
+      assert_error(put_in(enforced(), ["requirements", "complete"], false), "requirements", nil)
+
+      selected = put_in(enforced(), ["execution", "scope"], "selected")
+      assert_error(selected, "requirements", nil)
+      assert_accepted(put_in(selected, ["requirements", "complete"], false))
+    end
+
+    test "an out-of-scope job has no result and is not allowed in full scope" do
+      selected =
+        enforced([ran("test")], ["lint", "test"])
+        |> put_in(["execution", "scope"], "selected")
+        |> update_in(
+          ["requirements"],
+          &Map.merge(&1, %{
+            "complete" => false,
+            "passed" => ["test"],
+            "out_of_scope" => [%{"job" => "lint", "reason" => "not_selected"}]
+          })
+        )
+
+      assert_accepted(selected)
+      assert_error(put_in(selected, ["execution", "scope"], "full"), "requirements", nil)
+
+      with_result = put_in(selected, ["results"], [ran("lint"), ran("test")])
+      assert_error(with_result, "requirements", "is invalid")
+    end
+
+    test "passed, out_of_scope and unmet split required and match the results" do
+      document = enforced([ran("lint"), ran("test")], ["lint", "test"])
+      assert_accepted(document)
+
+      assert_error(put_in(document, ["requirements", "passed"], ["lint"]), "requirements", nil)
+
+      assert_error(
+        put_in(document, ["requirements", "passed"], ["lint", "test", "test"]),
+        "requirements",
+        nil
+      )
+
+      unlisted = put_in(document, ["results"], [ran("lint")])
+      assert_error(unlisted, "requirements", "is invalid")
+    end
+
+    test "a required skip fails the record with no failed job" do
+      document = skip_record()
+      columns = assert_accepted(document)
+      assert columns.outcome == "failed"
+      assert columns.failed_jobs == []
+
+      met = document |> put_in(["requirements", "met"], true) |> put_in(["outcome"], "failed")
+      assert_error(met, "outcome", "is invalid")
+      assert_error(Map.put(document, "outcome", "passed"), "outcome", "is invalid")
+      assert_accepted(Map.put(document, "outcome", "cancelled"))
+    end
+
+    test "a cancelled result makes a failed outcome invalid even when requirements are unmet" do
+      document =
+        skip_record()
+        |> put_in(
+          ["results", at(1)],
+          result(%{
+            "name" => "test",
+            "status" => "cancelled",
+            "executed" => false,
+            "started" => false
+          })
+        )
+        |> put_in(["requirements", "unmet"], [unmet("test", "cancelled", "cancelled")])
+
+      assert_error(document, "outcome", "is invalid")
+      assert_accepted(Map.put(document, "outcome", "cancelled"))
+    end
+
+    test "a failed result keeps the outcome failed and the job in failed_jobs" do
+      document =
+        skip_record()
+        |> put_in(["results", at(1)], ran("test", %{"status" => "failed", "exit_code" => 1}))
+        |> put_in(["requirements", "unmet"], [unmet("test", "failed", "failed")])
+
+      assert assert_accepted(document).failed_jobs == ["test"]
+      assert_error(Map.put(document, "outcome", "cancelled"), "outcome", "is invalid")
+    end
+
+    test "unmet holds exactly one entry per failing instance" do
+      document = skip_record()
+      entry = unmet("test", "skipped", "skipped_dependency")
+
+      assert_error(
+        put_in(document, ["requirements", "unmet"], [entry, entry]),
+        "requirements",
+        "is invalid"
+      )
+
+      passing =
+        put_in(document, ["requirements", "unmet"], [
+          entry,
+          unmet("lint", "passed", "no_command_executed")
+        ])
+
+      assert_error(passing, "requirements", "is invalid")
+    end
+
+    test "an unmet reason fits the instance status and its kind" do
+      document = skip_record()
+
+      assert_error(
+        put_in(document, ["requirements", "unmet", at(0), "reason"], "failed"),
+        "requirements.unmet[0].reason",
+        "is invalid"
+      )
+
+      assert_error(
+        put_in(document, ["requirements", "unmet", at(0), "status"], "failed"),
+        "requirements.unmet[0].status",
+        "is invalid"
+      )
+
+      idle = result(%{"name" => "test", "executed" => false})
+      no_command = skip_record() |> put_in(["results", at(1)], idle)
+
+      assert_error(no_command, "requirements.unmet[0].status", "is invalid")
+
+      no_command =
+        put_in(no_command, ["requirements", "unmet"], [
+          unmet("test", "passed", "no_command_executed")
+        ])
+
+      assert_accepted(no_command)
+
+      call = put_in(no_command, ["results", at(1), "workflow"], "suite")
+      assert_error(call, "requirements.unmet[0].reason", "is invalid")
+
+      assert_accepted(
+        put_in(call, ["requirements", "unmet", at(0), "reason"], "call_no_evidence")
+      )
+    end
+
+    test "partitioned instances are continuous and unmet entries name one of them" do
+      parts = [part("test", 1, 2), part("test", 2, 2, %{"status" => "failed", "exit_code" => 1})]
+
+      document =
+        enforced(parts, ["test"])
+        |> Map.put("outcome", "failed")
+        |> update_in(
+          ["requirements"],
+          &Map.merge(&1, %{
+            "met" => false,
+            "passed" => [],
+            "unmet" => [unmet("test", "failed", "failed", partition: {2, 2})]
+          })
+        )
+
+      assert_accepted(document)
+
+      assert_error(
+        put_in(document, ["results"], [Enum.at(parts, 1)]),
+        "requirements",
+        "is invalid"
+      )
+
+      wrong = put_in(document, ["requirements", "unmet", at(0), "partition", "index"], 1)
+      assert_error(wrong, "requirements", "is invalid")
+
+      count =
+        put_in(document, ["requirements", "unmet", at(0), "partition"], %{
+          "index" => 2,
+          "count" => 3
+        })
+
+      assert_error(count, "requirements.unmet[0].partition", "is invalid")
+
+      missing =
+        update_in(document, ["requirements", "unmet", at(0)], &Map.delete(&1, "partition"))
+
+      assert_error(missing, "requirements.unmet[0]", "is invalid")
+
+      unpartitioned =
+        skip_record()
+        |> put_in(["requirements", "unmet", at(0), "partition"], %{"index" => 1, "count" => 1})
+
+      assert_error(unpartitioned, "requirements.unmet[0].partition", "is invalid")
+    end
+  end
+
+  defp validate_doc(document), do: Validator.validate(document)
+
+  defp command(kind), do: %{"kind" => kind, "wall_ms" => 1}
+
+  defp ran(name, overrides \\ %{}) do
+    result(
+      Map.merge(
+        %{"name" => name, "executed" => true, "commands" => [command("command")]},
+        overrides
+      )
+    )
+  end
+
+  defp part(name, index, count, overrides \\ %{}),
+    do: ran(name, Map.put(overrides, "partition", %{"index" => index, "count" => count}))
+
+  defp unmet(job, status, reason, opts \\ []) do
+    entry = %{"job" => job, "status" => status, "reason" => reason}
+
+    case opts[:partition] do
+      {index, count} -> Map.put(entry, "partition", %{"index" => index, "count" => count})
+      nil -> entry
+    end
+  end
+
+  defp enforced(results \\ [ran("test")], required \\ ["test"]) do
+    minimal(%{
+      "execution" => %{
+        "scope" => "full",
+        "root_run_id" => minimal()["run_id"],
+        "config_mode" => "layered",
+        "config_layers" => %{"base" => "applied", "repo" => "absent", "local" => "absent"}
+      },
+      "requirements" => %{
+        "enforced" => true,
+        "complete" => true,
+        "met" => true,
+        "sources" => %{"config" => required, "cli" => []},
+        "required" => required,
+        "passed" => required,
+        "out_of_scope" => [],
+        "unmet" => []
+      },
+      "results" => results
+    })
+  end
+
+  defp skip_record do
+    skipped =
+      result(%{
+        "name" => "test",
+        "status" => "skipped",
+        "started" => false,
+        "executed" => false,
+        "exit_code" => nil,
+        "command" => nil
+      })
+
+    enforced([ran("lint"), skipped], ["lint", "test"])
+    |> Map.put("outcome", "failed")
+    |> update_in(
+      ["requirements"],
+      &Map.merge(&1, %{
+        "met" => false,
+        "passed" => ["lint"],
+        "unmet" => [unmet("test", "skipped", "skipped_dependency")]
+      })
+    )
+  end
+
+  defp layers(mode, base, repo, local) do
+    enforced()
+    |> put_in(["execution", "config_mode"], mode)
+    |> put_in(["execution", "config_layers"], %{"base" => base, "repo" => repo, "local" => local})
   end
 
   defp links(links), do: Map.put(minimal(), "links", links)

@@ -13,6 +13,14 @@ defmodule GoodFlowsWeb.WorkflowRunLive.Show do
   list with `Run not found`. Failed tests load with `start_async` after
   the summary and jobs render (design D5). A stored run never changes, so
   the page does not refresh.
+
+  The Execution panel shows the run's `execution` (scope, the root run of
+  a called run, config mode and layers), whether it could count as merge
+  evidence (`GoodFlows.ChangeRequests.Evidence.eligibility/1`) and whether
+  this server verifies its producer. The Required jobs panel lists each
+  job of `requirements` as passed, out of scope or unmet, each unmet
+  partition on its own. A run that reported neither says so instead of
+  guessing.
   """
   use GoodFlowsWeb, :live_view
 
@@ -22,10 +30,11 @@ defmodule GoodFlowsWeb.WorkflowRunLive.Show do
   import GoodFlowsWeb.WorkflowRunComponents
 
   alias GoodFlows.ChangeRequests
+  alias GoodFlows.ChangeRequests.{Evidence, Rules}
   alias GoodFlows.Projects
   alias GoodFlows.TestReports
   alias GoodFlows.WorkflowRuns
-  alias GoodFlows.WorkflowRuns.Validator
+  alias GoodFlows.WorkflowRuns.{Producer, Validator}
   alias Phoenix.LiveView.AsyncResult
 
   @impl true
@@ -55,6 +64,8 @@ defmodule GoodFlowsWeb.WorkflowRunLive.Show do
          reports: reports,
          order: :failures_first,
          linked: stored_linked_run_ids(project, run),
+         eligibility: Evidence.eligibility(run),
+         producer_verified?: match?({:verified, _producer}, Producer.verify(run)),
          change_requests: ChangeRequests.at_head(project, run.source_commit)
        )
        |> assign_async_failed(account, project, run_id)}
@@ -89,7 +100,7 @@ defmodule GoodFlowsWeb.WorkflowRunLive.Show do
 
   defp stored_linked_run_ids(project, run) do
     child_ids = for %{"child_run_id" => id} <- results(run.payload), is_binary(id), do: id
-    ids = Enum.reject([run.parent_run_id | child_ids], &is_nil/1)
+    ids = Enum.reject([run.parent_run_id, run.root_run_id | child_ids], &is_nil/1)
     project |> WorkflowRuns.summaries(ids) |> MapSet.new(& &1.run_id)
   end
 
@@ -195,6 +206,112 @@ defmodule GoodFlowsWeb.WorkflowRunLive.Show do
             <span class="font-mono">{format_time(@run.inserted_at)}</span>
           </:item>
         </.list>
+      </.panel>
+
+      <.panel id="execution-panel" title="Execution" icon="hero-viewfinder-circle">
+        <.list>
+          <:item title="Scope">
+            <span id="execution-scope" data-scope={@run.execution_scope || "unreported"}>
+              {if @run.execution_scope, do: scope_name(@run.execution_scope), else: "Not reported"}
+            </span>
+          </:item>
+          <:item :if={@run.root_run_id && @run.root_run_id != @run.run_id} title="Root run">
+            <span id="execution-root">
+              <%= if MapSet.member?(@linked, @run.root_run_id) do %>
+                <.text_link
+                  id="execution-root-link"
+                  navigate={run_path(@current_account, @project, @run.root_run_id)}
+                >
+                  {String.slice(@run.root_run_id, 0, 8)}
+                </.text_link>
+              <% else %>
+                <span class="text-muted">
+                  A run that was not uploaded ({String.slice(@run.root_run_id, 0, 8)})
+                </span>
+              <% end %>
+            </span>
+          </:item>
+          <:item title="Config mode">
+            <span id="execution-config-mode">
+              <.tag :if={@run.config_mode}>{@run.config_mode}</.tag>
+              <span :if={!@run.config_mode} class="text-muted">Not reported</span>
+            </span>
+          </:item>
+          <:item :if={layers(@doc) != []} title="Config layers">
+            <span id="execution-config-layers" class="flex flex-col items-end gap-1">
+              <span
+                :for={{layer, state} <- layers(@doc)}
+                id={"execution-layer-#{layer}"}
+                class="inline-flex items-center gap-2"
+              >
+                <.tag>{layer}</.tag>
+                <span>{layer_state(state)}</span>
+              </span>
+            </span>
+          </:item>
+          <:item title="Merge evidence">
+            <span id="execution-eligibility">{eligibility_text(@eligibility)}</span>
+          </:item>
+          <:item title="Producer">
+            <span id="execution-producer" class="inline-flex items-center gap-1">
+              <.icon
+                name={
+                  if @producer_verified?,
+                    do: "hero-shield-check-micro",
+                    else: "hero-shield-exclamation-micro"
+                }
+                class="size-3.5 shrink-0"
+              />
+              {if @producer_verified?, do: "Producer verified", else: "Producer not verified"}
+            </span>
+          </:item>
+        </.list>
+      </.panel>
+
+      <.panel id="requirements-panel" title="Required jobs" icon="hero-check-badge">
+        <:actions>
+          <span
+            :if={@run.requirements}
+            id="requirements-summary"
+            class="block text-right font-normal normal-case tracking-normal text-muted"
+          >
+            <.requirements_indicator requirements={@run.requirements} />
+          </span>
+        </:actions>
+        <p :if={@run.requirements == nil} id="requirements-not-reported" class="text-sm text-muted">
+          Not reported: this run did not report which jobs it had to pass.
+        </p>
+        <p
+          :if={@run.requirements && @run.requirements["enforced"] == false}
+          id="requirements-not-enforced"
+          class="text-sm text-muted"
+        >
+          Not enforced: a diagnostic run checks no required jobs.
+        </p>
+        <div :if={enforced?(@run.requirements)} class="space-y-3">
+          <p id="requirements-sources" class="text-xs text-muted">
+            {sources_text(@run.requirements["sources"])}
+            <span :if={@run.requirements["complete"] == false}>
+              · Not every required job was in scope, so this run cannot prove the whole floor.
+            </span>
+          </p>
+          <ul id="required-jobs" class="list-table">
+            <li
+              :for={row <- requirement_rows(@run.requirements)}
+              id={row.id}
+              data-state={row.state}
+              class="run-row grid-cols-[1fr_auto] items-center"
+            >
+              <span class="min-w-0">
+                <span class="font-mono text-sm">{row.label}</span>
+                <span :if={row.reason} class="block text-xs text-muted">{row.reason}</span>
+              </span>
+              <.status_badge kind={requirement_kind(row.state)} dot={row.state == "out_of_scope"}>
+                {requirement_label(row.state)}
+              </.status_badge>
+            </li>
+          </ul>
+        </div>
       </.panel>
 
       <.panel id="jobs-panel" title="Jobs" icon="hero-queue-list">
@@ -507,6 +624,123 @@ defmodule GoodFlowsWeb.WorkflowRunLive.Show do
   end
 
   defp results(doc), do: doc["results"] || []
+
+  @layer_states %{
+    "applied" => "Applied",
+    "absent" => "Absent",
+    "skipped_ci" => "Skipped in CI",
+    "skipped_sprite" => "Skipped in a sprite",
+    "skipped_base_only" => "Skipped by base only"
+  }
+
+  @unmet_reasons %{
+    "failed" => "Failed",
+    "timed_out" => "Timed out",
+    "cancelled" => "Cancelled",
+    "skipped_condition" => "Skipped by its condition",
+    "skipped_dependency" => "Skipped because a job it depends on did not pass",
+    "skipped_fail_fast" => "Skipped after an earlier failure stopped the run",
+    "no_command_executed" => "Passed without running a command",
+    "call_no_evidence" => "The called workflow proved no passing job"
+  }
+
+  defp layers(doc) do
+    case doc["execution"] do
+      %{"config_layers" => layers} when is_map(layers) ->
+        for layer <- ~w(base repo local), state = layers[layer], do: {layer, state}
+
+      _none ->
+        []
+    end
+  end
+
+  defp layer_state(state), do: Map.get(@layer_states, state, state)
+
+  defp eligibility_text({:eligible, nil}), do: "Could count as merge evidence"
+  defp eligibility_text({:failed, nil}), do: "Counts as a failure where it is the newest run"
+  defp eligibility_text({:informational, "child"}), do: "Informational: called run"
+  defp eligibility_text({:informational, scope}), do: "Informational: #{scope} run"
+
+  defp eligibility_text({:ineligible, detail}) do
+    message =
+      detail
+      |> Rules.unqualified_message()
+      |> String.replace_prefix("the newest run", "this run")
+
+    "Cannot count: " <> message
+  end
+
+  defp enforced?(%{"enforced" => true}), do: true
+  defp enforced?(_requirements), do: false
+
+  defp sources_text(sources) do
+    config = (sources || %{})["config"] || []
+    cli = (sources || %{})["cli"] || []
+
+    [
+      config != [] && "From config: #{Enum.join(config, ", ")}",
+      cli != [] && "From the command line: #{Enum.join(cli, ", ")}"
+    ]
+    |> Enum.filter(& &1)
+    |> Enum.join(" · ")
+  end
+
+  # Each required job in `required` order: passed, out of scope, or one
+  # row per unmet job or partition.
+  defp requirement_rows(requirements) do
+    passed = MapSet.new(requirements["passed"] || [])
+    out = Map.new(requirements["out_of_scope"] || [], &{&1["job"], &1["reason"]})
+    unmet = Enum.group_by(requirements["unmet"] || [], & &1["job"])
+
+    Enum.flat_map(requirements["required"] || [], fn job ->
+      cond do
+        MapSet.member?(passed, job) ->
+          [row("required-job-#{job}", job, "passed", nil)]
+
+        Map.has_key?(out, job) ->
+          [row("required-job-#{job}", job, "out_of_scope", out_of_scope_reason(out[job]))]
+
+        true ->
+          Enum.map(Map.get(unmet, job, []), &unmet_row(job, &1))
+      end
+    end)
+  end
+
+  defp unmet_row(job, %{"partition" => %{"index" => i, "count" => n}} = entry),
+    do:
+      row(
+        "required-job-#{job}-#{i}",
+        "#{job} #{i}/#{n} · #{entry["status"]}",
+        "unmet",
+        unmet_reason(entry)
+      )
+
+  defp unmet_row(job, entry),
+    do:
+      row(
+        "required-job-#{job}",
+        "#{job} · #{entry["status"]}",
+        "unmet",
+        unmet_reason(entry)
+      )
+
+  defp row(id, label, state, reason), do: %{id: id, label: label, state: state, reason: reason}
+
+  defp out_of_scope_reason("not_selected"), do: "Not selected for this run"
+  defp out_of_scope_reason(reason), do: reason
+
+  # A reason that only repeats the status (`failed`, `timed_out`,
+  # `cancelled`) adds nothing to the label.
+  defp unmet_reason(%{"reason" => same, "status" => same}), do: nil
+  defp unmet_reason(%{"reason" => reason}), do: Map.get(@unmet_reasons, reason, reason)
+
+  defp requirement_label("passed"), do: "Passed"
+  defp requirement_label("out_of_scope"), do: "Out of scope"
+  defp requirement_label("unmet"), do: "Unmet"
+
+  defp requirement_kind("passed"), do: "primary"
+  defp requirement_kind("unmet"), do: "error"
+  defp requirement_kind(_state), do: "neutral"
 
   defp jobs(doc, order) do
     results = results(doc)

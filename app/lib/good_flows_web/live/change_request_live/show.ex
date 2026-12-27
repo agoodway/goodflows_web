@@ -8,6 +8,12 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   set the verdict graded, with each scenario's result from the run grading
   used, the decisions on the set, and the change request's verify runs
   with why each counts or not (`GoodFlows.ChangeRequests.verify_runs/2`).
+  The evidence panel lists each required workflow with its state from the
+  verdict's `workflow_evidence`: an `unqualified` one has a neutral badge
+  and says why (`GoodFlows.ChangeRequests.Rules.unqualified_message/1`),
+  and each links to the run the gate was judged on. A verdict with
+  `resolution_workflow_evidence` lists those apart, on the merge
+  resolution.
   The workflow runs panel shows one clean run per workflow at the
   verdict's head, the counted run for a required workflow. A merged or
   closed change request shows them from its stored verdict, marked as
@@ -89,6 +95,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
 
   alias GoodFlows.Accounts
   alias GoodFlows.ChangeRequests
+  alias GoodFlows.ChangeRequests.Rules
   alias GoodFlows.MergeLeases
   alias GoodFlows.ProjectEvents
   alias GoodFlows.Projects
@@ -355,11 +362,12 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
 
   defp workflow_rows(project, verdict, frozen_at) do
     required = (verdict.inputs || %{})["required_workflows"] || %{}
+    assessments = (verdict.inputs || %{})["workflow_evidence"] || %{}
     latest = WorkflowRuns.latest_clean_by_workflow(project, verdict.head, frozen_at)
-    required_rows(project, required, latest) ++ other_rows(required, latest)
+    required_rows(project, required, assessments, latest) ++ other_rows(required, latest)
   end
 
-  defp required_rows(project, required, latest) do
+  defp required_rows(project, required, assessments, latest) do
     counted_ids = required |> Map.values() |> Enum.reject(&is_nil/1)
     not_latest_ids = counted_ids -- Enum.map(latest, & &1.run_id)
 
@@ -367,13 +375,19 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
       Map.new(latest ++ WorkflowRuns.summaries(project, not_latest_ids), &{&1.run_id, &1})
 
     for {name, run_id} <- Enum.sort(required),
-        do: %{workflow: name, required: true, run: run_id && by_id[run_id]}
+        do: %{
+          workflow: name,
+          required: true,
+          run: run_id && by_id[run_id],
+          state: (assessments[name] || %{})["state"],
+          detail: (assessments[name] || %{})["detail"]
+        }
   end
 
   defp other_rows(required, latest) do
     for run <- latest,
         not Map.has_key?(required, run.workflow),
-        do: %{workflow: run.workflow, required: false, run: run}
+        do: %{workflow: run.workflow, required: false, run: run, state: nil, detail: nil}
   end
 
   @impl true
@@ -832,16 +846,18 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
         <.list>
           <:item title="Required workflows">
             <span :if={workflows(@loaded.verdict) == []} class="text-muted">None required</span>
-            <span class="inline-flex flex-wrap justify-end gap-2">
-              <span
-                :for={{name, status} <- workflows(@loaded.verdict)}
-                id={"workflow-#{name}"}
-                class="inline-flex items-center gap-1"
-              >
-                <.tag>{name}</.tag>
-                <.status_badge kind={workflow_kind(status)}>{status}</.status_badge>
-              </span>
-            </span>
+            <.workflow_evidence
+              rows={workflows(@loaded.verdict)}
+              id_prefix="workflow"
+              run_to={&run_path(@current_account, @project, %{run_id: &1})}
+            />
+          </:item>
+          <:item :if={resolution_workflows(@loaded.verdict) != []} title="On the merge resolution">
+            <.workflow_evidence
+              rows={resolution_workflows(@loaded.verdict)}
+              id_prefix="resolution-workflow"
+              run_to={&run_path(@current_account, @project, %{run_id: &1})}
+            />
           </:item>
           <:item
             :for={{source, set} <- scenario_sets(@loaded.verdict)}
@@ -953,7 +969,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
             id="workflow-runs-summary"
             class="block text-right font-normal normal-case tracking-normal text-muted"
           >
-            {required_passed(@evidence.workflows)} · newest clean run of each workflow on {short_sha(
+            {required_passed(@evidence.workflows)} · the run the verdict judged for each required workflow on {short_sha(
               @loaded.verdict.head
             )}
           </span>
@@ -987,6 +1003,13 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
           </:col>
           <:col :let={row} label="Outcome">
             <.outcome_badge outcome={row.run && row.run.outcome} />
+            <span
+              :if={row.run && row.detail}
+              id={"workflow-run-#{row.workflow}-uncounted"}
+              class="mt-0.5 block text-xs text-muted"
+            >
+              Cannot count: {Rules.unqualified_message(row.detail)}
+            </span>
           </:col>
           <:col :let={row} label="Started">
             <span :if={row.run} class="whitespace-nowrap font-mono text-xs">
@@ -1015,7 +1038,9 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
           </:col>
           <:span :let={row}>
             <span id={"workflow-run-#{row.workflow}-missing"} class="text-xs text-muted">
-              No clean run of this workflow on the head
+              {if row.detail,
+                do: "No run that can count: " <> Rules.unqualified_message(row.detail),
+                else: "No clean run of this workflow on the head"}
             </span>
           </:span>
           <:empty_state>
@@ -1789,12 +1814,87 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
 
   defp cleared(_verdict), do: "0 of 0 cleared"
 
+  # Each required workflow with its status (`Packet.workflows/1`) and the
+  # run and detail its assessment was judged on.
   defp workflows(nil), do: []
-  defp workflows(verdict), do: Packet.workflows(verdict)
+
+  defp workflows(verdict) do
+    evidence = verdict.inputs["workflow_evidence"] || %{}
+
+    for {name, status} <- Packet.workflows(verdict),
+        do: workflow_row(name, status, evidence[name])
+  end
+
+  defp resolution_workflows(%{inputs: %{"resolution_workflow_evidence" => evidence}})
+       when is_map(evidence) do
+    for {name, assessment} <- Enum.sort(evidence) do
+      status =
+        case assessment do
+          %{"state" => "qualified"} -> "passed"
+          %{"state" => state} -> state
+          nil -> "missing"
+        end
+
+      workflow_row(name, status, assessment)
+    end
+  end
+
+  defp resolution_workflows(_verdict), do: []
+
+  defp workflow_row(name, status, assessment) do
+    assessment = assessment || %{}
+    %{name: name, status: status, run_id: assessment["run_id"], detail: assessment["detail"]}
+  end
+
+  attr :rows, :list, required: true
+  attr :id_prefix, :string, required: true
+  attr :run_to, :any, required: true
+
+  defp workflow_evidence(assigns) do
+    ~H"""
+    <span class="flex flex-col items-end gap-2">
+      <span
+        :for={row <- @rows}
+        id={"#{@id_prefix}-#{row.name}"}
+        data-state={row.status}
+        class="flex flex-col items-end gap-0.5"
+      >
+        <span class="inline-flex items-center gap-1">
+          <.tag>{row.name}</.tag>
+          <.status_badge kind={workflow_kind(row.status)} dot={row.status == "unqualified"}>
+            {workflow_label(row.status)}
+          </.status_badge>
+        </span>
+        <span :if={row.detail} id={"#{@id_prefix}-#{row.name}-detail"} class="text-xs text-muted">
+          {unqualified_text(row.detail)}
+        </span>
+        <.text_link
+          :if={row.run_id}
+          id={"#{@id_prefix}-#{row.name}-run"}
+          navigate={@run_to.(row.run_id)}
+          aria-label={"Judged run of #{row.name}"}
+        >
+          <span class="text-xs">Judged run {String.slice(row.run_id, 0, 8)}</span>
+        </.text_link>
+      </span>
+    </span>
+    """
+  end
 
   defp workflow_kind("passed"), do: "primary"
   defp workflow_kind("failed"), do: "error"
   defp workflow_kind(_status), do: "neutral"
+
+  defp workflow_label("passed"), do: "Passed"
+  defp workflow_label("failed"), do: "Failed"
+  defp workflow_label("missing"), do: "Missing"
+  defp workflow_label("unqualified"), do: "Unqualified"
+  defp workflow_label(status), do: status
+
+  defp unqualified_text(detail) do
+    message = Rules.unqualified_message(detail)
+    String.upcase(String.first(message)) <> String.slice(message, 1..-1//1) <> "."
+  end
 
   defp scenario_sets(nil), do: []
 
@@ -2289,9 +2389,17 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   defp result_counts(counts),
     do: "#{counts["passed"]} passed · #{counts["failed"]} failed · #{counts["not_run"]} not run"
 
+  # A required workflow counts as passed only when the verdict qualified it.
+  # Verdicts stored before assessments fall back to the judged run's outcome.
   defp required_passed(rows) do
     required = Enum.filter(rows, & &1.required)
-    passed = Enum.count(required, &match?(%{run: %{outcome: "passed"}}, &1))
+
+    passed =
+      Enum.count(required, fn
+        %{state: nil, run: %{outcome: "passed"}} -> true
+        %{state: state} -> state == "qualified"
+      end)
+
     "#{passed} of #{length(required)} required passed"
   end
 

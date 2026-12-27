@@ -10,8 +10,11 @@ defmodule GoodFlowsWeb.ReviewPolicyLive.Show do
   the ones the version leaves at the version 0 default. Its
   `evidence.ignore_paths` row also lists the globs the server always
   ignores (`Document.builtin_ignore_paths/0`), marked built in; the Document
-  panel shows the policy as written. The History panel lists every stored
-  version, newest first, and version 0.
+  panel shows the policy as written. `evidence.required_jobs` lists each
+  workflow's job floor; while this server cannot verify producers
+  (`GoodFlows.WorkflowRuns.Producer.strict_available?/0` is false), a
+  notice says those floors are advisory and cannot authorize a merge.
+  The History panel lists every stored version, newest first, and version 0.
 
   The page reloads 500 ms after a project event is recorded, so a new
   version shows without a reload.
@@ -27,6 +30,7 @@ defmodule GoodFlowsWeb.ReviewPolicyLive.Show do
   alias GoodFlows.Projects
   alias GoodFlows.ReviewPolicies
   alias GoodFlows.ReviewPolicies.{Document, Version}
+  alias GoodFlows.WorkflowRuns.Producer
 
   @refresh_ms 500
   @history_limit 200
@@ -43,6 +47,7 @@ defmodule GoodFlowsWeb.ReviewPolicyLive.Show do
     {"evidence", "Evidence",
      [
        {"required_workflows", "Workflows that must pass at the head"},
+       {"required_jobs", "Jobs each workflow's run must pass (strict evidence)"},
        {"ignore_paths", "Paths left out of evidence and coverage"}
      ]},
     {"claims", "Claims",
@@ -217,6 +222,14 @@ defmodule GoodFlowsWeb.ReviewPolicyLive.Show do
         </.notice>
       </div>
 
+      <div :if={strict_advisory?(@effective)} id="strict-advisory-notice">
+        <.notice kind="warning">
+          Strict job floors are advisory on this server. It cannot verify who produced a
+          workflow run, so a workflow with required jobs shows its assessment but never counts,
+          and cannot authorize a merge.
+        </.notice>
+      </div>
+
       <.panel id="policy-meta" title="Version" icon="hero-information-circle">
         <.list>
           <:item title="Version"><span class="font-mono">{@version.version}</span></:item>
@@ -352,6 +365,26 @@ defmodule GoodFlowsWeb.ReviewPolicyLive.Show do
   defp setting_value(%{value: value} = assigns) when is_list(value),
     do: ~H|<.tag :for={item <- @value}>{item}</.tag>|
 
+  defp setting_value(%{value: nil} = assigns),
+    do: ~H|<span class="text-sm text-muted">none</span>|
+
+  defp setting_value(%{value: value} = assigns) when is_map(value) do
+    assigns = assign(assigns, :floors, Enum.sort(value))
+
+    ~H"""
+    <span class="flex w-full flex-col items-end gap-1">
+      <span
+        :for={{workflow, jobs} <- @floors}
+        id={"required-jobs-#{workflow}"}
+        class="inline-flex flex-wrap items-center justify-end gap-1"
+      >
+        <span class="font-mono text-xs text-muted">{workflow}:</span>
+        <.tag :for={job <- jobs}>{job}</.tag>
+      </span>
+    </span>
+    """
+  end
+
   defp setting_value(assigns), do: ~H|<.tag>{to_string(@value)}</.tag>|
 
   @impl true
@@ -382,6 +415,11 @@ defmodule GoodFlowsWeb.ReviewPolicyLive.Show do
   end
 
   defp sections, do: @sections
+
+  defp strict_advisory?(effective),
+    do:
+      effective["evidence"]["required_jobs"] not in [nil, %{}] and
+        not Producer.strict_available?()
 
   defp builtin("evidence", "ignore_paths"), do: Document.builtin_ignore_paths()
   defp builtin(_section, _setting), do: []

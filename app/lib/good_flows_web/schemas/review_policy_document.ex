@@ -40,6 +40,24 @@ defmodule GoodFlowsWeb.Schemas.ReviewPolicyDocument do
         additionalProperties: false,
         properties: %{
           required_workflows: %Schema{type: :array, maxItems: 32, items: %Schema{type: :string}},
+          required_jobs: %Schema{
+            type: :object,
+            additionalProperties: %Schema{
+              type: :array,
+              minItems: 1,
+              maxItems: 64,
+              uniqueItems: true,
+              items: %Schema{type: :string, minLength: 1, maxLength: 64}
+            },
+            description:
+              "Opt-in job floors, absent by default. When set, its keys are exactly the " <>
+                "workflows in `required_workflows` (any other key set is `422` at " <>
+                "`policy.evidence.required_jobs`), each with 1 to 64 distinct job names " <>
+                "that must pass in that workflow. A workflow with a floor is judged by the " <>
+                "strict evidence rule: only a clean, enforced, complete `full` root run from " <>
+                "a producer the server verifies counts. Strict floors are advisory (never " <>
+                "qualify) while `strict_authorization` is `unavailable`"
+          },
           ignore_paths: %Schema{
             type: :array,
             maxItems: 100,
