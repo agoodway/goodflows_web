@@ -94,7 +94,8 @@ defmodule GoodFlows.ChangeRequests.Rules do
   @gated ~w(needs_review blocked)
 
   @typedoc """
-  A compiled policy: its version, effective document, `paths` regexes,
+  A compiled policy: its version, effective document, `paths` regexes
+  with `Document.builtin_paths/0` added,
   `evidence.ignore_paths` regexes with `Document.builtin_ignore_paths/0`
   added, and `coverage.ignore_paths` regexes.
   """

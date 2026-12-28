@@ -45,6 +45,25 @@ defmodule GoodFlowsWeb.Schemas.ReviewPolicyVersion do
             "`effective.evidence.ignore_paths`. A policy cannot remove them, and they are " <>
             "not part of `policy` or `effective`. Like `evidence.ignore_paths`, they also " <>
             "decide whether review answers carry across commits that touch only them"
+      },
+      builtin_paths: %Schema{
+        type: :array,
+        items: %Schema{
+          type: :object,
+          required: [:glob, :outcome],
+          properties: %{
+            glob: %Schema{type: :string},
+            outcome: %Schema{type: :string, enum: ["needs_review", "blocked", "ignore"]}
+          }
+        },
+        description:
+          "Sensitive path entries the server applies after `effective.paths` for every " <>
+            "project: the root `goodflows.toml` needs review. An `effective.paths` entry " <>
+            "with exactly the same glob replaces a built-in entry, whatever its outcome; " <>
+            "other globs add to it. They are not part of `policy` or `effective` and do " <>
+            "not count toward the limit of 100 `paths` entries. Optional: a server " <>
+            "without built-in sensitive paths leaves it out, and clients treat a missing " <>
+            "field as no built-in entries"
       }
     }
   })

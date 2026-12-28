@@ -329,6 +329,16 @@ defmodule GoodFlowsWeb.Api.V1.MergeResolutionTest do
       refute Enum.any?(verdict["reasons"], &(@plain in &1["subject"]))
     end
 
+    test "include the built-in goodflows.toml entry under a policy that does not list it",
+         ctx do
+      number = ready!(ctx)
+      lease = acquire!(ctx.sk_conn, ctx.slug, number, sha(1), sha(200))
+      report!(ctx, lease["id"], [@plain, "goodflows.toml"])
+
+      assert [%{"outcome" => "needs_review", "subject" => subject}] = resolved(v(ctx, number))
+      assert subject == ["goodflows.toml", @patch, "goodflows.toml"]
+    end
+
     test "take the outcome of the policy entry and skip ignore entries", ctx do
       policy!(
         ctx.sk_conn,

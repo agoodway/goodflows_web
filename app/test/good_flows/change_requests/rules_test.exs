@@ -257,6 +257,50 @@ defmodule GoodFlows.ChangeRequests.RulesTest do
              evaluate(files: [renamed], policy: policy(%{"paths" => paths})).reasons
   end
 
+  test "path_match: root goodflows.toml needs review by default, after the policy's own paths" do
+    toml = ["goodflows.toml", "goodflows.toml"]
+
+    assert %{state: "needs_review", reasons: [%{"subject" => ^toml, "outcome" => "needs_review"}]} =
+             evaluate(files: [file("goodflows.toml")])
+
+    assert evaluate(files: [file("app/goodflows.toml"), file("goodflows.toml.bak")]).reasons == []
+
+    for renamed <- [
+          file("config/ci.toml", status: "renamed", old_path: "goodflows.toml"),
+          file("goodflows.toml", status: "renamed", old_path: "config/ci.toml")
+        ] do
+      assert [%{"rule" => "path_match", "subject" => ^toml}] =
+               evaluate(files: [renamed]).reasons
+    end
+
+    # Unrelated entries, an `ignore` included, add to the built-in rule.
+    paths = [
+      %{"glob" => "app/priv/**", "outcome" => "blocked"},
+      %{"glob" => "*.toml", "outcome" => "ignore"}
+    ]
+
+    verdict =
+      evaluate(
+        files: [file("goodflows.toml"), file("app/priv/a.exs")],
+        policy: policy(%{"paths" => paths})
+      )
+
+    assert Enum.map(verdict.reasons, &{&1["subject"], &1["outcome"]}) == [
+             {["app/priv/**", "app/priv/a.exs"], "blocked"},
+             {toml, "needs_review"}
+           ]
+  end
+
+  test "path_match: a policy entry for exactly goodflows.toml replaces the built-in rule" do
+    replace = &policy(%{"paths" => [%{"glob" => "goodflows.toml", "outcome" => &1}]})
+
+    assert %{state: "mergeable", reasons: []} =
+             evaluate(files: [file("goodflows.toml")], policy: replace.("ignore"))
+
+    assert %{state: "blocked", reasons: [%{"outcome" => "blocked"}]} =
+             evaluate(files: [file("goodflows.toml")], policy: replace.("blocked"))
+  end
+
   test "size limits fire only above the limit" do
     size = policy(%{"size" => %{"max_changed_files" => 2, "max_changed_lines" => 1500}})
 

@@ -204,6 +204,43 @@ defmodule GoodFlowsWeb.Api.V1.ReviewPolicyControllerTest do
              |> json_response(201)
   end
 
+  test "every version object lists builtin_paths outside policy and effective", ctx do
+    slug = ctx.project.slug
+    builtin = [%{"glob" => "goodflows.toml", "outcome" => "needs_review"}]
+
+    v0 = ctx.sk_conn |> get(rp_path(slug)) |> json_response(200)
+    assert_schema(v0, "ReviewPolicyResponse", ApiSpec.spec())
+    assert v0["data"]["builtin_paths"] == builtin
+    assert v0["data"]["effective"]["paths"] == []
+
+    own = [%{"glob" => "goodflows.toml", "outcome" => "blocked"}]
+
+    created =
+      ctx.sk_conn |> put_json(rp_path(slug), body(0, %{"paths" => own})) |> json_response(201)
+
+    assert created["data"]["policy"]["paths"] == own
+    assert created["data"]["effective"]["paths"] == own
+    assert created["data"]["builtin_paths"] == builtin
+
+    list = ctx.pk_conn |> get(rp_path(slug, "/versions")) |> json_response(200)
+    assert_schema(list, "ReviewPolicyVersionListResponse", ApiSpec.spec())
+    assert Enum.all?(list["data"], &(&1["builtin_paths"] == builtin))
+
+    schemas = ctx.sk_conn |> get("/api/v1/openapi") |> json_response(200)
+
+    description =
+      schemas["components"]["schemas"]["ReviewPolicyVersion"]["properties"]["builtin_paths"][
+        "description"
+      ]
+
+    assert description =~ "replaces a built-in entry"
+
+    # Additive: a response from a server without the field still matches.
+    refute "builtin_paths" in schemas["components"]["schemas"]["ReviewPolicyVersion"]["required"]
+    old = Map.update!(v0, "data", &Map.delete(&1, "builtin_paths"))
+    assert_schema(old, "ReviewPolicyResponse", ApiSpec.spec())
+  end
+
   describe "builtin_ignore_paths" do
     @builtin ["goodflows/specs/**/*.md", "goodflows/changes/**/*.md"]
 

@@ -73,6 +73,30 @@ defmodule GoodFlows.ReviewPoliciesTest do
     assert ReviewPolicies.current(ctx.project).version == 0
   end
 
+  test "the built-in goodflows.toml entry is compiled in, never stored or counted", ctx do
+    paths = for n <- 1..100, do: %{"glob" => "dir#{n}/**", "outcome" => "needs_review"}
+    assert {:ok, :created, v1} = write(ctx, body(0, %{"paths" => paths}))
+    assert ReviewPolicies.current(ctx.project).document["paths"] == paths
+    assert Document.effective(v1.document)["paths"] == paths
+
+    globs = Enum.map(ReviewPolicies.compile(1, v1.document).globs, &{elem(&1, 0), elem(&1, 1)})
+    assert length(globs) == 101
+    assert List.last(globs) == {"goodflows.toml", "needs_review"}
+
+    assert [{"goodflows.toml", "needs_review"}] =
+             Enum.map(
+               ReviewPolicies.compile(0, Document.default()).globs,
+               &Tuple.delete_at(&1, 2)
+             )
+
+    own = [%{"glob" => "goodflows.toml", "outcome" => "ignore"}]
+    assert {:ok, :created, v2} = write(ctx, body(1, %{"paths" => own}))
+    assert {:ok, %{document: %{"paths" => ^own}}} = ReviewPolicies.get_version(ctx.project, 2)
+
+    assert [{"goodflows.toml", "ignore", _regex}] =
+             ReviewPolicies.compile(2, v2.document).globs
+  end
+
   describe "scenarios.diff_only" do
     test "is accepted and stored as written", ctx do
       assert {:ok, :created, v1} =
