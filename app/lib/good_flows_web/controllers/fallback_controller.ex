@@ -56,7 +56,12 @@ defmodule GoodFlowsWeb.FallbackController do
     conn
     |> put_status(:conflict)
     |> json(%{
-      errors: %{detail: "The project has stored changes and cannot be deleted; delete them first"}
+      errors: %{
+        detail:
+          "The project has stored changes and cannot be deleted; delete them first. A stored " <>
+            "change with an archived version cannot be deleted: it is kept for the archive " <>
+            "summary that points at it, so a project with one stays"
+      }
     })
   end
 
@@ -380,6 +385,17 @@ defmodule GoodFlowsWeb.FallbackController do
           "Change requests #{numbers} link this change, so it cannot be deleted while they exist",
         change_requests: change_requests
       }
+    })
+  end
+
+  def call(conn, {:error, {:stored_change_archived_delete, change_id, version}}) do
+    conflict(conn, %{
+      error: "change_archived",
+      archived_version: version,
+      detail:
+        "#{change_id} has archived version #{version}, and an archived change cannot be " <>
+          "deleted; an archive summary in a repository may point at that version. The " <>
+          "change is kept, so start new work under a new change id"
     })
   end
 
