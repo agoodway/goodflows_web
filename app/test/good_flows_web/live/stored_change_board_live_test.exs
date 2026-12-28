@@ -168,6 +168,25 @@ defmodule GoodFlowsWeb.StoredChangeBoardLiveTest do
     :erlang.trace(view.pid, false, [:receive])
   end
 
+  # Runs `move` once, right after `view` reads its Backlog column and before
+  # it reads the next one.
+  defp move_after_backlog_read(view, move) do
+    id = "board-read-#{System.unique_integer([:positive])}"
+    config = %{id: id, test: self(), view: view.pid, move: move}
+    :ok = :telemetry.attach(id, [:good_flows, :repo, :query], &__MODULE__.query_sent/4, config)
+    on_exit(fn -> :telemetry.detach(id) end)
+  end
+
+  def query_sent(_event, _measurements, %{source: "stored_changes", params: params}, config) do
+    if self() == config.view and Enum.any?(params, &(&1 in ["backlog", ["backlog"]])) do
+      :telemetry.detach(config.id)
+      config.move.()
+      send(config.test, :moved_between_reads)
+    end
+  end
+
+  def query_sent(_event, _measurements, _metadata, _config), do: :ok
+
   # b-one: no version, title <b>bold</b>, tag ui. b-two: a valid version,
   # assigned to the signed-in member, high. b-gone: abandoned.
   defp setup_b!(ctx) do
@@ -293,6 +312,20 @@ defmodule GoodFlowsWeb.StoredChangeBoardLiveTest do
       assert change!(ctx, "b-two").state == "ready_for_human"
       assert card_ids(view, "ready_for_human") == ~w(b-two)
       assert_push_event view, "focus_card", %{id: "b-two"}
+    end
+
+    test "a change moved while the board reads its columns shows once", ctx do
+      {:ok, view, _html} = live(ctx.conn, board_path(ctx))
+
+      move_after_backlog_read(view, fn ->
+        api_move!(ctx, "b-two", %{"to" => "ready_for_human"})
+      end)
+
+      project_event(view, ctx)
+      assert card_ids(view, "backlog") == ~w(b-one)
+      assert card_ids(view, "ready_for_human") == ~w(b-two)
+      assert_received :moved_between_reads
+      refute has_element?(view, "#card-b-one-down")
     end
 
     test "a move event naming a move Move to does not offer sends nothing", ctx do

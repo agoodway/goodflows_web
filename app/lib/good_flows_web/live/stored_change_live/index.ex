@@ -708,10 +708,16 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
   defp load_board(socket) do
     socket = resolve_work(socket)
 
-    {socket, columns} =
-      Enum.reduce(@columns, {socket, %{}}, fn state, {socket, columns} ->
+    reads =
+      for state <- @columns do
         limit = max(get_in(socket.assigns.columns, [state, :limit]) || 0, @page_size)
         {rows, next} = fetch_rows(socket, limit, nil, [], &column_page(&1, state, &2))
+        {state, rows, next, limit}
+      end
+
+    {socket, columns} =
+      Enum.reduce(latest_reads(reads), {socket, %{}}, fn {state, rows, next, limit},
+                                                         {socket, columns} ->
         last = length(rows) - 1
 
         cards =
@@ -735,6 +741,18 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
       any_changes?: any?,
       board_empty?: Enum.all?(columns, fn {_state, column} -> column.ids == [] end)
     )
+  end
+
+  # Each column is its own query, so a change that moves between two of them
+  # is in both results. The later one is where it is now.
+  defp latest_reads(reads) do
+    {reads, _seen} =
+      List.foldr(reads, {[], MapSet.new()}, fn {state, rows, next, limit}, {reads, seen} ->
+        rows = Enum.reject(rows, &MapSet.member?(seen, &1.id))
+        {[{state, rows, next, limit} | reads], MapSet.union(seen, MapSet.new(rows, & &1.id))}
+      end)
+
+    reads
   end
 
   defp column_page(socket, "done", params),
