@@ -6,7 +6,7 @@
 `GET /api/v1/version` SHALL answer `200` with a JSON `data` object holding exactly `version` (the server version, `MAJOR.MINOR.PATCH`), `commit`, `built_at` and `minimum_cli_version` (a goodflows CLI release, `MAJOR.MINOR.PATCH`). The OpenAPI document SHALL describe the route and its fields, and SHALL tell clients to ignore fields they do not recognize. The route's description SHALL say that `version` covers the HTTP API under `/api/v1` and not the MCP tools. The document SHALL show that this route needs no API key, and SHALL NOT say that every endpoint requires one.
 
 ### Requirement: The version route needs no key and is never cached
-The version route SHALL give the same answer to a request with no API key, a valid key of any type, or an invalid, expired or revoked key. Every response SHALL carry `Cache-Control: no-store`.
+The version route SHALL give the same answer to a request with no API key, a valid key of any type, or an invalid, expired or revoked key. Every response SHALL carry `Cache-Control: no-store`, except the `400` for a query that cannot be decoded, which the server refuses before the request reaches the route.
 
 ### Requirement: The version route reports the build it runs
 `commit` SHALL be the server's `GIT_SHA` environment variable when that is 40 lowercase hex characters, and `built_at` SHALL be its `BUILT_AT` environment variable, given as an RFC 3339 time with an offset and reported in UTC with a `Z` suffix. A value that is missing, empty or malformed SHALL be reported as `null` without affecting the other fields or the server's start. An image built with the `GIT_SHA` and `BUILT_AT` build arguments SHALL run with both variables set to those values.

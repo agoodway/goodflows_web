@@ -40,9 +40,6 @@ defmodule GoodFlowsWeb.Endpoint do
     plug Phoenix.Ecto.CheckRepoStatus, otp_app: :good_flows
   end
 
-  # Before the first plug that reads the query, which is the next one.
-  plug GoodFlowsWeb.Plugs.VersionQuery
-
   plug Phoenix.LiveDashboard.RequestLogger,
     param_key: "request_logger",
     cookie_key: "request_logger"

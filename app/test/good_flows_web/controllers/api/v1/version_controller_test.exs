@@ -75,49 +75,6 @@ defmodule GoodFlowsWeb.Api.V1.VersionControllerTest do
     assert {"cache-control", "no-store"} in headers
   end
 
-  test "the 400 for a malformed query is not cached, on this route only", %{conn: conn} do
-    cache_control = fn method, path ->
-      {400, headers, _body} =
-        assert_error_sent 400, fn -> dispatch(conn, @endpoint, method, path) end
-
-      for {"cache-control", value} <- headers, do: value
-    end
-
-    assert cache_control.(:get, "/api/v1/version?x=%ff") == ["no-store"]
-    assert cache_control.(:head, "/api/v1/version?x=%ff") == ["no-store"]
-
-    # The router decodes the path, so this is the same route.
-    assert get(conn, "/api/v1/%76ersion").status == 200
-    assert cache_control.(:get, "/api/v1/%76ersion?x=%ff") == ["no-store"]
-    assert cache_control.(:head, "/api/v1/%76ersion?x=%ff") == ["no-store"]
-
-    default = ["max-age=0, private, must-revalidate"]
-    assert cache_control.(:get, "/api/v1/openapi?x=%ff") == default
-    assert cache_control.(:post, "/api/v1/version?x=%ff") == default
-  end
-
-  test "a malformed escape in another path is answered as on any other route", %{conn: conn} do
-    answer = fn method, path ->
-      missing = dispatch(conn, @endpoint, method, path)
-
-      {400, headers, body} =
-        assert_error_sent 400, fn -> dispatch(conn, @endpoint, method, path <> "?x=%ff") end
-
-      for {status, headers, body} <- [
-            {missing.status, missing.resp_headers, missing.resp_body},
-            {400, headers, body}
-          ],
-          do: {status, List.keydelete(headers, "x-request-id", 0), body}
-    end
-
-    for method <- [:get, :head], escape <- ["%zz", "%", "version%", "%ff"] do
-      # A path of four segments is never compared with this route's.
-      expected = answer.(method, "/api/v1/more/" <> escape)
-      assert [{404, _, _}, {400, _, _}] = expected
-      assert answer.(method, "/api/v1/" <> escape) == expected
-    end
-  end
-
   test "reports the build's commit, and its time in UTC", %{conn: conn} do
     put_build(@sha, "2026-12-27T10:00:00-05:00")
 
