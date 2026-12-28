@@ -131,11 +131,12 @@ defmodule GoodFlowsWeb.ReleaseLiveTest do
     assert redirected_to(conn) == "/dashboard"
   end
 
-  defp deploy!(ctx, version, environment, status) do
-    {:ok, deployment} =
+  defp deploy!(ctx, version, environment, status, external_id \\ nil) do
+    {:ok, %{deployment: deployment}} =
       Deployments.start(ctx.project, ctx.key, %{
         "version" => version,
-        "environment" => environment
+        "environment" => environment,
+        "external_id" => external_id
       })
 
     if status == "in_progress" do
@@ -166,6 +167,22 @@ defmodule GoodFlowsWeb.ReleaseLiveTest do
     assert has_element?(view, "#deployment-environment-#{staging.id}", "staging")
     assert has_element?(view, "#deployment-status-#{staging.id}", "Failed")
     refute has_element?(view, "#deployment-environment-#{other.id}")
+  end
+
+  test "a release page shows the external_id of each deployment that has one", ctx do
+    release!(ctx, "1.0.0", [], publish: true)
+    external_id = String.duplicate("a", 128)
+    named = deploy!(ctx, "1.0.0", "production", "in_progress", external_id)
+    unnamed = deploy!(ctx, "1.0.0", "staging", "in_progress")
+
+    {:ok, view, _html} = live(ctx.conn, base(ctx) <> "/releases/1.0.0")
+    # On a phone, either value would scroll the page sideways if it did not wrap.
+    assert has_element?(view, "#release-commit.break-all")
+    assert has_element?(view, "#deployment-external-id-#{named.id}.break-all", external_id)
+    assert has_element?(view, "#deployment-environment-#{unnamed.id}", "staging")
+    refute has_element?(view, "#deployment-external-id-#{unnamed.id}")
+    # Only the named deployment has the label, so the other shows no empty line.
+    assert view |> render() |> String.split("External ID") |> length() == 2
   end
 
   test "the project page shows each environment's current version and deployed time", ctx do

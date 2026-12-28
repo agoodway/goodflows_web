@@ -37,6 +37,7 @@ defmodule GoodFlowsWeb.Api.V1.DeploymentJSON do
       environment: deployment.environment,
       status: deployment.status,
       url: deployment.url,
+      external_id: deployment.external_id,
       started_at: time(deployment.started_at),
       finished_at: time(deployment.finished_at)
     }

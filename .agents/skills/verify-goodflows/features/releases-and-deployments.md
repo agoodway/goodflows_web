@@ -4,9 +4,11 @@ paths:
   - "app/lib/good_flows/releases/**"
   - "app/lib/good_flows/deployments.ex"
   - "app/lib/good_flows/deployments/**"
+  - "app/lib/good_flows/storage_errors.ex"
   - "app/lib/good_flows_web/controllers/api/v1/release_*.ex"
   - "app/lib/good_flows_web/controllers/api/v1/deployment_*.ex"
   - "app/lib/good_flows_web/controllers/release_file_controller.ex"
+  - "app/lib/good_flows_web/plugs/deployment_start.ex"
   - "app/lib/good_flows_web/live/release_live/**"
   - "app/lib/good_flows_web/components/release_components.ex"
   - "app/lib/good_flows_web/schemas/release_*.ex"
@@ -14,6 +16,7 @@ paths:
   - "app/lib/good_flows_web/schemas/environment_*.ex"
   - "app/priv/repo/migrations/*_create_releases.exs"
   - "app/priv/repo/migrations/*_create_deployments.exs"
+  - "app/priv/repo/migrations/*_add_external_id_to_deployments.exs"
   - "app/lib/good_flows/keyset_cursor.ex"
   - "app/lib/good_flows/caches.ex"
   - "app/lib/good_flows/caches/sweep_job.ex"
@@ -23,6 +26,8 @@ paths:
   - "app/lib/good_flows_web/plugs/body_parsers.ex"
   - "app/lib/good_flows/project_events.ex"
   - "app/test/good_flows/releases_concurrency_test.exs"
+  - "app/test/good_flows/deployments_concurrency_test.exs"
+  - "app/test/good_flows/storage_errors_test.exs"
   - "app/test/good_flows_web/controllers/api/v1/release_controller_test.exs"
   - "app/test/good_flows_web/controllers/api/v1/deployment_controller_test.exs"
   - "app/test/good_flows_web/live/release_live_test.exs"
@@ -33,6 +38,7 @@ paths:
   - "goodflows/specs/releases/**"
   - "goodflows/specs/deployments/**"
   - "goodflows/changes/archive/*-add-releases-and-deployments/**"
+  - "goodflows/changes/archive/*-add-deployment-external-id.md"
 ---
 
 # Releases and deployments
@@ -48,9 +54,10 @@ A release script stores a project's versioned releases in GoodFlows instead of G
 - `releases-expire` hides a draft past its `expires_at` from show, list and publish, and the sweep deletes it and queues its objects.
 - `releases-delete` deletes a release (`204`) and queues its objects, and answers `409` for a release a deployment names.
 - `deployments-record` starts a deployment of a published release (`201`, `in_progress`), finishes it once (`200`; the same status again is `200` with no event, another status `409`), lists deployments with filters, and refuses a draft or unknown version, an empty `environment` and a non-http `url` with `422`.
+- `deployments-external-id` makes a start safe to repeat: an `external_id` is unique per project and environment. A start with an `external_id` its environment already has answers `200` with the stored deployment and no event, or `409` `external_id_conflict` naming the stored `deployment_id` and the differing `fields` (`version`, `url` or both). The same `external_id` in another environment starts its own deployment (`201`). A malformed `external_id` is `422`, `GET /deployments?external_id=` finds up to one deployment per environment, and a database timeout is `503` with `retry-after` instead of `500`.
 - `environments-current` lists every environment with a deployment in name order, each with the succeeded deployment that finished last as `current`, or null.
 - `releases-keys` lets a `pk_` key read, list and download but answers `403` on every write; no key or a revoked key is `401`; another account's key is `404`.
-- `releases-dashboard` shows a project's Releases page, a release page with rendered notes, a file table and download links only when published, the release's deployments, and an Environments card on the project page.
+- `releases-dashboard` shows a project's Releases page, a release page with rendered notes, a file table and download links only when published, the release's deployments with the `external_id` of each that has one, and an Environments card on the project page.
 
 ## How to get to it (user POV)
 
@@ -71,8 +78,11 @@ Preconditions:
 - **Read and download.** `GET …/releases`, `?status=published`, `?commit=<sha>`, `?limit=1` then `next_cursor`, and `GET …/releases/1.0.0` (notes and files). `curl -s -D - -o /dev/null -H "authorization: Bearer $GF_API_KEY" $GF_URL/api/v1/projects/rel/releases/1.0.0/files/<name>` shows 302; the bytes at `location` have the declared `sha256sum`.
 - **Expire.** Create a draft, then expire it with a logged setup write: `psql` against the run database named in `run.md` (`update releases set expires_at = now() - interval '1 minute' where version = '3.0.0'`). Show and publish answer 404. Run the sweep once: `cd app && BRANCH_DB=<run branch db> MIX_ENV=dev mix run -e 'IO.inspect(GoodFlows.Caches.SweepJob.perform(%{}, %PgFlow.Context{run_id: Ecto.UUID.generate(), step_slug: :sweep, task_index: 0, attempt: 1, repo: GoodFlows.Repo}), label: "sweep")'` prints `releases_expired` 1, and `$C db "select object_key from cache_object_deletions"` lists the file's object.
 - **Deploy.** `$C api dep-start POST /api/v1/projects/rel/deployments '{"version":"1.0.0","environment":"production","url":"https://app.example.com"}'` returns 201 `in_progress`. `POST …/deployments/<id>/status '{"status":"succeeded"}'` returns 200; `failed` afterwards returns 409. Leave a second production deployment `in_progress` and fail one in `staging`, then `GET …/environments`: `production` current is the succeeded one, `staging` current is null. `DELETE …/releases/1.0.0` returns 409.
+- **Repeat a start.** `$C api dep-ext POST /api/v1/projects/rel/deployments '{"version":"1.0.0","environment":"production","external_id":"deploy:1"}'` returns 201. The same command again returns 200 with the same `id`, and `GET …/events` still holds one event for that `id`. With `"url":"https://other.example.com"` added it returns 409 with `errors.error` `external_id_conflict` and `errors.fields` `["url"]`. With `"environment":"staging"` it returns 201 with another `id`, then 200 with that `id`. `GET …/deployments?external_id=deploy:1` now lists both deployments, `&environment=production` only the first, and `?external_id=a%20b` returns 422.
+- **Simultaneous starts.** Send six identical starts with a new `external_id` in parallel with `curl`: one 201 and five 200, all with one `id`. Six starts with one new `external_id`, each to a different `environment`, return six 201 with six ids.
+- **Database timeout.** Hold `LOCK TABLE deployments IN SHARE MODE` in a `psql` transaction on the run database for 40 seconds, recorded as setup. A start with an `external_id` returns 503 with `retry-after` after about 15 seconds. After the lock is released, the same body returns 201 or 200, then 200 with the same `id`.
 - **Events.** `GET …/events` holds one `release_published` per publish and one `deployment_status_changed` per start and finish, all with `number` null and `actor.channel` `cli`.
-- **Dashboard.** `$C login`, open `/dashboard/accounts/acme-corp/projects/rel/releases` and the release page, take screenshots and an ARIA snapshot, follow a download link, and open the project page for the Environments card.
+- **Dashboard.** `$C login`, open `/dashboard/accounts/acme-corp/projects/rel/releases` and the release page, take screenshots and an ARIA snapshot, follow a download link, and open the project page for the Environments card. On the release page, `#deployment-external-id-<id>` shows a deployment's `external_id` and does not exist for a deployment without one.
 - **Proof.** Keep the `api/rel-*` and `api/dep-*` files, the `PUT` and download transcripts (status and headers only), the `db` output, screenshots and snapshots.
 - **Teardown.** `$C cleanup` stops the server and the run's store and drops their data.
 
@@ -83,6 +93,8 @@ Preconditions:
 - Presigned upload and download URLs are bearer credentials. Keep them out of `run.md` and the reply; `server.log` must have no `X-Amz-Signature` match.
 - `$C db` only reads. The expire step's write goes through `psql` and is recorded in the run as setup, not proof.
 - A deployment cannot be deleted, and a release a deployment names cannot be deleted, so a project with a deployment can never be deleted. Use a scratch project for deployment steps.
+- `psql` needs `PGHOST`, `PGUSER` and `PGPASSWORD`, which `$C` sets only for itself. Before a start that should meet a table lock, check in `pg_locks` that the lock is granted; without it the start answers 201.
+- Keep `external_id` to `[A-Za-z0-9._:-]`, starting with a letter or digit, at most 128 bytes. A finished deployment never restarts, so a new attempt in the same environment needs a new `external_id`.
 - A deployment needs a published release; a draft or unknown version answers 422 on `version`.
 - Version and file name allow only `[A-Za-z0-9._+-]`, starting with a letter or digit, because both appear in URL paths.
 - `$C api` takes the body as one argument; build bodies with `jq -n` into a file and pass `"$(cat file)"`.

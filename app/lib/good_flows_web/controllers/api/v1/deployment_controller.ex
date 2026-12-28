@@ -3,11 +3,13 @@ defmodule GoodFlowsWeb.Api.V1.DeploymentController do
   Deployments under `/api/v1/projects/:project/deployments` and the
   project's environments under `/api/v1/projects/:project/environments`.
 
-  Starting and finishing a deployment are on the project write pipeline
-  (`sk_` keys), so a public key is `403` and the project is resolved
-  before `GoodFlowsWeb.Plugs.JsonBody` reads the body. Listing deployments
-  and environments is on the project read pipeline (`sk_` and `pk_`
-  keys). `ck_` keys are `403` everywhere. See `GoodFlows.Deployments`.
+  Starting and finishing a deployment take `sk_` keys, so a public key is
+  `403`, and the project is resolved before `GoodFlowsWeb.Plugs.JsonBody`
+  reads the body. Finishing is on the project write pipeline. Starting has
+  its own, `GoodFlowsWeb.Plugs.DeploymentStart`, which runs the same checks
+  and reads the body earlier only after a database failure. Listing
+  deployments and environments is on the project read pipeline (`sk_` and
+  `pk_` keys). `ck_` keys are `403` everywhere. See `GoodFlows.Deployments`.
   """
   use GoodFlowsWeb, :controller
   use OpenApiSpex.ControllerSpecs
@@ -18,6 +20,7 @@ defmodule GoodFlowsWeb.Api.V1.DeploymentController do
 
   alias GoodFlowsWeb.Schemas.{
     ConflictResponse,
+    DeploymentConflictResponse,
     DeploymentListResponse,
     DeploymentRequest,
     DeploymentResponse,
@@ -27,7 +30,7 @@ defmodule GoodFlowsWeb.Api.V1.DeploymentController do
     ValidationErrorResponse
   }
 
-  alias OpenApiSpex.Schema
+  alias OpenApiSpex.{Header, Response, Schema}
 
   plug JsonBody,
        [limit: :change_request_max_body_bytes, default: 65_536]
@@ -55,30 +58,63 @@ defmodule GoodFlowsWeb.Api.V1.DeploymentController do
     `deployment_status_changed` event with `from` null and `to`
     `in_progress` (`201`). A version that names no published release of
     the project is `422` on `version`. Strict JSON, 64 KiB.
+
+    Send an `external_id`, your own id for this deployment, to make a retry
+    safe: a project holds at most one deployment per `external_id` in each
+    environment. A start with the `version` and `url` of the stored
+    deployment is `200` with that deployment in its current status, finished
+    or not, and records no event. A start that differs in either is `409`
+    and changes nothing. The same `external_id` in another environment
+    starts another deployment. A new attempt in the same environment needs a
+    new `external_id`.
+
+    On `503`, which only a start with an `external_id` gets, the deployment
+    may or may not be stored: send the same body again after `retry-after`.
+    Without an `external_id`, every start stores a new deployment.
     """,
     parameters: ApiParams.project(),
     request_body: {"Deployment", "application/json", DeploymentRequest, required: true},
     responses: [
       created: {"Started", "application/json", DeploymentResponse},
+      ok:
+        {"The environment already has this deployment under this `external_id`",
+         "application/json", DeploymentResponse},
       bad_request: @bad_request,
       unauthorized: @unauthorized,
       forbidden: @write_forbidden,
       not_found: {"No such project in this account", "application/json", ErrorResponse},
       not_acceptable: @not_acceptable,
+      conflict:
+        {"The environment's deployment with this `external_id` has another `version` or `url`",
+         "application/json", DeploymentConflictResponse},
       request_entity_too_large: @too_large,
       unsupported_media_type: @unsupported,
       unprocessable_entity:
-        {"Invalid body (on `version`, `environment` or `url`) or project slug",
-         "application/json", ValidationErrorResponse}
+        {"Invalid body (on `version`, `environment`, `url` or `external_id`) or project slug",
+         "application/json", ValidationErrorResponse},
+      service_unavailable: %Response{
+        description:
+          "The database timed out or failed for a moment; send the same body again " <>
+            "(only with an `external_id`)",
+        headers: %{
+          "retry-after" => %Header{
+            description: "Seconds to wait before sending the same body again",
+            schema: %Schema{type: :string}
+          }
+        },
+        content: %{"application/json" => %OpenApiSpex.MediaType{schema: ErrorResponse}}
+      }
     ]
   )
 
-  @doc "Starts a deployment."
+  @doc "Starts a deployment, or answers a repeated start with the stored one."
   def create(conn, _params) do
     %{project: project, current_api_key: api_key} = conn.assigns
 
-    with {:ok, deployment} <- Deployments.start(project, api_key, conn.private.json_body) do
-      conn |> put_status(:created) |> render(:show, deployment: deployment)
+    with {:ok, started} <- Deployments.start(project, api_key, conn.private.json_body) do
+      conn
+      |> put_status(if(started.created, do: :created, else: :ok))
+      |> render(:show, deployment: started.deployment)
     end
   end
 
@@ -132,8 +168,10 @@ defmodule GoodFlowsWeb.Api.V1.DeploymentController do
   operation(:index,
     summary: "List a project's deployments",
     description:
-      "Newest `started_at` first, keyset-paged. Filters `environment`, `version` and " <>
-        "`status` are exact.",
+      "Newest `started_at` first, keyset-paged. Filters `environment`, `version`, " <>
+        "`status` and `external_id` are exact. An `external_id` finds up to one deployment " <>
+        "per environment. A malformed `external_id` is `422`; one that no deployment has is " <>
+        "an empty list.",
     parameters:
       ApiParams.project() ++
         [
@@ -148,6 +186,17 @@ defmodule GoodFlowsWeb.Api.V1.DeploymentController do
           status: [
             in: :query,
             schema: %Schema{type: :string, enum: ~w(in_progress succeeded failed)},
+            required: false
+          ],
+          external_id: [
+            in: :query,
+            schema: %Schema{
+              type: :string,
+              minLength: 1,
+              maxLength: 128,
+              pattern: "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+            },
+            description: "The caller's own id for a deployment, case-sensitive",
             required: false
           ]
         ],
@@ -165,7 +214,7 @@ defmodule GoodFlowsWeb.Api.V1.DeploymentController do
 
   @doc "Lists one page of deployments."
   def index(conn, params) do
-    filters = Map.take(params, ~w(limit cursor environment version status))
+    filters = Map.take(params, ~w(limit cursor environment version status external_id))
 
     with {:ok, page} <- Deployments.list(conn.assigns.project, filters) do
       render(conn, :index, deployments: page.deployments, next_cursor: page.next_cursor)

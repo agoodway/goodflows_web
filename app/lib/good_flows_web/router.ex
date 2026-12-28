@@ -69,6 +69,12 @@ defmodule GoodFlowsWeb.Router do
     plug GoodFlowsWeb.Plugs.LoadProject
   end
 
+  # Authenticates and loads the project for the deployment start route alone,
+  # which answers a transient database failure there with a retryable `503`.
+  pipeline :deployment_start do
+    plug GoodFlowsWeb.Plugs.DeploymentStart
+  end
+
   pipeline :load_account do
     plug GoodFlowsWeb.Plugs.LoadAccount
   end
@@ -313,7 +319,6 @@ defmodule GoodFlowsWeb.Router do
     post "/releases", ReleaseController, :create
     post "/releases/:version/publish", ReleaseController, :publish
     delete "/releases/:version", ReleaseController, :delete
-    post "/deployments", DeploymentController, :create
     post "/deployments/:id/status", DeploymentController, :status
     put "/specs", SpecsSnapshotController, :update
 
@@ -329,6 +334,13 @@ defmodule GoodFlowsWeb.Router do
     post "/webhooks", WebhookController, :create
     delete "/webhooks/:id", WebhookController, :delete
     post "/webhooks/:id/rotate_secret", WebhookController, :rotate_secret
+  end
+
+  # Starting a deployment: the same checks as the writes above, in one plug.
+  scope "/api/v1/projects/:project", GoodFlowsWeb.Api.V1, as: :api_v1 do
+    pipe_through [:api, :deployment_start]
+
+    post "/deployments", DeploymentController, :create
   end
 
   # Cache listing and purging: private (sk_) keys only, and `503` while no

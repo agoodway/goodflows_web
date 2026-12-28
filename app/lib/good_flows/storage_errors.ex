@@ -72,6 +72,15 @@ defmodule GoodFlows.StorageErrors do
 
   def transient?(nil), do: false
 
+  @doc """
+  Whether `error` is a dropped connection or has a transient SQLSTATE, for
+  a caller that keeps the exception instead of using `persist/2`.
+  """
+  @spec transient_error?(Exception.t()) :: boolean()
+  def transient_error?(%DBConnection.ConnectionError{}), do: true
+  def transient_error?(%Postgrex.Error{} = error), do: error |> sqlstate() |> transient?()
+  def transient_error?(_error), do: false
+
   defp classify(error, opts, stacktrace) do
     sqlstate = sqlstate(error)
     unavailable = Keyword.fetch!(opts, :unavailable)

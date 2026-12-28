@@ -68,10 +68,11 @@ defmodule GoodFlowsWeb.PublicControllerTest do
     latest = publish(ctx, "1.1.0", ["two.gz", "app.zip"], "## Second")
     draft(ctx, "1.2.0-draft", ["draft.bin"], "")
 
-    {:ok, dep} =
+    {:ok, %{deployment: dep}} =
       Deployments.start(ctx.project, ctx.sk_key, %{
         "version" => latest.version,
-        "environment" => "production"
+        "environment" => "production",
+        "external_id" => "coordinator-deploy:1"
       })
 
     {:ok, _} = Deployments.finish(ctx.project, ctx.sk_key, dep.id, %{"status" => "succeeded"})
@@ -125,6 +126,7 @@ defmodule GoodFlowsWeb.PublicControllerTest do
           "1.2.0-draft",
           "draft.bin",
           "production",
+          "coordinator-deploy:1",
           "X-Amz-",
           Fake.signature(),
           "fake-object-store.invalid",

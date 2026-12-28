@@ -38,14 +38,29 @@ defmodule GoodFlowsWeb.Plugs.JsonBody do
 
   @impl Plug
   def call(conn, opts) do
+    case read(conn, opts) do
+      {:ok, conn} -> conn
+      {:error, conn, reason} -> reject(conn, reason, opts[:errors])
+    end
+  end
+
+  @doc """
+  Reads the body like `call/2`, but returns the reason for a refused body
+  instead of responding.
+  """
+  @spec read(Plug.Conn.t(), keyword()) :: {:ok, Plug.Conn.t()} | {:error, Plug.Conn.t(), term()}
+  def read(conn, opts) do
     limit = Application.get_env(:good_flows, opts[:limit], opts[:default])
+    deadline = System.monotonic_time(:millisecond) + read_timeout_ms()
 
     with :ok <- RawBodyHeaders.check_json_content_type(conn),
          :ok <- RawBodyHeaders.check_content_encoding(conn),
-         :ok <- RawBodyHeaders.check_declared_length(conn, limit) do
-      read(conn, limit, opts[:errors])
+         :ok <- RawBodyHeaders.check_declared_length(conn, limit),
+         {:ok, conn, body} <- RawBody.read(conn, limit, deadline) do
+      decode(conn, body)
     else
-      {:error, reason} -> reject(conn, reason)
+      {:error, reason} -> {:error, conn, reason}
+      {:error, conn, reason} -> {:error, conn, reason}
     end
   end
 
@@ -55,42 +70,31 @@ defmodule GoodFlowsWeb.Plugs.JsonBody do
     do:
       Application.get_env(:good_flows, :change_request_read_timeout_ms, @default_read_timeout_ms)
 
-  defp read(conn, limit, render) do
-    deadline = System.monotonic_time(:millisecond) + read_timeout_ms()
-
-    case RawBody.read(conn, limit, deadline) do
-      {:ok, conn, body} -> decode(conn, body, render)
-      {:error, conn, reason} -> reject(conn, reason)
-    end
-  end
-
-  defp decode(conn, body, render) do
+  defp decode(conn, body) do
     with :ok <- JsonDocument.check_depth(body, @max_depth),
          {:ok, decoded} <- JsonDocument.decode(body),
          {:ok, document} <- JsonDocument.normalize(decoded) do
-      conn
-      |> put_private(:json_body, document)
-      |> put_private(:json_body_sha256, :crypto.hash(:sha256, body))
+      {:ok,
+       conn
+       |> put_private(:json_body, document)
+       |> put_private(:json_body_sha256, :crypto.hash(:sha256, body))}
     else
-      {:error, :too_deep} ->
-        reject(conn, {:invalid, ["is nested too deeply"]})
-
-      {:error, :malformed_json} ->
-        reject(conn, :malformed_json)
-
-      {:error, errors} when is_tuple(render) ->
-        {module, function} = render
-        send_json(conn, 422, %{errors: apply(module, function, [errors])})
-
-      {:error, errors} ->
-        reject(conn, {:invalid, errors |> Enum.map(&elem(&1, 1)) |> Enum.uniq()})
+      {:error, reason} -> {:error, conn, reason}
     end
   end
 
-  defp reject(conn, {:invalid, messages}),
-    do: send_json(conn, 422, %{errors: %{"body" => messages}})
+  defp reject(conn, :too_deep, _render),
+    do: send_json(conn, 422, %{errors: %{"body" => ["is nested too deeply"]}})
 
-  defp reject(conn, reason) do
+  defp reject(conn, errors, {module, function}) when is_list(errors),
+    do: send_json(conn, 422, %{errors: apply(module, function, [errors])})
+
+  defp reject(conn, errors, nil) when is_list(errors) do
+    messages = errors |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
+    send_json(conn, 422, %{errors: %{"body" => messages}})
+  end
+
+  defp reject(conn, reason, _render) do
     {status, detail} = error(reason)
     send_json(conn, status, %{errors: %{detail: detail}})
   end

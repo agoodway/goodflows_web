@@ -97,6 +97,31 @@ defmodule GoodFlowsWeb.FallbackController do
     })
   end
 
+  def call(conn, {:error, {:external_id_conflict, deployment_id, fields}}) do
+    conflict(conn, %{
+      error: "external_id_conflict",
+      deployment_id: deployment_id,
+      fields: fields,
+      detail:
+        "Deployment #{deployment_id} already has this external_id with a different " <>
+          "#{Enum.join(fields, ", ")}; send its stored values again, or start a new " <>
+          "deployment with a new external_id"
+    })
+  end
+
+  def call(conn, {:error, :deployment_storage_unavailable}) do
+    conn
+    |> put_status(:service_unavailable)
+    |> put_resp_header("retry-after", "1")
+    |> json(%{
+      errors: %{
+        detail:
+          "The database did not answer in time, so the deployment may or may not be " <>
+            "stored; send the same body again, which never stores a second one"
+      }
+    })
+  end
+
   def call(conn, {:error, :release_conflict}) do
     conn
     |> put_status(:conflict)
