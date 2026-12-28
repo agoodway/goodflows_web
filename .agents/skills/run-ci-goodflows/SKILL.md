@@ -7,7 +7,7 @@ description: "Use when running GoodFlows checks or reading a goodflows failure i
 
 ## What GoodFlows runs
 
-Config: `goodflows.toml` at the repository root. It has no default workflow, only the named workflow `ci`, which mirrors `mix precommit` (see `app/mix.exs`).
+Config: `goodflows.toml` at the repository root. It has no default workflow, only the named workflow `ci`, which mirrors `mix precommit` (see `app/mix.exs`) and adds two checks of the version the server reports.
 
 - `[settings]`: `workdir = "app"`, `fail_fast = false`, and `MIX_ENV = "test"`, `CI = "true"` for every job. `parallelism` is unset, so a run uses every logical CPU.
 - `[environments.orb]`: `parallelism = 4`.
@@ -25,6 +25,8 @@ Jobs in workflow `ci`, in `depends_on` order:
 | `doctor` | `mix doctor` | `compile` |
 | `sobelow` | `mix sobelow --config` | `compile` |
 | `dialyzer` | `mix dialyzer` | `compile` |
+| `api-version` | `mix api.version_check` | `compile` |
+| `minimum-cli` | `mix minimum_cli.check` | `compile` |
 
 ## Scenarios
 
@@ -38,6 +40,7 @@ The binary is `goodflows` on `PATH`. `.agents/setup` installs the latest goodflo
 | Every check in an Amp orb, with the orb's parallelism | `goodflows run ci --env orb` |
 | Only the tests (and `compile`) while iterating | `goodflows run ci --jobs test` |
 | Selected jobs, such as format and credo | `goodflows run ci --jobs format,credo` |
+| Only the checks of the server version and the minimum CLI | `goodflows run ci --jobs api-version,minimum-cli` |
 | Check the config parses, running nothing | `goodflows validate` |
 
 A run's upload records the commit and whether the tree was dirty. A change request only counts a `ci` run from a clean tree at its head, so commit before the run that should satisfy it.
@@ -60,8 +63,14 @@ goodflows run ci
 | `doctor` | `mix doctor` | `goodflows run ci` |
 | `sobelow` | `mix sobelow --config` | `goodflows run ci` |
 | `dialyzer` | `mix dialyzer` | `goodflows run ci` |
+| `api-version` | `mix api.version_check` | `goodflows run ci` |
+| `minimum-cli` | `mix minimum_cli.check` | `goodflows run ci` |
 
-`test` needs the local PostgreSQL on port 5432 that `.agents/setup` and `.agents/resume` start in an orb.
+`test` and `minimum-cli` need the local PostgreSQL on port 5432 that `.agents/setup` and `.agents/resume` start in an orb.
+
+`api-version` compares the OpenAPI document with the one at the merge base with origin's default branch, which it builds in a scratch directory. It needs `origin/HEAD` and that commit, so it fails in a shallow clone that lacks it. When it says the API changed, raise the version in `app/lib/good_flows_web/api_version.ex` as its message says.
+
+`minimum-cli` runs the released CLI named in `app/lib/good_flows_web/minimum_cli_version.ex` against a loopback server with its own database and key. It downloads each release from GitHub once and keeps the verified archive under `app/_build/test/ci/`. It never uses your `GOODFLOWS_URL`, `GOODFLOWS_API_KEY` or `~/.env`. When it fails, the server broke that CLI: fix the server. Raising the minimum is a person's decision.
 
 ## Read a failure
 

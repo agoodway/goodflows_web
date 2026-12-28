@@ -150,6 +150,18 @@ decisions:
     by: agent
     why: A developer sees the failure before committing instead of after.
     rejected: [ignore uncommitted changes]
+  - id: D23
+    question: What does the minimum CLI check accept as the release?
+    answer: An archive it already verified, reused without a request once it matches the published SHA-256 again, and only a program that reports the version the check asked for
+    by: agent
+    why: "Found while building: the requirement stated neither the reuse, which D14 allows, nor the version comparison. A matching archive can still hold another version's program, and the check would then test the wrong CLI."
+    rejected: [download the release on every run, trust the archive's name]
+  - id: D24
+    question: Which failures to get the comparison commit's API fail the version check?
+    answer: All of them. The check fails when it cannot find the commit, read it or build it, and a dependency it cannot fetch counts as a failed build.
+    by: agent
+    why: "Found while building: the check builds the comparison commit to read its API, and D18 and the requirement named only a commit it cannot read. A check that passed without that API would hide an API change."
+    rejected: [pass with a warning when the commit does not build]
 left_to_builder:
   - Where the server version and the minimum are kept, as long as each has one source that the route, the API description and the CI checks all read, and raising only the version does not touch the file D16 sends to a person
   - The CI checks' job names and structure, as long as both run in the ci workflow, runs in two checkouts on one machine do not collide, a stuck server or CLI fails the check within 10 minutes, and the two checks together add at most 3 minutes to a warm goodflows run ci --env orb
