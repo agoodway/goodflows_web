@@ -77,14 +77,6 @@ The server listens on plain HTTP. It redirects every request to `https://PHX_HOS
 
 [.env.sample](.env.sample) describes the optional variables: `POOL_SIZE`, `ECTO_IPV6`, `DNS_CLUSTER_QUERY`, `CORS_ORIGINS`, `SENTRY_DSN`, `MAILER_FROM_NAME`, the upload limits and the remote cache storage (`CACHE_S3_*`). Its values are development defaults, so do not use it as the production env file.
 
-## Learn more
-
-* Official website: https://www.phoenixframework.org/
-* Guides: https://phoenix.hexdocs.pm/overview.html
-* Docs: https://phoenix.hexdocs.pm
-* Forum: https://elixirforum.com/c/phoenix-forum
-* Source: https://github.com/phoenixframework/phoenix
-
 ## License
 
-GoodFlows is licensed under the [PolyForm Internal Use License 1.0.0](../LICENSE). Any business may use and modify it for free, including for commercial work, as part of its internal operations. The license does not permit distributing GoodFlows or modified versions of it.
+GoodFlows is released under the [MIT License](../LICENSE).
