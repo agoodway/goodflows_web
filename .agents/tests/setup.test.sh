@@ -11,12 +11,10 @@ failures=0
 run_setup() {
   local work
   work=$(mktemp -d)
-  mkdir -p "$work/repo/.agents" "$work/repo/app/config" "$work/bin" "$work/home/.mix/archives/hex-2.0.0" \
+  mkdir -p "$work/repo/.agents" "$work/repo/app" "$work/bin" "$work/home/.mix/archives/hex-2.0.0" \
     "$work/home/.mix/elixir/1-19-otp-28" "$work/home/.local/share/goodflows/elixir-1.19.4/bin" \
     "$work/home/.local/share/goodflows/otp-28.1.1/bin"
   cp "$repo/.agents/setup" "$work/repo/.agents/setup"
-  printf 'config :esbuild,\n  version: "0.0.1"\n\nconfig :tailwind,\n  version: "9.8.7",\n' \
-    >"$work/repo/app/config/config.exs"
   touch "$work/home/.mix/elixir/1-19-otp-28/rebar3"
 
   stub() { printf '#!/usr/bin/env bash\necho "%s $*" >>"$STUB_LOG"\n%s\n' "$1" "${2:-}" >"$3"; chmod +x "$3"; }
@@ -51,8 +49,6 @@ check "no credential: setup exits 0" test "$status" -eq 0
 check "no credential: setup reaches the end" grep -q 'GoodFlows orb setup ready' "$work/out.log"
 check "no credential: deps, compile, and databases still run" \
   bash -c "grep -q 'mix deps.get --check-locked' '$work/calls.log' && grep -q 'mix ecto.migrate' '$work/calls.log'"
-check "no credential: curl installs the configured Tailwind version" \
-  bash -c "grep -q '^curl .*/v9.8.7/tailwindcss-linux-x64' '$work/calls.log' && test -x '$work/repo/app/_build/tailwind-linux-x64-9.8.7'"
 check "no credential: warns and skips the CLI" grep -q 'skipping the goodflows CLI' "$work/out.log"
 check "no credential: never calls gh" bash -c "! grep -q '^gh ' '$work/calls.log'"
 [[ $failures -eq 0 ]] || { echo "--- setup output:"; cat "$work/out.log"; }

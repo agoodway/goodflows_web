@@ -28,7 +28,7 @@ FROM ${BUILDER_IMAGE} AS builder
 
 # install build dependencies
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends build-essential git curl ca-certificates \
+  && apt-get install -y --no-install-recommends build-essential git \
   && rm -rf /var/lib/apt/lists/*
 
 # prepare build dir
@@ -51,14 +51,6 @@ RUN mkdir config
 # to be re-compiled.
 COPY config/config.exs config/${MIX_ENV}.exs config/
 RUN mix deps.compile
-
-# OTP 28.1.1 refuses GitHub's certificate chain (max_path_length_reached), so
-# curl puts Tailwind where assets.setup looks for it.
-RUN tailwind_version=$(sed -n '/^config :tailwind,/,/version:/s/.*version: "\(.*\)".*/\1/p' config/config.exs) \
-  && curl --fail --location --retry 3 --silent --show-error --create-dirs \
-    "https://github.com/tailwindlabs/tailwindcss/releases/download/v${tailwind_version}/tailwindcss-linux-x64" \
-    -o "_build/tailwind-linux-x64-${tailwind_version}" \
-  && chmod 755 "_build/tailwind-linux-x64-${tailwind_version}"
 
 RUN mix assets.setup
 
