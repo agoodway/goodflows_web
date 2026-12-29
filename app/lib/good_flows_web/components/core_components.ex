@@ -396,15 +396,17 @@ defmodule GoodFlowsWeb.CoreComponents do
 
   defp field_feedback(assigns) do
     ~H"""
-    <p :if={@hint} id={"#{@base}-hint"} class="ui-field-hint">{@hint}</p>
-    <p
-      :for={{msg, index} <- Enum.with_index(@errors)}
-      id={error_id(@base, index)}
-      class="ui-field-error"
-    >
-      <.icon name="hero-exclamation-circle-mini" class="size-4 shrink-0" />
-      {msg}
-    </p>
+    <div :if={@hint || @errors != []} class="ui-field-feedback">
+      <p :if={@hint} id={"#{@base}-hint"} class="ui-field-hint">{@hint}</p>
+      <p
+        :for={{msg, index} <- Enum.with_index(@errors)}
+        id={error_id(@base, index)}
+        class="ui-field-error"
+      >
+        <.icon name="hero-exclamation-circle-mini" class="size-4 shrink-0" />
+        {msg}
+      </p>
+    </div>
     """
   end
 
@@ -416,6 +418,50 @@ defmodule GoodFlowsWeb.CoreComponents do
     errors
     |> Enum.with_index()
     |> Enum.map_join(" ", fn {_msg, index} -> error_id(base, index) end)
+  end
+
+  @doc """
+  Puts buttons on the same line as one or more single-line fields, such as a
+  title with its Save button. The buttons are as tall as the inputs and stay
+  on their line when a field shows a hint or an error. Below `sm` the fields
+  stack, with the buttons under them.
+
+  Put each `input/1` directly inside, with no wrapper, and the row inside the
+  form. The first column takes the free width and the others fit their
+  content. To set the widths, pass a `sm:grid-cols-` class with one column per
+  field and one for the actions. Anything else placed directly
+  inside, such as a tag, takes a column too and centres on the inputs.
+
+  ## Examples
+
+      <.form for={@form} id="title-form" phx-submit="save">
+        <.field_row>
+          <.input field={@form[:title]} label="Title" />
+          <:actions><.button variant="outline">Save title</.button></:actions>
+        </.field_row>
+      </.form>
+
+      <.field_row class="sm:grid-cols-[minmax(0,1fr)_10rem_auto]">
+        <.input field={@form[:name]} label="Name" />
+        <.input field={@form[:color]} type="select" label="Color" options={@colors} />
+        <:actions>
+          <.button variant="outline">Save</.button>
+          <.button type="button" variant="ghost" phx-click="delete">Delete</.button>
+        </:actions>
+      </.field_row>
+  """
+  attr :class, :any, default: nil, doc: "layout only: the column widths from `sm`"
+  attr :rest, :global
+  slot :inner_block, required: true
+  slot :actions, required: true
+
+  def field_row(assigns) do
+    ~H"""
+    <div class={["ui-field-row", @class]} {@rest}>
+      {render_slot(@inner_block)}
+      <div class="ui-field-row-actions">{render_slot(@actions)}</div>
+    </div>
+    """
   end
 
   @doc """
@@ -1317,7 +1363,9 @@ defmodule GoodFlowsWeb.CoreComponents do
   end
 
   @doc """
-  Groups the buttons at the end of an `editor_dialog/1`.
+  Groups the buttons at the end of an `editor_dialog/1`. They stay in view at
+  the foot of the dialog while its body scrolls, so make them the last thing
+  in the dialog, or in the form or wrapper that fills it.
   """
   slot :inner_block, required: true
 
@@ -1431,8 +1479,8 @@ defmodule GoodFlowsWeb.CoreComponents do
             :if={Map.has_key?(item, :menu)}
             label={"Switch from #{item.label}"}
             position="start"
-            class="-mx-1.5 shrink-0"
-            trigger_class="p-0.5 hover:text-base-content"
+            class="-mx-2.25 shrink-0"
+            trigger_class="hover:text-base-content"
             panel_class="z-40 mt-1 max-h-80 w-56 overflow-y-auto"
           >
             <:trigger>

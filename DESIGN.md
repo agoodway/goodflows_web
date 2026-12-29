@@ -173,6 +173,7 @@ Every one of these is in `GoodFlowsWeb.CoreComponents` unless noted.
 | `button/1` | Every button and button-like link. Variants `primary`, `soft`, `ghost`, `outline`, `danger`; `size="sm"`; optional `icon` | `btn btn-primary` and other `btn` classes |
 | `text_link/1` | A link inside running text | `text-primary hover:underline` on a `<.link>` |
 | `input/1` | Every form field | `input`, `select`, `textarea` classes and hand-written error lines |
+| `field_row/1` | Buttons on the same line as one or more single-line fields | `flex items-end` or a grid around an `input/1` and a button |
 | `header/1` | Page title, optional icon, subtitle, actions | A hand-written `<h1>` row |
 | `panel/1` | Every card section, with an optional title and icon | `card`, bordered `div` sections |
 | `table/1` | Every data table, including its empty state | `table table-zebra`, hand-written `<table>` |
@@ -208,6 +209,17 @@ error under its field with an icon and words. Each error line has an id that
 the field names in `aria-describedby`. Prefer the defaults; a custom `class`
 replaces the default classes and requires complete styling. Do not use a
 placeholder as the only label.
+
+Fields stacked in a form sit 16px apart. The gap goes between a field and the
+element after it, so the last field in a parent adds none, and a `grid`,
+`flex` or `space-y-*` parent sets its own gap. Do not cancel a field's margin.
+
+`field_row/1` puts buttons on a field's line: the `:actions` buttons are as
+tall as the input (40px, whatever their `size`) and stay on its line when a
+field shows a hint or an error. Put each `input/1` directly inside, and the
+row inside the form. The first column takes the free width and the rest fit
+their content; pass `class="sm:grid-cols-[…]"` to set widths, which rows in a
+list need to line up. Below `sm` the fields stack with the buttons under them.
 
 `table/1` has row rules and no zebra striping. Rows react to the pointer only
 when they can be clicked. Below `md` each row stacks into label/value pairs.
@@ -256,6 +268,8 @@ A dialog is rendered conditionally by its LiveView and names the event that
 closes it. Escape, the ESC button and a click outside the panel all push that
 event. Focus moves to the first control in the dialog body when it opens,
 stays inside the dialog, and returns to the control that opened it on close.
+A dialog taller than the screen scrolls its body while `dialog_actions/1`
+stays at the foot; the actions come last in the dialog or in its form.
 The dialog header is a plain title bar; the window-control dots, glow border
 and scanlines of the GoodIssues modal are intentionally left out here.
 
@@ -305,6 +319,8 @@ permissions, URLs, and event handling.
   The root layout renders the link; each layout owns its `<main>`.
 - Every page works at 400px wide without horizontal page scroll.
 - Hover styles go only on things that can be clicked.
+- A control is at least 24px each way. `menu/1` triggers and the dialog's ESC
+  button already are.
 - Give icon-only actions an accessible name. Name repeated row actions after
   their row ("Revoke Production worker").
 - Use short color and border transitions of 80–150ms. Do not add ambient
