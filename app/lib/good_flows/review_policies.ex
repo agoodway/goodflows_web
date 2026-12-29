@@ -22,6 +22,7 @@ defmodule GoodFlows.ReviewPolicies do
   alias GoodFlows.ChangeRequests
   alias GoodFlows.JsonDocument
   alias GoodFlows.KeysetCursor
+  alias GoodFlows.MergeQueue
   alias GoodFlows.ProjectEvents
   alias GoodFlows.Projects.Project
   alias GoodFlows.Repo
@@ -161,6 +162,7 @@ defmodule GoodFlows.ReviewPolicies do
     with :ok <- require_admin(account_user),
          {:ok, write} <- validate(body) do
       Repo.transaction(fn -> write_locked(project, account_user, api_key, write) end)
+      |> tap(fn _ -> MergeQueue.run_scheduled() end)
       |> case do
         {:ok, {status, version}} -> {:ok, status, Repo.preload(version, :account_user)}
         {:error, reason} -> {:error, reason}

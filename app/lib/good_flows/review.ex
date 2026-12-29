@@ -68,6 +68,7 @@ defmodule GoodFlows.Review do
   alias GoodFlows.ChangeRequests.{ChangeRequest, GitFacts, Params, Rules, Verdict}
   alias GoodFlows.DocumentErrors
   alias GoodFlows.FeatureIndex
+  alias GoodFlows.MergeQueue
   alias GoodFlows.ProjectEvents
   alias GoodFlows.Repo
   alias GoodFlows.Review.{Answer, Items, Packet, Task}
@@ -238,6 +239,7 @@ defmodule GoodFlows.Review do
         change_request = ChangeRequests.lock_active(change_request)
         answer_locked(change_request, actor, item_id, attrs)
       end)
+      |> tap(fn _ -> MergeQueue.run_scheduled() end)
       |> case do
         {:ok, answer} -> {:ok, Repo.preload(answer, :account_user)}
         {:error, reason} -> {:error, reason}
@@ -281,6 +283,7 @@ defmodule GoodFlows.Review do
         |> ChangeRequests.lock_active()
         |> approve_all_locked(actor, Enum.uniq(item_ids), attrs)
       end)
+      |> tap(fn _ -> MergeQueue.run_scheduled() end)
       |> case do
         {:ok, answers} -> {:ok, Repo.preload(answers, :account_user)}
         {:error, reason} -> {:error, reason}
@@ -354,6 +357,7 @@ defmodule GoodFlows.Review do
         |> ChangeRequests.lock_active()
         |> reapply_locked(actor, head, item_ids)
       end)
+      |> tap(fn _ -> MergeQueue.run_scheduled() end)
       |> case do
         {:ok, answers} -> {:ok, Repo.preload(answers, :account_user)}
         {:error, reason} -> {:error, reason}
@@ -502,6 +506,7 @@ defmodule GoodFlows.Review do
         |> ChangeRequests.lock_active()
         |> withdraw_locked(actor, item_id, head)
       end)
+      |> tap(fn _ -> MergeQueue.run_scheduled() end)
     end
   end
 

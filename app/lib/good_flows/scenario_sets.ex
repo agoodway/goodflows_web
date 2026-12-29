@@ -34,6 +34,7 @@ defmodule GoodFlows.ScenarioSets do
   alias GoodFlows.ChangeRequests
   alias GoodFlows.ChangeRequests.ChangeRequest
   alias GoodFlows.DocumentErrors
+  alias GoodFlows.MergeQueue
   alias GoodFlows.ProjectEvents
   alias GoodFlows.Repo
   alias GoodFlows.Review
@@ -79,6 +80,7 @@ defmodule GoodFlows.ScenarioSets do
          {:ok, upload} <- Document.validate(body),
          :ok <- check_change(change_request, upload) do
       Repo.transaction(fn -> upload_locked(change_request, api_key, upload) end)
+      |> tap(fn _ -> MergeQueue.run_scheduled() end)
       |> case do
         {:ok, {status, version, nil}} -> {:ok, status, version}
         {:ok, {status, version, approval}} -> {:ok, status, version, approval}
@@ -490,6 +492,7 @@ defmodule GoodFlows.ScenarioSets do
          :ok <- check_approver(change_request, account_user),
          {:ok, attrs} <- decision_body(kind, body) do
       Repo.transaction(fn -> decide_locked(change_request, account_user, api_key, attrs) end)
+      |> tap(fn _ -> MergeQueue.run_scheduled() end)
       |> case do
         {:ok, {status, decision}} -> {:ok, status, Repo.preload(decision, :account_user)}
         {:error, reason} -> {:error, reason}

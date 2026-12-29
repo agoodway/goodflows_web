@@ -30,7 +30,7 @@ Each event SHALL have `id` (its cursor), `type`, `number` (the change request nu
 
 #### Scenario: Event types
 - **WHEN** a client reads the feed
-- **THEN** each event's `type` is one of `cr_state_changed`, `cr_retargeted`, `cr_parent_changed`, `cr_dependencies_changed`, `verdict_changed`, `scenario_set_uploaded`, `scenario_set_approved`, `scenario_set_rejected`, `answer_recorded`, `answer_withdrawn`, `task_created`, `task_completed`, `policy_version_created`, `lease_acquired`, `lease_renewed`, `lease_expired`, `lease_released`, `merge_resolution_reported`, `defect_recorded`, `workflow_run_stored`, `verify_run_stored`, `change_created`, `change_pushed`, `change_state_changed`, `change_updated`, `change_deleted`, `release_published`, `deployment_status_changed`, `tag_created`, `tag_updated`, `tag_deleted` and `specs_uploaded`
+- **THEN** each event's `type` is one of `cr_state_changed`, `cr_retargeted`, `cr_parent_changed`, `cr_dependencies_changed`, `verdict_changed`, `scenario_set_uploaded`, `scenario_set_approved`, `scenario_set_rejected`, `answer_recorded`, `answer_withdrawn`, `task_created`, `task_completed`, `policy_version_created`, `lease_acquired`, `lease_renewed`, `lease_expired`, `lease_released`, `merge_queue_ready`, `merge_queue_removed`, `merge_resolution_reported`, `defect_recorded`, `workflow_run_stored`, `verify_run_stored`, `change_created`, `change_pushed`, `change_state_changed`, `change_updated`, `change_deleted`, `release_published`, `deployment_status_changed`, `tag_created`, `tag_updated`, `tag_deleted` and `specs_uploaded`
 
 #### Scenario: Event without a change request
 - **WHEN** a client reads a `policy_version_created` event, a `change_created`, `change_pushed`, `change_state_changed`, `change_updated`, `change_deleted`, `release_published`, `deployment_status_changed`, `tag_created`, `tag_updated`, `tag_deleted` or `specs_uploaded` event, or the `defect_recorded` event of an unattributed defect
@@ -46,6 +46,14 @@ Each event SHALL have `id` (its cursor), `type`, `number` (the change request nu
 
 ### Requirement: Each event type carries its change
 The `data` of each event type SHALL hold the fields in this requirement's scenarios and no others. A `verdict_changed` event SHALL be written whenever a recompute changes anything the stored verdict shows: its state, head, policy version, reasons, scenarios, coverage, counted runs or review counts. A recompute that changes none of these MUST write no `verdict_changed` event.
+
+#### Scenario: Queue turn ready
+- **WHEN** a CR becomes ready to acquire
+- **THEN** exactly one `merge_queue_ready` event commits with that transition for that CR with `data` containing its `entry_id`, queued `head`, `target_branch` and `claim_by`, available to matching webhook subscriptions
+
+#### Scenario: Queue entry removed
+- **WHEN** a CR leaves without acquiring because it left explicitly, closed, merged, changed head, changed target, lost eligibility or missed its turn
+- **THEN** exactly one `merge_queue_removed` event commits with removal for that CR with `data` containing its `entry_id`, queued `head`, `target_branch` and `reason` of `left`, `closed`, `merged`, `head_changed`, `retargeted`, `ineligible` or `claim_expired` respectively, available to matching webhook subscriptions
 
 #### Scenario: State change
 - **WHEN** change request 42 moves from `draft` to `open`
