@@ -31,7 +31,13 @@ defmodule GoodFlows.MixProject do
 
   def cli do
     [
-      preferred_envs: [check: :test, precommit: :test]
+      preferred_envs: [
+        check: :test,
+        precommit: :test,
+        # Compiled from test/support/ci in the test environment only.
+        "api.version_check": :test,
+        "minimum_cli.check": :test
+      ]
     ]
   end
 

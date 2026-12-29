@@ -7,7 +7,7 @@ defmodule GoodFlowsWeb.ApiSpec do
   @behaviour OpenApiSpex.OpenApi
 
   alias GoodFlows.TestReports.Validator
-  alias GoodFlowsWeb.{Endpoint, Router}
+  alias GoodFlowsWeb.{ApiVersion, Endpoint, Router}
   alias GoodFlowsWeb.Schemas.WebhookDelivery
   alias OpenApiSpex.{Components, Info, OpenApi, Paths, SecurityScheme, Server}
 
@@ -17,11 +17,12 @@ defmodule GoodFlowsWeb.ApiSpec do
       servers: [Server.from_endpoint(Endpoint)],
       info: %Info{
         title: "GoodFlows API",
-        version: "1.0.0",
+        version: ApiVersion.current(),
         description: """
         ## Authentication
 
-        Every endpoint requires an API key in the `Authorization` header:
+        `GET /api/v1/version` needs no API key. Every other endpoint requires one
+        in the `Authorization` header:
 
             Authorization: Bearer <api_key>
 

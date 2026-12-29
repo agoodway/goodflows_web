@@ -34,7 +34,9 @@ on that hook: Hex's CA path is in `~/.hex/hex.config`, and
 Checks:
 
 - `cd app && mix precommit` — the repository's full checks and Elixir suite.
-- `goodflows run ci` — the same checks as separate workflow jobs.
+- `goodflows run ci` — the same checks as separate workflow jobs, plus one that
+  the server version rose with the API and one that the minimum goodflows CLI
+  still works with the server.
 - `goodflows run tooling` — stub tests for `.agents/setup` and the verify
   skill's `control-goodflows` (`.agents/tests/`); run after changing either.
 
