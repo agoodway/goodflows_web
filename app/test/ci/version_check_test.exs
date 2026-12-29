@@ -186,7 +186,7 @@ defmodule GoodFlows.CI.VersionCheckTest do
   end
 
   defp git(dir, args) do
-    identity = ["-c", "user.name=test", "-c", "user.email=test@example.com"]
+    identity = ~w(-c user.name=test -c user.email=test@example.com -c commit.gpgsign=false)
     {output, status} = System.cmd("git", identity ++ args, cd: dir, stderr_to_stdout: true)
     assert status == 0, "git #{Enum.join(args, " ")}: #{output}"
     output
