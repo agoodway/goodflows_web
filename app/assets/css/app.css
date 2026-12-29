@@ -1369,14 +1369,11 @@
   .board-column[data-drop="into"] { border-color: var(--color-primary); }
   .board-card-pending { opacity: 0.7; }
 
-  .board-card-head {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 0.5rem;
-  }
+  /* The menu sits in the card's corner, and the title's lines below it use the
+     card's full width. */
+  .board-card-head > .board-card-menu { position: absolute; top: 0.625rem; right: 0.5rem; padding: 0.25rem; }
+  .board-card-head .change-name::before { content: ""; float: right; width: 1.75rem; height: 1.25rem; }
 
-  .board-card-menu { flex-shrink: 0; margin: -0.125rem -0.25rem 0 0; padding: 0.25rem; }
   .board-card-panel { width: 12rem; padding: 0.25rem; }
 
   .board-card-meta {
