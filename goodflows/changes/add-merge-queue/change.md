@@ -51,6 +51,24 @@ decisions:
     by: user
     why: "Accepted recommendation: release already holds CR rows and cannot take the branch lock after them."
     rejected: ["Promote inside release"]
+  - id: D7
+    question: Which removal reason does a turn get when it is already past claim_by and a later action, such as leaving, closing, merging, a head or target change or a rejoin, removes it before the sweep?
+    answer: claim_expired, whatever the later action. Moving a CR back to draft removes its entry as ineligible.
+    by: user
+    why: "Answered while building, accepting the recommendation: the reason must not depend on whether the sweep ran first, and draft is a loss of acquisition eligibility."
+    rejected: ["The later action's reason"]
+  - id: D8
+    question: What does a join refused as not_mergeable return and do?
+    answer: It carries the verdict state in errors.state, as acquire's not_mergeable does, and removes the CR's current entry as ineligible.
+    by: user
+    why: "Answered while building, accepting the recommendation: keep the field acquire already returns, and a failed eligibility check is a loss of eligibility."
+    rejected: ["Drop errors.state from the join refusal"]
+  - id: D9
+    question: What does the first CR in line get when it acquires while still waiting, before promotion?
+    answer: The same slot_taken as a CR behind it, with next_change_request naming itself and position 1.
+    by: user
+    why: "Answered while building, accepting the recommendation: one refusal shape for every CR that is not the ready first CR."
+    rejected: []
 left_to_builder:
   - Storage and project list presentation, keeping the holder, next CR and positions distinct without a manual refresh.
   - Error wording that identifies the failed input or state and the next action.
