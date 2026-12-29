@@ -69,8 +69,14 @@ defmodule GoodFlowsWeb.Api.V1.MergeLeaseController do
     request must be `open` (else `not_open`), `head` its last reported head
     (else `stale_head` with the current `head`) and its verdict `mergeable`
     (else `not_mergeable` with its `state`). A slot held by a live lease is
-    `slot_taken` with the holder's change request number and expiry; there
-    is no queue. When the slot keeps moving (a concurrent retarget) through
+    `slot_taken` with the holder's change request number and expiry. While
+    the slot's merge line has entries (`…/merge-queue`), only the change
+    request whose entry is `ready` may take a free slot; any other acquire
+    is `slot_taken` without `holder`, with `next_change_request` (the first
+    in line) and `position` when the caller is in line. Acquiring alone
+    never joins the line. With `queue_entry`, the acquire succeeds only for
+    that `ready` turn, else `stale_queue_entry`. A successful acquire takes
+    the change request out of the line. When the slot keeps moving (a concurrent retarget) through
     every retry, the change request is re-read and the answer is
     `not_open`, `stale_head`, the lease this key already holds there
     (`200`), `slot_taken` with the holder of a live lease on its current
@@ -90,14 +96,15 @@ defmodule GoodFlowsWeb.Api.V1.MergeLeaseController do
       not_found: {"No such project or change request", "application/json", ErrorResponse},
       not_acceptable: @not_acceptable,
       conflict:
-        {"`not_open`, `stale_head`, `not_mergeable` or `slot_taken` (with `holder` when known)",
-         "application/json", CodedConflictResponse},
+        {"`not_open`, `stale_head`, `not_mergeable`, `slot_taken` (with `holder` when a " <>
+           "lease holds the slot, or `next_change_request` when a merge line does) or " <>
+           "`stale_queue_entry`", "application/json", CodedConflictResponse},
       request_entity_too_large: {"Body exceeds 64 KiB", "application/json", ErrorResponse},
       unsupported_media_type:
         {"Not `application/json`, or a `Content-Encoding` other than `identity`",
          "application/json", ErrorResponse},
       unprocessable_entity:
-        {"Invalid `head` or `base`, project slug or number", "application/json",
+        {"Invalid `head`, `base` or `queue_entry`, project slug or number", "application/json",
          ValidationErrorResponse}
     ]
   )

@@ -48,6 +48,7 @@ defmodule GoodFlows.WorkflowRuns do
   alias GoodFlows.Accounts.{Account, ApiKey}
   alias GoodFlows.ChangeRequests
   alias GoodFlows.JsonDocument
+  alias GoodFlows.MergeQueue
   alias GoodFlows.ProjectEvents.Listener
   alias GoodFlows.Projects.Project
   alias GoodFlows.Repo
@@ -634,6 +635,7 @@ defmodule GoodFlows.WorkflowRuns do
     {:ok, result} =
       Store.transaction(fn -> insert_or_compare(row, api_key) end, timeout: db_timeout_ms())
 
+    MergeQueue.run_scheduled()
     result
   end
 

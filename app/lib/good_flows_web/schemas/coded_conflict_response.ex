@@ -1,7 +1,7 @@
 defmodule GoodFlowsWeb.Schemas.CodedConflictResponse do
   @moduledoc """
-  OpenAPI schema for a `409` of the merge lease, parent and retarget
-  routes, with an `error` value.
+  OpenAPI schema for a `409` of the merge lease, merge queue, parent and
+  retarget routes, with an `error` value.
   """
   require OpenApiSpex
 
@@ -17,7 +17,18 @@ defmodule GoodFlowsWeb.Schemas.CodedConflictResponse do
     - `not_mergeable`: the verdict is not `mergeable`; its state is in `state` (acquire)
     - `slot_taken`: another lease holds the slot; `holder` names its change request and
       expiry, never its lease ID; it is absent when the slot kept changing during
-      the acquire and its final slot has no live lease (acquire)
+      the acquire and its final slot has no live lease (acquire). With no live lease
+      but a merge line ahead of the caller, `holder` is absent, `next_change_request`
+      names the first change request in line and `position` is the caller's place
+      when it is in line (acquire)
+    - `stale_queue_entry`: `queue_entry` names no current `ready` turn of the change
+      request; no lease was granted (acquire)
+    - `not_open`, `stale_head` (without `head`) and `not_mergeable` (with `state`) also
+      answer a join (merge queue join)
+    - `target_changed`: `target_branch` is not the change request's target branch
+      (merge queue join)
+    - `already_leased`: the change request holds the merge lease, so it has no place to
+      wait for (merge queue join)
     - `stale_head` also answers a resolution report whose lease head is no longer the
       change request's head, with the current `head` (resolution)
     - `lease_not_active`: the lease ID is unknown, released or expired (heartbeat, release,
@@ -40,10 +51,21 @@ defmodule GoodFlowsWeb.Schemas.CodedConflictResponse do
           error: %Schema{
             type: :string,
             enum: ~w(not_open stale_head not_mergeable slot_taken lease_not_active
-              needs_review not_editable parent_not_merged lease_held)
+              needs_review not_editable parent_not_merged lease_held stale_queue_entry
+              target_changed already_leased)
           },
           head: %Schema{type: :string, nullable: true},
           state: %Schema{type: :string, enum: ~w(pending blocked needs_review)},
+          next_change_request: %Schema{
+            type: :integer,
+            minimum: 1,
+            description: "The first change request in the merge line (`slot_taken`)"
+          },
+          position: %Schema{
+            type: :integer,
+            minimum: 1,
+            description: "The caller's one-based place in the merge line (`slot_taken`)"
+          },
           holder: %Schema{
             type: :object,
             required: [:change_request, :expires_at],

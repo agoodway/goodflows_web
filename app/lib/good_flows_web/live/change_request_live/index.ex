@@ -18,6 +18,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Index do
   import GoodFlowsWeb.ChangeRequestComponents
 
   alias GoodFlows.ChangeRequests
+  alias GoodFlows.MergeQueue
   alias GoodFlows.ProjectEvents
   alias GoodFlows.Projects
 
@@ -32,8 +33,10 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Index do
 
     case Projects.get_project(account, slug) do
       {:ok, project} ->
-        if connected?(socket),
-          do: Phoenix.PubSub.subscribe(GoodFlows.PubSub, ProjectEvents.topic(project.id))
+        if connected?(socket) do
+          Phoenix.PubSub.subscribe(GoodFlows.PubSub, ProjectEvents.topic(project.id))
+          Phoenix.PubSub.subscribe(GoodFlows.PubSub, MergeQueue.topic(project.id))
+        end
 
         {:ok,
          socket
@@ -69,6 +72,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Index do
      socket
      |> assign(filter: filter)
      |> LiveFilter.init([state_filter()], [LiveFilter.Filter.new(state_filter(), :eq, filter)])
+     |> load_queue()
      |> load_rows(@page_size)}
   end
 
@@ -82,6 +86,52 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Index do
           Change requests of <code>{@project.slug}</code>, with what each one needs before it merges.
         </:subtitle>
       </.header>
+
+      <.panel :if={@queue != []} id="merge-queue" title="Merge queue" icon="hero-queue-list">
+        <div class="space-y-4">
+          <div
+            :for={{line, index} <- Enum.with_index(@queue)}
+            id={"merge-queue-line-#{index}"}
+            data-target-branch={line.target_branch}
+            class="space-y-2"
+          >
+            <div class="flex items-center gap-1 text-xs text-muted">
+              <span>Into</span>
+              <.tag>{line.target_branch}</.tag>
+            </div>
+            <.table
+              id={"merge-queue-table-#{index}"}
+              rows={queue_rows(line)}
+              row_id={fn row -> row.dom_id end}
+            >
+              <:col :let={row} label="Place" class="font-mono text-xs">
+                <%= case row.place do %>
+                  <% :holder -> %>
+                    <.status_badge kind="primary" dot>Merging</.status_badge>
+                  <% 1 -> %>
+                    <span class="inline-flex items-center gap-2">
+                      1
+                      <.status_badge>Next</.status_badge>
+                    </span>
+                  <% position -> %>
+                    {position}
+                <% end %>
+              </:col>
+              <:col :let={row} label="Change request">
+                <.link
+                  navigate={show_path(@current_account, @project, row)}
+                  class="break-words"
+                >
+                  <span class="font-mono text-xs">#{row.number}</span> {row.title}
+                </.link>
+              </:col>
+              <:col :let={row} label="Status" class="font-mono text-xs text-muted">
+                {row.status}
+              </:col>
+            </.table>
+          </div>
+        </div>
+      </.panel>
 
       <LiveFilter.bar filter={@livefilter} theme={:neutral} variant={:neutral} />
 
@@ -196,17 +246,51 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Index do
     {:noreply, push_patch(socket, to: list_path(account, project, params["state"] || "active"))}
   end
 
-  def handle_info({:project_event, _project_id}, %{assigns: %{refresh_scheduled: true}} = socket),
-    do: {:noreply, socket}
+  def handle_info({event, _project_id}, %{assigns: %{refresh_scheduled: true}} = socket)
+      when event in [:project_event, :merge_queue_changed],
+      do: {:noreply, socket}
 
-  def handle_info({:project_event, _project_id}, socket) do
+  def handle_info({event, _project_id}, socket)
+      when event in [:project_event, :merge_queue_changed] do
     Process.send_after(self(), :refresh, @refresh_ms)
     {:noreply, assign(socket, refresh_scheduled: true)}
   end
 
   def handle_info(:refresh, socket) do
-    socket = assign(socket, refresh_scheduled: false)
+    socket = socket |> assign(refresh_scheduled: false) |> load_queue()
     {:noreply, load_rows(socket, max(socket.assigns.row_count, @page_size))}
+  end
+
+  defp load_queue(socket), do: assign(socket, queue: MergeQueue.lines(socket.assigns.project))
+
+  defp queue_rows(%{holder: holder, entries: entries}) do
+    holder_rows =
+      if holder,
+        do: [
+          %{
+            dom_id: "merge-queue-holder-#{holder.number}",
+            place: :holder,
+            number: holder.number,
+            title: holder.title,
+            status: "Lease until #{format_time(holder.expires_at)}"
+          }
+        ],
+        else: []
+
+    holder_rows ++
+      Enum.map(entries, fn entry ->
+        %{
+          dom_id: "merge-queue-entry-#{entry.change_request}",
+          place: entry.position,
+          number: entry.change_request,
+          title: entry.title,
+          status:
+            if(entry.state == "ready",
+              do: "Turn ready until #{format_time(entry.claim_by)}",
+              else: "Waiting"
+            )
+        }
+      end)
   end
 
   defp load_rows(socket, count) do

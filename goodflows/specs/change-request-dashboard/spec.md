@@ -453,3 +453,6 @@ On the detail page of a change request in state `draft` or `open`, each item who
 
 ### Requirement: Dashboard re-apply has the API's effects
 Each re-apply action SHALL open a confirm dialog listing the items it covers with their earlier answers; the list MUST NOT change while the dialog is open. Confirming SHALL store the answers as the reapply route does, for the head the page showed. It MUST store nothing and say why when the change request is no longer `draft` or `open`, the head moved, or a listed item is no longer re-applicable at the head.
+
+### Requirement: Project members see the queue by target
+The project change request list SHALL distinguish the active holder, the next CR and the remaining CRs with their one-based positions grouped by target branch. Notify the open page on join as well as promotion, removal and lease changes, without a reload by the member. Offer no controls to change the queue.

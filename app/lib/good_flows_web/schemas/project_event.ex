@@ -40,6 +40,15 @@ defmodule GoodFlowsWeb.Schemas.ProjectEvent do
     - `lease_released`: `lease_id`, `target_branch`, `expires_at`, `release_reason`
       (`released`, `merged`, `closed`, or `needs_review` for a heartbeat while the verdict
       needs review)
+    - `merge_queue_ready`: `entry_id`, `head`, `target_branch`, `claim_by` (the change
+      request's merge queue entry became first in line with the slot free; it may acquire
+      until `claim_by`, passing `entry_id` as `queue_entry`; `actor` is null)
+    - `merge_queue_removed`: `entry_id`, `head`, `target_branch`, `reason` (the entry left
+      the line without acquiring: `left`, `closed`, `merged`, `head_changed`, `retargeted`,
+      `ineligible` (lost acquisition eligibility or moved back to draft) or `claim_expired`
+      (missed its turn);
+      `head` and `target_branch` are the queued ones; `actor` is the request that removed it,
+      null when the server removed it). A successful acquire records no removal
     - `merge_resolution_reported`: `lease_id`, `target_branch`, `base`, `commit`,
       `path_count` (a lease holder reported a new or changed merge conflict resolution;
       `base` is the lease's base, `commit` the resolution's merge commit)
@@ -106,7 +115,7 @@ defmodule GoodFlowsWeb.Schemas.ProjectEvent do
           scenario_set_uploaded scenario_set_approved scenario_set_rejected answer_recorded
           answer_withdrawn
           task_created task_completed policy_version_created lease_acquired lease_renewed
-          lease_expired lease_released merge_resolution_reported defect_recorded workflow_run_stored verify_run_stored
+          lease_expired lease_released merge_queue_ready merge_queue_removed merge_resolution_reported defect_recorded workflow_run_stored verify_run_stored
           change_created change_pushed change_state_changed change_updated change_deleted release_published
           deployment_status_changed specs_uploaded tag_created tag_updated tag_deleted)
       },

@@ -12,7 +12,7 @@ defmodule GoodFlows.MergeLeases do
   acquiring one, and the holder of an active lease past its `expires_at`,
   which it marks `expired` (such a lease holds no slot). The change
   request must be `open` (`not_open`), at the named head (`stale_head`),
-  and its stored verdict at that head `mergeable` (`not_mergeable`); a live
+  and its verdict recomputed at that head `mergeable` (`not_mergeable`); a live
   lease of another change request or key is `slot_taken`, and the same key
   asking again for the change request that holds the lease gets that
   lease back (`:retry`, nothing recorded). A new lease expires
@@ -29,6 +29,16 @@ defmodule GoodFlows.MergeLeases do
   (run by `GoodFlows.MergeLeases.ExpiryJob`) marks every active lease past
   its `expires_at` `expired` with `UPDATE … WHERE state = 'active'`, so
   each lease expires once.
+
+  While the slot's merge line (`GoodFlows.MergeQueue`) has entries, a
+  free slot goes only to the change request whose entry is `ready`
+  (`GoodFlows.MergeQueue.turn/3`), after the same-key retry of a live
+  lease; its entry is claimed in the acquire's transaction. Every lease
+  that ends (release, heartbeat release, merge, close or expiry) writes
+  the request to advance the line in the same transaction
+  (`GoodFlows.MergeQueue.schedule/2`), and the public functions advance
+  it after the commit. `eligible_state/1` is the acquire's eligibility
+  check without its side effects, for the queue.
 
   `report_resolution/4` stores the merge conflict resolution a lease
   holder reports (`GoodFlows.MergeLeases.Resolution`, one per change
@@ -59,6 +69,7 @@ defmodule GoodFlows.MergeLeases do
   alias GoodFlows.ChangeRequests
   alias GoodFlows.ChangeRequests.{ChangeRequest, Params, Verdict}
   alias GoodFlows.MergeLeases.{Lease, Resolution}
+  alias GoodFlows.MergeQueue
   alias GoodFlows.ProjectEvents
   alias GoodFlows.Projects.Project
   alias GoodFlows.Repo
@@ -96,6 +107,8 @@ defmodule GoodFlows.MergeLeases do
     Follow.transaction(fn ->
       change_request |> ChangeRequests.lock_active() |> ChangeRequests.recompute()
     end)
+
+    MergeQueue.run_scheduled()
   end
 
   defp acquire_slot(change_request, api_key, attrs, attempts) do
@@ -119,36 +132,54 @@ defmodule GoodFlows.MergeLeases do
   # After every attempt lost a race with a retarget or a changing slot
   # holder, the answer comes from the change request as read now, in the
   # order of `acquire_locked/3`: `not_open`, `stale_head`, then the live
-  # lease of its current slot (the caller's own is the `:retry`), else
-  # `slot_taken` without a holder.
+  # lease of its current slot (the caller's own is the `:retry`),
+  # `stale_queue_entry` when a `queue_entry` was sent, the holder's
+  # `slot_taken`, else `slot_taken` from the slot's line.
   defp moved_result(change_request, api_key, attrs) do
     fresh = Repo.get!(ChangeRequest, change_request.id)
+    now = DateTime.utc_now()
     lease = active_lease(fresh.project_id, fresh.target_branch)
-    lease = if lease && not expired?(lease, DateTime.utc_now()), do: lease
+    lease = if lease && not expired?(lease, now), do: lease
 
     cond do
       fresh.state != "open" -> {:error, {:coded_conflict, "not_open", %{}}}
       fresh.head != attrs.head -> {:error, {:coded_conflict, "stale_head", %{head: fresh.head}}}
-      lease == nil -> {:error, {:coded_conflict, "slot_taken", %{}}}
-      retry?(lease, fresh, api_key, attrs) -> {:ok, :retry, lease}
-      true -> {:error, slot_taken(lease)}
+      true -> moved_slot_result(lease, fresh, api_key, attrs, now)
+    end
+  end
+
+  defp moved_slot_result(lease, change_request, api_key, attrs, now) do
+    cond do
+      lease != nil and retry?(lease, change_request, api_key, attrs) ->
+        {:ok, :retry, lease}
+
+      Map.has_key?(attrs, :queue_entry) ->
+        {:error, MergeQueue.stale_queue_entry()}
+
+      lease == nil ->
+        {:error, {:coded_conflict, "slot_taken", MergeQueue.line_conflict(change_request, now)}}
+
+      true ->
+        {:error, slot_taken(lease)}
     end
   end
 
   defp acquire_locked(change_request, api_key, attrs) do
     branch = change_request.target_branch
     lock_slot(change_request.project_id, branch)
-    now = DateTime.utc_now()
 
-    stale_holder = stale_holder(change_request.project_id, branch, now)
+    stale_holder = stale_holder(change_request.project_id, branch, DateTime.utc_now())
     locked = lock_change_requests(Enum.uniq([change_request.id | stale_holder]))
     change_request = Map.fetch!(locked, change_request.id)
+    # Read after the row locks, so a turn that ended while this waited for
+    # them is over.
+    now = DateTime.utc_now()
 
     if change_request.target_branch != branch, do: Repo.rollback(:target_moved)
     check_acquirable(change_request, attrs)
 
     case lock_active_lease(change_request.project_id, branch) do
-      nil -> create(change_request, api_key, attrs, now, [])
+      nil -> claim_slot(change_request, api_key, attrs, now, [])
       %Lease{} = lease -> take_slot(lease, locked, change_request, api_key, attrs, now)
     end
   end
@@ -166,7 +197,7 @@ defmodule GoodFlows.MergeLeases do
     cond do
       expired?(lease, now) and Map.has_key?(locked, lease.change_request_id) ->
         expire!(lease)
-        create(change_request, api_key, attrs, now, [lease])
+        claim_slot(change_request, api_key, attrs, now, [lease])
 
       expired?(lease, now) ->
         Repo.rollback(:target_moved)
@@ -174,9 +205,20 @@ defmodule GoodFlows.MergeLeases do
       retry?(lease, change_request, api_key, attrs) ->
         {:retry, lease}
 
+      Map.has_key?(attrs, :queue_entry) ->
+        Repo.rollback(MergeQueue.stale_queue_entry())
+
       true ->
         Repo.rollback(slot_taken(lease))
     end
+  end
+
+  # A free slot goes to the change request whose turn it is while a line
+  # exists (`GoodFlows.MergeQueue.turn/3` refuses everyone else), and to
+  # any acquire when there is no line.
+  defp claim_slot(change_request, api_key, attrs, now, expired) do
+    turn = MergeQueue.turn(change_request, Map.get(attrs, :queue_entry), now)
+    create(change_request, api_key, attrs, now, expired, turn)
   end
 
   defp check_acquirable(%ChangeRequest{state: state}, _attrs) when state != "open",
@@ -199,7 +241,7 @@ defmodule GoodFlows.MergeLeases do
      }}
   end
 
-  defp create(change_request, api_key, attrs, now, expired) do
+  defp create(change_request, api_key, attrs, now, expired, turn) do
     Enum.each(expired, fn lease ->
       record(lease, "lease_expired", nil)
       recompute_holder(lease)
@@ -211,6 +253,7 @@ defmodule GoodFlows.MergeLeases do
       do: Repo.rollback({:coded_conflict, "not_mergeable", %{state: state}})
 
     ttl = ttl_seconds(change_request.project_id)
+    if turn != :free, do: MergeQueue.claim!(turn)
 
     lease =
       %Lease{
@@ -241,7 +284,7 @@ defmodule GoodFlows.MergeLeases do
   # last recompute must not authorize the lease.
   defp acquirable_state(change_request) do
     drop_resolution(change_request)
-    ChangeRequests.recompute(change_request)
+    ChangeRequests.recompute(change_request, nil, queue: false)
 
     current = change_request.head
 
@@ -249,6 +292,22 @@ defmodule GoodFlows.MergeLeases do
       %Verdict{head: ^current, state: state} -> state
       _other -> "pending"
     end
+  end
+
+  @doc """
+  Inside the caller's transaction, after it locked `change_request`'s row:
+  the verdict state an acquire would check now (recomputed without the
+  resolution and without a lease), with every change the check made
+  rolled back to a savepoint, so the stored verdict and the resolution
+  stay as they were.
+  """
+  @spec eligible_state(ChangeRequest.t()) :: String.t()
+  def eligible_state(%ChangeRequest{} = change_request) do
+    Repo.query!("SAVEPOINT merge_queue_eligibility", [], log: false)
+    state = acquirable_state(change_request)
+    Repo.query!("ROLLBACK TO SAVEPOINT merge_queue_eligibility", [], log: false)
+    Repo.query!("RELEASE SAVEPOINT merge_queue_eligibility", [], log: false)
+    state
   end
 
   defp recompute_holder(%Lease{change_request_id: id}),
@@ -279,9 +338,15 @@ defmodule GoodFlows.MergeLeases do
          {:ok, {:extended, lease}} <- Repo.transaction(fn -> heartbeat_locked(lease, api_key) end) do
       {:ok, lease}
     else
-      nil -> {:error, not_active()}
-      {:ok, {:released, _lease}} -> {:error, {:coded_conflict, "needs_review", %{}}}
-      error -> error
+      nil ->
+        {:error, not_active()}
+
+      {:ok, {:released, _lease}} ->
+        MergeQueue.run_scheduled()
+        {:error, {:coded_conflict, "needs_review", %{}}}
+
+      error ->
+        error
     end
   end
 
@@ -300,6 +365,7 @@ defmodule GoodFlows.MergeLeases do
   defp release_for_review(lease, change_request, api_key) do
     case end_lease(lease.id, :released, "needs_review", DateTime.utc_now()) do
       {1, [lease]} ->
+        MergeQueue.schedule(lease.project_id, lease.target_branch)
         record(lease, "lease_released", Review.cli_actor(api_key))
         ChangeRequests.recompute(change_request)
         {:released, lease}
@@ -349,7 +415,7 @@ defmodule GoodFlows.MergeLeases do
     with {:ok, id} <- cast_id(lease_id),
          %Lease{} = lease <- Repo.get_by(Lease, id: id, project_id: project_id),
          {:ok, _} <- Repo.transaction(fn -> release_locked(lease, api_key) end) do
-      :ok
+      MergeQueue.run_scheduled()
     else
       nil -> {:error, not_active()}
       error -> error
@@ -361,6 +427,7 @@ defmodule GoodFlows.MergeLeases do
 
     case end_lease(lease.id, :released, "released", DateTime.utc_now()) do
       {1, [lease]} ->
+        MergeQueue.schedule(lease.project_id, lease.target_branch)
         record(lease, "lease_released", Review.cli_actor(api_key))
         ChangeRequests.recompute(Map.fetch!(locked, lease.change_request_id))
 
@@ -392,8 +459,12 @@ defmodule GoodFlows.MergeLeases do
           else: {:released, end_lease(lease.id, :released, reason, now)}
 
       case result do
-        {1, [ended]} -> [{kind, ended}]
-        {0, _} -> []
+        {1, [ended]} ->
+          MergeQueue.schedule(ended.project_id, ended.target_branch)
+          [{kind, ended}]
+
+        {0, _} ->
+          []
       end
     end)
   end
@@ -558,6 +629,18 @@ defmodule GoodFlows.MergeLeases do
   end
 
   @doc """
+  The active lease of the slot of `project_id` and `branch` that has not
+  passed `expires_at` at `now`, or nil.
+  """
+  @spec slot_holder(Ecto.UUID.t(), String.t(), DateTime.t()) :: Lease.t() | nil
+  def slot_holder(project_id, branch, now) do
+    case active_lease(project_id, branch) do
+      %Lease{} = lease -> if expired?(lease, now), do: nil, else: lease
+      nil -> nil
+    end
+  end
+
+  @doc """
   Marks every active lease past its `expires_at` at `now` as `expired`,
   one transaction per lease: it locks the change request row, runs
   `UPDATE … WHERE state = 'active'`, and only when that changed the row
@@ -572,7 +655,11 @@ defmodule GoodFlows.MergeLeases do
         order_by: l.expires_at,
         select: {l.id, l.change_request_id}
     )
-    |> Enum.count(fn {id, change_request_id} -> expire_one(id, change_request_id, now) end)
+    |> Enum.count(fn {id, change_request_id} ->
+      expired? = expire_one(id, change_request_id, now)
+      MergeQueue.run_scheduled()
+      expired?
+    end)
   end
 
   defp expire_one(id, change_request_id, now) do
@@ -588,6 +675,7 @@ defmodule GoodFlows.MergeLeases do
 
         case Repo.update_all(query, []) do
           {1, [lease]} ->
+            MergeQueue.schedule(lease.project_id, lease.target_branch)
             record(lease, "lease_expired", nil)
             ChangeRequests.recompute(Map.fetch!(locked, change_request_id))
             true
@@ -639,9 +727,14 @@ defmodule GoodFlows.MergeLeases do
     )
   end
 
-  # In `number` order, the order of every multi-row change request lock:
-  # a parent's number is lower than its child's, so it is parent-first.
-  defp lock_change_requests(ids) do
+  @doc """
+  Inside the caller's transaction: locks the change request rows of `ids`
+  (`FOR UPDATE`) in `number` order, the order of every multi-row change
+  request lock (a parent's number is lower than its child's, so it is
+  parent-first), then their stored changes' rows. Returns them by ID.
+  """
+  @spec lock_change_requests([Ecto.UUID.t()]) :: %{Ecto.UUID.t() => ChangeRequest.t()}
+  def lock_change_requests(ids) do
     locked =
       Repo.all(
         from c in ChangeRequest, where: c.id in ^ids, order_by: c.number, lock: "FOR UPDATE"
@@ -655,7 +748,13 @@ defmodule GoodFlows.MergeLeases do
     Map.new(locked, &{&1.id, &1})
   end
 
-  defp lock_slot(project_id, branch) do
+  @doc """
+  Inside the caller's transaction, before it locks any change request
+  row: takes the advisory lock of the merge slot of `project_id` and
+  `branch`, which acquires, queue joins and queue advances share.
+  """
+  @spec lock_slot(Ecto.UUID.t(), String.t()) :: :ok
+  def lock_slot(project_id, branch) do
     Repo.query!(
       "SELECT pg_advisory_xact_lock(hashtextextended('merge_slot:' || $1 || ':' || $2, 0))",
       [project_id, branch],
