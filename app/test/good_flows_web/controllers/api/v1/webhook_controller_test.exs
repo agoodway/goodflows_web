@@ -1,7 +1,9 @@
 defmodule GoodFlowsWeb.Api.V1.WebhookControllerTest do
   use GoodFlowsWeb.ConnCase, async: true
 
+  import Ecto.Query
   import GoodFlows.ChangeRequestFixtures
+  import GoodFlows.MergeFixtures
   import GoodFlows.SpryFixtures
   import OpenApiSpex.TestAssertions
 
@@ -499,12 +501,140 @@ defmodule GoodFlowsWeb.Api.V1.WebhookControllerTest do
       assert Map.keys(errors) == ["detail"]
       assert count() == 100
 
-      Repo.update_all(Webhook, set: [state: "disabled", disabled_at: DateTime.utc_now()])
-      assert ctx.sk_conn |> register(ctx, %{"url" => hook_url(102)}) |> json_response(422)
       assert ctx.sk_conn |> register(ctx, %{"url" => hook_url(7)}) |> json_response(200)
       assert count() == 100
     end
+
+    test "a full project of open change request webhooks still refuses", ctx do
+      fill(ctx, 50, 1)
+      fill(ctx, 50, nil)
+      before = ids()
+
+      errors =
+        ctx.sk_conn
+        |> register(ctx, %{"url" => hook_url(), "change_request" => 2})
+        |> json_response(422)
+        |> Map.get("errors")
+
+      assert Map.keys(errors) == ["detail"]
+      assert ids() == before
+    end
+
+    test "a disabled webhook is pruned before a finished one", ctx do
+      [a, b | _rest] = fill(ctx, 100, 1)
+      _ = ctx.sk_conn |> merged(ctx.project.slug, 1, sha(9)) |> json_response(200)
+      now = DateTime.utc_now()
+      assert GoodFlows.Webhooks.disable(b.id, "the receiver answered 410", now)
+      assert GoodFlows.Webhooks.disable(a.id, "the receiver answered 410", DateTime.add(now, 60))
+      before = ids()
+
+      assert ctx.sk_conn
+             |> register(ctx, %{"url" => hook_url(), "change_request" => 2})
+             |> json_response(201)
+
+      after_ids = ids()
+      assert count() == 100
+      assert MapSet.difference(before, after_ids) == MapSet.new([b.id])
+      assert MapSet.member?(after_ids, a.id)
+    end
+
+    test "the earliest finished change request's webhook is pruned with its deliveries", ctx do
+      create_cr(ctx.sk_conn, ctx.project.slug)
+      [for_2] = fill(ctx, 1, 2)
+      [for_1] = fill(ctx, 1, 1)
+      project_wide = fill(ctx, 98, nil)
+      slug = ctx.project.slug
+      _ = ctx.sk_conn |> post(cr_path(slug, 1, "/close")) |> json_response(200)
+      _ = ctx.sk_conn |> merged(slug, 2, sha(9)) |> json_response(200)
+      assert Repo.aggregate(from(w in Webhook, where: w.state == "disabled"), :count) == 0
+
+      assert ctx.sk_conn
+             |> register(ctx, %{"url" => hook_url(), "change_request" => 3})
+             |> json_response(201)
+
+      assert count() == 100
+      refute MapSet.member?(ids(), for_1.id)
+      assert MapSet.subset?(MapSet.new([for_2.id | Enum.map(project_wide, & &1.id)]), ids())
+
+      event_id =
+        Repo.one!(
+          from e in GoodFlows.ProjectEvents.Event,
+            where: e.project_id == ^ctx.project.id,
+            select: max(e.id)
+        )
+
+      now = DateTime.utc_now()
+
+      Repo.insert!(%GoodFlows.Webhooks.Delivery{
+        webhook_id: for_2.id,
+        event_id: event_id,
+        attempts: 1,
+        next_attempt_at: now,
+        expires_at: DateTime.add(now, 1, :day),
+        inserted_at: now
+      })
+
+      assert ctx.sk_conn |> register(ctx, %{"url" => hook_url()}) |> json_response(201)
+      assert count() == 100
+      refute MapSet.member?(ids(), for_2.id)
+      assert Repo.aggregate(GoodFlows.Webhooks.Delivery, :count) == 0
+    end
+
+    test "reopened change requests and re-registrations prune nothing", ctx do
+      [for_1] = fill(ctx, 1, 1)
+      [kept | _rest] = fill(ctx, 99, nil)
+      slug = ctx.project.slug
+      _ = ctx.sk_conn |> post(cr_path(slug, 1, "/close")) |> json_response(200)
+      _ = ctx.sk_conn |> post(cr_path(slug, 1, "/reopen")) |> json_response(200)
+      before = ids()
+
+      assert %{"errors" => %{"detail" => _}} =
+               ctx.sk_conn |> register(ctx, %{"url" => hook_url()}) |> json_response(422)
+
+      assert ids() == before
+
+      _ = ctx.sk_conn |> post(cr_path(slug, 1, "/close")) |> json_response(200)
+
+      assert ctx.sk_conn
+             |> register(ctx, %{"url" => kept.url, "types" => ["cr_state_changed"]})
+             |> json_response(200)
+
+      assert ids() == before
+      assert MapSet.member?(ids(), for_1.id)
+    end
+
+    test "ties go to the webhook registered first, then the lowest id", ctx do
+      hooks = fill(ctx, 100, nil)
+      now = DateTime.utc_now()
+      Repo.update_all(Webhook, set: [state: "disabled", disabled_at: now, inserted_at: now])
+      [lowest | _rest] = hooks |> Enum.map(& &1.id) |> Enum.sort()
+      first = Enum.random(hooks -- [Enum.find(hooks, &(&1.id == lowest))])
+
+      Repo.update_all(from(w in Webhook, where: w.id == ^first.id),
+        set: [inserted_at: DateTime.add(now, -60)]
+      )
+
+      assert ctx.sk_conn |> register(ctx, %{"url" => hook_url()}) |> json_response(201)
+      refute MapSet.member?(ids(), first.id)
+      assert ctx.sk_conn |> register(ctx, %{"url" => hook_url()}) |> json_response(201)
+      refute MapSet.member?(ids(), lowest)
+      assert count() == 100
+    end
   end
+
+  defp fill(ctx, n, change_request) do
+    for _n <- 1..n do
+      {:ok, :created, webhook} =
+        GoodFlows.Webhooks.register(ctx.project, ctx.sk_key, %{
+          "url" => hook_url(),
+          "change_request" => change_request
+        })
+
+      webhook
+    end
+  end
+
+  defp ids, do: Webhook |> select([w], w.id) |> Repo.all() |> MapSet.new()
 
   describe "list and delete" do
     test "any read key lists newest first and filters by change request", ctx do

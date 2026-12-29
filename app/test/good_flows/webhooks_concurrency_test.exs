@@ -6,6 +6,8 @@ defmodule GoodFlows.WebhooksConcurrencyTest do
 
   import Ecto.Query
   import GoodFlows.AccountsFixtures
+  import GoodFlows.ChangeRequestFixtures
+  import GoodFlows.MergeFixtures
   import GoodFlows.SpryFixtures
 
   alias Ecto.Adapters.SQL.Sandbox
@@ -69,6 +71,39 @@ defmodule GoodFlows.WebhooksConcurrencyTest do
     assert Enum.count(results, &match?({:ok, :created, _}, &1)) == 3
     assert Enum.count(results, &match?({:error, {:unprocessable, _}}, &1)) == 7
     assert count(ctx) == 100
+  end
+
+  test "concurrent registrations at the limit prune one each and stay at 100", ctx do
+    merged =
+      unboxed(fn ->
+        {_key, token} =
+          api_key_fixture(Accounts.get_account_user(ctx.user, ctx.account), %{type: :private})
+
+        conn = GoodFlowsWeb.ConnCase.api_conn(token)
+        create_cr(conn, ctx.project.slug)
+
+        merged =
+          for n <- 1..2 do
+            {:ok, :created, webhook} =
+              Webhooks.register(ctx.project, ctx.key, %{"url" => url(n), "change_request" => 1})
+
+            webhook.id
+          end
+
+        for n <- 3..100,
+            do: {:ok, :created, _} = Webhooks.register(ctx.project, ctx.key, %{"url" => url(n)})
+
+        _ = conn |> merged(ctx.project.slug, 1, sha(9)) |> Phoenix.ConnTest.json_response(200)
+        merged
+      end)
+
+    results =
+      race(fn i -> Webhooks.register(ctx.project, ctx.key, %{"url" => url(1000 + i)}) end, 5)
+
+    assert Enum.count(results, &match?({:ok, :created, _}, &1)) == 2
+    assert Enum.count(results, &match?({:error, {:unprocessable, _}}, &1)) == 3
+    assert count(ctx) == 100
+    assert unboxed(fn -> Repo.all(from w in Webhook, where: w.id in ^merged) end) == []
   end
 
   test "concurrent identical registrations leave one webhook", ctx do

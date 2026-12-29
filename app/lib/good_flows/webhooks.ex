@@ -15,6 +15,12 @@ defmodule GoodFlows.Webhooks do
   delivered, or it is recorded after the registration committed and sees
   the webhook.
 
+  At the limit, a registration that creates a webhook first deletes one
+  prunable webhook (`make_room/1`): the earliest disabled one, else the
+  one of a merged or closed change request that finished earliest, on
+  the cleanup's clock. It logs the project and the deleted id after
+  commit, never the URL or token; with nothing prunable it is refused.
+
   ## Delivery
 
   `GoodFlows.ProjectEvents.record/5` calls `record_outbox/2` in the
@@ -76,6 +82,37 @@ defmodule GoodFlows.Webhooks do
   @max_error_bytes 500
   @max_auth_token_bytes 4096
 
+  # When webhook `w` of finished change request `c` finished: the later of
+  # its first registration and the change request's merge, or its latest
+  # close (its last update when no close event is left).
+  @finish_sql """
+  GREATEST(
+    w.inserted_at,
+    CASE WHEN c.state = 'merged' THEN c.merged_at
+         ELSE COALESCE(
+           (SELECT max(e.inserted_at) FROM change_request_events e
+            WHERE e.change_request_id = c.id AND e.to_state = 'closed'),
+           c.updated_at)
+    END
+  )
+  """
+
+  # The webhook a registration at the limit deletes: disabled ones first,
+  # earliest disabled first, then those of a merged or closed change
+  # request, earliest finish first; ties go to the first registered, then
+  # the lowest id. Locks no row.
+  @prunable_sql """
+  SELECT w.id FROM project_webhooks w
+  LEFT JOIN change_requests c
+    ON w.state = 'active' AND c.project_id = w.project_id
+    AND c.number = w.change_request_number AND c.state IN ('merged', 'closed')
+  WHERE w.project_id = $1 AND (w.state = 'disabled' OR c.id IS NOT NULL)
+  ORDER BY w.state = 'disabled' DESC,
+    CASE WHEN w.state = 'disabled' THEN w.disabled_at ELSE #{@finish_sql} END,
+    w.inserted_at, w.id
+  LIMIT 1
+  """
+
   @doc "The most webhooks a project may hold."
   @spec max_webhooks() :: pos_integer()
   def max_webhooks, do: @max_webhooks
@@ -102,8 +139,22 @@ defmodule GoodFlows.Webhooks do
         upsert(project, api_key, attrs, DateTime.utc_now())
       end)
       |> case do
-        {:ok, {kind, webhook}} -> {:ok, kind, webhook}
-        {:error, reason} -> {:error, reason}
+        {:ok, {:created, webhook, nil}} ->
+          {:ok, :created, webhook}
+
+        {:ok, {:created, webhook, pruned}} ->
+          Logger.info(
+            "Deleted webhook #{pruned} of project #{project.slug} (#{project.id}) to make room " <>
+              "for webhook #{webhook.id} at the #{@max_webhooks}-webhook limit"
+          )
+
+          {:ok, :created, webhook}
+
+        {:ok, {kind, webhook}} ->
+          {:ok, kind, webhook}
+
+        {:error, reason} ->
+          {:error, reason}
       end
     end
   end
@@ -220,7 +271,7 @@ defmodule GoodFlows.Webhooks do
          )}
 
       nil ->
-        if count(project.id) >= @max_webhooks, do: Repo.rollback(limit_error())
+        pruned = make_room(project.id)
 
         # Not logged: Ecto logs the URL, token and secret before encrypting them.
         webhook =
@@ -242,14 +293,38 @@ defmodule GoodFlows.Webhooks do
             log: false
           )
 
-        {:created, webhook}
+        {:created, webhook, pruned}
+    end
+  end
+
+  # At the limit, deletes the oldest prunable webhook (disabled, or of a
+  # merged or closed change request) and returns its id, or rolls back
+  # when none is. Returns nil below the limit, and when the pick was
+  # deleted by a DELETE or the cleanup first: the project then has room.
+  # The pick reads change_requests without locking them: merge, close and
+  # reopen lock that row before the feed lock this runs under.
+  defp make_room(project_id) do
+    if count(project_id) >= @max_webhooks do
+      %{rows: rows} = Repo.query!(@prunable_sql, [Ecto.UUID.dump!(project_id)], log: false)
+
+      case rows do
+        [] -> Repo.rollback(limit_error())
+        [[id]] -> prune(Ecto.UUID.load!(id))
+      end
+    end
+  end
+
+  defp prune(id) do
+    case Repo.delete_all(from w in Webhook, where: w.id == ^id) do
+      {1, _rows} -> id
+      {0, _rows} -> nil
     end
   end
 
   defp limit_error do
     {:unprocessable,
-     "The project already holds #{@max_webhooks} webhooks; delete one it no longer needs, " <>
-       "then register again"}
+     "The project already holds #{@max_webhooks} webhooks and none is disabled or of a merged " <>
+       "or closed change request; delete one it no longer needs, then register again"}
   end
 
   defp existing(project_id, sha, nil),
@@ -910,15 +985,7 @@ defmodule GoodFlows.Webhooks do
         DELETE FROM project_webhooks w USING change_requests c
         WHERE c.project_id = w.project_id AND c.number = w.change_request_number
           AND c.state IN ('merged', 'closed')
-          AND GREATEST(
-                w.inserted_at,
-                CASE WHEN c.state = 'merged' THEN c.merged_at
-                     ELSE COALESCE(
-                       (SELECT max(e.inserted_at) FROM change_request_events e
-                        WHERE e.change_request_id = c.id AND e.to_state = 'closed'),
-                       c.updated_at)
-                END
-              ) < $1
+          AND #{@finish_sql} < $1
         """,
         [cutoff],
         log: false
