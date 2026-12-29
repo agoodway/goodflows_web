@@ -12,7 +12,7 @@ Deploying changes production. Deploy or roll back only when the user asked for t
 ## Facts about this deployment
 
 - `app/fly.toml` and `app/fly.just` are gitignored. They live on the maintainers' machines, so an orb usually has neither. Never commit them.
-- The image is built from `app/Dockerfile`. It takes a `GIT_SHA` build arg and stores it as the `GIT_SHA` environment variable in the running machine. Releases deployed before that arg existed have no `GIT_SHA`.
+- The image is built from `app/Dockerfile`. It takes `GIT_SHA` and `BUILT_AT` build args and stores each as the environment variable of the same name in the running machine. `GET /api/v1/version` reports them as `commit` and `built_at`, without an API key. Releases deployed before an arg existed do not have it, and releases older than the route answer it with 404.
 - `deploy.release_command` is `/app/bin/migrate`, which runs `GoodFlows.Release.migrate` in a temporary machine before the new release starts. If it fails, the deploy stops and the old release keeps serving.
 - Migrations are not rolled back by a rollback. A rollback to an image older than the newest migration must still work with the migrated schema.
 - The change editor uploads artifacts from the browser straight to the object store bucket (`CACHE_S3_BUCKET`) through presigned PUTs. The bucket needs a CORS rule for the dashboard's origin, or every dashboard upload fails in the browser and the editor reports that the store could not be reached or refused the origin. On R2 or S3 the rule is:
@@ -31,11 +31,12 @@ Deploying changes production. Deploy or roll back only when the user asked for t
 
 ```bash
 fly releases -a goodflows --image | head -5
-fly ssh console -a goodflows -C 'printenv GIT_SHA'
+curl -sS https://app.goodflows.dev/api/v1/version    # data.commit, data.built_at and data.version
 ```
 
 - Images deployed by this skill are labelled `main-<short sha>`, which `fly releases --image` shows.
-- If `GIT_SHA` is empty and the label is a `deployment-…` ID, the release predates the build arg. Estimate the commit from the release build time instead: `fly ssh console -a goodflows -C 'ls -l --time-style=full-iso /app/releases'` and find the last `origin/main` commit before that time. Also compare the newest migration in `/app/lib/good_flows-*/priv/repo/migrations` with `app/priv/repo/migrations`. Report this as an estimate.
+- If the route answers 404 or `commit` is `null`, read the variable instead: `fly ssh console -a goodflows -C 'printenv GIT_SHA'`.
+- If `GIT_SHA` is empty too and the label is a `deployment-…` ID, the release predates the build arg. Estimate the commit from the release build time instead: `fly ssh console -a goodflows -C 'ls -l --time-style=full-iso /app/releases'` and find the last `origin/main` commit before that time. Also compare the newest migration in `/app/lib/good_flows-*/priv/repo/migrations` with `app/priv/repo/migrations`. Report this as an estimate.
 
 To see whether a deploy would ship anything, compare the live commit with `origin/main`, looking only at what goes into the image:
 
@@ -57,6 +58,7 @@ No output means `main` has no app changes since the live release.
    cd app
    fly deploy -a goodflows --remote-only \
      --build-arg GIT_SHA=$(git rev-parse HEAD) \
+     --build-arg BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ) \
      --image-label main-$(git rev-parse --short HEAD)
    ```
 
@@ -66,7 +68,8 @@ No output means `main` has no app changes since the live release.
 
    ```bash
    fly releases -a goodflows --image | head -3          # new version, status complete, label main-<sha>
-   fly ssh console -a goodflows -C 'printenv GIT_SHA'  # equals the deployed commit
+   test "$(curl -sS https://app.goodflows.dev/api/v1/version | jq -r .data.commit)" = "$(git rev-parse HEAD)" &&
+     echo "live commit matches"                        # the live route reports the deployed commit
    curl -s -o /dev/null -w '%{http_code}\n' https://app.goodflows.dev/users/log-in  # 200
    fly logs -a goodflows --no-tail | tail -50          # no crash loop or migration errors
    ```
@@ -82,7 +85,7 @@ cd app
 fly deploy -a goodflows --image registry.fly.io/goodflows:<tag>
 ```
 
-The release command runs migrations again, which is a no-op for an older image. Verify the same way as a deploy. Warn the user if the newer release added migrations, since the schema stays migrated.
+The release command runs migrations again, which is a no-op for an older image. Verify the same way as a deploy, but compare the live `commit` with the commit in the image's label, not with `HEAD`. An image older than the version route answers it with 404. Warn the user if the newer release added migrations, since the schema stays migrated.
 
 ## Failures
 

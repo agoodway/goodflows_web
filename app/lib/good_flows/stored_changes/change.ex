@@ -9,7 +9,8 @@ defmodule GoodFlows.StoredChanges.Change do
   `valid` (nil when not validated), and `approval_snapshot_id` the specs
   snapshot the standing approval's approving move validated against.
 
-  The work fields: the `assignee` (a membership of the account, nil when
+  The work fields: the `description` (plain text saying what the change is
+  for, nil when none), the `assignee` (a membership of the account, nil when
   unassigned), the `priority` (see `priorities/0`), the `tags` linked
   through `stored_change_tags`, the `rank` that places the change in the
   project's one board order (never shown to a client), and `updated_at`,
@@ -47,6 +48,7 @@ defmodule GoodFlows.StoredChanges.Change do
     field :change_id, :string
     field :state, :string
     field :title, :string
+    field :description, :string
     field :approved_version, :integer
     field :latest_version, :integer
     field :size, :string

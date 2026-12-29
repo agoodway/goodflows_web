@@ -82,6 +82,58 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeWorkFieldsTest do
 
   defp stored(ctx, id), do: Repo.get_by!(Change, project_id: ctx.project.id, change_id: id)
 
+  describe "description" do
+    test "is optional at creation, edited and cleared without a version", ctx do
+      assert create(ctx, "bare")["data"]["description"] == nil
+
+      created =
+        ctx.sk_conn
+        |> post_json(cpath(ctx), %{
+          "id" => "noted",
+          "title" => "Noted",
+          "description" => "  First line.\r\n\r\n\tSecond line. \n"
+        })
+        |> json_response(201)
+
+      assert_schema(created, "StoredChangeResponse", ApiSpec.spec())
+      assert created["data"]["description"] == "First line.\n\n\tSecond line."
+
+      push_v(ctx, "noted", 0)
+      edited = ctx |> edit("noted", %{"description" => "Later."}) |> json_response(200)
+      assert %{"description" => "Later.", "title" => "Noted", "version" => 1} = edited["data"]
+      assert read(ctx, "noted")["data"]["description"] == "Later."
+
+      ctx |> edit("noted", %{"title" => "Renamed"}) |> json_response(200)
+      assert read(ctx, "noted")["data"]["description"] == "Later."
+
+      for blank <- [nil, " \n "] do
+        ctx |> edit("noted", %{"description" => "Again."}) |> json_response(200)
+        cleared = ctx |> edit("noted", %{"description" => blank}) |> json_response(200)
+        assert cleared["data"]["description"] == nil
+      end
+    end
+
+    test "is at most 4,000 characters after trimming", ctx do
+      longest = String.duplicate("é", 4_000)
+      create(ctx, "long")
+
+      edited = ctx |> edit("long", %{"description" => " #{longest}\n"}) |> json_response(200)
+      assert edited["data"]["description"] == longest
+
+      for bad <- [longest <> "é", 5] do
+        assert %{"errors" => %{"description" => [_message]}} =
+                 ctx |> edit("long", %{"description" => bad}) |> json_response(422)
+
+        assert %{"errors" => %{"description" => [_message]}} =
+                 ctx.sk_conn
+                 |> post_json(cpath(ctx), %{"id" => "bad", "title" => "t", "description" => bad})
+                 |> json_response(422)
+      end
+
+      assert read(ctx, "long")["data"]["description"] == longest
+    end
+  end
+
   describe "PATCH" do
     test "scenario 1: field edits create no version and keep state and approval", ctx do
       created = create(ctx, "edit-me", "First")
@@ -755,7 +807,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeWorkFieldsTest do
            ]["enum"] == ~w(unknown_assignee unknown_tag unknown_neighbor)
 
     assert Enum.sort(Map.keys(schemas["StoredChangeUpdateRequest"]["properties"])) ==
-             ~w(assignee priority rank tags title)
+             ~w(assignee description priority rank tags title)
 
     assert schemas["StoredChangePriority"]["enum"] == ~w(none low medium high urgent)
 

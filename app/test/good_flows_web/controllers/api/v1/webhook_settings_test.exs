@@ -83,4 +83,39 @@ defmodule GoodFlowsWeb.Api.V1.WebhookSettingsTest do
     assert %Webhook{url: ^url} = webhook = Repo.one!(Webhook)
     refute inspect(webhook) =~ secret
   end
+
+  test "a webhook pruned at the limit is logged by project and id, never URL or token", ctx do
+    secret = "s3cr3t-#{System.unique_integer([:positive])}"
+    token = "tok-#{secret}"
+
+    [pruned | _rest] =
+      for n <- 1..100 do
+        {:ok, :created, webhook} =
+          GoodFlows.Webhooks.register(ctx.project, ctx.sk_key, %{
+            "url" => "https://hooks.example.com/#{secret}/#{n}",
+            "auth_token" => token
+          })
+
+        webhook
+      end
+
+    assert GoodFlows.Webhooks.disable(pruned.id, "the receiver answered 410", DateTime.utc_now())
+
+    log =
+      capture_log([level: :debug], fn ->
+        Logger.configure(level: :debug)
+
+        try do
+          ctx.sk_conn
+          |> post_json(path(ctx), %{"url" => "https://hooks.example.com/new"})
+          |> json_response(201)
+        after
+          Logger.configure(level: :warning)
+        end
+      end)
+
+    refute Repo.get(Webhook, pruned.id)
+    assert log |> String.split("\n") |> Enum.any?(&(&1 =~ pruned.id and &1 =~ ctx.project.slug))
+    refute log =~ secret
+  end
 end

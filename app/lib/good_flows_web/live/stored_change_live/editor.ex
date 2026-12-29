@@ -24,7 +24,9 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
   object store through the presigned uploads of the pending push, then the
   push is committed. A refused or failed save keeps the draft and says why;
   a `version_conflict` shows what the latest version changed since the
-  draft's base, with Keep my draft and Discard my draft.
+  draft's base, with Keep my draft and Discard my draft. Save, the draft's
+  validity and a failed save's reason stay at the foot of the window while
+  the editor is in view.
 
   While the editor is open, each project event about the change shows as a
   banner. A change deleted (or deleted and created again) while the draft
@@ -35,7 +37,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
   import Phoenix.LiveView,
     only: [start_async: 3, push_event: 3, put_flash: 3]
 
-  import GoodFlowsWeb.StoredChangeComponents, only: [validity_badge: 1]
+  import GoodFlowsWeb.StoredChangeComponents, only: [count_noun: 2, validity_badge: 1]
 
   alias GoodFlows.Caches.ObjectStore
   alias GoodFlows.ProjectEvents
@@ -187,8 +189,13 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
   end
 
   defp open(socket, :write) do
-    id = socket.assigns.change_id
-    files = %{"change.md" => change_template(id), "qa-scenarios.md" => scenarios_template(id)}
+    %{change_id: id, change: change} = socket.assigns
+
+    files = %{
+      "change.md" => change_template(id, change.description),
+      "qa-scenarios.md" => scenarios_template(id)
+    }
+
     open_draft(socket, 0, files, %{}, %{}, %{})
   end
 
@@ -247,9 +254,14 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
     end)
   end
 
-  @doc "The template `change.md` Write the change starts from."
-  @spec change_template(String.t()) :: String.t()
-  def change_template(id) do
+  @doc """
+  The template `change.md` Write the change starts from, with the change's
+  description, when it has one, under Why.
+  """
+  @spec change_template(String.t(), String.t() | nil) :: String.t()
+  def change_template(id, description) do
+    why = if description, do: "\n#{description}\n", else: ""
+
     """
     ---
     format: goodflows-change/2
@@ -266,7 +278,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
     ---
 
     ## Why
-
+    #{why}
     ## Context
 
     ## Approaches
@@ -447,17 +459,19 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
 
   def handle_event(
         "select_file",
-        %{"path" => path},
+        %{"path" => path} = params,
         %{assigns: %{editor: editor}} = socket,
         _reload
       ) do
-    if Map.has_key?(editor.files, path),
-      do:
-        {:noreply,
-         socket
-         |> put_editor(fresh_urls(socket, %{editor | selected: path}))
-         |> push_selected()},
-      else: {:noreply, socket}
+    if Map.has_key?(editor.files, path) do
+      socket =
+        socket |> put_editor(fresh_urls(socket, %{editor | selected: path})) |> push_selected()
+
+      # A finding's path opens its file ready to type in.
+      {:noreply, if(params["focus"], do: focus(socket, "#draft-text"), else: socket)}
+    else
+      {:noreply, socket}
+    end
   end
 
   def handle_event("draft_change", %{"path" => path, "text" => text}, socket, _reload)
@@ -525,7 +539,13 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
           spec_form: to_form(%{"capability" => ""}, as: :spec)
       }
 
-      {:noreply, socket |> put_editor(editor) |> schedule_validation() |> push_draft()}
+      {:noreply,
+       socket
+       |> put_editor(editor)
+       |> schedule_validation()
+       |> push_draft()
+       |> push_event("gf:popover", %{id: "spec-delta", action: "hide"})
+       |> focus("#draft-text")}
     end
   end
 
@@ -798,8 +818,8 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
     cond do
       is_integer(size) and size > max ->
         {:error,
-         "#{path} is #{format_bytes(size)} bytes; an artifact may hold at most " <>
-           "#{format_bytes(max)} bytes. Pick a smaller file, nothing was sent."}
+         "#{path} is over #{format_size(max)}, the most an artifact may hold. " <>
+           "Pick a smaller file, nothing was sent."}
 
       not (is_integer(size) and size > 0) ->
         {:error, "#{path} is empty; an artifact needs at least one byte. Pick another file."}
@@ -907,7 +927,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
   defp too_large_errors,
     do: %{
       "body" => [
-        "is over #{format_bytes(max_body_bytes())} bytes (413), so the server will refuse the " <>
+        "is over #{format_size(max_body_bytes())} (413), so the server will refuse the " <>
           "save; make the files smaller"
       ]
     }
@@ -1119,7 +1139,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
 
   defp save_message(_socket, {:too_large, _}),
     do:
-      "The draft is over #{format_bytes(max_body_bytes())} bytes, the most a push may send (413), " <>
+      "The draft is over #{format_size(max_body_bytes())}, the most a push may send (413), " <>
         "so nothing was sent. Make the files smaller, then Save again."
 
   defp save_message(_socket, {:invalid_body, errors}) do
@@ -1163,7 +1183,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
 
   defp save_message(_socket, {:artifact_quota_exceeded, cap}),
     do:
-      "The project's artifact storage is full (507: at most #{format_bytes(cap)} bytes), so no " <>
+      "The project's artifact storage is full (507: at most #{format_size(cap)}), so no " <>
         "version was stored. Remove large artifacts from the draft, or delete changes that " <>
         "hold artifacts the project no longer needs, then Save again."
 
@@ -1206,13 +1226,12 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
     file_entries ++ artifact_entries
   end
 
-  defp format_bytes(n) do
-    n
-    |> Integer.to_string()
-    |> String.reverse()
-    |> String.replace(~r/(\d{3})(?=\d)/, "\\1,")
-    |> String.reverse()
-  end
+  defp format_size(n) when n >= 1_048_576, do: "#{in_unit(n, 1_048_576)} MB"
+  defp format_size(n) when n >= 1_024, do: "#{in_unit(n, 1_024)} KB"
+  defp format_size(n), do: "#{n} bytes"
+
+  defp in_unit(n, unit) when rem(n, unit) == 0, do: div(n, unit)
+  defp in_unit(n, unit), do: Float.round(n / unit, 1)
 
   ## Components
 
@@ -1239,7 +1258,10 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
           this.files = new Map()
           this.handleEvent("editor:draft", draft => { this.draft = draft; this.setDirty(draft.dirty) })
           this.handleEvent("editor:dirty", ({dirty}) => this.setDirty(dirty))
-          this.handleEvent("editor:selected", ({selected}) => { if (this.draft) this.draft.selected = selected })
+          this.handleEvent("editor:selected", ({selected}) => {
+            if (this.draft) this.draft.selected = selected
+            for (const id of ["draft-text", "editor-preview"]) document.getElementById(id)?.scrollTo(0, 0)
+          })
           this.handleEvent("editor:closed", () => { this.draft = null; this.setDirty(false) })
           this.handleEvent("editor:upload", payload => this.upload(payload))
           this.handleEvent("editor:focus", ({to}) => requestAnimationFrame(() => {
@@ -1247,7 +1269,10 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
               const el = document.querySelector(selector)
               if (el) {
                 if (el.tabIndex < 0 && !el.hasAttribute("tabindex")) el.setAttribute("tabindex", "-1")
-                el.focus()
+                // The text comes with its file row above and Save below in view.
+                const row = el.id === "draft-text" && document.getElementById("editor-files-row")
+                el.focus({preventScroll: !!row})
+                if (row) row.scrollIntoView()
                 return
               }
             }
@@ -1269,6 +1294,8 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
           this.onClick = e => {
             if (e.target.closest("#artifact-add")) { e.preventDefault(); this.addArtifact() }
           }
+          this.onScroll = e => { if (e.target.id === "draft-text") this.followText(e.target) }
+          this.el.addEventListener("scroll", this.onScroll, true)
           this.el.addEventListener("input", this.onInput)
           this.el.addEventListener("change", this.onChange)
           this.el.addEventListener("click", this.onClick)
@@ -1292,6 +1319,18 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
             }
           }
           window.addEventListener("phx:before-navigate", this.onPop)
+        },
+        // The preview of text being typed grows with it.
+        updated() {
+          if (document.activeElement?.id === "draft-text") this.followText(document.activeElement)
+        },
+        // Scrolls the preview to the same share of its height as the text.
+        followText(text) {
+          const preview = document.getElementById("editor-preview")
+          const range = text.scrollHeight - text.clientHeight
+          if (preview && range > 0) {
+            preview.scrollTop = text.scrollTop / range * (preview.scrollHeight - preview.clientHeight)
+          }
         },
         // A page with unsaved edits tells the server so when it joins
         // again (see app.js), so a change deleted meanwhile keeps the page.
@@ -1403,7 +1442,10 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
       assign(assigns,
         text: text,
         dirty?: dirty?(editor),
-        locked?: assigns.change != nil and assigns.change.state in @locked,
+        locked?: locked?(assigns.change),
+        notices?:
+          editor.banners != [] or editor.deleted or editor.notice != nil or
+            locked?(assigns.change),
         artifacts: sorted_artifacts(editor),
         validation: current_validation(editor),
         images: image_fun(editor),
@@ -1415,24 +1457,19 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
     ~H"""
     <.panel
       id="change-editor"
+      class="change-editor"
       title={if @editor.base_version == 0, do: "Write the change", else: "Edit the files"}
       icon="hero-pencil-square"
       data-dirty={to_string(@dirty?)}
     >
       <:actions>
-        <span class="text-xs text-muted">
+        <span class="font-normal normal-case tracking-normal text-muted">
           {if @editor.base_version == 0,
             do: "New change, nothing stored yet",
             else: "Draft of version #{@editor.base_version}"}
-          {if @dirty?, do: "· unsaved edits", else: ""}
         </span>
       </:actions>
-      <div class="space-y-4">
-        <ul id="editor-banners" class="space-y-2 empty:hidden" aria-live="polite">
-          <li :for={banner <- @editor.banners} id={"editor-banner-#{banner.id}"}>
-            <.notice kind="info">{banner.text}</.notice>
-          </li>
-        </ul>
+      <div class={["change-editor-notices", @notices? && "change-editor-notices-shown"]}>
         <div :if={@editor.deleted} id="editor-deleted">
           <.notice kind="warning">
             {@change_id} was deleted, so save will be refused. Your draft stays here, readable and copyable, until you leave the page.
@@ -1447,200 +1484,251 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
         <div :if={@editor.notice} id="editor-notice">
           <.notice kind="info">{@editor.notice}</.notice>
         </div>
-        <div :if={@editor.save_error} id="save-error" role="alert">
-          <.notice kind="warning">{@editor.save_error}</.notice>
-        </div>
+        <ul id="editor-banners" aria-live="polite">
+          <li :for={banner <- Enum.reverse(@editor.banners)} id={"editor-banner-#{banner.id}"}>
+            <.notice kind="info">{banner.text}</.notice>
+          </li>
+        </ul>
+      </div>
 
-        <.conflict :if={@editor.conflict} editor={@editor} />
+      <.conflict :if={@editor.conflict} editor={@editor} />
 
-        <div class="grid gap-4 lg:grid-cols-[12rem_minmax(0,1fr)_minmax(0,1fr)]">
-          <div class="space-y-3">
-            <h3 class="font-mono text-xs font-semibold uppercase tracking-wide text-muted">Files</h3>
-            <ul id="editor-files" class="space-y-1">
-              <li :for={path <- file_order(@editor.files)} class="flex items-center gap-1">
-                <button
-                  type="button"
-                  class={[
-                    "min-w-0 flex-1 truncate rounded px-2 py-1 text-left font-mono text-xs",
-                    path == @editor.selected && "bg-base-200 font-semibold"
-                  ]}
-                  phx-click="select_file"
-                  phx-value-path={path}
-                  aria-current={path == @editor.selected && "true"}
-                  title={path}
-                >
-                  {path}
-                </button>
-                <button
-                  :if={path not in ~w(change.md verification.md)}
-                  type="button"
-                  class="rounded px-1 text-muted hover:text-base-content"
-                  disabled={@frozen?}
-                  phx-click="remove_file"
-                  phx-value-file={path}
-                  data-remove={path}
-                  aria-label={"Remove #{path}"}
-                  title={"Remove #{path}"}
-                >
-                  <.icon name="hero-x-mark-micro" class="size-4" />
-                </button>
-              </li>
-            </ul>
-            <.form
-              for={@editor.spec_form}
-              id="spec-delta-form"
-              phx-submit="add_spec"
-              class="space-y-2"
+      <div id="editor-files-row" class="change-editor-files">
+        <ul id="editor-files" aria-label="Files in the draft">
+          <li
+            :for={path <- file_order(@editor.files)}
+            class="change-editor-file"
+            data-selected={path == @editor.selected}
+          >
+            <button
+              type="button"
+              class="change-editor-file-name"
+              phx-click="select_file"
+              phx-value-path={path}
+              aria-current={path == @editor.selected && "true"}
+              title={path}
             >
+              {path}
+            </button>
+            <button
+              :if={path not in ~w(change.md verification.md)}
+              type="button"
+              class="change-editor-remove"
+              disabled={@frozen?}
+              phx-click="remove_file"
+              phx-value-file={path}
+              data-remove={path}
+              aria-label={"Remove #{path}"}
+              title={"Remove #{path}"}
+            >
+              <.icon name="hero-x-mark-micro" class="size-4" />
+            </button>
+          </li>
+        </ul>
+        <.popover id="spec-delta" align="start" class="w-[28rem]" restore_focus>
+          <:trigger size="sm" icon="hero-plus-micro" class="ui-button-muted" disabled={@frozen?}>
+            Add spec delta
+          </:trigger>
+          <:description>
+            Adds <code>specs/&lt;capability&gt;/spec.md</code> to the draft.
+          </:description>
+          <.form for={@editor.spec_form} id="spec-delta-form" phx-submit="add_spec">
+            <.field_row>
               <.input
                 field={@editor.spec_form[:capability]}
-                label="Add spec delta"
+                label="Capability"
                 placeholder="auth"
                 autocomplete="off"
+                autofocus
               />
-              <.button id="spec-delta-add" variant="outline" size="sm" disabled={@frozen?}>
-                Add spec delta
-              </.button>
-            </.form>
-          </div>
+              <:actions>
+                <.button id="spec-delta-add" disabled={@frozen?}>
+                  Add spec delta
+                </.button>
+              </:actions>
+            </.field_row>
+          </.form>
+        </.popover>
+      </div>
 
-          <div class="min-w-0 space-y-2">
-            <.form for={%{}} id="draft-form" phx-change="draft_change">
-              <input type="hidden" name="path" value={@editor.selected} />
-              <label for="draft-text" class="mb-1 block font-mono text-xs text-muted">
-                {@editor.selected}{if @editor.selected == "verification.md",
-                  do: " (read-only: only a build writes it)",
-                  else: ""}
-              </label>
-              <textarea
-                id="draft-text"
-                name="text"
-                data-path={@editor.selected}
-                readonly={@editor.selected == "verification.md" or @frozen?}
-                phx-debounce={@debounce_ms}
-                spellcheck="false"
-                rows="28"
-                class="w-full rounded border border-base-300 bg-base-100 p-2 font-mono text-xs"
-              >{"\n" <> @text}</textarea>
-            </.form>
-          </div>
-
-          <div class="min-w-0 space-y-2">
-            <h3 class="font-mono text-xs font-semibold uppercase tracking-wide text-muted">
+      <div id="editor-workspace" class="change-editor-workspace" data-view="write">
+        <div class="change-editor-toolbar">
+          <label for="draft-text">
+            {@editor.selected}<span :if={@editor.selected == "verification.md"}> (read-only: only a build writes it)</span>
+          </label>
+          <h3>Preview</h3>
+          <div class="change-editor-switch" role="group" aria-label="Show the text or its preview">
+            <button
+              id="editor-view-write"
+              type="button"
+              aria-pressed="true"
+              phx-click={show_view("write")}
+            >
+              Write
+            </button>
+            <button
+              id="editor-view-preview"
+              type="button"
+              aria-pressed="false"
+              phx-click={show_view("preview")}
+            >
               Preview
-            </h3>
-            <div id="editor-preview" class="space-y-3">
-              <.preview text={@text} images={@images} />
-            </div>
+            </button>
           </div>
         </div>
-
-        <.draft_validation validation={@validation} validating?={@editor.validating != nil} />
-
-        <section aria-labelledby="draft-artifacts-title" class="space-y-3">
-          <h3
-            id="draft-artifacts-title"
-            class="font-mono text-xs font-semibold uppercase tracking-wide text-muted"
+        <div class="change-editor-panes">
+          <.form for={%{}} id="draft-form" phx-change="draft_change">
+            <input type="hidden" name="path" value={@editor.selected} />
+            <.input
+              id="draft-text"
+              type="textarea"
+              name="text"
+              value={@text}
+              class="ui-input change-editor-text"
+              data-path={@editor.selected}
+              readonly={@editor.selected == "verification.md" or @frozen?}
+              phx-debounce={@debounce_ms}
+              spellcheck="false"
+            />
+          </.form>
+          <div
+            id="editor-preview"
+            class="change-editor-preview"
+            role="region"
+            aria-label={"Preview of #{@editor.selected}"}
+            tabindex="0"
           >
-            Artifacts
-          </h3>
-          <div :if={not @editor.store?} id="artifacts-disabled">
-            <.notice kind="info">
-              No object store is configured on this server, so artifacts cannot be added. Ask an administrator to configure the object store (CACHE_S3_BUCKET).
-            </.notice>
+            <.preview text={@text} images={@images} />
           </div>
-          <p :if={@artifacts == []} class="text-sm text-muted">No artifacts in the draft.</p>
-          <ul :if={@artifacts != []} id="draft-artifacts" class="list-table">
-            <li :for={artifact <- @artifacts} class="run-row grid-cols-[1fr_auto] items-center gap-2">
-              <span class="min-w-0 space-y-1">
-                <span class="block break-all font-mono text-sm">{artifact.path}</span>
-                <span class="block text-xs text-muted">
-                  {artifact.content_type} · {format_bytes(artifact.size)} bytes
-                  <span :if={progress = upload_progress(@editor, artifact)} data-role="progress">
-                    · uploading {progress}%
-                  </span>
+        </div>
+      </div>
+
+      <.draft_validation
+        validation={@validation}
+        validating?={@editor.validating != nil}
+        files={@editor.files}
+      />
+
+      <section aria-labelledby="draft-artifacts-title" class="change-editor-section">
+        <h3 id="draft-artifacts-title">Artifacts</h3>
+        <div :if={not @editor.store?} id="artifacts-disabled">
+          <.notice kind="info">
+            No object store is configured on this server, so artifacts cannot be added. Ask an administrator to configure the object store (CACHE_S3_BUCKET).
+          </.notice>
+        </div>
+        <p :if={@artifacts == [] and @editor.store?} class="max-w-[75ch] text-sm text-muted">
+          No artifacts in the draft. Add a screenshot or another file, then copy its citation into the text.
+        </p>
+        <ul :if={@artifacts != []} id="draft-artifacts" class="list-table">
+          <li :for={artifact <- @artifacts} class="change-editor-artifact">
+            <div class="min-w-0 flex-1 space-y-1">
+              <p class="flex flex-wrap items-baseline gap-x-3">
+                <span class="break-all font-mono text-sm">{artifact.path}</span>
+                <span class="text-xs text-muted">
+                  {artifact.content_type}, {format_size(artifact.size)}
                 </span>
-                <span class="flex items-center gap-1">
-                  <code data-role="citation" class="break-all text-xs">{citation(artifact)}</code>
-                  <.copy_button
-                    id={"copy-#{dom_id(artifact.path)}"}
-                    value={citation(artifact)}
-                    label={"Copy the citation of #{artifact.path}"}
-                  />
-                </span>
-              </span>
-              <button
-                type="button"
-                class="rounded px-1 text-muted hover:text-base-content"
-                phx-click="remove_artifact"
-                phx-value-path={artifact.path}
-                data-remove={artifact.path}
-                aria-label={"Remove #{artifact.path}"}
-                disabled={@frozen?}
+              </p>
+              <div class="flex items-center gap-1 text-muted">
+                <code data-role="citation" class="min-w-0 break-all text-xs">{citation(artifact)}</code>
+                <.copy_button
+                  id={"copy-#{dom_id(artifact.path)}"}
+                  value={citation(artifact)}
+                  label={"Copy the citation of #{artifact.path}"}
+                />
+              </div>
+              <div
+                :if={progress = upload_progress(@editor, artifact)}
+                data-role="progress"
+                class="change-editor-progress"
               >
-                <.icon name="hero-x-mark-micro" class="size-4" />
-              </button>
-            </li>
-          </ul>
-          <div class="flex flex-wrap items-end gap-2">
-            <label class="text-sm">
-              <span class="mb-1 block text-xs text-muted">File (at most {format_bytes(@max_bytes)} bytes)</span>
-              <input
-                id="artifact-file"
-                type="file"
-                data-max-bytes={@max_bytes}
-                disabled={not @editor.store? or @frozen?}
-                class="text-sm"
-              />
-            </label>
-            <label class="min-w-48 flex-1 text-sm">
-              <span class="mb-1 block text-xs text-muted">Path in the change</span>
-              <input
-                id="artifact-path"
-                type="text"
-                placeholder="artifacts/login.png"
-                disabled={not @editor.store? or @frozen?}
-                class="w-full rounded border border-base-300 bg-base-100 px-2 py-1 font-mono text-xs"
-              />
-            </label>
+                <progress value={progress} max="100" aria-label={"Upload of #{artifact.path}"}></progress>
+                <span class="shrink-0">Uploading {progress}%</span>
+              </div>
+            </div>
+            <button
+              type="button"
+              class="change-editor-remove"
+              phx-click="remove_artifact"
+              phx-value-path={artifact.path}
+              data-remove={artifact.path}
+              aria-label={"Remove #{artifact.path}"}
+              title={"Remove #{artifact.path}"}
+              disabled={@frozen?}
+            >
+              <.icon name="hero-x-mark-micro" class="size-4" />
+            </button>
+          </li>
+        </ul>
+        <.field_row class="sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
+          <.input
+            id="artifact-file"
+            type="file"
+            name={nil}
+            value={nil}
+            label={"File, at most #{format_size(@max_bytes)}"}
+            data-max-bytes={@max_bytes}
+            disabled={not @editor.store? or @frozen?}
+          />
+          <.input
+            id="artifact-path"
+            name={nil}
+            value={nil}
+            label="Path in the change"
+            placeholder="artifacts/login.png"
+            autocomplete="off"
+            disabled={not @editor.store? or @frozen?}
+          />
+          <:actions>
             <.button
               id="artifact-add"
               type="button"
               variant="outline"
-              size="sm"
               disabled={not @editor.store? or @frozen?}
             >
               Add artifact
             </.button>
-          </div>
-          <div :if={@editor.artifact_error} id="artifact-error" role="alert">
-            <.notice kind="warning">{@editor.artifact_error}</.notice>
-          </div>
-        </section>
+          </:actions>
+        </.field_row>
+        <div :if={@editor.artifact_error} id="artifact-error" role="alert">
+          <.notice kind="warning">{@editor.artifact_error}</.notice>
+        </div>
+      </section>
 
-        <div class="flex flex-wrap items-center justify-end gap-2">
-          <span id="editor-saving" class="text-sm text-muted" aria-live="polite">{saving_label(
-            @editor.saving
-          )}</span>
-          <.button
-            id="editor-cancel"
-            type="button"
-            variant="ghost"
-            phx-click="editor_cancel"
-            disabled={@editor.saving != nil}
-          >
-            Cancel
-          </.button>
-          <.button
-            id="editor-save"
-            type="button"
-            variant="primary"
-            icon="hero-check"
-            phx-click="editor_save"
-            disabled={@editor.saving != nil}
-          >
-            Save
-          </.button>
+      <div class="change-editor-foot">
+        <div :if={@editor.save_error} id="save-error" role="alert">
+          <.notice kind="warning">{@editor.save_error}</.notice>
+        </div>
+        <div class="change-editor-foot-row">
+          <.draft_status
+            validation={@validation}
+            validating?={@editor.validating != nil}
+            refused?={@locked? or @editor.deleted}
+          />
+          <div class="change-editor-foot-actions">
+            <p class="text-xs text-muted">
+              <span :if={@dirty? and @editor.saving == nil} id="editor-unsaved">Unsaved edits</span>
+              <span id="editor-saving" aria-live="polite">{saving_label(@editor.saving)}</span>
+            </p>
+            <.button
+              id="editor-cancel"
+              type="button"
+              variant="ghost"
+              phx-click="editor_cancel"
+              disabled={@editor.saving != nil}
+            >
+              Cancel
+            </.button>
+            <.button
+              id="editor-save"
+              type="button"
+              variant="primary"
+              icon="hero-check"
+              phx-click="editor_save"
+              disabled={@editor.saving != nil}
+            >
+              Save
+            </.button>
+          </div>
         </div>
       </div>
 
@@ -1665,12 +1753,13 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
         id="discard-confirm"
         title="Discard the draft?"
         on_cancel="discard_cancel"
+        size="sm"
       >
-        <p class="text-sm">Your unsaved edits are lost. Nothing was stored.</p>
+        <p class="text-sm">Your unsaved edits will be lost. They are not stored anywhere else.</p>
         <.dialog_actions>
           <.button type="button" variant="ghost" phx-click="discard_cancel">Keep editing</.button>
-          <.button id="discard-confirm-ok" type="button" variant="primary" phx-click="discard_confirm">
-            Discard the draft
+          <.button id="discard-confirm-ok" type="button" variant="danger" phx-click="discard_confirm">
+            Discard draft
           </.button>
         </.dialog_actions>
       </.editor_dialog>
@@ -1678,8 +1767,20 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
     """
   end
 
+  defp locked?(change), do: change != nil and change.state in @locked
+
+  # On a narrow editor one pane shows at a time. The choice stays on the
+  # client: attributes set by `JS` survive patches.
+  defp show_view(view) do
+    JS.set_attribute({"data-view", view}, to: "#editor-workspace")
+    |> JS.set_attribute({"aria-pressed", to_string(view == "write")}, to: "#editor-view-write")
+    |> JS.set_attribute({"aria-pressed", to_string(view == "preview")},
+      to: "#editor-view-preview"
+    )
+  end
+
   defp saving_label(:pushing), do: "Saving…"
-  defp saving_label(:uploading), do: "Uploading artifacts to the object store…"
+  defp saving_label(:uploading), do: "Uploading artifacts…"
   defp saving_label(:committing), do: "Storing the version…"
   defp saving_label(nil), do: ""
 
@@ -1701,12 +1802,8 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
 
   defp conflict(assigns) do
     ~H"""
-    <section
-      id="conflict"
-      class="space-y-3 rounded border border-base-300 p-3"
-      aria-labelledby="conflict-title"
-    >
-      <h3 id="conflict-title" class="text-sm font-semibold" tabindex="-1">
+    <section id="conflict" class="change-editor-conflict" aria-labelledby="conflict-title">
+      <h3 id="conflict-title" tabindex="-1">
         {cond do
           !@editor.conflict.latest ->
             "The change has no version any more"
@@ -1718,12 +1815,36 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
             "Version #{@editor.conflict.latest.version} was saved after you opened version #{@editor.base_version}"
         end}
       </h3>
-      <p class="text-sm">
+      <p>
         Nothing was saved and your draft is kept. {if @editor.base_version == 0,
           do: "Below is what that save stored, next to your draft of each file.",
-          else: "Below is what that save changed since your version, next to your draft of each file."} Nothing merges on its own: Keep my draft saves your files over it, Discard my draft loads it.
+          else: "Below is what that save changed since your version, next to your draft of each file."}
       </p>
-      <ul class="space-y-3">
+      <p>
+        Nothing merges on its own. Keep my draft keeps your files, and your next save replaces theirs. Discard my draft loads theirs and drops your edits.
+      </p>
+      <div class="flex flex-wrap gap-2">
+        <.button
+          :if={not @editor.deleted}
+          id="conflict-keep"
+          type="button"
+          variant="outline"
+          size="sm"
+          phx-click="conflict_keep"
+        >
+          Keep my draft
+        </.button>
+        <.button
+          id="conflict-discard"
+          type="button"
+          variant="danger"
+          size="sm"
+          phx-click="conflict_discard"
+        >
+          Discard my draft
+        </.button>
+      </div>
+      <ul class="space-y-4">
         <li :for={entry <- @editor.conflict.entries} data-path={entry.path} class="space-y-2">
           <div class="flex flex-wrap items-center gap-2">
             <.status_badge kind={if entry.change == :added, do: "primary", else: "neutral"}>
@@ -1732,8 +1853,12 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
             <span class="break-all font-mono text-sm">{entry.path}</span>
           </div>
           <div class="grid gap-2 lg:grid-cols-2">
-            <div>
-              <p class="mb-1 text-xs text-muted">Their changes from version {@editor.base_version}</p>
+            <div class="min-w-0">
+              <p class="mb-1 text-xs text-muted">
+                {if @editor.base_version == 0,
+                  do: "Their file",
+                  else: "Their changes since version #{@editor.base_version}"}
+              </p>
               <%= case entry.diff do %>
                 <% {:lines, rows} -> %>
                   <div
@@ -1747,7 +1872,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
                       class={["stored-change-diff-line", "stored-change-diff-#{row.op}"]}
                     >
                       <%= if row.op == :skip do %>
-                        <span class="stored-change-diff-text">{row.count} unchanged lines</span>
+                        <span class="stored-change-diff-text">{count_noun(row.count, "unchanged line")}</span>
                       <% else %>
                         <span class="stored-change-diff-number">{row.old}</span>
                         <span class="stored-change-diff-number">{row.new}</span>
@@ -1769,7 +1894,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
                   </p>
               <% end %>
             </div>
-            <div>
+            <div class="min-w-0">
               <p class="mb-1 text-xs text-muted">Your draft</p>
               <.code_block :if={@editor.files[entry.path]} class="stored-change-plain-text">
                 <:source>{@editor.files[entry.path]}</:source>
@@ -1781,27 +1906,6 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
           </div>
         </li>
       </ul>
-      <div class="flex flex-wrap gap-2">
-        <.button
-          :if={not @editor.deleted}
-          id="conflict-keep"
-          type="button"
-          variant="outline"
-          size="sm"
-          phx-click="conflict_keep"
-        >
-          Keep my draft
-        </.button>
-        <.button
-          id="conflict-discard"
-          type="button"
-          variant="ghost"
-          size="sm"
-          phx-click="conflict_discard"
-        >
-          Discard my draft
-        </.button>
-      </div>
     </section>
     """
   end
@@ -1834,8 +1938,56 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
   defp diff_mark(:del), do: "-"
   defp diff_mark(:eq), do: " "
 
+  # The draft's validity beside Save, with a way down to what to fix.
   attr :validation, :map, default: nil
   attr :validating?, :boolean, default: false
+  attr :refused?, :boolean, default: false
+
+  defp draft_status(assigns) do
+    assigns = assign(assigns, :problems, problems(assigns.validation))
+
+    ~H"""
+    <div id="draft-status" class="change-editor-status">
+      <%= cond do %>
+        <% @refused? -> %>
+          <.status_badge kind="error">Save will be refused</.status_badge>
+        <% @validation == nil -> %>
+          <span class="text-muted">{if @validating?, do: "Checking…", else: "Not checked yet"}</span>
+        <% @validation.kind == :unavailable -> %>
+          <span class="text-muted">Validation unavailable</span>
+        <% true -> %>
+          <.validity_badge valid={@validation.kind == :result and @validation.result["valid"]} />
+      <% end %>
+      <button
+        :if={@problems && !@refused?}
+        id="show-problems"
+        type="button"
+        phx-click={JS.focus(to: "#draft-validation-title")}
+      >
+        {@problems}
+      </button>
+    </div>
+    """
+  end
+
+  defp problems(%{kind: :refused, errors: errors}),
+    do: count_noun(length(refusals(errors)), "error")
+
+  defp problems(%{kind: :result, result: result}) do
+    errors = result["errors_total"] || length(result["errors"] || [])
+    warnings = result["warnings_total"] || length(result["warnings"] || [])
+
+    case Enum.reject([{errors, "error"}, {warnings, "warning"}], &(elem(&1, 0) == 0)) do
+      [] -> nil
+      counts -> Enum.map_join(counts, ", ", fn {n, noun} -> count_noun(n, noun) end)
+    end
+  end
+
+  defp problems(_validation), do: nil
+
+  attr :validation, :map, default: nil
+  attr :validating?, :boolean, default: false
+  attr :files, :map, required: true
 
   defp draft_validation(assigns) do
     ~H"""
@@ -1843,14 +1995,9 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
       id="draft-validation"
       aria-labelledby="draft-validation-title"
       aria-live="polite"
-      class="space-y-2"
+      class="change-editor-section"
     >
-      <h3
-        id="draft-validation-title"
-        class="font-mono text-xs font-semibold uppercase tracking-wide text-muted"
-      >
-        Validation
-      </h3>
+      <h3 id="draft-validation-title" tabindex="-1">Validation</h3>
       <%= case @validation do %>
         <% nil -> %>
           <p class="text-sm text-muted">
@@ -1859,31 +2006,38 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
               else: "The draft is validated a second after you stop typing."}
           </p>
         <% %{kind: :unavailable} -> %>
-          <p id="validation-unavailable" class="text-sm text-muted">
+          <p id="validation-unavailable" class="max-w-[75ch] text-sm text-muted">
             Validation is unavailable right now (503), so the draft was not checked. You can still save; the server validates every version it stores.
           </p>
         <% %{kind: :refused, errors: errors} -> %>
-          <div id="draft-refusals" class="space-y-2">
-            <p class="text-sm">These will refuse the save until they are fixed:</p>
-            <ul class="list-table">
-              <li :for={{key, message} <- refusals(errors)} class="run-row grid-cols-1 gap-1">
-                <span data-role="path"><.tag>{key}</.tag></span>
-                <span data-role="message" class="break-words text-sm">{message}</span>
-                <span class="text-xs text-muted">Will refuse the save</span>
-              </li>
-            </ul>
+          <div id="draft-refusals">
+            <.draft_findings
+              title="Errors"
+              items={
+                for {key, message} <- refusals(errors), do: %{"path" => key, "message" => message}
+              }
+              files={@files}
+              refuses?
+            />
           </div>
         <% %{kind: :result, result: result} -> %>
-          <p><.validity_badge valid={result["valid"]} /></p>
+          <p
+            :if={(result["errors"] || []) == [] and (result["warnings"] || []) == []}
+            class="text-sm text-muted"
+          >
+            Valid, with no errors or warnings.
+          </p>
           <.draft_findings
             title="Errors"
             items={result["errors"] || []}
             total={result["errors_total"]}
+            files={@files}
           />
           <.draft_findings
             title="Warnings"
             items={result["warnings"] || []}
             total={result["warnings_total"]}
+            files={@files}
           />
       <% end %>
     </section>
@@ -1896,18 +2050,33 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
   attr :title, :string, required: true
   attr :items, :list, required: true
   attr :total, :any, default: nil
+  attr :files, :map, required: true
+  attr :refuses?, :boolean, default: false
 
   defp draft_findings(assigns) do
     ~H"""
-    <div :if={@items != []}>
-      <p class="text-xs font-semibold text-muted">{@title}</p>
+    <div :if={@items != []} class="space-y-2">
+      <p class="text-xs font-semibold">{@title}</p>
       <ul class="list-table">
-        <li :for={item <- @items} class="run-row grid-cols-1 gap-1">
+        <li :for={item <- @items} class="change-editor-finding">
           <span data-role="path">
-            <.tag :if={item["path"]}>{item["path"]}</.tag>
-            <span :if={!item["path"]} class="text-xs text-muted">No single file</span>
+            <button
+              :if={file = finding_file(item["path"], @files)}
+              type="button"
+              phx-click={
+                show_view("write") |> JS.push("select_file", value: %{path: file, focus: true})
+              }
+              title={"Edit #{file}"}
+            >
+              {item["path"]}
+            </button>
+            <span :if={item["path"] && !finding_file(item["path"], @files)}>{item["path"]}</span>
+            <span :if={!item["path"]} class="font-sans text-muted">No single file</span>
           </span>
-          <span data-role="message" class="break-words text-sm">{item["message"]}</span>
+          <span class="min-w-0 max-w-[75ch] space-y-1">
+            <span data-role="message" class="block break-words">{item["message"]}</span>
+            <span :if={@refuses?} class="block text-xs text-error">Will refuse the save</span>
+          </span>
         </li>
       </ul>
       <p :if={is_integer(@total) and @total > length(@items)} class="text-xs text-muted">
@@ -1917,6 +2086,16 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
     """
   end
 
+  # The draft's file a finding is about: its path, or a refused field's key
+  # such as `files.change.md.id`.
+  defp finding_file(nil, _files), do: nil
+
+  defp finding_file(path, files) do
+    Enum.find(Map.keys(files), fn file ->
+      path in [file, "files.#{file}"] or String.starts_with?(path, "files.#{file}.")
+    end)
+  end
+
   attr :text, :string, required: true
   attr :images, :any, required: true
 
@@ -1924,7 +2103,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
     if Files.too_large?(assigns.text) do
       ~H"""
       <p data-role="too-large" class="text-sm text-muted">
-        This file is over {format_bytes(Files.max_render_bytes())} bytes, so the preview shows it as plain text instead of rendered Markdown.
+        This file is over {format_size(Files.max_render_bytes())}, so the preview shows it as plain text instead of rendered Markdown.
       </p>
       <.code_block data-role="plain-text" class="stored-change-plain-text">
         <:source>{@text}</:source>
@@ -1938,6 +2117,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
       <.code_block :if={@front_matter} data-role="front-matter" title="Front matter">
         <:source>{@front_matter}</:source>
       </.code_block>
+      <p :if={String.trim(@text) == ""} class="text-sm text-muted">Nothing to preview yet.</p>
       <div class="scenario-markdown">
         {ScenarioMarkdown.to_html(@body, only_scheme_links: true, images: @images)}
       </div>

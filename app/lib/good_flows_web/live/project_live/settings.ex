@@ -61,7 +61,7 @@ defmodule GoodFlowsWeb.ProjectLive.Settings do
           class="space-y-4 lg:space-y-6"
         >
           <.panel title="General" icon="hero-folder">
-            <div class="grid gap-x-4 sm:grid-cols-2 sm:-mb-4">
+            <div class="grid gap-4 sm:grid-cols-2">
               <.default_branch_input field={@form[:default_branch]} />
               <.input
                 field={@form[:visibility]}
@@ -80,7 +80,7 @@ defmodule GoodFlowsWeb.ProjectLive.Settings do
             </p>
             <.input field={@form[:name]} label="Name" placeholder={@project.slug} phx-debounce="300" />
             <.input field={@form[:description]} label="Description" phx-debounce="300" />
-            <div class="grid gap-x-4 sm:grid-cols-2">
+            <div class="mb-4 grid gap-4 sm:grid-cols-2">
               <.input
                 field={@form[:homepage_url]}
                 label="Homepage URL"

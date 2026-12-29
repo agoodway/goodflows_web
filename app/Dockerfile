@@ -97,10 +97,14 @@ ENV MIX_ENV="prod"
 # Only copy the final release from the build stage
 COPY --from=builder --chown=nobody:root /app/_build/${MIX_ENV}/rel/good_flows ./
 
-# Record the deployed commit for runtime provenance. Kept after the release
-# COPY so a changed SHA does not invalidate the cached build layers above.
+# The commit and time of this build, which GET /api/v1/version reports. Kept
+# after the release COPY so changed values do not invalidate the cached build
+# layers above. BUILT_AT comes from the caller, because a time computed in here
+# could come from a cached layer.
 ARG GIT_SHA
+ARG BUILT_AT
 ENV GIT_SHA=${GIT_SHA}
+ENV BUILT_AT=${BUILT_AT}
 
 USER nobody
 

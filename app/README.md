@@ -14,8 +14,12 @@ To run in production, see [Run in production with Docker](#run-in-production-wit
 The [Dockerfile](Dockerfile) builds a release image. The image holds no settings. The release reads them all from environment variables and refuses to start when a required one is missing.
 
 ```sh
-docker build -t goodflows .
+docker build -t goodflows \
+  --build-arg GIT_SHA="$(git rev-parse HEAD)" \
+  --build-arg BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)" .
 ```
+
+The two build arguments are the commit and the build time that `GET /api/v1/version` reports. Without them the image works, and the route reports `null` for both.
 
 ### Required environment variables
 

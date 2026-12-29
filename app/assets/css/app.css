@@ -287,7 +287,10 @@
   /* Menus opened from the top bar and the account switcher. */
   .menu-trigger {
     display: flex;
+    min-width: 1.5rem;
+    min-height: 1.5rem;
     align-items: center;
+    justify-content: center;
     border-radius: 0.125rem;
     cursor: pointer;
     transition: background-color 0.1s ease-out, color 0.1s ease-out;
@@ -512,7 +515,40 @@
 
   /* ---- Form controls ---- */
 
-  .ui-field { margin-bottom: 1rem; }
+  /* The gap belongs between a field and what follows it, unless the parent sets its own. */
+  .ui-field:not(:last-child) { margin-bottom: 1rem; }
+  .grid > .ui-field,
+  .flex > .ui-field,
+  .ui-field-row > .ui-field { margin-bottom: 0; }
+
+  /* Fields with their buttons on the inputs' line (`field_row/1`). From `sm` the
+     labels, inputs and feedback of every field share three rows. */
+  .ui-field-row { display: grid; gap: 0.75rem; }
+  .ui-field-row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+  .ui-field-row-actions .ui-button { min-height: 2.5rem; }
+
+  @media (width >= 40rem) {
+    .ui-field-row {
+      grid-template-rows: repeat(3, auto);
+      grid-template-columns: minmax(0, 1fr);
+      grid-auto-columns: auto;
+      grid-auto-flow: column;
+      gap: 0 0.5rem;
+    }
+    .ui-field-row > * { grid-row: 2; align-self: center; }
+    .ui-field-row > .ui-field {
+      display: grid;
+      grid-row: 1 / span 3;
+      grid-template-rows: subgrid;
+      grid-template-columns: minmax(0, 1fr);
+      align-self: stretch;
+    }
+    .ui-field-row > .ui-field > * { grid-row: 2; align-self: center; }
+    .ui-field-row > .ui-field > .ui-field-label { grid-row: 1; align-self: end; }
+    /* A long message wraps under its field instead of widening the column. */
+    .ui-field-row > .ui-field > .ui-field-feedback { grid-row: 3; align-self: start; width: 0; min-width: 100%; }
+    .ui-field-row-actions { flex-wrap: nowrap; }
+  }
 
   .ui-field-label {
     display: block;
@@ -556,7 +592,8 @@
     pointer-events: none;
   }
 
-  .ui-textarea { min-height: 6rem; resize: vertical; }
+  /* Grows with its text, then scrolls. */
+  .ui-textarea { field-sizing: content; min-height: 6rem; max-height: 40dvh; resize: vertical; }
 
   .ui-checkbox {
     width: 1rem;
@@ -572,12 +609,15 @@
 
   .ui-field-error {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     gap: 0.375rem;
     margin-top: 0.375rem;
     color: var(--color-error);
     font-size: 0.75rem;
   }
+
+  /* Centres the icon on the first line of a message that wraps. */
+  .ui-field-error > :first-child { margin-top: calc((1lh - 1rem) / 2); }
 
   /* ---- Badges ---- */
 
@@ -724,8 +764,11 @@
     user-select: none;
   }
 
-  /* A stored change's line diff: old and new line numbers, a +/- mark, the text. */
+  /* A stored change's line diff: old and new line numbers, a +/- mark, the text.
+     The lines are prose, so they wrap; the number columns fit the longest number. */
   .stored-change-diff {
+    display: grid;
+    grid-template-columns: auto auto auto minmax(0, 1fr);
     max-height: 32rem;
     overflow: auto;
     border: 1px solid var(--line);
@@ -736,20 +779,88 @@
     line-height: 1.6;
   }
 
-  .stored-change-diff-line {
-    display: grid;
-    grid-template-columns: 3rem 3rem 1rem minmax(0, 1fr);
-    min-width: max-content;
-  }
-
-  .stored-change-diff-number { padding-right: 0.5rem; color: var(--text-muted); text-align: right; user-select: none; }
-  .stored-change-diff-mark { color: var(--text-muted); user-select: none; }
-  .stored-change-diff-text { white-space: pre; padding-right: 0.75rem; }
+  .stored-change-diff-line { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
+  .stored-change-diff-number { min-width: 2rem; padding-left: 0.5rem; color: var(--text-muted); text-align: right; user-select: none; }
+  .stored-change-diff-mark { padding-inline: 0.5rem; color: var(--text-muted); user-select: none; }
+  .stored-change-diff-text { grid-column: 4; padding-right: 0.75rem; white-space: pre-wrap; overflow-wrap: anywhere; }
   .stored-change-diff-ins { background: color-mix(in oklch, var(--color-primary) 14%, transparent); }
-  .stored-change-diff-del { background: color-mix(in oklch, var(--color-base-content) 10%, transparent); text-decoration: line-through; text-decoration-color: var(--text-muted); }
+  .stored-change-diff-del { background: color-mix(in oklch, var(--color-base-content) 10%, transparent); }
   .stored-change-diff-skip { display: block; padding: 0.125rem 0.75rem; color: var(--text-muted); border-block: 1px solid var(--line-soft); }
   /* A file over the size limit, as plain text: it scrolls inside its own box like the line diff. */
   .stored-change-plain-text pre { max-height: 32rem; overflow: auto; }
+
+  /* ---- Change page (StoredChangeLive.Show) ---- */
+
+  .change-page-columns, .change-page-main, .change-page-side {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    gap: 1rem;
+  }
+
+  /* The side column spans both rows, so History follows the main column whichever is taller. */
+  @media (width >= 80rem) {
+    .change-page-columns {
+      grid-template-rows: auto 1fr;
+      grid-template-columns: minmax(0, 1fr) 18rem;
+      gap: 1rem 1.5rem;
+    }
+    .change-page-side { grid-row: 1 / span 2; grid-column: 2; }
+    .change-page-history { align-self: start; }
+  }
+
+  .change-prose { max-width: 65ch; margin-bottom: 0.5rem; font-size: 0.875rem; line-height: 1.6; }
+
+  /* A panel whose rows reach its edges. */
+  .change-panel-flush > .section-card-body { padding: 0; }
+
+  .change-file { padding: 0.25rem; }
+  .change-file:not(:last-child) { border-bottom: 1px solid var(--line-soft); }
+
+  /* Label and value side by side: the values share a left edge next to their labels. */
+  .change-facts .detail-row {
+    display: grid;
+    grid-template-columns: 5rem minmax(0, 1fr);
+    align-items: baseline;
+    gap: 0.75rem;
+    padding: 0.25rem 0;
+    border: none;
+  }
+  .change-facts .detail-value { text-align: left; }
+  .change-facts dl { margin-block: -0.25rem; }
+
+  .change-disclosure > summary { cursor: pointer; list-style: none; }
+  .change-disclosure > summary::-webkit-details-marker { display: none; }
+  .change-disclosure:not([open]) > .section-card-header { border-bottom: none; }
+
+  /* A version's file is a document to read, so it is set larger than other rendered Markdown. */
+  .change-document { font-size: 0.875rem; }
+  .change-document > :not(pre, table) { max-width: 65ch; }
+  .change-document > * + * { margin-top: 0.75rem; }
+  .change-document > :is(h1, h2) { font-size: 1rem; }
+  .change-document > :is(h3, h4, h5, h6) { font-size: 0.875rem; }
+  .change-document > * + :is(h1, h2, h3) { margin-top: 1.5rem; }
+  .change-document > table { width: fit-content; }
+
+  /* A version or a move in History. The time goes under the rest on a phone. */
+  .change-event {
+    display: grid;
+    gap: 0.25rem 1rem;
+    padding: 0.75rem 1rem;
+    font-size: 0.8125rem;
+  }
+  .change-event:not(:last-child) { border-bottom: 1px solid var(--line-soft); }
+  .change-event-by { color: var(--text-muted); font-size: 0.75rem; overflow-wrap: anywhere; }
+  .change-event-time { order: 1; align-self: center; color: var(--text-muted); font-family: var(--font-mono); font-size: 0.75rem; }
+  .change-event-note { max-width: 65ch; overflow-wrap: anywhere; }
+
+  @media (width >= 40rem) {
+    .change-event { grid-template-columns: minmax(0, 1fr) auto; }
+    .change-event-time { order: 0; }
+    .change-event-by, .change-event-note { grid-column: 1; }
+  }
+
+  .change-menu-apart { margin-top: 0.25rem; padding-top: 0.25rem; border-top: 1px solid var(--line-soft); }
 
   .scenario-markdown {
     min-width: 0;
@@ -812,6 +923,302 @@
     font-weight: 600;
   }
 
+  /* ---- Change editor (StoredChangeLive.Editor) ---- */
+
+  /* The panel clips without becoming a scroll container, so its foot can
+     stick to the bottom of the window. Its rows run edge to edge. */
+  .change-editor { overflow: clip; }
+  .change-editor > .section-card-body { padding: 0; }
+  .change-editor .ui-notice > div { max-width: 75ch; }
+
+  .change-editor-notices-shown { padding: 1rem 1rem 0.5rem; border-bottom: 1px solid var(--line); }
+  .change-editor-notices > * { margin-bottom: 0.5rem; }
+  .change-editor-notices > ul { max-height: 10rem; margin-bottom: 0; overflow-y: auto; }
+  .change-editor-notices li:last-child { margin-bottom: 0.5rem; }
+  .change-editor-notices li .ui-notice { padding-block: 0.5rem; font-size: 0.8125rem; }
+  .change-editor-notices li + li .ui-notice { border-top: 0; }
+
+  .change-editor-conflict {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.75rem;
+    padding: 1rem;
+    border-bottom: 1px solid var(--line);
+    background: color-mix(in oklch, var(--color-warning) 7%, transparent);
+    font-size: 0.875rem;
+  }
+
+  .change-editor-conflict > h3 { font-weight: 600; scroll-margin-top: 5rem; }
+  .change-editor-conflict > :is(h3, p) { max-width: 75ch; }
+  .change-editor-conflict > ul { margin-top: 0.25rem; }
+  .change-editor-conflict .stored-change-diff,
+  .change-editor-conflict .stored-change-plain-text pre { max-height: 20rem; }
+
+  .change-editor-files {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.5rem 1rem;
+    border-bottom: 1px solid var(--line-soft);
+    scroll-margin-top: 6.75rem;
+  }
+
+  .change-editor-files > ul { display: contents; }
+
+  .change-editor-file {
+    display: flex;
+    min-width: 0;
+    max-width: 100%;
+    height: 2rem;
+    border: 1px solid var(--line);
+    border-radius: 0.125rem;
+    transition: border-color 0.1s ease-out, background-color 0.1s ease-out;
+  }
+
+  .change-editor-file:hover { border-color: color-mix(in oklch, var(--color-base-content) 30%, var(--color-base-100)); }
+
+  .change-editor-file[data-selected] {
+    border-color: color-mix(in oklch, var(--color-primary) 45%, transparent);
+    background: color-mix(in oklch, var(--color-primary) 12%, transparent);
+  }
+
+  .change-editor-file-name {
+    min-width: 0;
+    padding-inline: 0.75rem;
+    overflow: hidden;
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+
+  .change-editor-file-name:not(:last-child) { padding-right: 0.25rem; }
+  .change-editor-file:hover .change-editor-file-name { color: var(--color-base-content); }
+  .change-editor-file[data-selected] .change-editor-file-name { color: var(--color-primary); font-weight: 600; }
+
+  .change-editor-remove {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 1.75rem;
+    min-height: 1.75rem;
+    border-radius: 0.125rem;
+    color: var(--text-muted);
+    cursor: pointer;
+    transition: background-color 0.1s ease-out, color 0.1s ease-out;
+  }
+
+  .change-editor-remove:hover:enabled {
+    background: color-mix(in oklch, var(--color-base-content) 8%, transparent);
+    color: var(--color-base-content);
+  }
+
+  .change-editor-remove:disabled { opacity: 0.5; cursor: not-allowed; }
+
+  /* One pane at a time, picked with the switch, until the editor itself is
+     wide enough for the text and its preview side by side. */
+  .change-editor-workspace { container-type: inline-size; border-bottom: 1px solid var(--line); }
+
+  .change-editor-toolbar {
+    display: flex;
+    min-height: 2.5rem;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.25rem 1rem;
+    border-bottom: 1px solid var(--line-soft);
+    background: color-mix(in oklch, var(--color-base-200) 50%, transparent);
+    color: var(--text-muted);
+    font-size: 0.75rem;
+  }
+
+  .change-editor-toolbar > label { min-width: 0; font-family: var(--font-mono); overflow-wrap: anywhere; }
+  .change-editor-toolbar > h3 { display: none; }
+
+  .change-editor-switch {
+    display: inline-flex;
+    flex: none;
+    border: 1px solid var(--line);
+    border-radius: 0.125rem;
+    background: var(--color-base-100);
+  }
+
+  .change-editor-switch button { min-height: 1.875rem; padding-inline: 0.75rem; cursor: pointer; }
+  .change-editor-switch button + button { border-left: 1px solid var(--line); }
+
+  .change-editor-switch button[aria-pressed="true"] {
+    background: color-mix(in oklch, var(--color-primary) 12%, transparent);
+    color: var(--color-primary);
+    font-weight: 600;
+  }
+
+  /* Both panes share a height that leaves the files above and Save below in view. */
+  .change-editor-panes { display: grid; height: clamp(20rem, 100dvh - 24rem, 56rem); }
+  .change-editor-panes > form { display: grid; min-width: 0; min-height: 0; }
+  .change-editor-panes .ui-field { display: grid; min-height: 0; }
+
+  .change-editor-text {
+    height: 100%;
+    min-height: 0;
+    padding: 0.75rem 1rem;
+    border: 0;
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
+    line-height: 1.6;
+    letter-spacing: 0;
+    resize: none;
+  }
+
+  .change-editor-text:focus-visible,
+  .change-editor-preview:focus-visible { outline-offset: -2px; }
+
+  .change-editor-preview {
+    min-width: 0;
+    min-height: 0;
+    padding: 0.75rem 1rem 1rem;
+    overflow-y: auto;
+  }
+
+  .change-editor-preview > * + * { margin-top: 0.75rem; }
+
+  .change-editor-workspace[data-view="write"] .change-editor-preview,
+  .change-editor-workspace[data-view="preview"] .change-editor-panes > form { display: none; }
+
+  @container (width >= 44rem) {
+    .change-editor-toolbar,
+    .change-editor-panes { grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); }
+
+    .change-editor-toolbar { display: grid; min-height: 2.25rem; gap: 0; padding-inline: 0; }
+    .change-editor-toolbar > :is(label, h3) { display: block; padding-inline: 1rem; }
+    .change-editor-switch { display: none; }
+    .change-editor-panes { height: clamp(20rem, 100dvh - 16rem, 56rem); }
+    .change-editor-workspace[data-view] .change-editor-panes > form { display: grid; }
+    .change-editor-workspace[data-view] .change-editor-preview { display: block; border-left: 1px solid var(--line); }
+  }
+
+  .change-editor-section {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.75rem;
+    padding: 1rem;
+    border-bottom: 1px solid var(--line-soft);
+  }
+
+  .change-editor-section > h3 {
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    scroll-margin-block: 5rem 50vh;
+  }
+
+  .change-editor-finding {
+    display: grid;
+    gap: 0.25rem 1rem;
+    padding: 0.625rem 1rem;
+    font-size: 0.8125rem;
+  }
+
+  .change-editor-finding:not(:last-child),
+  .change-editor-artifact:not(:last-child) { border-bottom: 1px solid var(--line-soft); }
+
+  .change-editor-finding > [data-role="path"] {
+    min-width: 0;
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    line-height: 1.25rem;
+    overflow-wrap: anywhere;
+  }
+
+  .change-editor-finding button {
+    min-height: 1.5rem;
+    margin-block: -0.125rem;
+    color: var(--color-primary);
+    font-weight: 500;
+    text-align: left;
+    text-underline-offset: 2px;
+    cursor: pointer;
+  }
+
+  .change-editor-finding button:hover { text-decoration: underline; }
+
+  @media (width >= 40rem) {
+    .change-editor-finding { grid-template-columns: 13rem minmax(0, 1fr); }
+  }
+
+  .change-editor-artifact { display: flex; align-items: flex-start; gap: 0.75rem; padding: 0.625rem 0.75rem 0.625rem 1rem; }
+
+  .change-editor-progress {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+  }
+
+  .change-editor-progress progress {
+    width: 100%;
+    max-width: 16rem;
+    height: 0.25rem;
+    appearance: none;
+    border: 0;
+    background: var(--line);
+  }
+
+  .change-editor-progress ::-webkit-progress-bar { background: var(--line); }
+  .change-editor-progress ::-webkit-progress-value { background: var(--color-primary); }
+  .change-editor-progress ::-moz-progress-bar { background: var(--color-primary); }
+
+  .change-editor input[type="file"] { height: 2.5rem; padding: 0.3125rem; line-height: 1.625rem; }
+  .change-editor input[type="file"]:enabled { background-color: var(--color-base-100); }
+
+  .change-editor ::file-selector-button {
+    height: 1.75rem;
+    margin-right: 0.75rem;
+    padding-inline: 0.625rem;
+    border-radius: 0.125rem;
+    background: color-mix(in oklch, var(--color-base-content) 8%, transparent);
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    font-weight: 500;
+  }
+
+  .change-editor-foot {
+    position: sticky;
+    bottom: 0;
+    z-index: 10;
+    display: grid;
+    gap: 0.75rem;
+    margin-top: -1px;
+    padding: 0.75rem 1rem;
+    border-top: 1px solid var(--line);
+    background: var(--color-base-100);
+  }
+
+  .change-editor-foot .ui-notice { max-height: 30dvh; overflow-y: auto; }
+
+  .change-editor-foot-row,
+  .change-editor-foot-actions,
+  .change-editor-status { display: flex; align-items: center; gap: 0.5rem; }
+
+  .change-editor-foot-row { flex-wrap: wrap; }
+  .change-editor-foot-actions { flex: 1 0 auto; }
+  .change-editor-foot-actions > p { margin-right: auto; }
+  .change-editor-status { min-height: 1.5rem; flex-basis: 100%; font-size: 0.75rem; }
+
+  .change-editor-status button { min-height: 1.5rem; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+
+  @media (width >= 40rem) {
+    .change-editor-foot-actions > p { margin-inline: auto 0.5rem; }
+    .change-editor-status { flex-basis: auto; }
+  }
+
   /* ---- Changes board (StoredChangeLive.Index) ---- */
 
   .view-switch {
@@ -838,21 +1245,49 @@
     color: var(--color-base-content);
   }
 
-  /* Columns wrap onto more rows on narrow screens instead of scrolling
-     sideways, so a card's menu is never clipped. */
-  .change-board {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
-    align-items: start;
-    gap: 0.75rem;
+  /* LiveFilter's bar: its first button's text starts at the page's left edge,
+     and a chip's trigger is as tall as the chip. */
+  #changes-filter :has(> #add-filter-trigger):first-child { margin-left: -0.75rem; }
+  #changes-filter [role="button"][id^="trigger-"] { min-height: 1.875rem; }
+
+  /* A change's title, as a link, over its id and copy button. */
+  .change-name { display: block; min-width: 0; overflow-wrap: anywhere; }
+  .change-name:hover .change-name-title { text-decoration: underline; text-underline-offset: 2px; }
+
+  .change-name-title {
+    display: block;
+    font-size: 0.875rem;
+    font-weight: 500;
+    line-height: 1.25rem;
   }
 
-  .board-column {
+  .change-name-id {
     display: flex;
+    align-items: flex-start;
+    gap: 0.125rem;
+    overflow-wrap: anywhere;
+    margin-top: 0.125rem;
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    line-height: 1rem;
+    color: var(--text-muted);
+  }
+
+  .change-name-id > span { min-width: 0; }
+
+  /* The button is taller than the id's line; the margin keeps the line's height. */
+  .change-name-id > .copy-button { margin-block: -0.25rem; }
+
+  .change-crs { display: flex; flex-wrap: wrap; gap: 0.25rem 0.75rem; font-size: 0.75rem; }
+  .change-crs li { display: flex; align-items: center; gap: 0.25rem; }
+
+  /* The columns stack in order on a phone. From md they stand side by side in
+     a box no taller than the window, which scrolls both ways under the column
+     names. A card's menu is a popover, so the box never clips it. */
+  .change-board { display: grid; gap: 0.5rem; }
+
+  .board-column {
     min-width: 0;
-    flex-direction: column;
-    gap: 0.5rem;
-    padding: 0.5rem;
     border: 1px solid var(--line);
     border-radius: 0.375rem;
     background: color-mix(in oklch, var(--color-base-content) 3%, var(--color-base-100));
@@ -860,16 +1295,19 @@
 
   .board-column-header {
     display: flex;
-    align-items: center;
+    align-items: baseline;
     justify-content: space-between;
-    padding: 0.125rem 0.25rem;
+    gap: 0.25rem;
+    padding: 0.5rem 0.75rem;
+    border-radius: inherit;
+    background: inherit;
   }
 
   .board-column-header h2 {
     font-family: var(--font-mono);
     font-size: 0.6875rem;
     font-weight: 600;
-    letter-spacing: 0.06em;
+    letter-spacing: 0.02em;
     text-transform: uppercase;
   }
 
@@ -879,26 +1317,52 @@
     color: var(--text-muted);
   }
 
+  .board-column-body {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 0 0.5rem 0.5rem;
+  }
+
   .board-column-note {
     padding: 0 0.25rem;
     font-size: 0.75rem;
     color: var(--text-muted);
   }
 
-  .board-column-cards {
-    display: flex;
-    min-height: 3rem;
-    flex-direction: column;
-    gap: 0.5rem;
+  .board-column-cards { display: flex; flex-direction: column; gap: 0.5rem; }
+  .board-column-cards:not(:has(> li)) { display: none; }
+
+  @media (min-width: 768px) {
+    .change-board {
+      position: relative;
+      grid-template-columns: var(--board-columns);
+      grid-template-rows: auto 1fr;
+      max-height: max(24rem, calc(100dvh - 14rem));
+      overflow: auto;
+      scrollbar-width: thin;
+      scroll-padding: 3rem 0.5rem 0.5rem;
+    }
+
+    /* Column names share a row, so the first cards line up when a name wraps. */
+    .board-column {
+      display: grid;
+      grid-row: span 2;
+      grid-template-rows: subgrid;
+      row-gap: 0;
+    }
+
+    .board-column-header { position: sticky; top: 0; z-index: 1; }
   }
 
   .board-column-more { display: flex; justify-content: center; }
 
   .board-card {
+    position: relative;
     display: flex;
     flex-direction: column;
     gap: 0.5rem;
-    padding: 0.625rem 0.75rem;
+    padding: 0.75rem;
     border: 1px solid var(--line);
     border-radius: 0.25rem;
     background: var(--color-base-100);
@@ -913,64 +1377,119 @@
   .board-column[data-drop="into"] { border-color: var(--color-primary); }
   .board-card-pending { opacity: 0.7; }
 
-  .board-card-head {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 0.5rem;
-  }
+  /* The menu sits in the card's corner, and the title's lines below it use the
+     card's full width. */
+  .board-card-head > .board-card-menu { position: absolute; top: 0.625rem; right: 0.5rem; padding: 0.25rem; }
+  .board-card-head .change-name::before { content: ""; float: right; width: 1.75rem; height: 1.25rem; }
 
-  .board-card-id {
-    min-width: 0;
-    overflow-wrap: anywhere;
-    font-family: var(--font-mono);
-    font-size: 0.8125rem;
-    font-weight: 500;
-  }
-
-  .board-card-id:hover { text-decoration: underline; }
-
-  .board-card-menu { padding: 0.125rem; }
-
-  .board-card-title {
-    overflow-wrap: anywhere;
-    font-size: 0.8125rem;
-    color: var(--text-muted);
-  }
+  .board-card-panel { width: 12rem; padding: 0.25rem; }
 
   .board-card-meta {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
-    gap: 0.25rem 0.5rem;
-  }
-
-  .board-card-crs {
-    display: flex;
-    flex-wrap: wrap;
     gap: 0.25rem 0.75rem;
     font-size: 0.75rem;
+    line-height: 1rem;
+    color: var(--text-muted);
   }
 
-  .menu-title {
+  .changes-list { position: relative; }
+  .changes-list .change-crs { margin-top: 0.5rem; }
+
+  .changes-list-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.75rem;
+    margin-top: 0.5rem;
+    font-size: 0.75rem;
+    line-height: 1rem;
+    color: var(--text-muted);
+  }
+
+  .changes-list-meta + .changes-list-meta { margin-top: 0.25rem; }
+
+  .changes-list .changes-list-updated { font-family: var(--font-mono); font-size: 0.75rem; color: var(--text-muted); }
+
+  @media (min-width: 768px) {
+    .changes-list .data-table tbody td { padding-block: 0.75rem; vertical-align: baseline; }
+    .changes-list .changes-list-change { width: 100%; }
+    .changes-list .changes-list-assignee > :not(.sr-only) { display: block; width: 9rem; }
+    .changes-list .changes-list-updated > span { display: block; width: 10.5ch; }
+  }
+
+  /* On a phone a row is the change, then its set fields on one wrapping line. */
+  @media (max-width: 767px) {
+    .changes-list .data-table tbody tr {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.5rem 0.75rem;
+      padding: 0.75rem 1rem;
+    }
+
+    .changes-list .data-table tbody td { width: auto; padding: 0; }
+    .changes-list .data-table tbody td.changes-list-change { display: block; width: 100%; }
+    .changes-list .data-table tbody td:not(.changes-list-change):has(> .sr-only) { position: absolute; }
+    .changes-list .data-table tbody td:not(.changes-list-updated)::before { display: none; }
+    .changes-list .change-crs { margin-top: 0; }
+  }
+
+  .board-menu-title {
     padding: 0.375rem 0.625rem 0.125rem;
     font-family: var(--font-mono);
-    font-size: 0.625rem;
+    font-size: 0.6875rem;
     font-weight: 600;
     letter-spacing: 0.06em;
     text-transform: uppercase;
     color: var(--text-muted);
   }
 
+  /* A tag as a toggle: a `.change-tag` label around its checkbox. Unpicked it
+     loses its fill and has an empty box; picked it has both. */
   .tag-pick {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.375rem;
+    gap: 0.5rem;
+    min-height: 1.75rem;
+    cursor: pointer;
+    transition: background-color 0.1s ease-out, border-color 0.1s ease-out;
+  }
+
+  .tag-pick:not(:has(:checked)) {
+    border-color: var(--line);
+    background: transparent;
+    color: var(--text-muted);
+  }
+
+  .tag-pick:not(:has(:checked)):hover {
+    border-color: color-mix(in oklch, var(--color-base-content) 45%, var(--color-base-100));
+    color: var(--color-base-content);
+  }
+
+  .tag-pick:has(:focus-visible) { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+
+  .tag-pick input {
+    display: grid;
+    flex: none;
+    place-content: center;
+    width: 0.75rem;
+    height: 0.75rem;
+    border: 1px solid currentColor;
+    border-radius: 0.125rem;
+    outline: none;
+    appearance: none;
     cursor: pointer;
   }
 
-  .tag-pick input { accent-color: var(--color-primary); }
+  .tag-pick input:checked { background: currentColor; }
+
+  .tag-pick input:checked::before {
+    content: "";
+    width: 0.5rem;
+    height: 0.5rem;
+    background: var(--color-base-100);
+    clip-path: polygon(14% 47%, 0 62%, 40% 100%, 100% 18%, 84% 4%, 38% 70%);
+  }
 
   /* ---- Tables ---- */
 
@@ -1142,8 +1661,8 @@
     border-left: 2px solid var(--line);
   }
 
-  /* CoreComponents.copy_button/1. Its check icon replaces the clipboard
-     icon while `data-copied` is set (group-data variants in the template). */
+  /* CoreComponents.copy_button/1. Its check or cross replaces the clipboard
+     icon while `data-copied` or `data-copy-failed` is set (group-data variants in the template). */
   .copy-button {
     display: inline-flex;
     flex-shrink: 0;
@@ -1233,7 +1752,7 @@
     flex-direction: column;
     width: 100%;
     max-width: 32rem;
-    max-height: calc(100vh - 2rem);
+    max-height: calc(100dvh - 2rem);
     overflow: hidden;
     border: 1px solid var(--line);
     border-radius: 0.25rem;
@@ -1247,6 +1766,7 @@
 
   .modal-header {
     display: flex;
+    flex: none;
     align-items: center;
     justify-content: space-between;
     gap: 0.75rem;
@@ -1270,12 +1790,14 @@
   }
 
   .modal-close-btn {
+    flex: none;
+    min-height: 1.5rem;
     padding: 0.125rem 0.375rem;
     border: 1px solid var(--line);
     border-radius: 0.125rem;
     color: var(--text-muted);
     font-family: var(--font-mono);
-    font-size: 0.625rem;
+    font-size: 0.6875rem;
     font-weight: 600;
     letter-spacing: 0.05em;
     cursor: pointer;
@@ -1288,6 +1810,10 @@
   }
 
   .modal-content { padding: 1.25rem; overflow-y: auto; }
+
+  /* The actions stay at the foot while the body scrolls. They carry the body's
+     bottom padding, and a focused field scrolls clear of them. */
+  .modal-content:has(.modal-actions) { padding-bottom: 0; scroll-padding-bottom: 5.5rem; }
 
   .evidence-gallery {
     display: flex;
@@ -1349,7 +1875,7 @@
   .evidence-full {
     display: block;
     max-width: 100%;
-    max-height: calc(100vh - 12rem);
+    max-height: calc(100dvh - 12rem);
     margin: 0 auto;
     object-fit: contain;
   }
@@ -1360,9 +1886,13 @@
     align-items: center;
     justify-content: flex-end;
     gap: 0.75rem;
-    margin-top: 1.25rem;
-    padding-top: 1rem;
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    margin: 1.25rem -1.25rem 0;
+    padding: 1rem 1.25rem;
     border-top: 1px solid var(--line-soft);
+    background: var(--color-base-100);
   }
 
   @keyframes modal-backdrop-in {

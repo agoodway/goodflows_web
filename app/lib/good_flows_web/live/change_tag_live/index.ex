@@ -22,6 +22,10 @@ defmodule GoodFlowsWeb.ChangeTagLive.Index do
 
   @refresh_ms 500
 
+  # The tag, name, color and actions columns, the same in every row whatever
+  # it holds. The color and actions widths match the new-tag form's.
+  @row_columns "sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)_8rem_10.5rem]"
+
   @impl true
   def mount(%{"slug" => slug}, _session, socket) do
     account = socket.assigns.current_account
@@ -76,13 +80,12 @@ defmodule GoodFlowsWeb.ChangeTagLive.Index do
 
   @impl true
   def render(assigns) do
+    assigns = assign(assigns, :row_columns, @row_columns)
+
     ~H"""
-    <div class="mx-auto max-w-3xl space-y-4 lg:space-y-6">
+    <div class="mx-auto max-w-4xl space-y-4 lg:space-y-6">
       <.header icon="hero-tag">
         Tags
-        <:subtitle>
-          Tags of <code>{@project.slug}</code>'s changes. Renaming or recolouring a tag changes it on every change that carries it.
-        </:subtitle>
         <:actions>
           <.button id="board-link" variant="outline" size="sm" navigate={@board_path}>
             Changes board
@@ -91,63 +94,99 @@ defmodule GoodFlowsWeb.ChangeTagLive.Index do
       </.header>
 
       <.panel id="new-tag-panel" title="New tag" icon="hero-plus">
-        <.form
-          for={@new_form}
-          id="new-tag-form"
-          phx-submit="create_tag"
-          class="grid gap-3 sm:grid-cols-[1fr_10rem_auto] sm:items-end"
-        >
-          <.input field={@new_form[:name]} label="Name" autocomplete="off" />
-          <.input
-            field={@new_form[:color]}
-            type="select"
-            label="Color"
-            options={color_options()}
-          />
-          <.button id="new-tag-create" variant="primary" size="sm">Create tag</.button>
+        <.form for={@new_form} id="new-tag-form" phx-submit="create_tag">
+          <.field_row class="sm:grid-cols-[minmax(0,1fr)_8rem_10.5rem]">
+            <.input field={@new_form[:name]} label="Name" autocomplete="off" />
+            <.input
+              field={@new_form[:color]}
+              type="select"
+              label="Color"
+              options={color_options()}
+            />
+            <:actions>
+              <.button
+                id="new-tag-create"
+                variant="primary"
+                size="sm"
+                class="flex-1"
+                phx-disable-with="Creating…"
+              >
+                Create tag
+              </.button>
+            </:actions>
+          </.field_row>
         </.form>
       </.panel>
 
-      <.panel id="tags-panel" title={"#{@tag_count} #{if @tag_count == 1, do: "tag", else: "tags"}"}>
-        <p :if={@tag_count == 0} id="no-tags" class="text-sm text-muted">
-          The project has no tags yet. Create one above, or pick tags while editing a change.
-        </p>
-        <ul id="tags" phx-update="stream" class="list-table">
-          <li :for={{dom_id, tag} <- @streams.tags} id={dom_id} class="run-row grid-cols-1 gap-3">
+      <.panel id="tags-panel" title={panel_title(@tag_count)}>
+        <.empty_state :if={@tag_count == 0} id="no-tags" icon="hero-tag" title="No tags yet">
+          Create the first one above, or while editing a change.
+        </.empty_state>
+        <div :if={@tag_count > 0} class="mb-3 space-y-4 sm:mb-1">
+          <p class="text-sm text-muted">
+            A new name or color shows on every change that carries the tag.
+          </p>
+          <%!-- Each field names itself and its tag, so these are for sight only. --%>
+          <div
+            aria-hidden="true"
+            class={["hidden gap-x-2 text-xs font-medium sm:grid", @row_columns]}
+          >
+            <span>Tag</span><span>Name</span><span>Color</span>
+          </div>
+        </div>
+        <ul id="tags" phx-update="stream" class="-mx-4 -mb-4">
+          <li :for={{dom_id, tag} <- @streams.tags} id={dom_id} class="run-row sm:py-2">
             <.form
               for={tag_form(tag, @errors)}
               id={"tag-#{tag.id}-form"}
               phx-submit="update_tag"
               phx-value-id={tag.id}
-              class="grid gap-3 sm:grid-cols-[minmax(6rem,auto)_1fr_9rem_auto] sm:items-end"
             >
-              <span class="change-tag self-center" data-color={tag.color}>{tag.name}</span>
-              <.input
-                field={tag_form(tag, @errors)[:name]}
-                id={"tag-#{tag.id}-name"}
-                label="Name"
-                autocomplete="off"
-              />
-              <.input
-                field={tag_form(tag, @errors)[:color]}
-                id={"tag-#{tag.id}-color"}
-                type="select"
-                label="Color"
-                options={color_options()}
-              />
-              <div class="flex gap-2">
-                <.button id={"tag-#{tag.id}-save"} variant="outline" size="sm">Save</.button>
-                <.button
-                  id={"tag-#{tag.id}-delete"}
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  phx-click="confirm_delete"
-                  phx-value-id={tag.id}
-                >
-                  Delete
-                </.button>
-              </div>
+              <.field_row class={[
+                "grid-cols-[minmax(0,1fr)_auto] max-sm:[&>.ui-field:has(input)]:col-span-full",
+                @row_columns
+              ]}>
+                <span
+                  class="change-tag justify-self-start wrap-anywhere max-sm:col-span-full"
+                  data-color={tag.color}
+                >{tag.name}</span>
+                <.input
+                  field={tag_form(tag, @errors)[:name]}
+                  id={"tag-#{tag.id}-name"}
+                  aria-label={"Name of #{tag.name}"}
+                  autocomplete="off"
+                />
+                <.input
+                  field={tag_form(tag, @errors)[:color]}
+                  id={"tag-#{tag.id}-color"}
+                  type="select"
+                  aria-label={"Color of #{tag.name}"}
+                  options={color_options()}
+                />
+                <:actions>
+                  <.button
+                    id={"tag-#{tag.id}-save"}
+                    variant="outline"
+                    size="sm"
+                    class="flex-1"
+                    aria-label={"Save #{tag.name}"}
+                    phx-disable-with="Saving…"
+                  >
+                    Save
+                  </.button>
+                  <.button
+                    id={"tag-#{tag.id}-delete"}
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    aria-label={"Delete #{tag.name}"}
+                    phx-click="confirm_delete"
+                    phx-value-id={tag.id}
+                  >
+                    Delete
+                  </.button>
+                </:actions>
+              </.field_row>
             </.form>
           </li>
         </ul>
@@ -156,24 +195,29 @@ defmodule GoodFlowsWeb.ChangeTagLive.Index do
       <.confirm_dialog
         :if={@delete}
         id="delete-tag"
-        title={"Delete tag #{@delete.tag.name}"}
+        title="Delete this tag?"
         confirm_label="Delete tag"
         on_confirm="delete_tag"
         on_cancel="cancel_delete"
       >
         <p>
-          {count_text(@delete.count)} carry it. Deleting
-          <span class="change-tag" data-color={@delete.tag.color}>{@delete.tag.name}</span>
-          removes it from every change.
+          <span class="change-tag wrap-anywhere" data-color={@delete.tag.color}>{@delete.tag.name}</span>
         </p>
+        <p class="mt-3">{delete_text(@delete.count)}</p>
       </.confirm_dialog>
     </div>
     """
   end
 
-  defp count_text(0), do: "No changes"
-  defp count_text(1), do: "1 change"
-  defp count_text(n), do: "#{n} changes"
+  defp panel_title(0), do: "Tags"
+  defp panel_title(1), do: "1 tag"
+  defp panel_title(n), do: "#{n} tags"
+
+  defp delete_text(0), do: "No changes carry it."
+  defp delete_text(1), do: "1 change carries it. Deleting the tag removes it from that change."
+
+  defp delete_text(n),
+    do: "#{n} changes carry it. Deleting the tag removes it from all of them."
 
   defp color_options, do: Enum.map(Tag.colors(), &{String.capitalize(&1), &1})
 

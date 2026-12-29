@@ -8,8 +8,9 @@ defmodule GoodFlows.ReviewPolicies.Document do
   `scenarios`, `evidence`, `claims`, `paths`, `size`, `coverage`, `merge`
   and `review`, each with fixed optional keys (design D5). An omitted section or
   key takes its version 0 value in `effective/1`; `paths` is replaced as a
-  whole. An unknown section or key, or a null, is an error on that key. The
-  stored document is kept as given.
+  whole. Verdicts apply `builtin_paths/0` after `paths` unless `paths`
+  lists the same glob. An unknown section or key, or a null, is an error
+  on that key. The stored document is kept as given.
 
   The version 0 default needs no linked change, workflows, scenario sets
   or feature index: Git facts and a `change-claims/2` file can make a
@@ -100,6 +101,7 @@ defmodule GoodFlows.ReviewPolicies.Document do
   )
 
   @builtin_ignore_paths ["goodflows/specs/**/*.md", "goodflows/changes/**/*.md"]
+  @builtin_paths [%{"glob" => "goodflows.toml", "outcome" => "needs_review"}]
 
   @typedoc "A validated write body."
   @type write :: %{previous_version: non_neg_integer(), policy: map(), note: String.t() | nil}
@@ -124,6 +126,18 @@ defmodule GoodFlows.ReviewPolicies.Document do
   """
   @spec builtin_ignore_paths() :: [String.t()]
   def builtin_ignore_paths, do: @builtin_ignore_paths
+
+  @doc """
+  The `paths` entries every project's verdict applies after its policy's
+  `paths`: the repository's root `goodflows.toml`, which holds the CI jobs
+  and settings verdicts depend on, needs review. A policy `paths` entry
+  with exactly the same glob replaces the built-in entry, whatever its
+  outcome, `ignore` included; any other glob adds to it. They are not part
+  of any policy or effective document and do not count toward its glob
+  limit.
+  """
+  @spec builtin_paths() :: [map()]
+  def builtin_paths, do: @builtin_paths
 
   @doc "Proof levels, lowest first."
   @spec proof_levels() :: [String.t()]

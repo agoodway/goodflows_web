@@ -7,8 +7,9 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
   progress, In review and Done. Every column but Done shows its first 50
   changes in the project's board order (`sort=rank`) with Load more; Done
   shows its 50 changes most recently moved into `done` (`done_at`) newest
-  first, with Load more. A card shows the change's id, title, assignee,
-  priority, tags, validity and linked change requests, and a menu with
+  first, with Load more. A card shows the change's title, id, tags,
+  priority, validity, assignee and linked change requests, with an unset
+  field left to assistive technology, and a menu with
   Move to (only the moves the server would allow,
   `GoodFlowsWeb.StoredChangeLive.Actions.offered_moves/2`), Move up and
   Move down (not in Done), and Edit. Dragging a card (the colocated
@@ -28,9 +29,10 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
   ignoring case), `?priority=` (one or more priorities) and `?assignee=`
   (a member's email, or `none` for unassigned changes). A tag, priority
   or assignee the project does not have is dropped, never an error. Each
-  row shows the change's title, state, validity, assignee, priority,
-  colored tags and updated time, the latest version's listing fields, or
-  that the change has no content yet, and its change requests.
+  row shows the change's title, id and colored tags with the latest
+  version's listing fields, or that the change has no content yet, under
+  them, then its state with its change requests, its priority, its
+  assignee and its updated time.
 
   Both have New change and a link to the project's tags page. Writes go
   through `GoodFlowsWeb.StoredChangeLive.Actions` as the signed-in member.
@@ -191,74 +193,57 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
 
   defp change_list(assigns) do
     ~H"""
-    <div>
+    <div class="changes-list">
       <.table id="changes" rows={@streams.changes} empty={@row_count == 0}>
-        <:col :let={{_id, row}} label="Change">
+        <:col :let={{_id, row}} label="Change" class="changes-list-change">
           <.link
             id={"change-link-#{row.id}"}
             navigate={show_path(@current_account, @project, row.id)}
-            class="block break-all font-mono text-sm font-medium hover:underline"
+            class="change-name"
           >
-            {row.id}
+            <span id={"change-title-#{row.id}"} class="change-name-title">{row.change.title}</span>
           </.link>
-          <span id={"change-title-#{row.id}"} class="mt-1 block break-words text-sm text-muted">
-            {row.change.title}
-          </span>
-          <.change_tags id={"change-tags-#{row.id}"} tags={row.change.tags} class="mt-2" />
+          <.change_id copy_id={"change-copy-#{row.id}"} id={row.id} />
+          <.change_tags id={"change-tags-#{row.id}"} tags={row.change.tags} class="mt-2" quiet />
+          <div class="changes-list-meta">
+            <span id={"change-version-#{row.id}"}>
+              {if row.change.latest_version,
+                do: "Version #{row.change.latest_version}",
+                else: "No content yet"}
+            </span>
+            <span id={"change-validity-#{row.id}"} class={!row.change.latest_version && "sr-only"}>
+              <.validity_badge valid={row.change.valid} quiet />
+            </span>
+            <span :if={row.change.last_pushed_at}>
+              Pushed
+              <span id={"change-pushed-#{row.id}"} class="font-mono">{format_time(
+                row.change.last_pushed_at
+              )}</span>
+            </span>
+          </div>
+          <div :if={row.change.latest_version} class="changes-list-meta">
+            <.version_field id={"change-size-#{row.id}"} label="Size" value={row.change.size} />
+            <.version_field id={"change-door-#{row.id}"} label="Door" value={row.change.door} />
+            <.version_field
+              id={"change-capabilities-#{row.id}"}
+              label="Capabilities"
+              value={
+                row.change.capabilities not in [nil, []] && Enum.join(row.change.capabilities, ", ")
+              }
+            />
+          </div>
         </:col>
         <:col :let={{_id, row}} label="State">
           <span id={"change-state-#{row.id}"}>
             <.change_status_badge status={row.change.state} />
           </span>
-        </:col>
-        <:col :let={{_id, row}} label="Validity">
-          <span id={"change-validity-#{row.id}"}>
-            <.validity_badge valid={row.change.valid} />
-          </span>
-        </:col>
-        <:col :let={{_id, row}} label="Assignee · priority">
-          <span class="block">
-            <.change_assignee id={"change-assignee-#{row.id}"} assignee={row.change.assignee} />
-          </span>
-          <span class="mt-1 block">
-            <.change_priority id={"change-priority-#{row.id}"} priority={row.change.priority} />
-          </span>
-        </:col>
-        <:col :let={{_id, row}} label="Size · door" class="text-xs">
-          <span id={"change-size-#{row.id}"} class="block">
-            <span :if={row.change.size} class="font-mono">{row.change.size}</span>
-            <span :if={!row.change.size} class="text-muted">—</span>
-          </span>
-          <span id={"change-door-#{row.id}"} class="mt-1 block">
-            <span :if={row.change.door} class="font-mono">{row.change.door}</span>
-            <span :if={!row.change.door} class="text-muted">—</span>
-          </span>
-        </:col>
-        <:col :let={{_id, row}} label="Capabilities">
-          <span id={"change-capabilities-#{row.id}"} class="flex flex-wrap gap-1">
-            <.tag :for={capability <- row.change.capabilities || []}>{capability}</.tag>
-            <span :if={row.change.capabilities in [nil, []]} class="text-xs text-muted">—</span>
-          </span>
-        </:col>
-        <:col :let={{_id, row}} label="Version" class="font-mono text-xs">
-          <span id={"change-version-#{row.id}"} class="block">
-            <%= if row.change.latest_version do %>
-              {row.change.latest_version}
-            <% else %>
-              <span class="whitespace-nowrap font-sans text-muted">No content yet</span>
-            <% end %>
-          </span>
-          <span :if={row.change.last_pushed_at} class="mt-1 block text-muted">
-            Pushed
-            <span id={"change-pushed-#{row.id}"}>{format_time(row.change.last_pushed_at)}</span>
-          </span>
-        </:col>
-        <:col :let={{_id, row}} label="Updated" class="font-mono text-xs text-muted">
-          <span id={"change-updated-#{row.id}"}>{format_time(row.change.updated_at)}</span>
-        </:col>
-        <:col :let={{_id, row}} label="Change requests">
-          <ul id={"change-#{row.id}-crs"} class="space-y-1">
-            <li :for={cr <- row.change_requests} class="flex items-center gap-2">
+          <ul
+            :if={row.change_requests != []}
+            id={"change-#{row.id}-crs"}
+            class="change-crs"
+            aria-label="Change requests"
+          >
+            <li :for={cr <- row.change_requests}>
               <.text_link
                 id={"change-#{row.id}-cr-#{cr.number}"}
                 navigate={cr_path(@current_account, @project, cr.number)}
@@ -269,8 +254,16 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
                 <.state_badge state={cr.state} />
               </span>
             </li>
-            <li :if={row.change_requests == []} class="text-xs text-muted">None</li>
           </ul>
+        </:col>
+        <:col :let={{_id, row}} label="Priority">
+          <.change_priority id={"change-priority-#{row.id}"} priority={row.change.priority} quiet />
+        </:col>
+        <:col :let={{_id, row}} label="Assignee" class="changes-list-assignee">
+          <.change_assignee id={"change-assignee-#{row.id}"} assignee={row.change.assignee} quiet />
+        </:col>
+        <:col :let={{_id, row}} label="Updated" class="changes-list-updated">
+          <span id={"change-updated-#{row.id}"}>{format_time(row.change.updated_at)}</span>
         </:col>
         <:empty_state>
           <%= if @any_changes? do %>
@@ -296,7 +289,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
         </:empty_state>
       </.table>
 
-      <div :if={@next_cursor} class="flex justify-center">
+      <div :if={@next_cursor} class="mt-4 flex justify-center">
         <.button
           id="load-more"
           variant="outline"
@@ -311,7 +304,39 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
     """
   end
 
+  # A change's id under its title. It sits outside the title's link, so copying
+  # it does not open the change.
+  attr :id, :string, required: true
+  attr :copy_id, :string, required: true
+
+  defp change_id(assigns) do
+    ~H"""
+    <div class="change-name-id">
+      <span>{@id}</span>
+      <.copy_button id={@copy_id} value={@id} label={"Copy change id #{@id}"} />
+    </div>
+    """
+  end
+
+  # A field of the latest version beside its label. An unset one is only read
+  # by assistive technology.
+  attr :id, :string, required: true
+  attr :label, :string, required: true
+  attr :value, :any, required: true
+
+  defp version_field(assigns) do
+    ~H"""
+    <span id={@id} class={["break-words", !@value && "sr-only"]}>
+      {@label}
+      <span :if={@value} class="font-mono">{@value}</span>
+      <span :if={!@value}>not given</span>
+    </span>
+    """
+  end
+
   defp board(assigns) do
+    assigns = assign(assigns, :driven, @driven)
+
     ~H"""
     <%= if @any_changes? do %>
       <div :if={@board_empty? and @work_filters?} id="board-filter-empty">
@@ -323,6 +348,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
         id="board"
         phx-hook=".Board"
         class="change-board"
+        style={"--board-columns: #{column_widths(@columns)}"}
         aria-describedby="board-help"
       >
         <p id="board-help" class="sr-only">
@@ -337,39 +363,43 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
         >
           <header class="board-column-header">
             <h2 id={"column-#{state}-title"}>{Actions.state_label(state)}</h2>
-            <span class="board-column-count" title="Cards shown">{length(@columns[state].ids)}</span>
+            <span :if={@columns[state].ids != []} class="board-column-count" title="Cards shown">
+              {length(@columns[state].ids)}
+            </span>
           </header>
-          <p :if={state in ~w(in_progress in_review done)} class="board-column-note">
-            Change requests move changes here.
-          </p>
-          <ol id={"column-#{state}-cards"} phx-update="stream" class="board-column-cards">
-            <li
-              :for={{dom_id, card} <- @streams[column_stream(state)]}
-              id={dom_id}
-              data-change-id={card.id}
-              draggable="true"
-              class={["board-card", MapSet.member?(@pending, card.id) && "board-card-pending"]}
-            >
-              <.card
-                card={card}
-                state={state}
-                account={@current_account}
-                project={@project}
-                pending?={MapSet.member?(@pending, card.id)}
-              />
-            </li>
-          </ol>
-          <div :if={@columns[state].next} class="board-column-more">
-            <.button
-              id={"column-#{state}-more"}
-              variant="ghost"
-              size="sm"
-              phx-click="load_more_column"
-              phx-value-state={state}
-              phx-disable-with="Loading…"
-            >
-              Load more
-            </.button>
+          <div class="board-column-body">
+            <ol id={"column-#{state}-cards"} phx-update="stream" class="board-column-cards">
+              <li
+                :for={{dom_id, card} <- @streams[column_stream(state)]}
+                id={dom_id}
+                data-change-id={card.id}
+                draggable="true"
+                class={["board-card", MapSet.member?(@pending, card.id) && "board-card-pending"]}
+              >
+                <.card
+                  card={card}
+                  state={state}
+                  account={@current_account}
+                  project={@project}
+                  pending?={MapSet.member?(@pending, card.id)}
+                />
+              </li>
+            </ol>
+            <div :if={@columns[state].next} class="board-column-more">
+              <.button
+                id={"column-#{state}-more"}
+                variant="ghost"
+                size="sm"
+                phx-click="load_more_column"
+                phx-value-state={state}
+                phx-disable-with="Loading…"
+              >
+                Load more
+              </.button>
+            </div>
+            <p :if={state in @driven} class="board-column-note">
+              Change requests move changes here.
+            </p>
           </div>
         </section>
       </div>
@@ -403,6 +433,20 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
                 if (el) el.focus();
               });
             });
+            // Re-inserting a card also closes its open menu, with no toggle
+            // event: open it again before focus goes back into it.
+            this.menu = null;
+            this.el.addEventListener("toggle", e => {
+              if (e.newState === "open") this.menu = e.target.id;
+              else if (this.menu === e.target.id) this.menu = null;
+            }, true);
+            this.observer = new MutationObserver(() => {
+              if (!this.menu) return;
+              const menu = document.getElementById(this.menu);
+              if (!menu) this.menu = null;
+              else if (!menu.matches(":popover-open")) menu.showPopover();
+            });
+            this.observer.observe(this.el, {childList: true, subtree: true});
             const marker = (el, side) => {
               this.el.querySelectorAll("[data-drop]").forEach(m => m.removeAttribute("data-drop"));
               if (el) el.setAttribute("data-drop", side);
@@ -456,6 +500,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
             });
           },
           destroyed() {
+            this.observer.disconnect();
             window.removeEventListener("pointerdown", this.onPointer, true);
           }
         }
@@ -464,6 +509,16 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
       <.push_empty_state id="changes-empty" account={@current_account} new_change />
     <% end %>
     """
+  end
+
+  # A column with cards takes the free width; an empty one is as wide as its
+  # name, so the six fit side by side for longer before the board scrolls.
+  defp column_widths(columns) do
+    empty = if Enum.all?(columns, fn {_, c} -> c.ids == [] end), do: "1fr", else: "8.5rem"
+
+    Enum.map_join(@columns, " ", fn state ->
+      if columns[state].ids == [], do: "minmax(7rem, #{empty})", else: "minmax(11rem, 1fr)"
+    end)
   end
 
   attr :card, :map, required: true
@@ -485,81 +540,86 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
       <.link
         id={"card-#{@id}-link"}
         navigate={show_path(@account, @project, @id)}
-        class="board-card-id"
+        class="change-name"
+        draggable="false"
       >
-        {@id}
+        <span id={"card-#{@id}-title"} class="change-name-title">{@change.title}</span>
       </.link>
-      <.menu
-        label={"Actions for #{@id}"}
-        position="end"
-        trigger_class="board-card-menu"
-        panel_class="z-20 w-48"
-      >
-        <:trigger><.icon name="hero-ellipsis-horizontal-micro" class="size-4" /></:trigger>
-        <li :if={@moves != []} class="menu-title">Move to</li>
-        <li :for={to <- @moves}>
-          <button
-            id={"card-#{@id}-move-#{to}"}
-            type="button"
-            class="menu-item"
-            phx-click="move"
-            phx-value-id={@id}
-            phx-value-to={to}
-            disabled={@pending?}
-          >
-            {Actions.state_label(to)}
-          </button>
-        </li>
-        <li :if={@state != "done" and not @card.first?}>
-          <button
-            id={"card-#{@id}-up"}
-            type="button"
-            class="menu-item"
-            phx-click="place"
-            phx-value-id={@id}
-            phx-value-dir="up"
-          >
-            Move up
-          </button>
-        </li>
-        <li :if={@state != "done" and not @card.last?}>
-          <button
-            id={"card-#{@id}-down"}
-            type="button"
-            class="menu-item"
-            phx-click="place"
-            phx-value-id={@id}
-            phx-value-dir="down"
-          >
-            Move down
-          </button>
-        </li>
-        <li>
-          <button
-            id={"card-#{@id}-edit"}
-            type="button"
-            class="menu-item"
-            phx-click="edit"
-            phx-value-id={@id}
-          >
-            Edit fields
-          </button>
-        </li>
-      </.menu>
+      <.change_id copy_id={"card-#{@id}-copy"} id={@id} />
+      <.popover id={"card-#{@id}-menu"} align="end" arrow={false} class="board-card-panel">
+        <:trigger
+          variant="ghost"
+          size="sm"
+          class="board-card-menu"
+          aria-label={"Actions for #{@id}"}
+        >
+          <.icon name="hero-ellipsis-horizontal-micro" class="size-4" />
+        </:trigger>
+        <ul>
+          <li :if={@moves != []} class="board-menu-title">Move to</li>
+          <li :for={to <- @moves}>
+            <button
+              id={"card-#{@id}-move-#{to}"}
+              type="button"
+              class="menu-item"
+              phx-click={JS.push("move") |> hide_popover("card-#{@id}-menu")}
+              phx-value-id={@id}
+              phx-value-to={to}
+              disabled={@pending?}
+            >
+              {Actions.state_label(to)}
+            </button>
+          </li>
+          <li :if={@state != "done" and not @card.first?}>
+            <button
+              id={"card-#{@id}-up"}
+              type="button"
+              class="menu-item"
+              phx-click={JS.push("place") |> hide_popover("card-#{@id}-menu")}
+              phx-value-id={@id}
+              phx-value-dir="up"
+            >
+              Move up
+            </button>
+          </li>
+          <li :if={@state != "done" and not @card.last?}>
+            <button
+              id={"card-#{@id}-down"}
+              type="button"
+              class="menu-item"
+              phx-click={JS.push("place") |> hide_popover("card-#{@id}-menu")}
+              phx-value-id={@id}
+              phx-value-dir="down"
+            >
+              Move down
+            </button>
+          </li>
+          <li>
+            <button
+              id={"card-#{@id}-edit"}
+              type="button"
+              class="menu-item"
+              phx-click={JS.push("edit") |> hide_popover("card-#{@id}-menu")}
+              phx-value-id={@id}
+            >
+              Edit fields
+            </button>
+          </li>
+        </ul>
+      </.popover>
     </div>
-    <p id={"card-#{@id}-title"} class="board-card-title">{@change.title}</p>
-    <.change_tags id={"card-#{@id}-tags"} tags={@change.tags} />
+    <.change_tags id={"card-#{@id}-tags"} tags={@change.tags} quiet />
     <div class="board-card-meta">
-      <.change_assignee id={"card-#{@id}-assignee"} assignee={@change.assignee} />
-      <.change_priority id={"card-#{@id}-priority"} priority={@change.priority} />
+      <.change_priority id={"card-#{@id}-priority"} priority={@change.priority} quiet />
+      <span id={"card-#{@id}-validity"} class={!@change.latest_version && "sr-only"}>
+        <.validity_badge valid={@change.valid} quiet />
+      </span>
+      <span :if={!@change.latest_version}>No content yet</span>
+      <span :if={@pending?}>Moving…</span>
     </div>
-    <div class="board-card-meta">
-      <span id={"card-#{@id}-validity"}><.validity_badge valid={@change.valid} /></span>
-      <span :if={!@change.latest_version} class="text-xs text-muted">No content yet</span>
-      <span :if={@pending?} class="text-xs text-muted">Moving…</span>
-    </div>
-    <ul :if={@card.change_requests != []} class="board-card-crs">
-      <li :for={cr <- @card.change_requests} class="flex items-center gap-1">
+    <.change_assignee id={"card-#{@id}-assignee"} assignee={@change.assignee} quiet />
+    <ul :if={@card.change_requests != []} class="change-crs" aria-label="Change requests">
+      <li :for={cr <- @card.change_requests}>
         <.text_link
           id={"card-#{@id}-cr-#{cr.number}"}
           navigate={cr_path(@account, @project, cr.number)}

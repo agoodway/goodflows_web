@@ -9,7 +9,10 @@ defmodule GoodFlowsWeb.ReviewPolicyLive.Show do
   Settings panel lists every setting of the effective document and marks
   the ones the version leaves at the version 0 default. Its
   `evidence.ignore_paths` row also lists the globs the server always
-  ignores (`Document.builtin_ignore_paths/0`), marked built in; the Document
+  ignores (`Document.builtin_ignore_paths/0`), marked built in. Sensitive
+  paths lists the policy's `paths`, then each built-in entry
+  (`Document.builtin_paths/0`) the policy does not replace, marked built
+  in, and marks a policy entry that replaces one; the Document
   panel shows the policy as written. `evidence.required_jobs` lists each
   workflow's job floor; while this server cannot verify producers
   (`GoodFlows.WorkflowRuns.Producer.strict_available?/0` is false), a
@@ -300,19 +303,43 @@ defmodule GoodFlowsWeb.ReviewPolicyLive.Show do
                 · default
               </span>
             </h3>
-            <p :if={@effective["paths"] == []} id="no-policy-paths" class="text-sm text-muted">
-              No path sets an outcome.
-            </p>
-            <ul :if={@effective["paths"] != []} id="policy-paths" class="list-table">
+            <ul id="policy-paths" class="list-table">
               <li
                 :for={{path, index} <- Enum.with_index(@effective["paths"])}
                 id={"policy-path-#{index}"}
                 class="run-row grid-cols-[1fr_auto] items-center"
               >
                 <span class="min-w-0 break-all font-mono text-sm">{path["glob"]}</span>
-                <.tag>{path["outcome"]}</.tag>
+                <span class="flex flex-wrap items-center justify-end gap-2">
+                  <.tag>{path["outcome"]}</.tag>
+                  <span
+                    :if={path["glob"] in builtin_globs()}
+                    data-replaces-builtin
+                    class="font-mono text-xs text-muted"
+                  >
+                    replaces built in
+                  </span>
+                </span>
+              </li>
+              <li
+                :for={
+                  {path, index} <-
+                    Enum.with_index(ReviewPolicies.sensitive_paths(@effective) -- @effective["paths"])
+                }
+                id={"builtin-path-#{index}"}
+                data-builtin
+                class="run-row grid-cols-[1fr_auto] items-center"
+              >
+                <span class="min-w-0 break-all font-mono text-sm">{path["glob"]}</span>
+                <span class="flex flex-wrap items-center justify-end gap-2">
+                  <.tag>{path["outcome"]}</.tag>
+                  <span class="font-mono text-xs text-muted">built in</span>
+                </span>
               </li>
             </ul>
+            <p id="builtin-paths-help" class="text-xs text-muted">
+              Built-in paths apply to every project. A policy entry with the same glob replaces one, whatever its outcome.
+            </p>
           </section>
         </div>
       </.panel>
@@ -423,6 +450,8 @@ defmodule GoodFlowsWeb.ReviewPolicyLive.Show do
 
   defp builtin("evidence", "ignore_paths"), do: Document.builtin_ignore_paths()
   defp builtin(_section, _setting), do: []
+
+  defp builtin_globs, do: Enum.map(Document.builtin_paths(), & &1["glob"])
 
   defp version_options(history, current) do
     Enum.map(history, &{version_label(&1.version, current), &1.version}) ++

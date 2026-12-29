@@ -44,6 +44,11 @@ defmodule GoodFlowsWeb.Router do
     plug OpenApiSpex.Plug.PutApiSpec, module: GoodFlowsWeb.ApiSpec
   end
 
+  # Runs before :api, so an error response is not cached either.
+  pipeline :no_store do
+    plug :put_no_store
+  end
+
   pipeline :api_authenticated do
     plug GoodFlowsWeb.Plugs.ApiAuth
   end
@@ -174,6 +179,13 @@ defmodule GoodFlowsWeb.Router do
     get "/openapi", OpenApiSpex.Plug.RenderSpec, []
     get "/docs", OpenApiSpex.Plug.SwaggerUI, path: "/api/v1/openapi"
     options "/*path", GoodFlowsWeb.Api.V1.PreflightController, :options
+  end
+
+  # Public: a tool can ask which server this is even when its key is wrong.
+  scope "/api/v1", GoodFlowsWeb.Api.V1, as: :api_v1 do
+    pipe_through [:no_store, :api]
+
+    get "/version", VersionController, :show
   end
 
   # Read endpoints: any valid API key.
@@ -456,4 +468,6 @@ defmodule GoodFlowsWeb.Router do
     post "/users/log-in", UserSessionController, :create
     delete "/users/log-out", UserSessionController, :delete
   end
+
+  defp put_no_store(conn, _opts), do: put_resp_header(conn, "cache-control", "no-store")
 end

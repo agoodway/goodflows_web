@@ -13,6 +13,7 @@ paths:
   - "app/lib/good_flows_web/components/stored_change_components.ex"
   - "app/priv/repo/migrations/*_create_change_tags.exs"
   - "app/priv/repo/migrations/*_add_work_fields_to_stored_changes.exs"
+  - "app/priv/repo/migrations/*_add_description_to_stored_changes.exs"
   - "app/priv/repo/migrations/*_create_rank_through_renumbers.exs"
   - "app/test/good_flows/change_tags_concurrency_test.exs"
   - "app/test/good_flows/stored_change_work_fields_concurrency_test.exs"
@@ -34,16 +35,16 @@ An API client renames a stored change and sets its assignee (a member, by email)
 
 ## Sub-features
 
-- `work-patch` sets one or more of `title`, `assignee`, `priority` (`none`, `low`, `medium`, `high`, `urgent`), `tags` (the full list, by name ignoring case) and `rank` (`{"before": <id>}` or `{"after": <id>}`) with `200` and the change as a read returns it; it stores no version and no move, works in `abandoned` too, and a PATCH that changes nothing records no event and keeps `updated_at`. Refusals: `404` for an unknown id, `422` on `errors.body` for `{}` or an unknown key, on `errors.priority` or `errors.rank` for a bad value, and `422` with `errors.error` `unknown_assignee`, `unknown_tag` (with `names`) or `unknown_neighbor` (the change itself or no change of the project).
+- `work-patch` sets one or more of `title`, `description` (null or blank clears it), `assignee`, `priority` (`none`, `low`, `medium`, `high`, `urgent`), `tags` (the full list, by name ignoring case) and `rank` (`{"before": <id>}` or `{"after": <id>}`) with `200` and the change as a read returns it; it stores no version and no move, works in `abandoned` too, and a PATCH that changes nothing records no event and keeps `updated_at`. Refusals: `404` for an unknown id, `422` on `errors.body` for `{}` or an unknown key, on `errors.priority` or `errors.rank` for a bad value, and `422` with `errors.error` `unknown_assignee`, `unknown_tag` (with `names`) or `unknown_neighbor` (the change itself or no change of the project).
 - `work-tags` creates a tag (`201`, color `gray` by default), refuses a name matching another ignoring case with `409` `tag_exists` naming it, a comma or a dots-only name on `errors.name` and a color outside the nine on `errors.color` (`422`), renames and recolors it by its percent-encoded name (`200`, `409` `tag_exists` for a taken name), lists tags by name ignoring case, and deletes one (`204`), unlinking it from every change; an unknown name is `404`.
 - `work-list` filters `GET …/changes` by `assignee` (a member email or `none`), `tag` (comma-separated, every one required) and `priority`, and sorts by `updated` (the default, `updated_at` newest first), `rank` or `priority` (urgent first); a cursor works only with the sort it came from. An email that is not a member, an unknown tag, priority or sort, a `status` parameter or a state outside the seven API states (`all` included) is `422` keyed by the parameter.
-- `work-events` records `change_updated` with `change_id` and only the changed fields (assignee as `user_id`, rank as sent), `tag_created`, `tag_updated` (`from_name`, `name`, `color`) and `tag_deleted`, and nothing for a no-op.
+- `work-events` records `change_updated` with `change_id` and only the changed fields (assignee as `user_id`, rank as sent, `description` null for a `pk_` key), `tag_created`, `tag_updated` (`from_name`, `name`, `color`) and `tag_deleted`, and nothing for a no-op.
 - `work-public-key` lets a `pk_` key list tags and changes, with the assignee's `email` null, and filter by `assignee=none` or `tag`; `?assignee=<email>` is `403`, and every change PATCH and tag write is `403`.
-- `work-dashboard` shows each row's assignee (`#change-assignee-<id>`, `Unassigned` when none), priority (`#change-priority-<id>`), tag chips in their colors with names as escaped text (`#change-tags-<id>`) and updated time (`#change-updated-<id>`), filters by `?tag=`, `?priority=` and `?assignee=` through the filter bar (`#changes-filter`, `#add-filter-trigger`), and shows `#change-assignee`, `#change-priority` and `#change-tags` in a change's `#change-panel`.
+- `work-dashboard` shows each row's assignee (`#change-assignee-<id>`, `Unassigned` as `sr-only` text when none), priority (`#change-priority-<id>`), tag chips in their colors with names as escaped text (`#change-tags-<id>`) and updated time (`#change-updated-<id>`), filters by `?tag=`, `?priority=` and `?assignee=` through the filter bar (`#changes-filter`, `#add-filter-trigger`), and shows `#change-assignee`, `#change-priority` and `#change-tags` in a change's `#change-panel`.
 
 ## How to get to it (user POV)
 
-- `PATCH $GF_URL/api/v1/projects/<slug>/changes/<id>` with any of `title`, `assignee`, `priority`, `tags`, `rank`.
+- `PATCH $GF_URL/api/v1/projects/<slug>/changes/<id>` with any of `title`, `description`, `assignee`, `priority`, `tags`, `rank`.
 - `GET`, `POST …/tags`, and `PATCH` or `DELETE …/tags/<name>`.
 - `GET …/changes?assignee=&tag=&priority=&sort=`.
 - In the dashboard, `/dashboard/accounts/acme-corp/projects/<slug>/changes` and a change's detail page.

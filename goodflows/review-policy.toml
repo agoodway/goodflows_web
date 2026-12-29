@@ -9,7 +9,8 @@
 # - size: near the 90th percentile of the last 80 landings on main
 #   (p90 78 files / 7,003 lines).
 # - paths: migrations, auth and API key code, release and deploy config,
-#   dependency lockfile, CI config and this policy go through a person.
+#   dependency lockfile, CI config and this policy go through a person. So does
+#   the minimum goodflows CLI version: raising it ends support for a release.
 # - coverage.unmapped_areas: "ignore" so changed files no feature maps do not
 #   need review; the verdict still lists them in coverage.unmapped_areas.
 # - coverage.ignore_paths: Markdown, TOML, YAML and app config files have no feature
@@ -93,6 +94,10 @@ outcome = "needs_review"
 
 [[paths]]
 glob = "app/lib/good_flows/caches/keys.ex"
+outcome = "needs_review"
+
+[[paths]]
+glob = "app/lib/good_flows_web/minimum_cli_version.ex"
 outcome = "needs_review"
 
 [[paths]]

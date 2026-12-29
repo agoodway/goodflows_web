@@ -25,7 +25,7 @@ defmodule GoodFlows.StoredChanges do
   creations, pushes and deletes record `change_created`, `change_pushed`
   and `change_deleted`.
 
-  `update/4` edits a change's work fields (title, assignee, priority,
+  `update/4` edits a change's work fields (title, description, assignee, priority,
   tags and its place in the project's one board order) in any state,
   without a version, a move or a change to the approval. Pushes, moves
   and field edits that change a field set `updated_at`, which orders
@@ -94,6 +94,7 @@ defmodule GoodFlows.StoredChanges do
   @store_timeout_ms 30_000
   @store_concurrency 16
   @max_title_chars 200
+  @max_description_chars 4_000
   @max_note_chars 4_000
   @push_check_runs 3
   @control ~r/[\x{0000}-\x{001F}\x{007F}-\x{009F}]/u
@@ -162,9 +163,12 @@ defmodule GoodFlows.StoredChanges do
 
   @doc """
   Creates the change `id` with `title` in `backlog`, with no version, from
-  a body of exactly `id` (the change id rule) and `title` (1 to
+  a body of `id` (the change id rule), `title` (1 to
   #{@max_title_chars} characters after trimming, no control characters,
-  stored trimmed). Records the creation as a move from nil to `backlog`
+  stored trimmed), an optional `description` (at most
+  #{@max_description_chars} characters after trimming, no U+0000, stored
+  trimmed with CRLF line breaks as LF; nil or blank stores nil) and no
+  other key. Records the creation as a move from nil to `backlog`
   and a `change_created` event. Errors: `{:invalid_body, errors}`,
   `{:change_exists, change}` for an id the project has, and `:not_found`
   (the project was deleted).
@@ -174,12 +178,12 @@ defmodule GoodFlows.StoredChanges do
           | {:error,
              :not_found | {:invalid_body, DocumentErrors.errors()} | {:change_exists, Change.t()}}
   def create(%Project{} = project, by, body) do
-    with {:ok, %{id: id, title: title}} <- create_params(body) do
-      Repo.transaction(fn -> create_locked(project, Review.actor(by), id, title) end)
+    with {:ok, params} <- create_params(body) do
+      Repo.transaction(fn -> create_locked(project, Review.actor(by), params) end)
     end
   end
 
-  defp create_locked(project, actor, id, title) do
+  defp create_locked(project, actor, %{id: id, title: title, description: description}) do
     ChangeRequests.lock_change_id(project.id, id)
     lock_project(project)
 
@@ -194,6 +198,7 @@ defmodule GoodFlows.StoredChanges do
         project_id: project.id,
         change_id: id,
         title: title,
+        description: description,
         state: "backlog",
         rank: last_rank(project.id),
         listed_at: now,
@@ -217,11 +222,23 @@ defmodule GoodFlows.StoredChanges do
   defp create_params(body) do
     spec =
       {:object,
-       %{"id" => {:fun, &id_shape/2, :change_id}, "title" => {:fun, &title_shape/2, :title}}}
+       %{
+         "id" => {:fun, &id_shape/2, :change_id},
+         "title" => {:fun, &title_shape/2, :title},
+         "description" => {:optional, {:nullable, {:fun, &description_shape/2, :description}}}
+       }}
 
     case Shape.check(body, spec, []) do
-      [] -> {:ok, %{id: body["id"], title: String.trim(body["title"])}}
-      errors -> {:error, {:invalid_body, DocumentErrors.render(errors)}}
+      [] ->
+        {:ok,
+         %{
+           id: body["id"],
+           title: String.trim(body["title"]),
+           description: normalize_description(body["description"])
+         }}
+
+      errors ->
+        {:error, {:invalid_body, DocumentErrors.render(errors)}}
     end
   end
 
@@ -250,6 +267,30 @@ defmodule GoodFlows.StoredChanges do
   end
 
   defp title_shape(_title, path), do: [{path, "must be a string"}]
+
+  defp description_shape(description, path) when is_binary(description) do
+    cond do
+      String.length(normalize_description(description) || "") > @max_description_chars ->
+        [{path, "must be at most #{@max_description_chars} characters; shorten the description"}]
+
+      String.contains?(description, <<0>>) ->
+        [{path, "must not contain U+0000"}]
+
+      true ->
+        []
+    end
+  end
+
+  defp description_shape(_description, path), do: [{path, "must be a string or null"}]
+
+  defp normalize_description(nil), do: nil
+
+  defp normalize_description(description) do
+    case description |> String.replace("\r\n", "\n") |> String.trim() do
+      "" -> nil
+      text -> text
+    end
+  end
 
   @doc """
   Stores a push to the change `change_id` from a normalized body. Returns
@@ -1018,7 +1059,8 @@ defmodule GoodFlows.StoredChanges do
 
   @doc """
   Edits the work fields of the change `change_id` from a body of one or
-  more of `title`, `assignee` (a member's email, or nil to unassign),
+  more of `title`, `description` (as in `create/3`; nil or blank clears
+  it), `assignee` (a member's email, or nil to unassign),
   `priority`, `tags` (the full list of tag names, at most
   #{@max_change_tags}) and `rank` (exactly one of `before` and `after`,
   naming another change of the project), and no other key. It sets only
@@ -1063,6 +1105,7 @@ defmodule GoodFlows.StoredChanges do
     changed =
       %{}
       |> put_changed(:title, edit, change.title)
+      |> put_changed(:description, edit, change.description)
       |> put_assignee(project, change, edit)
       |> put_changed(:priority, edit, change.priority)
       |> put_tags(project, change, edit)
@@ -1128,6 +1171,7 @@ defmodule GoodFlows.StoredChanges do
     columns =
       Enum.flat_map(changed, fn
         {:title, title} -> [title: title]
+        {:description, description} -> [description: description]
         {:assignee, member} -> [assignee_id: member && member.id]
         {:priority, priority} -> [priority: priority]
         {:rank, {rank, _neighbor}} -> [rank: rank]
@@ -1169,6 +1213,9 @@ defmodule GoodFlows.StoredChanges do
       {:title, title} ->
         {"title", title}
 
+      {:description, description} ->
+        {"description", description}
+
       {:assignee, member} ->
         {"assignee", member && member.user_id}
 
@@ -1189,6 +1236,7 @@ defmodule GoodFlows.StoredChanges do
       {:object,
        %{
          "title" => {:omit, {:fun, &title_shape/2, :title}},
+         "description" => {:optional, {:nullable, {:fun, &description_shape/2, :description}}},
          "assignee" => {:optional, {:nullable, {:string, []}}},
          "priority" => {:omit, {:enum, Change.priorities()}},
          "tags" => {:omit, {:fun, &tags_shape/2, :tag_names}},
@@ -1201,7 +1249,7 @@ defmodule GoodFlows.StoredChanges do
          {:invalid_body,
           %{
             "body" => [
-              "must hold one or more of title, assignee, priority, tags and rank; send the fields to change"
+              "must hold one or more of title, description, assignee, priority, tags and rank; send the fields to change"
             ]
           }}}
 
@@ -1214,6 +1262,7 @@ defmodule GoodFlows.StoredChanges do
   end
 
   defp edit_param({"title", title}), do: {:title, String.trim(title)}
+  defp edit_param({"description", text}), do: {:description, normalize_description(text)}
   defp edit_param({"assignee", email}), do: {:assignee, email}
   defp edit_param({"priority", priority}), do: {:priority, String.to_existing_atom(priority)}
   defp edit_param({"tags", names}), do: {:tags, Enum.uniq_by(names, &String.downcase/1)}

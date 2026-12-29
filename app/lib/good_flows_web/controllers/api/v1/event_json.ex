@@ -5,8 +5,9 @@ defmodule GoodFlowsWeb.Api.V1.EventJSON do
   for server-made events and for an event without a channel whose member
   and key are both deleted. Public keys (`redact?: true`) see `actor` null,
   `note` null in `scenario_set_rejected`, `answer_recorded`,
-  `task_created` and `policy_version_created` events, and `ticket` null in
-  `defect_recorded` events; a field absent from an event is never added,
+  `task_created` and `policy_version_created` events, `ticket` null in
+  `defect_recorded` events, and `description` null in `change_updated`
+  events; a field absent from an event is never added,
   and stored rows do not change.
   """
 
@@ -44,6 +45,10 @@ defmodule GoodFlowsWeb.Api.V1.EventJSON do
 
   defp data(%Event{type: "defect_recorded", data: %{"ticket" => _ticket} = data}, true),
     do: %{data | "ticket" => nil}
+
+  # Public keys cannot read a change's description, so its edits hide it too.
+  defp data(%Event{type: "change_updated", data: %{"description" => _text} = data}, true),
+    do: %{data | "description" => nil}
 
   defp data(%Event{data: data}, _redact?), do: data
 

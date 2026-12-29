@@ -7,6 +7,38 @@ defmodule GoodFlowsWeb.CoreComponentsTest do
 
   alias Phoenix.LiveView.LiveStream
 
+  describe "field_row/1" do
+    test "renders the fields and then the actions in one row" do
+      assigns = %{errors: ["can't be blank"]}
+
+      row =
+        ~H"""
+        <.field_row id="row" class="sm:grid-cols-[1fr_9rem_auto]">
+          <.input id="name" name="name" value="" label="Name" hint="Short" errors={@errors} />
+          <.input id="color" name="color" value="" label="Color" />
+          <:actions><.button id="save">Save</.button></:actions>
+        </.field_row>
+        """
+        |> rendered_to_string()
+        |> LazyHTML.from_fragment()
+
+      # The stylesheet lines up direct children, so the nesting is the contract.
+      assert row |> LazyHTML.query("#row.ui-field-row > .ui-field > input") |> Enum.count() == 2
+
+      assert row
+             |> LazyHTML.query("#row > .ui-field-row-actions:last-child > #save")
+             |> Enum.count() == 1
+
+      # The hint and every error share one cell, so none can push the buttons.
+      feedback = LazyHTML.query(row, "#row > .ui-field > .ui-field-feedback")
+      assert Enum.count(feedback) == 1
+      assert feedback |> LazyHTML.query("#name-hint, #name-error-0") |> Enum.count() == 2
+
+      assert row |> LazyHTML.query("#name") |> LazyHTML.attribute("aria-describedby") ==
+               ["name-hint name-error-0"]
+    end
+  end
+
   describe "table/1 details" do
     defp render_table(assigns) do
       ~H"""

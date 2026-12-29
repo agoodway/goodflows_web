@@ -4,7 +4,8 @@
 #   goodflows run ci --jobs test    # test and its prerequisites
 #   goodflows run ci --env orb      # Amp orb sizing
 #
-# The ci workflow mirrors `mix precommit` (see app/mix.exs).
+# The ci workflow mirrors `mix precommit` (see app/mix.exs), plus the two checks
+# that keep the version the server reports true: api-version and minimum-cli.
 [settings]
 workdir = "app"
 # Unprofiled runs use every logical CPU; profiles pin it per machine.
@@ -63,6 +64,21 @@ depends_on = ["compile"]
 name = "dialyzer"
 command = "mix dialyzer"
 depends_on = ["compile"]
+
+# Fails when the API changed and its version did not rise.
+[[workflows.ci.jobs]]
+name = "api-version"
+command = "mix api.version_check"
+depends_on = ["compile"]
+timeout_secs = 590
+
+# Runs the minimum supported goodflows CLI against a server of this checkout.
+# It stops itself after 8 minutes; the timeout is for a check that cannot.
+[[workflows.ci.jobs]]
+name = "minimum-cli"
+command = "mix minimum_cli.check"
+depends_on = ["compile"]
+timeout_secs = 590
 
 # Tests for the orb setup and the verify skill's control script, run with stub
 # commands. They need no app build, so they are not part of ci.

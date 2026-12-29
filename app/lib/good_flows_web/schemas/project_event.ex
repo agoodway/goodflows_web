@@ -60,7 +60,8 @@ defmodule GoodFlowsWeb.Schemas.ProjectEvent do
       move of a stored change other than its creation; `number` is null, and `actor` is null
       for a `change_request` move)
     - `change_updated`: `change_id` and only the fields the edit changed, each with its new
-      value, from `title`, `assignee` (the member's `user_id`, or null when unassigned),
+      value, from `title`, `description` (null when cleared), `assignee` (the member's
+      `user_id`, or null when unassigned),
       `priority`, `tags` (the change's tag names) and `rank` (the neighbour as sent,
       `{"before": <id>}` or `{"after": <id>}`). A member leaving the account unassigns their
       changes with one event each holding `assignee` null and `actor` null; `number` is null
@@ -90,7 +91,8 @@ defmodule GoodFlowsWeb.Schemas.ProjectEvent do
     recorded before it was stored; treat a missing `channel` like null. After the member or key
     is deleted, `user_id` or `key_id` is null; an event without a `channel` whose member and key
     are both deleted has `actor` null.
-    Public keys see every `note`, the `ticket` of `defect_recorded` and `actor` as null.
+    Public keys see every `note`, the `ticket` of `defect_recorded`, the `description` of
+    `change_updated` and `actor` as null.
     Later phases may add types.
     """,
     type: :object,

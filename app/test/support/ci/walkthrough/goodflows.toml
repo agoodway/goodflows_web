@@ -1,0 +1,9 @@
+# The project GoodFlows.CI.CliWalkthrough drives with the minimum goodflows
+# CLI. The other files here are what it uploads.
+[reporting]
+project = "minimum-cli"
+history = true
+
+[[jobs]]
+name = "test"
+command = "true"

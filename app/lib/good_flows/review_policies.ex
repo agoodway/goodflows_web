@@ -56,7 +56,7 @@ defmodule GoodFlows.ReviewPolicies do
 
   @doc """
   The current version compiled for verdicts: its number, the effective
-  document, each `paths` glob with its outcome and regex, the
+  document, each `sensitive_paths/1` glob with its outcome and regex, the
   `evidence.ignore_paths` regexes with `Document.builtin_ignore_paths/0`
   added, and the `coverage.ignore_paths` regexes.
   """
@@ -74,7 +74,11 @@ defmodule GoodFlows.ReviewPolicies do
     %{
       version: number,
       effective: effective,
-      globs: Enum.map(effective["paths"], &{&1["glob"], &1["outcome"], Glob.compile(&1["glob"])}),
+      globs:
+        Enum.map(
+          sensitive_paths(effective),
+          &{&1["glob"], &1["outcome"], Glob.compile(&1["glob"])}
+        ),
       ignore: Enum.map(ignore_paths(effective), &Glob.compile/1),
       coverage_ignore: Enum.map(effective["coverage"]["ignore_paths"], &Glob.compile/1)
     }
@@ -87,6 +91,16 @@ defmodule GoodFlows.ReviewPolicies do
   @spec ignore_paths(map()) :: [String.t()]
   def ignore_paths(effective),
     do: Enum.uniq(effective["evidence"]["ignore_paths"] ++ Document.builtin_ignore_paths())
+
+  @doc """
+  The `paths` entries in force under `effective`: its `paths` in order,
+  then each `Document.builtin_paths/0` entry whose glob it does not list.
+  """
+  @spec sensitive_paths(map()) :: [map()]
+  def sensitive_paths(effective) do
+    own = MapSet.new(effective["paths"], & &1["glob"])
+    effective["paths"] ++ Enum.reject(Document.builtin_paths(), &MapSet.member?(own, &1["glob"]))
+  end
 
   @doc "Version `number` of the project (0 is the default), or `:not_found`."
   @spec get_version(Project.t(), non_neg_integer()) :: {:ok, Version.t()} | {:error, :not_found}

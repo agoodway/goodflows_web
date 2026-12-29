@@ -479,21 +479,14 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
       assert to == "#{cr_path}/#{cr12.number}"
     end
 
-    test "a missing size or door is a muted dash, like missing capabilities", ctx do
+    test "a missing size, door or capabilities is only read by assistive technology", ctx do
       store!(ctx, "add-login", size: "huge", door: "sideways", capabilities: [])
       {:ok, view, _html} = live(ctx.conn, list_path(ctx))
 
       for field <- ~w(size door capabilities) do
         cell = "#changes-row-add-login #change-#{field}-add-login"
-        assert has_element?(view, "#{cell} .text-muted", "—")
+        assert has_element?(view, "#{cell}.sr-only", "not given")
         refute has_element?(view, "#{cell} .font-mono")
-      end
-
-      document = view |> render() |> LazyHTML.from_fragment()
-
-      for field <- ~w(size door) do
-        td = LazyHTML.query(document, "td:has(> #change-#{field}-add-login)")
-        refute td |> LazyHTML.attribute("class") |> Enum.join(" ") =~ "font-mono"
       end
     end
 
@@ -586,7 +579,7 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
       {:ok, view, _html} = live(ctx.conn, show_path(ctx, "policy-one"))
 
       assert has_element?(view, "#change-state", "Ready for human")
-      assert has_element?(view, "#no-approval", "No approval stands")
+      assert has_element?(view, "#no-approval", "Not approved")
       refute has_element?(view, "#change-approval-version")
       refute has_element?(view, "#history [data-role=approved]")
       assert has_element?(view, "#change-version-approved", "No")
@@ -743,6 +736,7 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
       {:ok, view, _html} = live(ctx.conn, show_path(ctx, "html-err"))
 
       assert has_element?(view, "#change-validity", "Invalid")
+      assert has_element?(view, "#validation-panel details[open] #validation-errors")
       assert has_element?(view, "#change-specs-commit", Fixture.commit())
 
       error =
@@ -768,6 +762,7 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
       assert has_element?(view, "#change-validity", "Valid")
       refute has_element?(view, "#change-validity", "Invalid")
       assert has_element?(view, "#no-validation-errors")
+      refute has_element?(view, "#validation-panel details[open]")
 
       assert length(version.validation["warnings"]) ==
                view
@@ -824,6 +819,7 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
 
       {:ok, view, _html} = live(ctx.conn, show_path(ctx, "bad-one"))
       assert has_element?(view, "#validation-errors-cut", "1 of 250")
+      assert has_element?(view, "a#change-validity[href='#validation-panel']", "250 errors")
     end
 
     test "a version validated with no snapshot says no specs were uploaded", ctx do

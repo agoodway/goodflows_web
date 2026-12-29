@@ -85,7 +85,9 @@ defmodule GoodFlowsWeb.Schemas.ReviewPolicyDocument do
         maxItems: 100,
         description:
           "`**` matches whole segments, `*` within a segment, `?` one character; " <>
-            "`[ ] { } \\` are rejected",
+            "`[ ] { } \\` are rejected. The server also applies the version's " <>
+            "`builtin_paths` (root `goodflows.toml` needs review); an entry with exactly " <>
+            "the same glob replaces a built-in entry, whatever its outcome",
         items: %Schema{
           type: :object,
           additionalProperties: false,

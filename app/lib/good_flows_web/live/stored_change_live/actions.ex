@@ -2,8 +2,8 @@ defmodule GoodFlowsWeb.StoredChangeLive.Actions do
   @moduledoc """
   The writes the Changes board (`GoodFlowsWeb.StoredChangeLive.Index`)
   and a change's detail page (`GoodFlowsWeb.StoredChangeLive.Show`) share:
-  moves with their dialogs, the inline field edits with the tag picker,
-  and New change, which the project overview's Changes card
+  moves with their dialogs, the edit dialog with its tag picker, and New
+  change, which the project overview's Changes card
   (`GoodFlowsWeb.ProjectLive.Show`) also offers.
 
   Every write checks the signed-in user's membership of the account when
@@ -57,8 +57,8 @@ defmodule GoodFlowsWeb.StoredChangeLive.Actions do
     "abandoned" => "Abandoned"
   }
 
-  @events ~w(move confirm_move cancel_dialog edit save_title save_assignee save_priority
-             pick_tags save_tags new_tag new_change create_change)
+  @events ~w(move confirm_move cancel_dialog edit draft_edit save_edit toggle_new_tag create_tag
+             new_change create_change)
 
   @doc "The events `handle_event/4` takes."
   @spec events() :: [String.t()]
@@ -464,8 +464,8 @@ defmodule GoodFlowsWeb.StoredChangeLive.Actions do
   @doc """
   Handles the shared events: `move` (from Move to, by `id` and `to`),
   `confirm_move` and `cancel_dialog`, the edit dialog's `edit`,
-  `save_title`, `save_assignee`, `save_priority`, `pick_tags`, `save_tags`
-  and `new_tag`, and New change's `new_change` and `create_change`.
+  `draft_edit`, `save_edit`, `toggle_new_tag` and `create_tag`, and New
+  change's `new_change` and `create_change`.
   """
   @spec handle_event(String.t(), map(), Phoenix.LiveView.Socket.t(), fun()) ::
           {:noreply, Phoenix.LiveView.Socket.t()}
@@ -545,49 +545,42 @@ defmodule GoodFlowsWeb.StoredChangeLive.Actions do
 
   def handle_event("edit", %{"id" => id}, socket, _reload) do
     case StoredChanges.get(socket.assigns.project, id) do
-      {:ok, %{change: change}} ->
-        tags = ChangeTags.list(socket.assigns.project)
-
-        {:noreply,
-         assign(socket,
-           dialog: %{
-             kind: :edit,
-             change_id: id,
-             change: change,
-             title_form: to_form(%{"title" => change.title}, as: :edit),
-             emails:
-               socket.assigns.current_account
-               |> Accounts.member_emails()
-               |> Map.values()
-               |> Enum.sort(),
-             tags: tags,
-             picked: Enum.map(change.tags, &%{id: &1.id, name: &1.name}),
-             message: nil,
-             gone: [],
-             error: nil,
-             new_tag_form: to_form(%{"name" => ""})
-           }
-         )}
-
-      {:error, :not_found} ->
-        {:noreply, put_flash(socket, :error, "#{id} was deleted.")}
+      {:ok, %{change: change}} -> {:noreply, assign(socket, dialog: edit(socket, change))}
+      {:error, :not_found} -> {:noreply, put_flash(socket, :error, "#{id} was deleted.")}
     end
   end
 
-  def handle_event(event, params, %{assigns: %{dialog: %{kind: :edit}}} = socket, reload)
-      when event in ~w(save_title save_assignee save_priority pick_tags save_tags new_tag) do
-    {:noreply, socket |> edit_event(event, params) |> reload.()}
+  def handle_event(
+        "save_edit",
+        %{"edit" => params},
+        %{assigns: %{dialog: %{kind: :edit} = dialog}} = socket,
+        reload
+      ) do
+    socket = as_member(socket, &save_edit(socket, &1, draft(dialog, params), nil))
+    {:noreply, if(socket.redirected, do: socket, else: reload.(socket))}
   end
+
+  def handle_event(event, params, %{assigns: %{dialog: %{kind: :edit} = dialog}} = socket, _load)
+      when event in ~w(draft_edit toggle_new_tag create_tag),
+      do: {:noreply, edit_event(socket, dialog, event, params)}
 
   def handle_event("new_change", _params, socket, _reload) do
     {:noreply,
      assign(socket,
-       dialog: %{kind: :new, form: to_form(%{"id" => "", "title" => ""}, as: :change)}
+       dialog: %{
+         kind: :new,
+         form: to_form(%{"id" => "", "title" => "", "description" => ""}, as: :change),
+         focus: nil
+       }
      )}
   end
 
   def handle_event("create_change", %{"change" => params}, socket, _reload) do
-    body = %{"id" => to_string(params["id"]), "title" => to_string(params["title"])}
+    body = %{
+      "id" => to_string(params["id"]),
+      "title" => to_string(params["title"]),
+      "description" => to_string(params["description"])
+    }
 
     {:noreply,
      as_member(socket, fn actor ->
@@ -601,193 +594,235 @@ defmodule GoodFlowsWeb.StoredChangeLive.Actions do
            )
 
          {:error, reason} ->
-           errors = create_errors(reason)
-           assign(socket, dialog: %{kind: :new, form: to_form(body, as: :change, errors: errors)})
+           errors = create_errors(reason, body["id"])
+           first = Enum.find(~w(title id description)a, &errors[&1])
+           dialog = %{kind: :new, form: to_form(body, as: :change, errors: errors)}
+           assign(socket, dialog: focus(dialog, "#change_#{first}"))
        end
      end)}
   end
 
   def handle_event(_event, _params, socket, _reload), do: {:noreply, socket}
 
-  defp create_errors({:invalid_body, errors}) do
-    for {field, messages} <- errors,
-        message <- messages,
-        do: {field_key(field), {message, []}}
+  # The id's rule is the field's hint, so its error does not repeat it.
+  defp create_errors({:invalid_body, errors}, id) do
+    for {field, messages} <- errors, message <- messages do
+      case field_key(field) do
+        :id when id == "" -> {:id, {"can't be blank; give the change an id", []}}
+        :id -> {:id, {"doesn't follow the rule above; use only what it allows", []}}
+        key -> {key, {message, []}}
+      end
+    end
   end
 
-  defp create_errors({:change_exists, change}),
-    do: [
-      id:
-        {"change_exists: the project already has a change #{change.change_id}; pick another id",
-         []}
-    ]
+  defp create_errors({:change_exists, change}, _id),
+    do: [id: {"the project already has a change #{change.change_id}; pick another id", []}]
 
-  defp create_errors(:not_found), do: [id: {"the project was deleted", []}]
+  defp create_errors(:not_found, _id), do: [id: {"the project was deleted", []}]
 
   defp field_key("title"), do: :title
+  defp field_key("description"), do: :description
   defp field_key(_id), do: :id
 
-  defp edit_event(socket, "save_title", %{"edit" => %{"title" => title}}) do
-    save_field(socket, %{"title" => title}, fn dialog, reason ->
-      message =
-        case reason do
-          {:invalid_body, %{"title" => messages}} -> Enum.join(messages, "; ")
-          other -> edit_error(other)
-        end
+  # `opened` holds the fields as the dialog opened with them, so a save
+  # sends only what the member changed.
+  defp edit(socket, change) do
+    fields = %{
+      "title" => change.title,
+      "description" => change.description || "",
+      "assignee" => (change.assignee && change.assignee.user.email) || "",
+      "priority" => Atom.to_string(change.priority)
+    }
 
-      %{
-        dialog
-        | title_form: to_form(%{"title" => title}, as: :edit, errors: [title: {message, []}])
-      }
-    end)
-  end
-
-  defp edit_event(socket, "save_assignee", %{"edit" => %{"assignee" => email}}) do
-    assignee = if email in [nil, ""], do: nil, else: email
-    save_field(socket, %{"assignee" => assignee}, &%{&1 | error: edit_error(&2)})
-  end
-
-  defp edit_event(socket, "save_priority", %{"edit" => %{"priority" => priority}}),
-    do: save_field(socket, %{"priority" => priority}, &%{&1 | error: edit_error(&2)})
-
-  defp edit_event(%{assigns: %{dialog: dialog}} = socket, "pick_tags", params) do
-    ids = List.wrap(params["picked"])
-    picked = for tag <- dialog.tags, tag.id in ids, do: %{id: tag.id, name: tag.name}
-    assign(socket, dialog: %{dialog | picked: picked})
-  end
-
-  defp edit_event(socket, "save_tags", params) do
-    socket =
-      if Map.has_key?(params, "picked"), do: edit_event(socket, "pick_tags", params), else: socket
-
-    names = Enum.map(socket.assigns.dialog.picked, & &1.name)
-
-    save_field(socket, %{"tags" => names}, fn dialog, reason ->
-      case reason do
-        {:unknown_tag, _names} -> {:retry_tags, dialog}
-        other -> %{dialog | error: edit_error(other)}
-      end
-    end)
-  end
-
-  defp edit_event(%{assigns: %{dialog: dialog}} = socket, "new_tag", %{"name" => name}) do
-    name = String.trim(to_string(name))
-    tags = ChangeTags.list(socket.assigns.project)
-
-    case Enum.find(tags, &(String.downcase(&1.name) == String.downcase(name))) do
-      %{} = tag ->
-        assign(socket, dialog: pick(%{dialog | tags: tags}, tag))
-
-      nil ->
-        as_member(socket, &create_tag(socket, &1, dialog, name))
-    end
-  end
-
-  defp edit_event(socket, _event, _params), do: socket
-
-  defp create_tag(socket, actor, dialog, name) do
-    case ChangeTags.create(socket.assigns.project, actor, %{"name" => name}) do
-      {:ok, tag} ->
-        dialog = pick(%{dialog | tags: ChangeTags.list(socket.assigns.project)}, tag)
-        assign(socket, dialog: %{dialog | new_tag_form: to_form(%{"name" => ""})})
-
-      {:error, reason} ->
-        form = to_form(%{"name" => name}, errors: [name: {tag_error(reason), []}])
-        assign(socket, dialog: %{dialog | new_tag_form: form})
-    end
-  end
-
-  defp pick(dialog, tag) do
-    picked =
-      if Enum.any?(dialog.picked, &(&1.id == tag.id)),
-        do: dialog.picked,
-        else: dialog.picked ++ [%{id: tag.id, name: tag.name}]
-
-    %{dialog | picked: picked, message: nil}
-  end
-
-  # Sends one field edit as the member; on a refusal `on_error` turns the
-  # dialog into one showing it, or asks to send the tags again.
-  defp save_field(socket, body, on_error) do
-    as_member(socket, fn actor ->
-      dialog = %{socket.assigns.dialog | error: nil, message: nil}
-      %{project: project} = socket.assigns
-
-      case StoredChanges.update(project, actor, dialog.change_id, body) do
-        {:ok, change} ->
-          assign(socket, dialog: saved(dialog, change))
-
-        {:error, reason} ->
-          refused_edit(socket, actor, on_error.(dialog, reason))
-      end
-    end)
-  end
-
-  defp refused_edit(socket, actor, {:retry_tags, dialog}), do: retry_tags(socket, actor, dialog)
-  defp refused_edit(socket, _actor, dialog), do: assign(socket, dialog: dialog)
-
-  # A save also names each picked tag deleted since the last save; the
-  # server took it off the change when it was deleted.
-  defp saved(dialog, change) do
     %{
-      dialog
-      | change: change,
-        title_form: to_form(%{"title" => change.title}, as: :edit),
-        picked: Enum.map(change.tags, &%{id: &1.id, name: &1.name}),
-        message: deleted_message(dialog.gone),
-        gone: []
+      kind: :edit,
+      change_id: change.change_id,
+      opened: Map.put(fields, "tags", Enum.map(change.tags, & &1.id)),
+      form: to_form(fields, as: :edit),
+      emails:
+        socket.assigns.current_account |> Accounts.member_emails() |> Map.values() |> Enum.sort(),
+      tags: ChangeTags.list(socket.assigns.project),
+      picked: Enum.map(change.tags, &%{id: &1.id, name: &1.name}),
+      gone: [],
+      new_tag: nil,
+      error: nil,
+      focus: nil
     }
   end
 
-  # The server refused a tag name: the project's tags are read again, each
-  # picked tag still there is sent under its current name, and the ones
-  # gone are named as deleted.
-  defp retry_tags(socket, actor, dialog) do
-    tags = ChangeTags.list(socket.assigns.project)
-    by_id = Map.new(tags, &{&1.id, &1})
-    {kept, gone} = Enum.split_with(dialog.picked, &Map.has_key?(by_id, &1.id))
-    names = Enum.map(kept, &by_id[&1.id].name)
-    dialog = %{dialog | tags: tags, gone: dialog.gone ++ gone}
+  defp edit_event(socket, dialog, "draft_edit", %{"edit" => params}),
+    do: assign(socket, dialog: draft(dialog, params))
 
-    case StoredChanges.update(socket.assigns.project, actor, dialog.change_id, %{"tags" => names}) do
-      {:ok, change} ->
-        assign(socket, dialog: saved(dialog, change))
+  defp edit_event(socket, %{new_tag: %{}} = dialog, "draft_edit", %{
+         "new_tag" => %{"name" => name}
+       }),
+       do: assign(socket, dialog: %{dialog | new_tag: new_tag_form(name)})
 
-      {:error, reason} ->
-        assign(socket, dialog: %{dialog | error: edit_error(reason)})
+  defp edit_event(socket, %{new_tag: nil} = dialog, "toggle_new_tag", _params) do
+    dialog = %{dialog | new_tag: new_tag_form("")}
+    assign(socket, dialog: focus(dialog, "#tag-picker-new-name"))
+  end
+
+  defp edit_event(socket, dialog, "toggle_new_tag", _params),
+    do: assign(socket, dialog: %{dialog | new_tag: nil})
+
+  defp edit_event(socket, dialog, "create_tag", %{"new_tag" => %{"name" => name}}) do
+    name = String.trim(name)
+    dialog = sync_tags(dialog, ChangeTags.list(socket.assigns.project))
+
+    case Enum.find(dialog.tags, &(String.downcase(&1.name) == String.downcase(name))) do
+      %{} = tag -> assign(socket, dialog: pick(dialog, tag))
+      nil -> as_member(socket, &create_tag(socket, &1, dialog, name))
     end
   end
 
-  defp deleted_message([]), do: nil
+  defp edit_event(socket, _dialog, _event, _params), do: socket
 
-  defp deleted_message(gone) do
-    "#{Enum.map_join(gone, ", ", & &1.name)} #{if length(gone) == 1, do: "was", else: "were"} " <>
-      "deleted meanwhile, so the change was saved without it. Its tags now are the ones " <>
-      "picked below."
+  defp create_tag(socket, actor, dialog, name) do
+    project = socket.assigns.project
+
+    case ChangeTags.create(project, actor, %{"name" => name}) do
+      {:ok, tag} ->
+        assign(socket, dialog: dialog |> sync_tags(ChangeTags.list(project)) |> pick(tag))
+
+      {:error, reason} ->
+        form = new_tag_form(name, name: {tag_error(reason), []})
+        assign(socket, dialog: focus(%{dialog | new_tag: form}, "#tag-picker-new-name"))
+    end
   end
 
-  defp unpicked_message(gone) do
-    "#{Enum.map_join(gone, ", ", & &1.name)} #{if length(gone) == 1, do: "was", else: "were"} " <>
-      "deleted meanwhile, so the change no longer carries " <>
-      "#{if length(gone) == 1, do: "it", else: "them"} and the picker shows the project's " <>
-      "current tags. Save tags to keep the ones picked below."
+  defp new_tag_form(name, errors \\ []),
+    do: to_form(%{"name" => name}, as: :new_tag, errors: errors)
+
+  defp pick(dialog, tag) do
+    picked = Enum.reject(dialog.picked, &(&1.id == tag.id)) ++ [%{id: tag.id, name: tag.name}]
+    focus(%{dialog | picked: picked, new_tag: nil}, "#edit-tag-#{tag.id}")
   end
 
-  defp edit_error(:not_found), do: "The change was deleted, so nothing was saved."
+  # Asks the browser to focus `selector` once, when the dialog renders next.
+  defp focus(dialog, selector),
+    do: Map.put(dialog, :focus, {System.unique_integer([:positive]), selector})
 
-  defp edit_error(:unknown_assignee),
-    do: "That person is no longer a member of this account; pick another member or Unassigned."
+  # Keeps what the member typed and picked. An error stays until its field changes.
+  defp draft(dialog, params) do
+    ids = List.wrap(params["tags"])
+    picked = for tag <- dialog.tags, tag.id in ids, do: %{id: tag.id, name: tag.name}
+    fields = Map.merge(dialog.form.params, Map.take(params, Map.keys(dialog.form.params)))
 
-  defp edit_error({:unknown_tag, names}),
-    do: "The project has no tag named #{Enum.join(names, ", ")}; pick one of its tags."
-
-  defp edit_error({:invalid_body, errors}),
-    do:
-      Enum.map_join(errors, " ", fn {field, messages} ->
-        "#{field} #{Enum.join(messages, "; ")}."
+    errors =
+      Enum.filter(dialog.form.errors, fn
+        {:tags, _error} -> tag_ids(picked) == tag_ids(dialog.picked)
+        {field, _error} -> fields["#{field}"] == dialog.form.params["#{field}"]
       end)
 
-  defp edit_error(_other), do: "The change could not be saved; try again."
+    %{dialog | picked: picked, form: to_form(fields, as: :edit, errors: errors)}
+  end
+
+  defp tag_ids(tags), do: MapSet.new(tags, & &1.id)
+
+  # Sends the changed fields as one edit. When the server refuses a tag
+  # name, the project's tags are read again and the edit is sent once more
+  # without the tags that are gone, `dropped`, which the flash then names.
+  defp save_edit(socket, actor, dialog, dropped) do
+    %{project: project} = socket.assigns
+    body = changed_fields(dialog)
+
+    result =
+      if body == %{},
+        do: :unchanged,
+        else: StoredChanges.update(project, actor, dialog.change_id, body)
+
+    case result do
+      {:error, {:unknown_tag, _names}} when dropped == nil ->
+        synced = sync_tags(dialog, ChangeTags.list(project))
+        save_edit(socket, actor, synced, synced.gone -- dialog.gone)
+
+      {:error, reason} ->
+        assign(socket, dialog: refuse_edit(dialog, reason))
+
+      _saved when dropped in [nil, []] ->
+        assign(socket, dialog: nil)
+
+      _saved ->
+        socket
+        |> assign(dialog: nil)
+        |> put_flash(
+          :info,
+          "#{deleted_tags(dropped)}, so #{dialog.change_id} does not carry #{them(dropped)}."
+        )
+    end
+  end
+
+  defp changed_fields(%{opened: opened, form: form, picked: picked}) do
+    fields =
+      for {field, value} <- form.params,
+          normalized(value) != normalized(opened[field]),
+          into: %{} do
+        {field, if(field == "assignee" and value == "", do: nil, else: value)}
+      end
+
+    if tag_ids(picked) == MapSet.new(opened["tags"]),
+      do: fields,
+      else: Map.put(fields, "tags", Enum.map(picked, & &1.name))
+  end
+
+  # The server stores text trimmed with LF line breaks; a browser may send CRLF.
+  defp normalized(text), do: text |> String.replace("\r\n", "\n") |> String.trim()
+
+  # Shows the project's current `tags`: each picked tag under its current
+  # name, without the ones deleted since, which `gone` names.
+  defp sync_tags(dialog, tags) do
+    names = Map.new(tags, &{&1.id, &1.name})
+    {kept, gone} = Enum.split_with(dialog.picked, &Map.has_key?(names, &1.id))
+
+    %{
+      dialog
+      | tags: tags,
+        picked: Enum.map(kept, &%{&1 | name: names[&1.id]}),
+        opened: Map.update!(dialog.opened, "tags", fn ids -> Enum.filter(ids, &names[&1]) end),
+        gone: dialog.gone ++ gone
+    }
+  end
+
+  defp deleted_tags([tag]), do: "#{tag.name} was deleted meanwhile"
+
+  defp deleted_tags(tags),
+    do: "#{Enum.map_join(tags, ", ", & &1.name)} were deleted meanwhile"
+
+  defp them([_tag]), do: "it"
+  defp them(_tags), do: "them"
+
+  defp refuse_edit(dialog, :not_found),
+    do: %{dialog | error: "The change was deleted, so nothing was saved."}
+
+  defp refuse_edit(dialog, reason) do
+    errors = edit_errors(reason)
+    form = to_form(dialog.form.params, as: :edit, errors: errors)
+    first = Enum.find(~w(title description assignee priority tags)a, &errors[&1])
+
+    focus(
+      %{dialog | form: form, error: nil},
+      if(first == :tags, do: "#tag-picker-new", else: "#edit-#{first}")
+    )
+  end
+
+  defp edit_errors({:invalid_body, errors}) do
+    for {field, messages} <- errors,
+        message <- messages,
+        do: {String.to_existing_atom(field), {message, []}}
+  end
+
+  defp edit_errors(:unknown_assignee),
+    do: [
+      assignee: {"is no longer a member of this account; pick another member or Unassigned", []}
+    ]
+
+  defp edit_errors({:unknown_tag, names}),
+    do: [
+      tags:
+        {"The project has no tag named #{Enum.join(names, ", ")}. Save again to use the tags " <>
+           "picked here.", []}
+    ]
 
   @doc "Says why the server refused a tag create or edit."
   @spec tag_error(term()) :: String.t()
@@ -813,17 +848,9 @@ defmodule GoodFlowsWeb.StoredChangeLive.Actions do
   """
   @spec refresh(Phoenix.LiveView.Socket.t()) :: Phoenix.LiveView.Socket.t()
   def refresh(%{assigns: %{dialog: %{kind: :edit} = dialog}} = socket) do
-    if connected?(socket) do
-      tags = ChangeTags.list(socket.assigns.project)
-      by_id = Map.new(tags, &{&1.id, &1.name})
-      {kept, gone} = Enum.split_with(dialog.picked, &Map.has_key?(by_id, &1.id))
-      picked = Enum.map(kept, &%{&1 | name: by_id[&1.id]})
-      dialog = %{dialog | tags: tags, picked: picked, gone: dialog.gone ++ gone}
-      dialog = if gone == [], do: dialog, else: %{dialog | message: unpicked_message(dialog.gone)}
-      assign(socket, dialog: dialog)
-    else
-      socket
-    end
+    if connected?(socket),
+      do: assign(socket, dialog: sync_tags(dialog, ChangeTags.list(socket.assigns.project))),
+      else: socket
   end
 
   def refresh(socket), do: socket
@@ -842,6 +869,29 @@ defmodule GoodFlowsWeb.StoredChangeLive.Actions do
     """
   end
 
+  attr :focus, :any, required: true, doc: "nil, or the `{id, selector}` `focus/2` stores"
+
+  # LiveView gives focus back to the submit button once a submit returns, so
+  # the hook waits a frame before it moves focus, which `JS.focus/1` does not.
+  defp move_focus(assigns) do
+    ~H"""
+    <span
+      :if={@focus}
+      id={"dialog-focus-#{elem(@focus, 0)}"}
+      hidden
+      phx-hook=".MoveFocus"
+      data-focus={elem(@focus, 1)}
+    ></span>
+    <script :type={Phoenix.LiveView.ColocatedHook} name=".MoveFocus">
+      export default {
+        mounted() {
+          requestAnimationFrame(() => document.querySelector(this.el.dataset.focus)?.focus());
+        }
+      }
+    </script>
+    """
+  end
+
   attr :dialog, :map, required: true
 
   defp move_dialog(assigns) do
@@ -849,17 +899,17 @@ defmodule GoodFlowsWeb.StoredChangeLive.Actions do
     <.editor_dialog id="move-dialog" title={move_title(@dialog)} on_cancel="cancel_dialog">
       <.form for={@dialog.form} id="move-dialog-form" phx-submit="confirm_move" class="space-y-4">
         <p class="text-sm">
-          Move <span class="font-mono">{@dialog.change_id}</span>
-          from {state_label(@dialog.from)} to {state_label(@dialog.to)}.
+          <span class="font-mono">{@dialog.change_id}</span>
+          moves from {state_label(@dialog.from)} to {state_label(@dialog.to)}{move_effect(@dialog)}
         </p>
-        <div :if={@dialog.to == "ready_for_agent"} class="space-y-2 text-sm">
-          <p>
-            You approve version <span id="move-dialog-version" class="font-mono">{@dialog.version}</span>, the latest. Its stored validity:
+        <div :if={@dialog.to == "ready_for_agent"} class="space-y-1 text-sm">
+          <div class="flex flex-wrap items-center gap-2">
+            <p>
+              Version <span id="move-dialog-version" class="font-mono">{@dialog.version}</span>, the latest
+            </p>
             <span id="move-dialog-validity"><.validity_badge valid={@dialog.valid} /></span>
-          </p>
-          <p class="text-muted">
-            The server validates the version again before it approves it.
-          </p>
+          </div>
+          <p class="text-muted">The server validates it again before approving it.</p>
         </div>
         <.input field={@dialog.form[:note]} type="textarea" label="Note (optional)" />
         <div :if={@dialog.error} id="move-dialog-error">
@@ -882,7 +932,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Actions do
             {cond do
               @dialog.pending? -> "Waiting on the server…"
               @dialog.to == "ready_for_agent" -> "Approve version #{@dialog.version}"
-              true -> "Move to #{state_label(@dialog.to)}"
+              true -> move_title(@dialog)
             end}
           </.button>
         </.dialog_actions>
@@ -891,97 +941,164 @@ defmodule GoodFlowsWeb.StoredChangeLive.Actions do
     """
   end
 
-  defp move_title(%{to: "ready_for_agent"}), do: "Approve for an agent"
-  defp move_title(%{to: "abandoned"}), do: "Abandon the change"
-  defp move_title(%{from: "abandoned"}), do: "Restore the change"
+  defp move_title(%{to: "ready_for_agent"}), do: "Approve change"
+  defp move_title(%{to: "abandoned"}), do: "Abandon change"
+  defp move_title(%{from: "abandoned"}), do: "Restore change"
   defp move_title(%{to: to}), do: "Send back to #{state_label(to)}"
+
+  # What the move means beyond its two states, ending the sentence.
+  defp move_effect(%{to: "ready_for_agent"}), do: ", where an agent can start on it."
+
+  defp move_effect(%{from: "abandoned"}), do: "."
+
+  defp move_effect(%{from: from, to: to}) do
+    withdraws =
+      if from in ~w(ready_for_agent in_progress in_review), do: " and loses its approval"
+
+    restore = if to == "abandoned", do: " You can restore it later."
+    "#{withdraws}.#{restore}"
+  end
 
   attr :dialog, :map, required: true
 
   defp edit_dialog(assigns) do
     ~H"""
-    <.editor_dialog id="edit-dialog" title={"Edit #{@dialog.change_id}"} on_cancel="cancel_dialog">
-      <div class="space-y-5">
-        <.form
-          for={@dialog.title_form}
-          id="edit-title-form"
-          phx-submit="save_title"
-          class="flex items-end gap-2"
-        >
-          <div class="min-w-0 flex-1">
-            <.input field={@dialog.title_form[:title]} label="Title" />
-          </div>
-          <.button id="edit-title-save" variant="outline" size="sm">Save title</.button>
-        </.form>
-        <div class="grid gap-4 sm:grid-cols-2">
-          <.form for={%{}} as={:edit} id="edit-assignee-form" phx-change="save_assignee">
-            <.input
-              name="edit[assignee]"
-              id="edit-assignee"
-              type="select"
-              label="Assignee"
-              value={@dialog.change.assignee && @dialog.change.assignee.user.email}
-              options={[{"Unassigned", ""} | Enum.map(@dialog.emails, &{&1, &1})]}
-            />
-          </.form>
-          <.form for={%{}} as={:edit} id="edit-priority-form" phx-change="save_priority">
-            <.input
-              name="edit[priority]"
-              id="edit-priority"
-              type="select"
-              label="Priority"
-              value={Atom.to_string(@dialog.change.priority)}
-              options={Enum.map(Enum.reverse(Change.priorities()), &{priority_label(&1), &1})}
-            />
-          </.form>
+    <.editor_dialog id="edit-dialog" title="Edit change" on_cancel="cancel_dialog">
+      <.move_focus focus={@dialog.focus} />
+      <%!-- The new tag's field is inside #edit-form but belongs to this form, since forms can't nest. --%>
+      <.form
+        :if={@dialog.new_tag}
+        for={@dialog.new_tag}
+        id="tag-picker-new-form"
+        phx-change="draft_edit"
+        phx-submit="create_tag"
+      >
+      </.form>
+      <.form for={@dialog.form} id="edit-form" phx-change="draft_edit" phx-submit="save_edit">
+        <p id="edit-dialog-change" class="mb-4 break-words font-mono text-xs text-muted">
+          {@dialog.change_id}
+        </p>
+        <.input
+          field={@dialog.form[:title]}
+          id="edit-title"
+          label="Title"
+          autocomplete="off"
+          phx-debounce="300"
+        />
+        <.input
+          field={@dialog.form[:description]}
+          id="edit-description"
+          type="textarea"
+          label="Description"
+          phx-debounce="300"
+        />
+        <div class="mb-4 grid gap-4 sm:grid-cols-2">
+          <.input
+            field={@dialog.form[:assignee]}
+            id="edit-assignee"
+            type="select"
+            label="Assignee"
+            options={[{"Unassigned", ""} | Enum.map(@dialog.emails, &{&1, &1})]}
+          />
+          <.input
+            field={@dialog.form[:priority]}
+            id="edit-priority"
+            type="select"
+            label="Priority"
+            options={Enum.map(Enum.reverse(Change.priorities()), &{priority_label(&1), &1})}
+          />
         </div>
-        <div :if={@dialog.error} id="edit-dialog-error">
+        <.tag_picker dialog={@dialog} />
+        <div :if={@dialog.error} id="edit-dialog-error" class="mt-4">
           <.notice kind="warning">{@dialog.error}</.notice>
         </div>
-        <section aria-labelledby="tag-picker-title" class="space-y-3">
-          <h3 id="tag-picker-title" class="text-sm font-medium">Tags</h3>
-          <div :if={@dialog.message} id="tag-picker-message">
-            <.notice kind="info">{@dialog.message}</.notice>
-          </div>
-          <.form for={%{}} id="tag-picker-form" phx-change="pick_tags" phx-submit="save_tags">
-            <input type="hidden" name="picked[]" value="" />
-            <p :if={@dialog.tags == []} class="text-sm text-muted">
-              The project has no tags yet; create one below.
-            </p>
-            <ul class="flex flex-wrap gap-2">
-              <li :for={tag <- @dialog.tags}>
-                <label class="tag-pick">
-                  <input
-                    type="checkbox"
-                    name="picked[]"
-                    value={tag.id}
-                    checked={Enum.any?(@dialog.picked, &(&1.id == tag.id))}
-                  />
-                  <span class="change-tag" data-color={tag.color}>{tag.name}</span>
-                </label>
-              </li>
-            </ul>
-            <div class="mt-3">
-              <.button id="tag-picker-save" variant="outline" size="sm">Save tags</.button>
-            </div>
-          </.form>
-          <.form
-            for={@dialog.new_tag_form}
-            id="tag-picker-new-form"
-            phx-submit="new_tag"
-            class="flex items-end gap-2"
-          >
-            <div class="min-w-0 flex-1">
-              <.input field={@dialog.new_tag_form[:name]} label="New tag" />
-            </div>
-            <.button id="tag-picker-create" variant="ghost" size="sm">Create and pick</.button>
-          </.form>
-        </section>
         <.dialog_actions>
-          <.button type="button" variant="ghost" phx-click="cancel_dialog">Done</.button>
+          <.button type="button" variant="ghost" phx-click="cancel_dialog">Cancel</.button>
+          <.button id="edit-save" variant="primary" phx-disable-with="Saving…">
+            Save changes
+          </.button>
         </.dialog_actions>
-      </div>
+      </.form>
     </.editor_dialog>
+    """
+  end
+
+  attr :dialog, :map, required: true
+
+  defp tag_picker(assigns) do
+    ~H"""
+    <div
+      id="tag-picker"
+      role="group"
+      aria-labelledby="tag-picker-label"
+      aria-describedby={@dialog.form.errors[:tags] && "tag-picker-error"}
+    >
+      <div class="mb-2 flex items-center justify-between gap-3">
+        <span id="tag-picker-label" class="ui-field-label mb-0">Tags</span>
+        <.button
+          id="tag-picker-new"
+          type="button"
+          variant="ghost"
+          size="sm"
+          class="-mr-3"
+          icon={if @dialog.new_tag, do: "hero-minus-micro", else: "hero-plus-micro"}
+          aria-expanded={to_string(@dialog.new_tag != nil)}
+          phx-click="toggle_new_tag"
+        >
+          New tag
+        </.button>
+      </div>
+      <input type="hidden" name="edit[tags][]" value="" />
+      <p :if={@dialog.tags == []} class="text-sm text-muted">
+        This project has no tags yet.
+      </p>
+      <ul
+        :if={@dialog.tags != []}
+        class="-m-1 flex max-h-42 flex-wrap gap-2 overflow-y-auto p-1"
+      >
+        <li :for={tag <- @dialog.tags} class="min-w-0">
+          <label class="change-tag tag-pick" data-color={tag.color}>
+            <input
+              id={"edit-tag-#{tag.id}"}
+              type="checkbox"
+              name="edit[tags][]"
+              value={tag.id}
+              checked={Enum.any?(@dialog.picked, &(&1.id == tag.id))}
+            />
+            <span class="min-w-0">{tag.name}</span>
+          </label>
+        </li>
+      </ul>
+      <p :if={error = @dialog.form.errors[:tags]} id="tag-picker-error" class="ui-field-error">
+        <.icon name="hero-exclamation-circle-mini" class="size-4 shrink-0" />
+        {elem(error, 0)}
+      </p>
+      <div :if={@dialog.gone != []} id="tag-picker-message" role="status" class="mt-4">
+        <.notice kind="info">
+          {deleted_tags(@dialog.gone)}, so this change no longer has {them(@dialog.gone)}.
+        </.notice>
+      </div>
+      <.field_row :if={@dialog.new_tag} class="mt-3">
+        <.input
+          field={@dialog.new_tag[:name]}
+          id="tag-picker-new-name"
+          form="tag-picker-new-form"
+          label="New tag name"
+          autocomplete="off"
+          phx-debounce="300"
+        />
+        <:actions>
+          <.button
+            id="tag-picker-create"
+            type="button"
+            variant="outline"
+            phx-click={JS.dispatch("submit", to: "#tag-picker-new-form")}
+          >
+            Create tag
+          </.button>
+        </:actions>
+      </.field_row>
+    </div>
     """
   end
 
@@ -990,20 +1107,30 @@ defmodule GoodFlowsWeb.StoredChangeLive.Actions do
   defp new_change_dialog(assigns) do
     ~H"""
     <.editor_dialog id="new-change-dialog" title="New change" on_cancel="cancel_dialog">
-      <.form for={@dialog.form} id="new-change-form" phx-submit="create_change" class="space-y-4">
+      <.move_focus focus={@dialog.focus} />
+      <.form for={@dialog.form} id="new-change-form" phx-submit="create_change">
+        <.input field={@dialog.form[:title]} label="Title" autocomplete="off" />
         <.input
           field={@dialog.form[:id]}
           label="Id"
+          hint="1 to 64 lowercase letters, digits and hyphens, starting with a letter or digit. You can't change it later."
+          class="ui-input font-mono"
           placeholder="add-login"
           autocomplete="off"
+          autocapitalize="none"
+          spellcheck="false"
         />
-        <.input field={@dialog.form[:title]} label="Title" autocomplete="off" />
-        <p class="text-sm text-muted">
-          The change starts in Backlog with no content; push its files to give it a version.
-        </p>
+        <.input
+          field={@dialog.form[:description]}
+          type="textarea"
+          label="Description (optional)"
+        />
+        <p class="text-sm text-muted">The change starts in Backlog. You add its files next.</p>
         <.dialog_actions>
           <.button type="button" variant="ghost" phx-click="cancel_dialog">Cancel</.button>
-          <.button id="new-change-create" variant="primary">Create change</.button>
+          <.button id="new-change-create" variant="primary" phx-disable-with="Creating…">
+            Create change
+          </.button>
         </.dialog_actions>
       </.form>
     </.editor_dialog>

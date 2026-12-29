@@ -195,6 +195,18 @@ defmodule GoodFlowsWeb.StoredChangeEditorLiveTest do
       assert versions(ctx, "ed-new") == 0
     end
 
+    test "Write the change starts change.md with the description under Why", ctx do
+      create!(ctx, "ed-new")
+
+      {:ok, _change} =
+        StoredChanges.update(ctx.project, ctx.key, "ed-new", %{"description" => "One.\n\nTwo."})
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, "ed-new"))
+      view |> element("#write-change") |> render_click()
+
+      assert draft_text(view) =~ "## Why\n\nOne.\n\nTwo.\n\n## Context\n"
+    end
+
     test "a version pushed under an open Write the change editor shows no version panel", ctx do
       create!(ctx, "ed-w")
       {:ok, view, _html} = live(ctx.conn, show_path(ctx, "ed-w"))
@@ -209,7 +221,7 @@ defmodule GoodFlowsWeb.StoredChangeEditorLiveTest do
       assert has_element?(
                view,
                "#change-subtitle",
-               "Draft on no stored version · version 1 is the latest"
+               "Draft on no stored version, version 1 is the latest"
              )
 
       refute has_element?(view, "#change-subtitle", "No content yet")
@@ -434,6 +446,21 @@ defmodule GoodFlowsWeb.StoredChangeEditorLiveTest do
       assert has_element?(view, "#draft-validation", "Errors")
       assert has_element?(view, "#draft-validation", "Warnings")
       refute has_element?(view, "#draft-validation b")
+    end
+
+    test "a finding's path opens its file ready to type in", ctx do
+      stored!(ctx, "ed-val")
+      view = open_editor(ctx, "ed-val")
+      type(view, "change.md", String.replace(draft_text(view), "id: ed-val\n", ""))
+      select(view, "qa-scenarios.md")
+      assert_push_event(view, "editor:focus", %{to: ["#draft-text"]})
+
+      # The button also shows the text on the client, so its push is sent here.
+      assert has_element?(view, "#draft-refusals button", "files.change.md.id")
+      render_click(view, "select_file", %{"path" => "change.md", "focus" => true})
+
+      assert has_element?(view, ~s(#draft-text[data-path="change.md"]))
+      assert_push_event(view, "editor:focus", %{to: ["#draft-text"]})
     end
 
     test "the preview drops script and javascript: links", ctx do
@@ -783,7 +810,7 @@ defmodule GoodFlowsWeb.StoredChangeEditorLiveTest do
         "sha256" => nil
       })
 
-      assert has_element?(view, "#artifact-error", "52,428,800")
+      assert has_element?(view, "#artifact-error", "over 50 MB")
       refute has_element?(view, "#draft-artifacts", "huge.bin")
 
       add_artifact(view, "artifacts/bad name.png", @png, "image/png")
@@ -1408,7 +1435,7 @@ defmodule GoodFlowsWeb.StoredChangeEditorLiveTest do
       assert has_element?(view, "#history [data-kind=move] [data-role=note]", "<b>ok</b>")
       refute has_element?(view, "#history [data-role=note] b")
       assert has_element?(view, "#history [data-kind=move] [data-role=mover]", ctx.owner_email)
-      assert has_element?(view, "#history [data-kind=move] [data-role=cause]", "change_request")
+      assert has_element?(view, "#history [data-kind=move] [data-role=cause]", "change request")
 
       assert has_element?(
                view,

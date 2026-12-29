@@ -39,8 +39,26 @@ defmodule GoodFlowsWeb.ReviewPolicyLiveTest do
     assert has_element?(view, "#default-policy-notice")
     assert has_element?(view, "#setting-claims-min_proof_level", "ran")
     assert has_element?(view, "#setting-claims-min_proof_level", "default")
-    assert has_element?(view, "#no-policy-paths")
+    assert has_element?(view, "#builtin-path-0[data-builtin]", "goodflows.toml")
+    assert has_element?(view, "#builtin-path-0", "needs_review")
+    refute has_element?(view, "[id^=policy-path-]")
     assert has_element?(view, "#policy-history-0")
+  end
+
+  test "a policy entry for exactly goodflows.toml replaces the built-in one", ctx do
+    write!(
+      ctx,
+      0,
+      %{"paths" => [%{"glob" => "goodflows.toml", "outcome" => "ignore"}]},
+      "Trust CI config"
+    )
+
+    {:ok, view, _html} = live(ctx.conn, policy_path(ctx))
+
+    assert has_element?(view, "#policy-path-0", "goodflows.toml")
+    assert has_element?(view, "#policy-path-0", "ignore")
+    assert has_element?(view, "#policy-path-0 [data-replaces-builtin]", "replaces built in")
+    refute has_element?(view, "[id^=builtin-path-]")
   end
 
   test "the current version shows written settings, effective defaults and history", ctx do
@@ -61,6 +79,13 @@ defmodule GoodFlowsWeb.ReviewPolicyLiveTest do
     assert has_element?(view, "#policy-note", "Guard migrations")
     assert has_element?(view, "#policy-path-0", "app/priv/**")
     assert has_element?(view, "#policy-path-0", "blocked")
+
+    refute has_element?(
+             view,
+             "#policy-path-0[data-replaces-builtin], #policy-path-0 [data-replaces-builtin]"
+           )
+
+    assert has_element?(view, "#builtin-path-0", "goodflows.toml")
     # Version 2 does not carry version 1's size setting: each version is whole.
     assert has_element?(view, "#setting-size-max_changed_files", "40")
     assert has_element?(view, "#setting-size-max_changed_files", "default")
