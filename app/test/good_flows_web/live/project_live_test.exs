@@ -122,10 +122,10 @@ defmodule GoodFlowsWeb.ProjectLiveTest do
     assert {:ok, _} = Projects.get_project(account, project.slug)
   end
 
-  for {content, message} <- [
-        stored_change: "still has stored changes",
-        draft_release: "still has releases",
-        deployment: "A project with deployments can never be deleted"
+  for {content, message, permanent?} <- [
+        {:stored_change, "still has stored changes", false},
+        {:draft_release, "still has releases", false},
+        {:deployment, "still has releases", true}
       ] do
     test "explains why a project with a #{content} can't be deleted", ctx do
       {key, _token} = api_key_fixture(ctx.account_user, %{type: :private})
@@ -137,6 +137,7 @@ defmodule GoodFlowsWeb.ProjectLiveTest do
       view |> element("#delete-confirm-modal-confirm") |> render_click()
 
       assert has_element?(view, "#flash-error", unquote(message))
+      assert has_element?(view, "#flash-error", "can never be deleted") == unquote(permanent?)
       assert has_element?(view, "#projects-#{project.id}")
       assert {:ok, _} = Projects.get_project(ctx.account, project.slug)
     end

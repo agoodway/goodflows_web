@@ -10,6 +10,7 @@ defmodule GoodFlowsWeb.ProjectLive.Index do
   import GoodFlowsWeb.ProjectComponents
 
   alias GoodFlows.AccountContext
+  alias GoodFlows.Deployments
   alias GoodFlows.Projects
   alias GoodFlows.Projects.Project
 
@@ -345,7 +346,7 @@ defmodule GoodFlowsWeb.ProjectLive.Index do
          put_flash(
            socket,
            :error,
-           "“#{project.slug}” still has #{blocker(reason)}, so it can't be deleted.#{blocker_note(reason)}"
+           "“#{project.slug}” still has #{blocker(reason)}, so it can't be deleted.#{deployments_note(project)}"
          )}
     end
   end
@@ -379,13 +380,14 @@ defmodule GoodFlowsWeb.ProjectLive.Index do
   defp blocker(:has_releases), do: "releases"
   defp blocker(:has_deployments), do: "deployments"
 
-  # A deployed release is refused as `:has_releases`, and deleting that
-  # release is refused too, so both reasons say what deployments mean.
-  defp blocker_note(reason) when reason in [:has_releases, :has_deployments] do
-    " A project with deployments can never be deleted, because deployments are kept as history."
+  # The delete reports only the first blocker, never deployments when there
+  # are releases, so clearing that blocker would not make the delete work.
+  defp deployments_note(project) do
+    if Deployments.environments(project) == [],
+      do: "",
+      else:
+        " A project with deployments can never be deleted, because deployments are kept as history."
   end
-
-  defp blocker_note(_reason), do: ""
 
   defp format_datetime(datetime), do: Calendar.strftime(datetime, "%Y-%m-%d %H:%M UTC")
 end
