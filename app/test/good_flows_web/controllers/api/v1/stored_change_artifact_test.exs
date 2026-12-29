@@ -999,6 +999,17 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeArtifactTest do
       assert Repo.aggregate(from(p in "stored_change_pushes"), :count) == 0
     end
 
+    test "a push declaring 201 artifacts is refused, naming the 200 limit", ctx do
+      many = for i <- 1..201, do: decl("artifacts/a#{i}.txt", "bytes #{i}", "text/plain")
+
+      assert %{"errors" => %{"artifacts" => [message]}} =
+               ctx.sk_conn |> push(ctx, files(), many) |> json_response(422)
+
+      assert message =~ "must declare at most 200 artifacts"
+      assert versions_count() == 0
+      assert Repo.aggregate(from(p in "stored_change_pushes"), :count) == 0
+    end
+
     test "artifacts do not count toward the text file limit", ctx do
       text_files =
         Enum.reduce(1..98, files(), fn i, acc -> Map.put(acc, "specs/cap-#{i}/spec.md", "x") end)
