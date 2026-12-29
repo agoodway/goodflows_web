@@ -5,41 +5,45 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
   `GoodFlowsWeb.StoredChangeLive.Actions`, move it with Move to (only the
   moves the server would allow, abandon and restore among them), approve
   it with Approve, order it in its column with Move up and Move down (not
-  in Done), and edit its title, description, assignee, priority and tags. A page
+  in Done), all but Approve in the Move menu, and edit its title, description, assignee, priority and tags. A page
   showing a version other than the latest offers no Approve and links to
   the latest version instead.
 
-  The Change panel shows the change's title, as escaped text, its state,
-  its assignee's email or Unassigned, its priority, its tags in their
-  colors with literal names, and the approval that stands: the
-  `approved_version`, the member who made the approving move and its time
-  (`GoodFlows.StoredChanges.approval/1`), or that no approval stands. The
-  Description panel shows the change's description as escaped text with its
-  line breaks, and is left out when there is none. A
-  change with no version says it has no content yet and shows those panels,
-  its change requests and its History panel, and no file panel.
+  The header shows the change's title, as escaped text, its state, the
+  version, the version's validity with its error count, which opens the
+  Validation panel, and the change's id. The change's description, when it
+  has one, follows as escaped text with its line breaks. A change with no
+  version says it has no content yet and shows no panel about a version.
 
-  The Version panel shows whether the version is archived and approved, and shows the version's own fields, each null as not
-  given, except its `links`: a Tickets row of tags and a Threads row of
-  links, each left out when the version has none. It also shows whether
-  the version is valid, invalid or not validated (`validation` null) and
-  the specs commit it was validated against. The Validation panel lists
-  the stored errors and warnings, each with its path ("No single file"
-  for a null path) and message as escaped text, and says when the stored
-  list is shorter than the total. The Change requests panel lists the change requests of the
-  project with this change id. What changed lists the files the version
-  added, removed and changed against the version before it, with a line
-  diff for each changed file unless either side is over 262,144 UTF-8
-  bytes, its changed region (both sides, without the lines they share at
-  the start and end) has more than 1,000 lines, or it would take the
-  version's changed-region lines past 1,000
-  (`GoodFlows.StoredChanges.Files`). Files shows each file: `change.md`
-  expanded and the others collapsed until opened, the front matter as a
-  code block and the body as Markdown rendered by
-  `GoodFlowsWeb.ScenarioMarkdown` with only `http:`, `https:` and
-  `mailto:` links kept; a file over the size limit shows as plain text.
-  History lists the versions newest first, 50 at a time, marking the
-  approved and the archived one.
+  The main column holds what a reviewer reads. The Validation panel, closed
+  until opened, lists the stored errors and warnings, each with its path
+  ("No single file" for a null path) and message as escaped text, and says
+  when the stored list is shorter than the total. Files shows each file:
+  `change.md` expanded and the others collapsed until opened, the front
+  matter as a code block behind a disclosure and the body as Markdown
+  rendered by `GoodFlowsWeb.ScenarioMarkdown` with only `http:`, `https:`
+  and `mailto:` links kept; a file over the size limit shows as plain text.
+  What changed lists the files the version added, removed and changed
+  against the version before it, with a line diff for each changed file
+  unless either side is over 262,144 UTF-8 bytes, its changed region (both
+  sides, without the lines they share at the start and end) has more than
+  1,000 lines, or it would take the version's changed-region lines past
+  1,000 (`GoodFlows.StoredChanges.Files`). History lists the versions and
+  moves newest first, 50 at a time, marking the approved and the archived
+  version.
+
+  The side column, which follows the main one on a narrow screen, holds the
+  facts. Details shows the assignee's email or Unassigned, the priority,
+  the tags in their colors with literal names, and the approval that
+  stands: the `approved_version`, the member who made the approving move
+  and its time (`GoodFlows.StoredChanges.approval/1`), or Not approved. The
+  Change requests panel lists the change requests of the project with this
+  change id. The Version panel shows the version's own fields, each null as
+  not given, except its `links`: a Tickets row of tags and a Threads row of
+  links, each left out when the version has none. Its Source and status
+  disclosure holds the commit, branch and checkout, the specs commit the
+  version was validated against, and whether it is approved and archived.
+  An open editor takes the full width above both columns.
 
   The page reloads 500 ms after a project event, keeping the version
   shown (the latest when opened without `?version`), the expanded files,
@@ -398,6 +402,13 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
 
   @impl true
   def render(assigns) do
+    assigns =
+      assign(
+        assigns,
+        :offer,
+        assigns[:change] && Editor.offer(assigns.change, assigns.version, assigns.latest)
+      )
+
     ~H"""
     <Editor.root>
       <div :if={@gone && @editor} class="mx-auto max-w-5xl space-y-4 lg:space-y-6">
@@ -413,91 +424,46 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
         />
       </div>
       <div :if={assigns[:change]} class="mx-auto max-w-5xl space-y-4 lg:space-y-6">
-        <.header icon="hero-document-duplicate">
-          <span id="change-id" class="break-all font-mono">{@change_id}</span>
-          <:subtitle>
-            <span id="change-subtitle">
-              <%= cond do %>
-                <% @version -> %>
-                  <span class="font-mono">Version {@version.version}</span>
-                  <span :if={@version.version == @latest.version}>· latest</span>
-                <% @editor && @latest -> %>
-                  Draft on no stored version · version {@latest.version} is the latest
-                <% true -> %>
-                  No content yet
-              <% end %>
-            </span>
-          </:subtitle>
-          <:actions>
-            <.change_actions
-              change={@change}
-              moves={Actions.offered_moves(@change, @change_requests)}
-              latest?={@version == nil or @version.version == @latest.version}
-              latest_path={show_path(@current_account, @project, @change_id)}
-              pending?={MapSet.member?(@pending, @change_id)}
-              neighbors={@neighbors}
-            />
-          </:actions>
-        </.header>
-
-        <.panel id="change-panel" title="Change" icon="hero-flag">
-          <.list>
-            <:item title="Title">
-              <span id="change-title" class="break-words">{@change.title}</span>
-            </:item>
-            <:item title="State">
-              <span id="change-state"><.change_status_badge status={@change.state} /></span>
-            </:item>
-            <:item title="Assignee">
-              <.change_assignee id="change-assignee" assignee={@change.assignee} />
-            </:item>
-            <:item title="Priority">
-              <.change_priority id="change-priority" priority={@change.priority} />
-            </:item>
-            <:item title="Tags">
-              <.change_tags id="change-tags" tags={@change.tags} class="justify-end" />
-            </:item>
-            <:item title="Approval">
-              <%= if @change.approved_version do %>
-                <span id="change-approval" class="flex flex-wrap justify-end gap-x-2 gap-y-1">
-                  <span>
-                    Version
-                    <span id="change-approval-version" class="font-mono">{@change.approved_version}</span>
-                  </span>
-                  <%= if @approval do %>
-                    <span>
-                      moved to Ready for agent by
-                      <span id="change-approval-mover">{member_email(@approval, @emails)}</span>
-                    </span>
-                    <span id="change-approval-at" class="font-mono text-muted">
-                      {format_time(@approval.inserted_at)}
-                    </span>
-                  <% else %>
-                    <.not_given label="No recorded move" />
+        <div class="[&>header>div:first-child]:items-start xl:[&>header]:flex-nowrap xl:[&>header]:items-start">
+          <.header icon="hero-document-duplicate">
+            <span id="change-title" class="break-words">{@change.title}</span>
+            <:subtitle>
+              <span class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span id="change-state" class="inline-flex">
+                  <.change_status_badge status={@change.state} />
+                </span>
+                <.validity :if={@version} validation={@version.validation} />
+                <span id="change-subtitle">
+                  <%= cond do %>
+                    <% @version -> %>
+                      Version
+                      <span id="change-version">{@version.version}</span><span :if={
+                        @version.version == @latest.version
+                      }>, latest</span>
+                    <% @editor && @latest -> %>
+                      Draft on no stored version, version {@latest.version} is the latest
+                    <% true -> %>
+                      No content yet
                   <% end %>
                 </span>
-              <% else %>
-                <span id="no-approval" class="text-muted">No approval stands</span>
-              <% end %>
-            </:item>
-          </.list>
-        </.panel>
-
-        <.panel
-          :if={@change.description}
-          id="description-panel"
-          title="Description"
-          icon="hero-document-text"
-        >
-          <p id="change-description" class="whitespace-pre-wrap break-words text-sm" phx-no-format>{@change.description}</p>
-        </.panel>
-
-        <div :if={!@latest} id="no-content">
-          <.notice kind="info">
-            This change has no content yet: no version of its files has been saved. Write the change here, or push its files to
-            <code>POST /changes/{@change_id}/versions</code>
-            with an API key, and its first version shows here.
-          </.notice>
+                <span class="inline-flex min-w-0 items-center gap-1">
+                  <span id="change-id" class="break-all font-mono text-xs">{@change_id}</span>
+                  <.copy_button id="copy-change-id" value={@change_id} label="Copy change id" />
+                </span>
+              </span>
+            </:subtitle>
+            <:actions>
+              <.change_actions
+                change={@change}
+                moves={Actions.offered_moves(@change, @change_requests)}
+                latest?={@version == nil or @version.version == @latest.version}
+                invalid?={@version != nil and match?(%{"valid" => false}, @version.validation)}
+                latest_path={show_path(@current_account, @project, @change_id)}
+                pending?={MapSet.member?(@pending, @change_id)}
+                neighbors={@neighbors}
+              />
+            </:actions>
+          </.header>
         </div>
 
         <div
@@ -530,13 +496,6 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
           </.notice>
         </div>
 
-        <.edit_offer
-          :if={!@editor}
-          offer={Editor.offer(@change, @version, @latest)}
-          change={@change}
-          latest_path={show_path(@current_account, @project, @change_id)}
-        />
-
         <Editor.editor
           :if={@editor}
           editor={@editor}
@@ -545,363 +504,334 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
           board_path={list_path(@current_account, @project)}
         />
 
-        <.panel :if={@version} id="version-panel" title="Version" icon="hero-information-circle">
-          <.list>
-            <:item title="Version">
-              <span id="change-version" class="font-mono">{@version.version}</span>
-            </:item>
-            <:item title="Archived">
-              <span id="change-version-archived">{if @version.archived, do: "Yes", else: "No"}</span>
-            </:item>
-            <:item title="Approved">
-              <span id="change-version-approved">
-                {if @version.version == @change.approved_version, do: "Yes", else: "No"}
-              </span>
-            </:item>
-            <:item title="Validity">
-              <span id="change-validity">
-                <.validity_badge valid={@version.validation && @version.validation["valid"]} />
-              </span>
-            </:item>
-            <:item title="Specs commit">
-              <span id="change-specs-commit">
-                <%= case @version.validation do %>
-                  <% nil -> %>
-                    <.not_given label="Not validated" />
-                  <% %{"specs_commit" => commit} when is_binary(commit) -> %>
-                    <span title={commit}><.tag>{short_sha(commit)}</.tag></span>
-                  <% _no_snapshot -> %>
-                    <.not_given label="No specs uploaded" />
-                <% end %>
-              </span>
-            </:item>
-            <:item title="Size">
-              <span id="change-size">
-                <%= if @version.size do %>
-                  <span class="font-mono">{@version.size}</span>
-                <% else %>
-                  <.not_given />
-                <% end %>
-              </span>
-            </:item>
-            <:item title="Door">
-              <span id="change-door">
-                <%= if @version.door do %>
-                  <span class="font-mono">{@version.door}</span>
-                <% else %>
-                  <.not_given />
-                <% end %>
-              </span>
-            </:item>
-            <:item title="Capabilities">
-              <span id="change-capabilities" class="flex flex-wrap justify-end gap-1">
-                <%= case @version.capabilities do %>
-                  <% nil -> %>
-                    <.not_given />
-                  <% [] -> %>
-                    <.not_given label="None" />
-                  <% capabilities -> %>
-                    <.tag :for={capability <- capabilities}>{capability}</.tag>
-                <% end %>
-              </span>
-            </:item>
-            <:item title="Depends on">
-              <span id="change-depends-on" class="flex flex-wrap justify-end gap-2">
-                <%= case @version.depends_on do %>
-                  <% nil -> %>
-                    <.not_given />
-                  <% [] -> %>
-                    <.not_given label="None" />
-                  <% depends_on -> %>
-                    <%= for id <- depends_on do %>
-                      <%= if id in @stored_depends_on do %>
-                        <.text_link
-                          id={"depends-on-#{id}"}
-                          navigate={show_path(@current_account, @project, id)}
-                        >
-                          <span class="font-mono">{id}</span>
-                        </.text_link>
-                      <% else %>
-                        <span id={"depends-on-#{id}"} title="Not stored in this project">
-                          <.tag>{id}</.tag>
-                        </span>
-                      <% end %>
-                    <% end %>
-                <% end %>
-              </span>
-            </:item>
-            <:item :if={link_list(@version, "tickets") != []} title="Tickets">
-              <span id="change-tickets" class="inline-flex flex-wrap justify-end gap-1">
-                <.tag :for={ticket <- link_list(@version, "tickets")}>{ticket}</.tag>
-              </span>
-            </:item>
-            <:item :if={link_list(@version, "threads") != []} title="Threads">
-              <span id="change-threads" class="flex flex-col items-end gap-1">
-                <.text_link :for={thread <- link_list(@version, "threads")} href={thread}>
-                  <span class="break-all">{thread}</span>
-                </.text_link>
-              </span>
-            </:item>
-            <:item title="Commit">
-              <span id="change-commit">
-                <.tag :if={@version.commit}>{short_sha(@version.commit)}</.tag>
-                <.not_given :if={!@version.commit} label="No commit" />
-              </span>
-            </:item>
-            <:item title="Branch">
-              <span id="change-branch">
-                <.tag :if={@version.branch}>{@version.branch}</.tag>
-                <.not_given :if={!@version.branch} label="Detached HEAD" />
-              </span>
-            </:item>
-            <:item title="Checkout">
-              <span id="change-dirty">{if @version.dirty, do: "Dirty", else: "Clean"}</span>
-            </:item>
-            <:item title="Pushed by">
-              <span id="change-pusher">{member_email(@version, @emails)}</span>
-            </:item>
-            <:item title="Pushed at">
-              <span id="change-pushed-at" class="font-mono">{format_time(@version.inserted_at)}</span>
-            </:item>
-          </.list>
-        </.panel>
+        <div class="change-page-columns">
+          <div :if={@change.description || @version || !@editor} class="change-page-main">
+            <section :if={@change.description} id="description-panel">
+              <h2 class="sr-only">Description</h2>
+              <p
+                id="change-description"
+                class="change-prose whitespace-pre-wrap break-words"
+                phx-no-format
+              >{@change.description}</p>
+            </section>
 
-        <.panel :if={@version} id="validation-panel" title="Validation" icon="hero-check-badge">
-          <%= if @version.validation do %>
-            <p class="mb-4 text-sm text-muted">
-              <span :if={validated_at(@version.validation)} id="validation-at">
-                Checked with the goodflows change rules at <span class="font-mono">{format_time(validated_at(@version.validation))}</span>.
-              </span>
-              A move to Ready for human or Ready for agent, and an archive push, check the latest version again.
-            </p>
-            <div class="space-y-4">
-              <.findings
-                id="validation-errors"
-                title="Errors"
-                none="No errors."
-                items={@version.validation["errors"] || []}
-                total={@version.validation["errors_total"]}
-              />
-              <.findings
-                id="validation-warnings"
-                title="Warnings"
-                none="No warnings."
-                items={@version.validation["warnings"] || []}
-                total={@version.validation["warnings_total"]}
-              />
+            <div :if={!@latest && !@editor} class="list-table">
+              <.empty_state id="no-content" icon="hero-document-text" title="Nothing written yet">
+                This change has no content yet.
+                <span :if={@offer == :write}>
+                  Write it here, or push its files with an API key to <code class="break-words">POST /changes/{@change_id}/versions</code>.
+                </span>
+                <:actions>
+                  <.edit_offer
+                    offer={@offer}
+                    latest_path={show_path(@current_account, @project, @change_id)}
+                  />
+                </:actions>
+              </.empty_state>
             </div>
-          <% else %>
-            <p id="not-validated" class="text-sm text-muted">
-              This version has not been validated: it was stored before the server checked changes. Moving the change to Ready for human or Ready for agent checks its latest version.
-            </p>
-          <% end %>
-        </.panel>
 
-        <.panel id="change-requests-panel" title="Change requests" icon="hero-arrows-right-left">
-          <p :if={@change_requests == []} id="no-change-requests" class="text-sm text-muted">
-            No change request exists for this change yet. One links to it when it is opened with change id <code>{@change_id}</code>.
-          </p>
-          <ul :if={@change_requests != []} id="linked-change-requests" class="list-table">
-            <li
-              :for={cr <- @change_requests}
-              id={"linked-cr-row-#{cr.number}"}
-              class="run-row grid-cols-[1fr_auto] items-center"
-            >
-              <.text_link
-                id={"linked-cr-#{cr.number}"}
-                navigate={cr_path(@current_account, @project, cr.number)}
-              >
-                <span class="font-mono">#{cr.number}</span>
-              </.text_link>
-              <span id={"linked-cr-#{cr.number}-state"}><.state_badge state={cr.state} /></span>
-            </li>
-          </ul>
-        </.panel>
+            <.validation_panel :if={@version} validation={@version.validation} />
 
-        <.panel
-          :if={@version}
-          id="version-changes-panel"
-          title="What changed"
-          icon="hero-arrows-up-down"
-        >
-          <p class="mb-3 text-sm text-muted">
-            {if @version.version == 1,
-              do: "Version 1 adds every file of the change.",
-              else: "Compared with version #{@version.version - 1}."}
-          </p>
-          <p :if={!@compared} id="version-changes-pending" class="text-sm text-muted">
-            Comparing the files…
-          </p>
-          <p
-            :if={@compared && changes(@compared) == []}
-            id="no-version-changes"
-            class="text-sm text-muted"
-          >
-            No file changed.
-          </p>
-          <ul id="version-changes" class="space-y-3">
-            <li
-              :for={entry <- changes(@compared)}
-              data-path={entry.path}
-              data-change={entry.change}
-              class="space-y-2"
+            <.panel
+              :if={@version && !@editor}
+              id="files-panel"
+              title="Files"
+              icon="hero-document-text"
+              class="change-panel-flush"
             >
-              <div class="flex flex-wrap items-center gap-2">
-                <.status_badge kind={if entry.change == :added, do: "primary", else: "neutral"}>
-                  {change_label(entry.change)}
-                </.status_badge>
-                <span class="break-all font-mono text-sm">{entry.path}</span>
-              </div>
-              <%= case entry.diff do %>
-                <% {:lines, rows} -> %>
-                  <div
-                    data-role="line-diff"
-                    class="stored-change-diff"
-                    tabindex="0"
-                    role="region"
-                    aria-label={"Line diff of #{entry.path}"}
-                  >
-                    <div
-                      :for={row <- rows}
-                      data-op={row.op}
-                      class={["stored-change-diff-line", "stored-change-diff-#{row.op}"]}
-                    >
-                      <%= if row.op == :skip do %>
-                        <span class="stored-change-diff-text">{skip_label(row.count)}</span>
-                      <% else %>
-                        <span class="stored-change-diff-number">{row.old}</span>
-                        <span class="stored-change-diff-number">{row.new}</span>
-                        <span class="stored-change-diff-mark" aria-hidden="true">{diff_mark(row.op)}</span>
-                        <span class="sr-only">{diff_name(row.op)}</span>
-                        <span class="stored-change-diff-text">{row.text}</span>
-                      <% end %>
-                    </div>
-                  </div>
-                <% {:skipped, reason} -> %>
-                  <p data-role="no-diff" class="text-sm text-muted">{no_diff_reason(reason)}</p>
-                <% nil -> %>
-              <% end %>
-            </li>
-          </ul>
-        </.panel>
-
-        <.panel :if={@version && !@editor} id="files-panel" title="Files" icon="hero-document-text">
-          <ul id="files" class="space-y-3">
-            <li
-              :for={path <- file_order(@version.files)}
-              id={"file-#{dom_id(path)}"}
-              data-path={path}
-              class="space-y-2"
-            >
-              <div class="flex items-center gap-2">
-                <.button
-                  id={"file-#{dom_id(path)}-toggle"}
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  icon={
-                    if MapSet.member?(@open_files, path),
-                      do: "hero-chevron-down",
-                      else: "hero-chevron-right"
-                  }
-                  phx-click="toggle_file"
-                  phx-value-path={path}
-                  aria-expanded={to_string(MapSet.member?(@open_files, path))}
-                  aria-controls={MapSet.member?(@open_files, path) && "file-#{dom_id(path)}-body"}
-                >
-                  <span class="sr-only">
-                    {if MapSet.member?(@open_files, path), do: "Hide", else: "Show"}
-                  </span>
-                  <span class="break-all font-mono">{path}</span>
-                </.button>
-              </div>
+              <:actions>
+                <.edit_offer
+                  :if={@offer == :edit}
+                  offer={:edit}
+                  latest_path={show_path(@current_account, @project, @change_id)}
+                />
+              </:actions>
               <div
-                :if={MapSet.member?(@open_files, path)}
-                id={"file-#{dom_id(path)}-body"}
-                data-role="file-body"
-                class="space-y-3"
+                :if={@offer != :edit}
+                class="border-b border-[var(--line-soft)] px-4 py-3"
               >
-                <.file_body text={@version.files[path]} />
+                <.edit_offer
+                  offer={@offer}
+                  latest_path={show_path(@current_account, @project, @change_id)}
+                />
               </div>
-            </li>
-          </ul>
-        </.panel>
+              <ul id="files">
+                <li
+                  :for={path <- file_order(@version.files)}
+                  id={"file-#{dom_id(path)}"}
+                  data-path={path}
+                  class="change-file"
+                >
+                  <.button
+                    id={"file-#{dom_id(path)}-toggle"}
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    class="w-full justify-start"
+                    icon={
+                      if MapSet.member?(@open_files, path),
+                        do: "hero-chevron-down-mini",
+                        else: "hero-chevron-right-mini"
+                    }
+                    phx-click="toggle_file"
+                    phx-value-path={path}
+                    aria-expanded={to_string(MapSet.member?(@open_files, path))}
+                    aria-controls={MapSet.member?(@open_files, path) && "file-#{dom_id(path)}-body"}
+                  >
+                    <span class="sr-only">
+                      {if MapSet.member?(@open_files, path), do: "Hide", else: "Show"}
+                    </span>
+                    <span class="min-w-0 whitespace-normal break-all text-left">{path}</span>
+                  </.button>
+                  <div
+                    :if={MapSet.member?(@open_files, path)}
+                    id={"file-#{dom_id(path)}-body"}
+                    data-role="file-body"
+                    class="space-y-4 px-3 pb-4 pt-2"
+                  >
+                    <.file_body
+                      id={"file-#{dom_id(path)}-front-matter"}
+                      path={path}
+                      text={@version.files[path]}
+                    />
+                  </div>
+                </li>
+              </ul>
+            </.panel>
 
-        <.panel id="history-panel" title="History" icon="hero-clock">
-          <p :if={@history == []} id="no-history" class="text-sm text-muted">
-            No versions or moves yet.
-          </p>
-          <p
-            :if={@editor && Enum.any?(@history, &match?({:version, _}, &1))}
-            id="history-editor-note"
-            class="text-sm text-muted"
-          >
-            <%= if @version do %>
-              While the editor is open, the version panel shows the draft's base, version {@version.version}. A version link here shows that version once the editor closes.
-            <% else %>
-              While the editor is open, a version link here shows that version once the editor closes.
-            <% end %>
-          </p>
-          <ul id="history" class="list-table">
-            <%= for entry <- @history do %>
-              <%= case entry do %>
-                <% {:version, version} -> %>
-                  <li
-                    id={"history-#{version.version}"}
-                    data-kind="version"
-                    class="run-row grid-cols-[1fr_auto] items-center"
-                  >
-                    <span class="flex min-w-0 flex-wrap items-center gap-2">
-                      <.link
-                        patch={version_path(@current_account, @project, @change_id, version, @latest)}
-                        class="run-row-id"
-                        aria-current={@version && version.version == @version.version && "page"}
+            <.panel
+              :if={@version}
+              id="version-changes-panel"
+              title="What changed"
+              icon="hero-arrows-up-down"
+            >
+              <p class="mb-3 text-sm text-muted">
+                {if @version.version == 1,
+                  do: "Version 1 adds every file of the change.",
+                  else: "Compared with version #{@version.version - 1}."}
+              </p>
+              <p :if={!@compared} id="version-changes-pending" class="text-sm text-muted">
+                Comparing the files…
+              </p>
+              <p
+                :if={@compared && changes(@compared) == []}
+                id="no-version-changes"
+                class="text-sm text-muted"
+              >
+                No file changed.
+              </p>
+              <ul id="version-changes" class="space-y-3">
+                <li
+                  :for={entry <- changes(@compared)}
+                  data-path={entry.path}
+                  data-change={entry.change}
+                  class="space-y-2"
+                >
+                  <div class="flex flex-wrap items-center gap-2">
+                    <.status_badge kind={if entry.change == :added, do: "primary", else: "neutral"}>
+                      {change_label(entry.change)}
+                    </.status_badge>
+                    <span class="break-all font-mono text-[0.8125rem]">{entry.path}</span>
+                  </div>
+                  <%= case entry.diff do %>
+                    <% {:lines, rows} -> %>
+                      <div
+                        data-role="line-diff"
+                        class="stored-change-diff"
+                        tabindex="0"
+                        role="region"
+                        aria-label={"Line diff of #{entry.path}"}
                       >
-                        Version {version.version}
-                      </.link>
-                      <span :if={version.archived} data-role="archived">
-                        <.status_badge>Archived</.status_badge>
+                        <div
+                          :for={row <- rows}
+                          data-op={row.op}
+                          class={["stored-change-diff-line", "stored-change-diff-#{row.op}"]}
+                        >
+                          <%= if row.op == :skip do %>
+                            <span class="stored-change-diff-text">{skip_label(row.count)}</span>
+                          <% else %>
+                            <span class="stored-change-diff-number">{row.old}</span>
+                            <span class="stored-change-diff-number">{row.new}</span>
+                            <span class="stored-change-diff-mark" aria-hidden="true">{diff_mark(
+                              row.op
+                            )}</span>
+                            <span class="sr-only">{diff_name(row.op)}</span>
+                            <span class="stored-change-diff-text">{row.text}</span>
+                          <% end %>
+                        </div>
+                      </div>
+                    <% {:skipped, reason} -> %>
+                      <p data-role="no-diff" class="max-w-[65ch] text-sm text-muted">
+                        {no_diff_reason(reason)}
+                      </p>
+                    <% nil -> %>
+                  <% end %>
+                </li>
+              </ul>
+            </.panel>
+          </div>
+
+          <div class="change-page-side">
+            <.panel id="change-panel" title="Details" icon="hero-flag" class="change-facts">
+              <.list>
+                <:item title="Assignee">
+                  <.change_assignee id="change-assignee" assignee={@change.assignee} />
+                </:item>
+                <:item title="Priority">
+                  <.change_priority id="change-priority" priority={@change.priority} />
+                </:item>
+                <:item title="Tags">
+                  <.change_tags id="change-tags" tags={@change.tags} />
+                </:item>
+                <:item title="Approval">
+                  <%= if @change.approved_version do %>
+                    <span id="change-approval" class="flex flex-col gap-1">
+                      <span>
+                        Version <span id="change-approval-version">{@change.approved_version}</span>
+                        <%= if @approval do %>
+                          by
+                          <span id="change-approval-mover">{member_email(@approval, @emails)}</span>
+                        <% end %>
                       </span>
-                      <span :if={version.version == @change.approved_version} data-role="approved">
-                        <.status_badge kind="primary">Approved</.status_badge>
+                      <span :if={@approval} id="change-approval-at" class="font-mono text-muted">
+                        {format_time(@approval.inserted_at)}
                       </span>
-                      <span :if={@latest && version.version == @latest.version}>
-                        <.status_badge kind="primary">Latest</.status_badge>
-                      </span>
-                      <span :if={@version && version.version == @version.version} data-role="viewed">
-                        <.status_badge>Viewed</.status_badge>
-                      </span>
-                      <span :if={dashboard_save?(version, @emails)} data-role="dashboard">
-                        <.status_badge>Saved in the dashboard</.status_badge>
-                      </span>
+                      <.not_given :if={!@approval} label="No recorded move" />
                     </span>
-                    <span class="flex flex-col items-end gap-1 font-mono text-xs text-muted">
-                      <span>{member_email(version, @emails)}</span>
-                      <span class="flex items-center gap-2">
-                        <.tag :if={version.commit}>{short_sha(version.commit)}</.tag>
-                        <span :if={!version.commit}>No commit</span>
-                        <span>{format_time(version.inserted_at)}</span>
-                      </span>
-                    </span>
-                  </li>
-                <% {:move, move} -> %>
-                  <li
-                    id={"history-move-#{move.id}"}
-                    data-kind="move"
-                    class="run-row grid-cols-[1fr_auto] items-center"
+                  <% else %>
+                    <span id="no-approval" class="text-muted">Not approved</span>
+                  <% end %>
+                </:item>
+              </.list>
+            </.panel>
+
+            <.panel
+              id="change-requests-panel"
+              title="Change requests"
+              icon="hero-arrows-right-left"
+            >
+              <p :if={@change_requests == []} id="no-change-requests" class="text-xs text-muted">
+                No change request yet. One opened with this change's id shows here.
+              </p>
+              <ul :if={@change_requests != []} id="linked-change-requests" class="space-y-2">
+                <li
+                  :for={cr <- @change_requests}
+                  id={"linked-cr-row-#{cr.number}"}
+                  class="flex items-center gap-2 text-sm"
+                >
+                  <.text_link
+                    id={"linked-cr-#{cr.number}"}
+                    navigate={cr_path(@current_account, @project, cr.number)}
                   >
-                    <span class="flex min-w-0 flex-col gap-1">
-                      <span class="flex flex-wrap items-center gap-2 text-sm">
-                        <span data-role="from">
-                          {if move.from_state,
-                            do: Actions.state_label(move.from_state),
-                            else: "Created"}
+                    <span class="font-mono">#{cr.number}</span>
+                  </.text_link>
+                  <span id={"linked-cr-#{cr.number}-state"} class="inline-flex">
+                    <.state_badge state={cr.state} />
+                  </span>
+                </li>
+              </ul>
+            </.panel>
+
+            <.version_panel
+              :if={@version}
+              version={@version}
+              approved?={@version.version == @change.approved_version}
+              emails={@emails}
+              stored_depends_on={@stored_depends_on}
+              account={@current_account}
+              project={@project}
+            />
+          </div>
+
+          <.panel
+            id="history-panel"
+            title="History"
+            icon="hero-clock"
+            class="change-page-history change-panel-flush"
+          >
+            <p :if={@history == []} id="no-history" class="px-4 py-3 text-sm text-muted">
+              No versions or moves yet.
+            </p>
+            <p
+              :if={@editor && Enum.any?(@history, &match?({:version, _}, &1))}
+              id="history-editor-note"
+              class="border-b border-[var(--line-soft)] px-4 py-3 text-sm text-muted"
+            >
+              <span class="block max-w-[65ch]">
+                <%= if @version do %>
+                  While the editor is open, the version panel shows the draft's base, version {@version.version}. A version link here shows that version once the editor closes.
+                <% else %>
+                  While the editor is open, a version link here shows that version once the editor closes.
+                <% end %>
+              </span>
+            </p>
+            <ul id="history">
+              <%= for entry <- @history do %>
+                <%= case entry do %>
+                  <% {:version, version} -> %>
+                    <li id={"history-#{version.version}"} data-kind="version" class="change-event">
+                      <span class="flex min-w-0 flex-wrap items-center gap-2">
+                        <.link
+                          patch={
+                            version_path(@current_account, @project, @change_id, version, @latest)
+                          }
+                          class="run-row-id"
+                          aria-current={@version && version.version == @version.version && "page"}
+                        >
+                          Version {version.version}
+                        </.link>
+                        <span :if={version.archived} data-role="archived" class="inline-flex">
+                          <.status_badge>Archived</.status_badge>
                         </span>
-                        <span aria-hidden="true">→</span>
-                        <span class="sr-only">to</span>
+                        <span
+                          :if={version.version == @change.approved_version}
+                          data-role="approved"
+                          class="inline-flex"
+                        >
+                          <.status_badge kind="primary">Approved</.status_badge>
+                        </span>
+                        <span :if={@latest && version.version == @latest.version} class="inline-flex">
+                          <.status_badge>Latest</.status_badge>
+                        </span>
+                        <span
+                          :if={@version && version.version == @version.version}
+                          data-role="viewed"
+                          class="inline-flex"
+                        >
+                          <.status_badge>Viewed</.status_badge>
+                        </span>
+                      </span>
+                      <span class="change-event-time">{format_time(version.inserted_at)}</span>
+                      <span class="change-event-by">
+                        <%= if dashboard_save?(version, @emails) do %>
+                          <span data-role="dashboard">Saved in the dashboard</span>
+                        <% else %>
+                          Pushed
+                        <% end %>
+                        by {member_email(version, @emails)}
+                        <span :if={version.commit}>
+                          from commit <span class="font-mono">{short_sha(version.commit)}</span>
+                        </span>
+                      </span>
+                    </li>
+                  <% {:move, move} -> %>
+                    <li id={"history-move-#{move.id}"} data-kind="move" class="change-event">
+                      <span class="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
+                        <%= if move.from_state do %>
+                          <span data-role="from">{Actions.state_label(move.from_state)}</span>
+                          <span aria-hidden="true" class="text-muted">→</span>
+                          <span class="sr-only">to</span>
+                        <% else %>
+                          <span data-role="from">Created</span>
+                          <span>in</span>
+                        <% end %>
                         <span data-role="to">{Actions.state_label(move.to_state)}</span>
-                        <span data-role="cause"><.tag>{move.cause}</.tag></span>
-                        <span :if={move.version} class="text-xs text-muted">version {move.version}</span>
+                      </span>
+                      <span class="change-event-time">{format_time(move.inserted_at)}</span>
+                      <span class="change-event-by">
+                        {if move.from_state, do: "Moved by", else: "By"}
+                        <span data-role="mover">{mover(move, @emails)}</span>
+                        <span data-role="cause">{cause(move)}</span>
                         <.text_link
                           :if={move.change_request_number}
                           navigate={cr_path(@current_account, @project, move.change_request_number)}
@@ -909,30 +839,27 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
                           <span class="font-mono">#{move.change_request_number}</span>
                         </.text_link>
                       </span>
-                      <span :if={move.note} data-role="note" class="break-words text-sm text-muted">
-                        {move.note}
-                      </span>
-                    </span>
-                    <span class="flex flex-col items-end gap-1 font-mono text-xs text-muted">
-                      <span data-role="mover">{mover(move, @emails)}</span>
-                      <span>{format_time(move.inserted_at)}</span>
-                    </span>
-                  </li>
+                      <span :if={move.note} data-role="note" class="change-event-note">{move.note}</span>
+                    </li>
+                <% end %>
               <% end %>
-            <% end %>
-          </ul>
-          <div :if={@history_next} class="mt-4 flex justify-center">
-            <.button
-              id="history-load-more"
-              variant="outline"
-              size="sm"
-              phx-click="load_more_history"
-              phx-disable-with="Loading…"
+            </ul>
+            <div
+              :if={@history_next}
+              class="flex justify-center border-t border-[var(--line-soft)] p-3"
             >
-              Load more
-            </.button>
-          </div>
-        </.panel>
+              <.button
+                id="history-load-more"
+                variant="outline"
+                size="sm"
+                phx-click="load_more_history"
+                phx-disable-with="Loading…"
+              >
+                Load more
+              </.button>
+            </div>
+          </.panel>
+        </div>
 
         <Actions.dialogs dialog={@dialog} />
       </div>
@@ -940,27 +867,37 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
     """
   end
 
-  # Approve, Move to, Move up and Move down, and Edit. Approve is the move
-  # to ready_for_agent; a page showing an older version links to the
-  # latest instead. Move up and Move down place the change before the
+  # Approve, Edit details and the Move menu. Approve is the move to
+  # ready_for_agent; a page showing an older version links to the latest
+  # instead, and an invalid version, which the server would refuse, gets a
+  # quieter button. Move up and Move down place the change before the
   # change above it or after the one below it in its column, as the
   # card's menu does; Done and abandoned changes have neither.
   attr :change, :any, required: true
   attr :moves, :list, required: true
   attr :latest?, :boolean, required: true
+  attr :invalid?, :boolean, required: true
   attr :latest_path, :string, required: true
   attr :pending?, :boolean, default: false
   attr :neighbors, :any, required: true
 
   defp change_actions(assigns) do
-    assigns = assign(assigns, :others, List.delete(assigns.moves, "ready_for_agent"))
+    {above, below} = assigns.neighbors
+
+    assigns =
+      assign(assigns,
+        states: assigns.moves -- ~w(ready_for_agent abandoned),
+        abandon?: "abandoned" in assigns.moves,
+        up?: above != nil,
+        down?: below != nil
+      )
 
     ~H"""
     <%= if "ready_for_agent" in @moves do %>
       <.button
         :if={@latest?}
         id="approve"
-        variant="primary"
+        variant={if @invalid?, do: "outline", else: "primary"}
         size="sm"
         icon="hero-check"
         phx-click="move"
@@ -980,48 +917,6 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
         Open the latest version to approve
       </.button>
     <% end %>
-    <.menu :if={@others != []} label="Move to" position="end">
-      <:trigger>
-        <span class="flex items-center gap-1 text-sm">
-          Move to <.icon name="hero-chevron-down-micro" class="size-4" />
-        </span>
-      </:trigger>
-      <li :for={to <- @others}>
-        <button
-          id={"move-#{to}"}
-          type="button"
-          class="menu-item"
-          phx-click="move"
-          phx-value-id={@change.change_id}
-          phx-value-to={to}
-          disabled={@pending?}
-        >
-          {move_label(@change.state, to)}
-        </button>
-      </li>
-    </.menu>
-    <.button
-      :if={elem(@neighbors, 0)}
-      id="move-up"
-      variant="outline"
-      size="sm"
-      icon="hero-arrow-up"
-      phx-click="place"
-      phx-value-dir="up"
-    >
-      Move up
-    </.button>
-    <.button
-      :if={elem(@neighbors, 1)}
-      id="move-down"
-      variant="outline"
-      size="sm"
-      icon="hero-arrow-down"
-      phx-click="place"
-      phx-value-dir="down"
-    >
-      Move down
-    </.button>
     <.button
       id="edit-change"
       variant="outline"
@@ -1030,14 +925,301 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
       phx-click="edit"
       phx-value-id={@change.change_id}
     >
-      Edit fields
+      Edit details
     </.button>
+    <.menu
+      :if={@states != [] or @abandon? or @up? or @down?}
+      label="Move this change"
+      position="end"
+      trigger_class="ui-button ui-button-outline ui-button-sm"
+      panel_class="right-0 z-20 mt-1 w-52"
+    >
+      <:trigger>Move <.icon name="hero-chevron-down-micro" class="size-4" /></:trigger>
+      <li :if={@states != []} class="px-2.5 pb-0.5 pt-1.5 text-xs text-muted">Move to</li>
+      <li :for={to <- @states}>
+        <.move_item change={@change} to={to} pending?={@pending?}>
+          {if @change.state == "abandoned", do: "Restore to Backlog", else: Actions.state_label(to)}
+        </.move_item>
+      </li>
+      <li :if={@up? or @down?} class="px-2.5 pb-0.5 pt-1.5 text-xs text-muted">
+        Order in {Actions.state_label(@change.state)}
+      </li>
+      <li :if={@up?}>
+        <button id="move-up" type="button" class="menu-item" phx-click="place" phx-value-dir="up">
+          <.icon name="hero-arrow-up-micro" class="size-4" /> Move up
+        </button>
+      </li>
+      <li :if={@down?}>
+        <button id="move-down" type="button" class="menu-item" phx-click="place" phx-value-dir="down">
+          <.icon name="hero-arrow-down-micro" class="size-4" /> Move down
+        </button>
+      </li>
+      <li :if={@abandon?} class="change-menu-apart">
+        <.move_item change={@change} to="abandoned" pending?={@pending?}>Abandon</.move_item>
+      </li>
+    </.menu>
     """
   end
 
-  defp move_label(_from, "abandoned"), do: "Abandon"
-  defp move_label("abandoned", "backlog"), do: "Restore to Backlog"
-  defp move_label(_from, to), do: Actions.state_label(to)
+  attr :change, :any, required: true
+  attr :to, :string, required: true
+  attr :pending?, :boolean, required: true
+  slot :inner_block, required: true
+
+  defp move_item(assigns) do
+    ~H"""
+    <button
+      id={"move-#{@to}"}
+      type="button"
+      class="menu-item"
+      phx-click="move"
+      phx-value-id={@change.change_id}
+      phx-value-to={@to}
+      disabled={@pending?}
+    >
+      {render_slot(@inner_block)}
+    </button>
+    """
+  end
+
+  # The version's validity beside the title, with its error count, as a
+  # link that opens the Validation panel.
+  attr :validation, :any, required: true
+
+  defp validity(assigns) do
+    assigns = assign(assigns, :errors, total(assigns.validation, "errors"))
+
+    ~H"""
+    <a
+      id="change-validity"
+      href="#validation-panel"
+      phx-click={JS.set_attribute({"open", "open"}, to: "#validation-panel")}
+      class="group inline-flex min-h-6 items-center gap-2"
+    >
+      <.validity_badge valid={@validation && @validation["valid"]} />
+      <span
+        :if={@errors > 0}
+        class="text-base-content underline decoration-[var(--line)] underline-offset-2 group-hover:decoration-current"
+      >{count(@errors, "error")}</span>
+    </a>
+    """
+  end
+
+  # Closed until asked for, so the errors do not push the change's own text
+  # down the page; its title bar says how many there are.
+  attr :validation, :any, required: true
+
+  defp validation_panel(assigns) do
+    ~H"""
+    <details
+      id="validation-panel"
+      phx-mounted={JS.ignore_attributes(["open"])}
+      class="section-card change-disclosure group scroll-mt-4"
+    >
+      <summary class="section-card-header">
+        <.icon name="hero-check-badge" class="size-4 shrink-0" />
+        <h2>Validation</h2>
+        <span
+          id="validation-summary"
+          class="ml-auto font-sans text-xs font-normal normal-case tracking-normal text-muted"
+        >
+          {validation_summary(@validation)}
+        </span>
+        <.icon
+          name="hero-chevron-right-mini"
+          class="size-4 shrink-0 text-muted transition-transform group-open:rotate-90"
+        />
+      </summary>
+      <div class="section-card-body">
+        <%= if @validation do %>
+          <p class="mb-4 max-w-[65ch] text-sm text-muted">
+            <span :if={validated_at(@validation)} id="validation-at">
+              Checked with the goodflows change rules at <span class="font-mono text-xs">{format_time(validated_at(@validation))}</span>.
+            </span>
+            The latest version is checked again when it moves to Ready for human or Ready for agent, and when it is pushed as archived.
+          </p>
+          <div class="space-y-4">
+            <.findings
+              id="validation-errors"
+              title="Errors"
+              none="No errors."
+              items={@validation["errors"] || []}
+              total={@validation["errors_total"]}
+            />
+            <.findings
+              id="validation-warnings"
+              title="Warnings"
+              none="No warnings."
+              items={@validation["warnings"] || []}
+              total={@validation["warnings_total"]}
+            />
+          </div>
+        <% else %>
+          <p id="not-validated" class="max-w-[65ch] text-sm text-muted">
+            This version has not been validated: it was stored before the server checked changes. Moving the change to Ready for human or Ready for agent checks its latest version.
+          </p>
+        <% end %>
+      </div>
+    </details>
+    """
+  end
+
+  defp validation_summary(nil), do: "Not checked"
+
+  defp validation_summary(validation) do
+    case {total(validation, "errors"), total(validation, "warnings")} do
+      {0, 0} -> "No errors or warnings"
+      {0, warnings} -> count(warnings, "warning")
+      {errors, 0} -> count(errors, "error")
+      {errors, warnings} -> "#{count(errors, "error")}, #{count(warnings, "warning")}"
+    end
+  end
+
+  # The server keeps the full count when it stored fewer than it found.
+  defp total(nil, _key), do: 0
+  defp total(validation, key), do: validation["#{key}_total"] || length(validation[key] || [])
+
+  defp count(1, noun), do: "1 #{noun}"
+  defp count(n, noun), do: "#{n} #{noun}s"
+
+  # The opened version's own fields: what it declares and who pushed it,
+  # then where it came from behind a disclosure.
+  attr :version, :any, required: true
+  attr :approved?, :boolean, required: true
+  attr :emails, :map, required: true
+  attr :stored_depends_on, :any, required: true
+  attr :account, :any, required: true
+  attr :project, :any, required: true
+
+  defp version_panel(assigns) do
+    ~H"""
+    <.panel
+      id="version-panel"
+      title={"Version #{@version.version}"}
+      icon="hero-information-circle"
+      class="change-facts"
+    >
+      <.list>
+        <:item title="Size">
+          <span id="change-size">
+            <span :if={@version.size} class="font-mono">{@version.size}</span>
+            <.not_given :if={!@version.size} />
+          </span>
+        </:item>
+        <:item title="Door">
+          <span id="change-door">
+            <span :if={@version.door} class="font-mono">{@version.door}</span>
+            <.not_given :if={!@version.door} />
+          </span>
+        </:item>
+        <:item title="Capabilities">
+          <span id="change-capabilities" class="flex flex-wrap gap-1">
+            <%= case @version.capabilities do %>
+              <% nil -> %>
+                <.not_given />
+              <% [] -> %>
+                <.not_given label="None" />
+              <% capabilities -> %>
+                <.tag :for={capability <- capabilities}>{capability}</.tag>
+            <% end %>
+          </span>
+        </:item>
+        <:item title="Depends on">
+          <span id="change-depends-on" class="flex flex-col items-start gap-1">
+            <%= case @version.depends_on do %>
+              <% nil -> %>
+                <.not_given />
+              <% [] -> %>
+                <.not_given label="None" />
+              <% depends_on -> %>
+                <%= for id <- depends_on do %>
+                  <%= if id in @stored_depends_on do %>
+                    <.text_link id={"depends-on-#{id}"} navigate={show_path(@account, @project, id)}>
+                      <span class="font-mono">{id}</span>
+                    </.text_link>
+                  <% else %>
+                    <span id={"depends-on-#{id}"}>
+                      <span class="font-mono">{id}</span>
+                      <span class="block text-muted">Not in this project</span>
+                    </span>
+                  <% end %>
+                <% end %>
+            <% end %>
+          </span>
+        </:item>
+        <:item :if={link_list(@version, "tickets") != []} title="Tickets">
+          <span id="change-tickets" class="flex flex-wrap gap-1">
+            <.tag :for={ticket <- link_list(@version, "tickets")}>{ticket}</.tag>
+          </span>
+        </:item>
+        <:item :if={link_list(@version, "threads") != []} title="Threads">
+          <span id="change-threads" class="flex flex-col items-start gap-1">
+            <.text_link :for={thread <- link_list(@version, "threads")} href={thread}>
+              <span class="break-all">{thread}</span>
+            </.text_link>
+          </span>
+        </:item>
+        <:item title="Pushed by">
+          <span class="flex flex-col gap-1">
+            <span id="change-pusher">{member_email(@version, @emails)}</span>
+            <span id="change-pushed-at" class="font-mono text-muted">
+              {format_time(@version.inserted_at)}
+            </span>
+          </span>
+        </:item>
+      </.list>
+      <details
+        id="version-source"
+        phx-mounted={JS.ignore_attributes(["open"])}
+        class="change-disclosure group -ml-1 mt-2"
+      >
+        <summary class="flex min-h-6 items-center gap-1 text-xs text-muted hover:text-base-content">
+          <.icon
+            name="hero-chevron-right-mini"
+            class="size-4 transition-transform group-open:rotate-90"
+          /> Source and status
+        </summary>
+        <div class="ml-1 mt-2">
+          <.list>
+            <:item title="Commit">
+              <span id="change-commit">
+                <.tag :if={@version.commit}>{short_sha(@version.commit)}</.tag>
+                <.not_given :if={!@version.commit} label="No commit" />
+              </span>
+            </:item>
+            <:item title="Branch">
+              <span id="change-branch">
+                <span :if={@version.branch} class="font-mono">{@version.branch}</span>
+                <.not_given :if={!@version.branch} label="Detached HEAD" />
+              </span>
+            </:item>
+            <:item title="Checkout">
+              <span id="change-dirty">{if @version.dirty, do: "Dirty", else: "Clean"}</span>
+            </:item>
+            <:item title="Specs commit">
+              <span id="change-specs-commit">
+                <%= case @version.validation do %>
+                  <% nil -> %>
+                    <.not_given label="Not validated" />
+                  <% %{"specs_commit" => commit} when is_binary(commit) -> %>
+                    <span title={commit}><.tag>{short_sha(commit)}</.tag></span>
+                  <% _no_snapshot -> %>
+                    <.not_given label="No specs uploaded" />
+                <% end %>
+              </span>
+            </:item>
+            <:item title="Approved">
+              <span id="change-version-approved">{if @approved?, do: "Yes", else: "No"}</span>
+            </:item>
+            <:item title="Archived">
+              <span id="change-version-archived">{if @version.archived, do: "Yes", else: "No"}</span>
+            </:item>
+          </.list>
+        </div>
+      </details>
+    </.panel>
+    """
+  end
 
   # A version's validation errors or warnings, each as its path (or "No
   # single file" for a null path) and message, both escaped text. When the
@@ -1059,12 +1241,12 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
       </h3>
       <p :if={@items == []} id={"no-#{@id}"} class="text-sm text-muted">{@none}</p>
       <ul :if={@items != []} id={@id} class="list-table">
-        <li :for={item <- @items} class="run-row grid-cols-1 gap-1">
+        <li :for={item <- @items} class="run-row">
           <span data-role="path">
             <.tag :if={item["path"]}>{item["path"]}</.tag>
             <span :if={!item["path"]} class="text-xs text-muted">No single file</span>
           </span>
-          <span data-role="message" class="break-words text-sm">{item["message"]}</span>
+          <span data-role="message" class="max-w-[65ch] break-words">{item["message"]}</span>
         </li>
       </ul>
       <p
@@ -1087,12 +1269,16 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
 
   defp validated_at(_validation), do: nil
 
+  # The front matter is closed until asked for: it is often longer than the
+  # text it introduces.
+  attr :id, :string, required: true
+  attr :path, :string, required: true
   attr :text, :string, required: true
 
   defp file_body(assigns) do
     if Files.too_large?(assigns.text) do
       ~H"""
-      <p data-role="too-large" class="text-sm text-muted">
+      <p data-role="too-large" class="max-w-[65ch] text-sm text-muted">
         This file is over {format_bytes(Files.max_render_bytes())} bytes, so it shows as plain text instead of rendered Markdown. To read it rendered, open it in the change's repository.
       </p>
       <.code_block data-role="plain-text" class="stored-change-plain-text">
@@ -1104,10 +1290,26 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
       assigns = assign(assigns, front_matter: front_matter, body: body)
 
       ~H"""
-      <.code_block :if={@front_matter} data-role="front-matter" title="Front matter">
-        <:source>{@front_matter}</:source>
-      </.code_block>
-      <div class="scenario-markdown">
+      <details
+        :if={@front_matter}
+        id={@id}
+        phx-mounted={JS.ignore_attributes(["open"])}
+        class="change-disclosure group"
+      >
+        <summary class="flex min-h-6 items-center gap-1 text-xs text-muted hover:text-base-content">
+          <.icon
+            name="hero-chevron-right-mini"
+            class="size-4 transition-transform group-open:rotate-90"
+          />
+          {if @path == "change.md",
+            do: "Front matter: goals, decisions and other fields",
+            else: "Front matter"}
+        </summary>
+        <.code_block data-role="front-matter" class="mt-2">
+          <:source>{@front_matter}</:source>
+        </.code_block>
+      </details>
+      <div class="scenario-markdown change-document">
         {ScenarioMarkdown.to_html(@body, only_scheme_links: true)}
       </div>
       """
@@ -1267,53 +1469,59 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
 
   defp dashboard_save?(_version, _emails), do: false
 
-  defp mover(%{cause: "change_request"}, _emails), do: "The server"
+  # Why a move was made, after "Moved by" its mover; a member's own move
+  # needs no more words. A change request's number follows its cause.
+  defp cause(%{cause: "change_request"}), do: "for change request"
+  defp cause(%{cause: "push", version: n}) when is_integer(n), do: "by pushing version #{n}"
+  defp cause(%{cause: "push"}), do: "by a push"
+  defp cause(%{version: n}) when is_integer(n), do: "at version #{n}"
+  defp cause(_move), do: nil
+
+  defp mover(%{cause: "change_request"}, _emails), do: "the server"
   defp mover(%{account_user_id: nil}, _emails), do: "a former member"
   defp mover(move, emails), do: member_email(move, emails)
 
-  # Edit, Write the change, or why neither is offered.
+  # Edit files, Write the change, or why neither is offered.
   attr :offer, :any, required: true
-  attr :change, :any, required: true
   attr :latest_path, :string, required: true
 
   defp edit_offer(assigns) do
     ~H"""
-    <div class="flex flex-wrap items-center gap-2">
-      <%= case @offer do %>
-        <% :edit -> %>
-          <.button
-            id="edit-content"
-            variant="primary"
-            size="sm"
-            icon="hero-pencil-square"
-            phx-click="edit_content"
-          >
-            Edit
-          </.button>
-        <% :write -> %>
-          <.button
-            id="write-change"
-            variant="primary"
-            size="sm"
-            icon="hero-pencil-square"
-            phx-click="write_change"
-          >
-            Write the change
-          </.button>
-        <% {:no, reason} -> %>
-          <p id="edit-unavailable" class="text-sm text-muted">
-            <%= case reason do %>
-              <% :not_latest -> %>
-                This is not the latest version, so it cannot be edited.
-                <.text_link patch={@latest_path}>Open the latest version to edit it</.text_link>
-              <% :abandoned_empty -> %>
-                This change is Abandoned and has no content, so it cannot be written. Restore it to Backlog to write it.
-              <% {:state, state} -> %>
-                {no_edit_reason(state)}
-            <% end %>
-          </p>
-      <% end %>
-    </div>
+    <%= case @offer do %>
+      <% :edit -> %>
+        <.button
+          id="edit-content"
+          variant="outline"
+          size="sm"
+          class="-my-1"
+          icon="hero-pencil-square"
+          phx-click="edit_content"
+        >
+          Edit files
+        </.button>
+      <% :write -> %>
+        <.button
+          id="write-change"
+          variant="primary"
+          size="sm"
+          icon="hero-pencil-square"
+          phx-click="write_change"
+        >
+          Write the change
+        </.button>
+      <% {:no, reason} -> %>
+        <p id="edit-unavailable" class="max-w-[65ch] text-sm text-muted">
+          <%= case reason do %>
+            <% :not_latest -> %>
+              Only the latest version can be edited.
+              <.text_link patch={@latest_path}>Open the latest version to edit it</.text_link>
+            <% :abandoned_empty -> %>
+              This change is Abandoned and has no content, so it cannot be written. Restore it to Backlog to write it.
+            <% {:state, state} -> %>
+              {no_edit_reason(state)}
+          <% end %>
+        </p>
+    <% end %>
     """
   end
 

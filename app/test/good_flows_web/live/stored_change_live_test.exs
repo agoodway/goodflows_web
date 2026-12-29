@@ -586,7 +586,7 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
       {:ok, view, _html} = live(ctx.conn, show_path(ctx, "policy-one"))
 
       assert has_element?(view, "#change-state", "Ready for human")
-      assert has_element?(view, "#no-approval", "No approval stands")
+      assert has_element?(view, "#no-approval", "Not approved")
       refute has_element?(view, "#change-approval-version")
       refute has_element?(view, "#history [data-role=approved]")
       assert has_element?(view, "#change-version-approved", "No")
@@ -824,6 +824,7 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
 
       {:ok, view, _html} = live(ctx.conn, show_path(ctx, "bad-one"))
       assert has_element?(view, "#validation-errors-cut", "1 of 250")
+      assert has_element?(view, "a#change-validity[href='#validation-panel']", "250 errors")
     end
 
     test "a version validated with no snapshot says no specs were uploaded", ctx do

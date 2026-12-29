@@ -158,7 +158,9 @@ CSS (`text-transform`), so the accessible text stays sentence case.
   and code samples use 2px. Form fields use square corners. These differences
   are deliberate.
 - Detail rows align labels left and values right with a soft divider. Long
-  values wrap without displacing adjacent actions.
+  values wrap without displacing adjacent actions. In a side column of facts,
+  such as the change page's, `.change-facts` around a `list/1` starts every
+  value at one left edge beside its label instead.
 - Shadows appear only on things that float: menus, flash messages, modals.
 - Stack columns on small screens. Tables become label/value rows below `md`.
   Wide code scrolls inside its own box, never the page.

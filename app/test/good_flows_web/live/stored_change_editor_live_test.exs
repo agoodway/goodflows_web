@@ -221,7 +221,7 @@ defmodule GoodFlowsWeb.StoredChangeEditorLiveTest do
       assert has_element?(
                view,
                "#change-subtitle",
-               "Draft on no stored version · version 1 is the latest"
+               "Draft on no stored version, version 1 is the latest"
              )
 
       refute has_element?(view, "#change-subtitle", "No content yet")
@@ -1428,7 +1428,7 @@ defmodule GoodFlowsWeb.StoredChangeEditorLiveTest do
       assert has_element?(view, "#history [data-kind=move] [data-role=note]", "<b>ok</b>")
       refute has_element?(view, "#history [data-role=note] b")
       assert has_element?(view, "#history [data-kind=move] [data-role=mover]", ctx.owner_email)
-      assert has_element?(view, "#history [data-kind=move] [data-role=cause]", "change_request")
+      assert has_element?(view, "#history [data-kind=move] [data-role=cause]", "change request")
 
       assert has_element?(
                view,

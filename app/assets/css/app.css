@@ -764,8 +764,11 @@
     user-select: none;
   }
 
-  /* A stored change's line diff: old and new line numbers, a +/- mark, the text. */
+  /* A stored change's line diff: old and new line numbers, a +/- mark, the text.
+     The lines are prose, so they wrap; the number columns fit the longest number. */
   .stored-change-diff {
+    display: grid;
+    grid-template-columns: auto auto auto minmax(0, 1fr);
     max-height: 32rem;
     overflow: auto;
     border: 1px solid var(--line);
@@ -776,20 +779,88 @@
     line-height: 1.6;
   }
 
-  .stored-change-diff-line {
-    display: grid;
-    grid-template-columns: 3rem 3rem 1rem minmax(0, 1fr);
-    min-width: max-content;
-  }
-
-  .stored-change-diff-number { padding-right: 0.5rem; color: var(--text-muted); text-align: right; user-select: none; }
-  .stored-change-diff-mark { color: var(--text-muted); user-select: none; }
-  .stored-change-diff-text { white-space: pre; padding-right: 0.75rem; }
+  .stored-change-diff-line { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
+  .stored-change-diff-number { min-width: 2rem; padding-left: 0.5rem; color: var(--text-muted); text-align: right; user-select: none; }
+  .stored-change-diff-mark { padding-inline: 0.5rem; color: var(--text-muted); user-select: none; }
+  .stored-change-diff-text { grid-column: 4; padding-right: 0.75rem; white-space: pre-wrap; overflow-wrap: anywhere; }
   .stored-change-diff-ins { background: color-mix(in oklch, var(--color-primary) 14%, transparent); }
-  .stored-change-diff-del { background: color-mix(in oklch, var(--color-base-content) 10%, transparent); text-decoration: line-through; text-decoration-color: var(--text-muted); }
+  .stored-change-diff-del { background: color-mix(in oklch, var(--color-base-content) 10%, transparent); }
   .stored-change-diff-skip { display: block; padding: 0.125rem 0.75rem; color: var(--text-muted); border-block: 1px solid var(--line-soft); }
   /* A file over the size limit, as plain text: it scrolls inside its own box like the line diff. */
   .stored-change-plain-text pre { max-height: 32rem; overflow: auto; }
+
+  /* ---- Change page (StoredChangeLive.Show) ---- */
+
+  .change-page-columns, .change-page-main, .change-page-side {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    gap: 1rem;
+  }
+
+  /* The side column spans both rows, so History follows the main column whichever is taller. */
+  @media (width >= 80rem) {
+    .change-page-columns {
+      grid-template-rows: auto 1fr;
+      grid-template-columns: minmax(0, 1fr) 18rem;
+      gap: 1rem 1.5rem;
+    }
+    .change-page-side { grid-row: 1 / span 2; grid-column: 2; }
+    .change-page-history { align-self: start; }
+  }
+
+  .change-prose { max-width: 65ch; margin-bottom: 0.5rem; font-size: 0.875rem; line-height: 1.6; }
+
+  /* A panel whose rows reach its edges. */
+  .change-panel-flush > .section-card-body { padding: 0; }
+
+  .change-file { padding: 0.25rem; }
+  .change-file:not(:last-child) { border-bottom: 1px solid var(--line-soft); }
+
+  /* Label and value side by side: the values share a left edge next to their labels. */
+  .change-facts .detail-row {
+    display: grid;
+    grid-template-columns: 5rem minmax(0, 1fr);
+    align-items: baseline;
+    gap: 0.75rem;
+    padding: 0.25rem 0;
+    border: none;
+  }
+  .change-facts .detail-value { text-align: left; }
+  .change-facts dl { margin-block: -0.25rem; }
+
+  .change-disclosure > summary { cursor: pointer; list-style: none; }
+  .change-disclosure > summary::-webkit-details-marker { display: none; }
+  .change-disclosure:not([open]) > .section-card-header { border-bottom: none; }
+
+  /* A version's file is a document to read, so it is set larger than other rendered Markdown. */
+  .change-document { font-size: 0.875rem; }
+  .change-document > :not(pre, table) { max-width: 65ch; }
+  .change-document > * + * { margin-top: 0.75rem; }
+  .change-document > :is(h1, h2) { font-size: 1rem; }
+  .change-document > :is(h3, h4, h5, h6) { font-size: 0.875rem; }
+  .change-document > * + :is(h1, h2, h3) { margin-top: 1.5rem; }
+  .change-document > table { width: fit-content; }
+
+  /* A version or a move in History. The time goes under the rest on a phone. */
+  .change-event {
+    display: grid;
+    gap: 0.25rem 1rem;
+    padding: 0.75rem 1rem;
+    font-size: 0.8125rem;
+  }
+  .change-event:not(:last-child) { border-bottom: 1px solid var(--line-soft); }
+  .change-event-by { color: var(--text-muted); font-size: 0.75rem; overflow-wrap: anywhere; }
+  .change-event-time { order: 1; align-self: center; color: var(--text-muted); font-family: var(--font-mono); font-size: 0.75rem; }
+  .change-event-note { max-width: 65ch; overflow-wrap: anywhere; }
+
+  @media (width >= 40rem) {
+    .change-event { grid-template-columns: minmax(0, 1fr) auto; }
+    .change-event-time { order: 0; }
+    .change-event-by, .change-event-note { grid-column: 1; }
+  }
+
+  .change-menu-apart { margin-top: 0.25rem; padding-top: 0.25rem; border-top: 1px solid var(--line-soft); }
 
   .scenario-markdown {
     min-width: 0;
