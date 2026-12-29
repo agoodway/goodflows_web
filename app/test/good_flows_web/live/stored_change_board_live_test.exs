@@ -625,105 +625,218 @@ defmodule GoodFlowsWeb.StoredChangeBoardLiveTest do
     )
   end
 
-  describe "inline field edits (QA 5)" do
+  describe "the edit dialog (QA 5)" do
     setup ctx do
       for id <- ~w(o-1 o-2), do: create!(ctx, id)
-      tag!(ctx, "ord", "green")
-      tag!(ctx, "ui", "purple")
-      ctx
+      %{ord: tag!(ctx, "ord", "green"), ui: tag!(ctx, "ui", "purple")}
     end
 
-    test "title, assignee and priority are edited on the card; a refusal shows on its field",
-         ctx do
+    defp open_edit(ctx, id) do
       {:ok, view, _html} = live(ctx.conn, board_path(ctx))
-      view |> element("#card-o-2-edit") |> render_click()
-      assert has_element?(view, "#edit-dialog")
+      view |> element("#card-#{id}-edit") |> render_click()
+      view
+    end
 
-      view |> form("#edit-title-form", edit: %{title: "Ordering two"}) |> render_submit()
-      view |> form("#edit-assignee-form", edit: %{assignee: ctx.owner_email}) |> render_change()
-      view |> form("#edit-priority-form", edit: %{priority: "urgent"}) |> render_change()
+    defp draft_edit(view, fields), do: view |> form("#edit-form", edit: fields) |> render_change()
+    defp save_edit(view, fields), do: view |> form("#edit-form", edit: fields) |> render_submit()
+
+    defp picked?(view, tag), do: has_element?(view, "#edit-tag-#{tag.id}[checked]")
+    defp tag_names(ctx, id), do: change!(ctx, id).tags |> Enum.map(& &1.name) |> Enum.sort()
+
+    test "one save stores every changed field, closes the dialog and updates the card", ctx do
+      view = open_edit(ctx, "o-2")
+
+      save_edit(view, %{
+        title: "Ordering two",
+        description: "Why we do it",
+        assignee: ctx.owner_email,
+        priority: "urgent",
+        tags: [ctx.ord.id]
+      })
 
       change = change!(ctx, "o-2")
 
-      assert {change.title, change.assignee.user.email, change.priority} ==
-               {"Ordering two", ctx.owner_email, :urgent}
+      assert {change.title, change.description, change.assignee.user.email, change.priority} ==
+               {"Ordering two", "Why we do it", ctx.owner_email, :urgent}
 
+      assert tag_names(ctx, "o-2") == ["ord"]
+      assert [_one_edit] = events(ctx, "change_updated")
+      refute has_element?(view, "#edit-dialog")
       assert has_element?(view, "#card-o-2-title", "Ordering two")
       assert has_element?(view, "#card-o-2-priority", "Urgent")
 
-      view |> form("#edit-title-form", edit: %{title: "  "}) |> render_submit()
-      assert has_element?(view, "#edit-title-form", "can't be blank")
-      assert change!(ctx, "o-2").title == "Ordering two"
+      view |> element("#card-o-2-edit") |> render_click()
+      save_edit(view, %{description: "", assignee: "", tags: []})
+      assert %{description: nil, assignee: nil, tags: []} = change!(ctx, "o-2")
     end
 
-    test "a description being written survives saving another field, then is saved", ctx do
-      {:ok, view, _html} = live(ctx.conn, board_path(ctx))
-      view |> element("#card-o-2-edit") |> render_click()
+    test "a save sends only the fields the member changed", ctx do
+      edit!(ctx, "o-2", %{"description" => "Line one\nLine two"})
+      view = open_edit(ctx, "o-2")
 
-      view
-      |> form("#edit-description-form", edit: %{description: "Why we do it"})
-      |> render_change()
+      edit!(ctx, "o-2", %{
+        "title" => "Renamed elsewhere",
+        "description" => "Rewritten elsewhere",
+        "assignee" => ctx.owner_email,
+        "tags" => ["ui"]
+      })
 
-      view |> form("#edit-priority-form", edit: %{priority: "high"}) |> render_change()
-      assert has_element?(view, "#edit-description-form textarea", "Why we do it")
-      assert change!(ctx, "o-2").description == nil
+      save_edit(view, %{priority: "high", description: "Line one\r\nLine two"})
 
-      view |> element("#edit-description-form") |> render_submit()
-      assert change!(ctx, "o-2").description == "Why we do it"
+      change = change!(ctx, "o-2")
 
+      assert {change.title, change.description, change.assignee.user.email, change.priority} ==
+               {"Renamed elsewhere", "Rewritten elsewhere", ctx.owner_email, :high}
+
+      assert tag_names(ctx, "o-2") == ["ui"]
+    end
+
+    test "a save with nothing changed closes the dialog and writes nothing", ctx do
+      view = open_edit(ctx, "o-2")
+      edit!(ctx, "o-2", %{"title" => "Renamed elsewhere"})
+      view |> element("#edit-form") |> render_submit()
+
+      refute has_element?(view, "#edit-dialog")
+      assert change!(ctx, "o-2").title == "Renamed elsewhere"
+      assert [_the_other_edit] = events(ctx, "change_updated")
+    end
+
+    test "a refusal keeps the dialog with everything typed and shows each error on its field",
+         ctx do
+      view = open_edit(ctx, "o-2")
       too_long = String.duplicate("a", 4_001)
-      view |> form("#edit-description-form", edit: %{description: too_long}) |> render_submit()
-      assert has_element?(view, "#edit-description-form", "at most 4000 characters")
-      assert has_element?(view, "#edit-description-form textarea", too_long)
-      assert change!(ctx, "o-2").description == "Why we do it"
+      save_edit(view, %{title: "  ", description: too_long, priority: "high", tags: [ctx.ui.id]})
+
+      assert has_element?(view, "#edit-title-error-0", "can't be blank")
+      assert has_element?(view, "#edit-description-error-0", "at most 4000 characters")
+      assert has_element?(view, "#edit-description", too_long)
+      assert has_element?(view, "#edit-priority option[value=high][selected]")
+      assert picked?(view, ctx.ui)
+      assert %{title: "o-2", priority: :none, tags: []} = change!(ctx, "o-2")
+
+      draft_edit(view, %{title: "Fixed"})
+      refute has_element?(view, "#edit-title-error-0")
+      assert has_element?(view, "#edit-description-error-0")
     end
 
-    test "a tag deleted while the picker is open is dropped and named", ctx do
-      {:ok, view, _html} = live(ctx.conn, board_path(ctx))
-      view |> element("#card-o-2-edit") |> render_click()
-      ids = ctx.project |> ChangeTags.list() |> Enum.map(& &1.id)
-      view |> form("#tag-picker-form", %{"picked" => ids}) |> render_change()
+    test "a member removed meanwhile is refused on the assignee field", ctx do
+      view = open_edit(ctx, "o-2")
+      Repo.delete!(ctx.owner)
+      save_edit(view, %{title: "Kept", assignee: ctx.owner_email})
 
+      assert has_element?(view, "#edit-assignee-error-0", "no longer a member")
+      assert has_element?(view, "#edit-title[value=Kept]")
+      assert change!(ctx, "o-2").title == "o-2"
+    end
+
+    test "more tags than a change may carry are refused on the tags", ctx do
+      ids = for n <- 1..21, do: tag!(ctx, "tag-#{n}").id
+      view = open_edit(ctx, "o-2")
+      save_edit(view, %{tags: ids})
+
+      assert has_element?(view, "#tag-picker-error", "at most 20 tags")
+      assert tag_names(ctx, "o-2") == []
+    end
+
+    test "a change deleted meanwhile is said to be, with nothing saved", ctx do
+      view = open_edit(ctx, "o-2")
+      :ok = StoredChanges.delete(ctx.project, ctx.key, "o-2")
+      save_edit(view, %{title: "Too late"})
+      assert has_element?(view, "#edit-dialog-error", "was deleted, so nothing was saved")
+    end
+
+    test "text being written survives a refresh and creating a tag", ctx do
+      view = open_edit(ctx, "o-2")
+      draft_edit(view, %{title: "Half a ti", description: "Why we do it"})
+
+      send(view.pid, :refresh)
+      view |> element("#tag-picker-new") |> render_click()
+      view |> form("#tag-picker-new-form", new_tag: %{name: "fresh"}) |> render_submit()
+
+      assert has_element?(view, "#edit-title[value='Half a ti']")
+      assert has_element?(view, "#edit-description", "Why we do it")
+      assert %{title: "o-2", description: nil} = change!(ctx, "o-2")
+    end
+
+    test "a new tag is created at once and picked, but only a save puts it on the change", ctx do
+      view = open_edit(ctx, "o-2")
+      refute has_element?(view, "#tag-picker-new-name")
+      view |> element("#tag-picker-new") |> render_click()
+
+      view |> form("#tag-picker-new-form", new_tag: %{name: "a,b"}) |> render_submit()
+      assert has_element?(view, "#tag-picker-new-name-error-0")
+
+      view |> form("#tag-picker-new-form", new_tag: %{name: "fresh"}) |> render_submit()
+      fresh = Enum.find(ChangeTags.list(ctx.project), &(&1.name == "fresh"))
+      assert picked?(view, fresh)
+      assert tag_names(ctx, "o-2") == []
+
+      view |> element("#edit-form") |> render_submit()
+      assert tag_names(ctx, "o-2") == ["fresh"]
+    end
+
+    test "a new tag named like an existing one, ignoring case, picks that one", ctx do
+      view = open_edit(ctx, "o-2")
+      view |> element("#tag-picker-new") |> render_click()
+      view |> form("#tag-picker-new-form", new_tag: %{name: " ORD "}) |> render_submit()
+
+      assert picked?(view, ctx.ord)
+      assert length(ChangeTags.list(ctx.project)) == 2
+    end
+
+    test "a tag the server finds deleted is dropped, the rest is saved and the page names it",
+         ctx do
+      view = open_edit(ctx, "o-2")
       :ok = ChangeTags.delete(ctx.project, ctx.key, "ui")
-      view |> form("#tag-picker-form", %{"picked" => ids}) |> render_submit()
+      save_edit(view, %{title: "Two", tags: [ctx.ord.id, ctx.ui.id]})
 
-      assert Enum.map(change!(ctx, "o-2").tags, & &1.name) == ["ord"]
-      assert has_element?(view, "#tag-picker-message", "ui")
+      assert change!(ctx, "o-2").title == "Two"
+      assert tag_names(ctx, "o-2") == ["ord"]
+      refute has_element?(view, "#edit-dialog")
+      assert has_element?(view, "#flash-info", "ui was deleted meanwhile")
+    end
 
-      view |> form("#tag-picker-new-form", %{"name" => "fresh"}) |> render_submit()
-      assert Enum.any?(ChangeTags.list(ctx.project), &(&1.name == "fresh"))
-      view |> element("#tag-picker-form") |> render_submit()
-      assert change!(ctx, "o-2").tags |> Enum.map(& &1.name) |> Enum.sort() == ~w(fresh ord)
+    test "a deleted tag that was the only edit closes the dialog, named, with nothing written",
+         ctx do
+      view = open_edit(ctx, "o-2")
+      :ok = ChangeTags.delete(ctx.project, ctx.key, "ui")
+      save_edit(view, %{tags: [ctx.ui.id]})
+
+      refute has_element?(view, "#edit-dialog")
+      assert has_element?(view, "#flash-info", "ui was deleted meanwhile")
+      assert events(ctx, "change_updated") == []
     end
 
     test "a picked tag deleted before a refresh is unpicked and named, then saved without",
          ctx do
-      {:ok, view, _html} = live(ctx.conn, board_path(ctx))
-      view |> element("#card-o-2-edit") |> render_click()
-      [ord, ui] = Enum.sort_by(ChangeTags.list(ctx.project), & &1.name)
-      view |> form("#tag-picker-form", %{"picked" => [ord.id, ui.id]}) |> render_change()
+      view = open_edit(ctx, "o-2")
+      draft_edit(view, %{tags: [ctx.ord.id, ctx.ui.id]})
 
       :ok = ChangeTags.delete(ctx.project, ctx.key, "ui")
       send(view.pid, :refresh)
       assert has_element?(view, "#tag-picker-message", "ui was deleted meanwhile")
-      refute has_element?(view, "#tag-picker-form input[value='#{ui.id}']")
-      assert has_element?(view, "#tag-picker-form input[value='#{ord.id}'][checked]")
+      refute has_element?(view, "#edit-tag-#{ctx.ui.id}")
+      assert picked?(view, ctx.ord)
 
-      view |> form("#tag-picker-form", %{"picked" => [ord.id]}) |> render_submit()
-      assert Enum.map(change!(ctx, "o-2").tags, & &1.name) == ["ord"]
-      assert has_element?(view, "#tag-picker-message", "ui was deleted meanwhile")
+      view |> element("#edit-form") |> render_submit()
+      assert tag_names(ctx, "o-2") == ["ord"]
     end
 
-    test "a renamed tag stays picked; a new tag named like one ignoring case picks it", ctx do
+    test "a picked tag renamed meanwhile stays picked, whether a refresh or a save finds it",
+         ctx do
       {:ok, view, _html} = live(ctx.conn, show_path(ctx, "o-1"))
       view |> element("#edit-change") |> render_click()
-      view |> form("#tag-picker-new-form", %{"name" => "ORD"}) |> render_submit()
-      assert length(ChangeTags.list(ctx.project)) == 2
+      draft_edit(view, %{tags: [ctx.ord.id, ctx.ui.id]})
+
+      {:ok, _tag} = ChangeTags.update(ctx.project, ctx.key, "ui", %{"name" => "interface"})
+      send(view.pid, :refresh)
+      assert has_element?(view, "#tag-picker label", "interface")
+      assert picked?(view, ctx.ui)
 
       {:ok, _tag} = ChangeTags.update(ctx.project, ctx.key, "ord", %{"name" => "ordered"})
-      view |> element("#tag-picker-form") |> render_submit()
-      assert Enum.map(change!(ctx, "o-1").tags, & &1.name) == ["ordered"]
-      refute has_element?(view, "#tag-picker-message")
+      view |> element("#edit-form") |> render_submit()
+      assert tag_names(ctx, "o-1") == ~w(interface ordered)
+      refute has_element?(view, "#flash-info")
     end
   end
 
@@ -737,7 +850,7 @@ defmodule GoodFlowsWeb.StoredChangeBoardLiveTest do
       |> form("#new-change-form", change: %{id: "Bad Id", title: "Bad"})
       |> render_submit()
 
-      assert has_element?(view, "#new-change-form", "must be 1 to 64 bytes")
+      assert has_element?(view, "#change_id-error-0", "doesn't follow the rule above")
       assert {:error, :not_found} = StoredChanges.get(ctx.project, "Bad Id")
 
       view
@@ -746,7 +859,7 @@ defmodule GoodFlowsWeb.StoredChangeBoardLiveTest do
       )
       |> render_submit()
 
-      assert has_element?(view, "#new-change-form", "change_exists")
+      assert has_element?(view, "#change_id-error-0", "already has a change b-one")
       assert has_element?(view, "#new-change-form textarea", "Kept <b>text</b>")
 
       assert {:error, {:live_redirect, %{to: to}}} =
@@ -838,6 +951,18 @@ defmodule GoodFlowsWeb.StoredChangeBoardLiveTest do
       assert change!(ctx, "g-one").state == "backlog"
       assert Repo.aggregate(from(t in Transition, where: t.to_state == "abandoned"), :count) == 0
     end
+
+    test "a removed member's field edit does nothing and goes to their accounts page", ctx do
+      create!(ctx, "g-one")
+      {:ok, view, _html} = live(ctx.conn, board_path(ctx))
+      view |> element("#card-g-one-edit") |> render_click()
+      Repo.delete!(ctx.member)
+
+      assert {:error, {:redirect, %{to: "/dashboard"}}} =
+               view |> form("#edit-form", edit: %{title: "Not mine"}) |> render_submit()
+
+      assert change!(ctx, "g-one").title == "g-one"
+    end
   end
 
   describe "live updates and redirects (QA 9)" do
@@ -854,7 +979,7 @@ defmodule GoodFlowsWeb.StoredChangeBoardLiveTest do
 
       view |> element("#card-c-02-edit") |> render_click()
       [ord] = ChangeTags.list(ctx.project)
-      view |> form("#tag-picker-form", %{"picked" => [ord.id]}) |> render_change()
+      view |> form("#edit-form", edit: %{tags: [ord.id]}) |> render_change()
 
       api_move!(ctx, "c-53", %{"to" => "abandoned"})
       push_version!(ctx, "c-03")
@@ -862,7 +987,7 @@ defmodule GoodFlowsWeb.StoredChangeBoardLiveTest do
 
       assert card_ids(view, "backlog") == ids -- ~w(c-01 c-53)
       refute has_element?(view, "#card-c-01")
-      assert has_element?(view, "#tag-picker-form input[value='#{ord.id}'][checked]")
+      assert has_element?(view, "#edit-tag-#{ord.id}[checked]")
       refute_patched(view)
     end
   end
