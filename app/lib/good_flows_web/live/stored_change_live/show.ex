@@ -15,8 +15,8 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
   has one, follows as escaped text with its line breaks. A change with no
   version says it has no content yet and shows no panel about a version.
 
-  The main column holds what a reviewer reads. The Validation panel, closed
-  until opened, lists the stored errors and warnings, each with its path
+  The main column holds what a reviewer reads. The Validation panel, open
+  at first when the version has errors, lists the stored errors and warnings, each with its path
   ("No single file" for a null path) and message as escaped text, and says
   when the stored list is shorter than the total. Files shows each file:
   `change.md` expanded and the others collapsed until opened, the front
@@ -530,7 +530,11 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
               </.empty_state>
             </div>
 
-            <.validation_panel :if={@version} validation={@version.validation} />
+            <.validation_panel
+              :if={@version}
+              version={@version.version}
+              validation={@version.validation}
+            />
 
             <.panel
               :if={@version && !@editor}
@@ -993,7 +997,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
     <a
       id="change-validity"
       href="#validation-panel"
-      phx-click={JS.set_attribute({"open", "open"}, to: "#validation-panel")}
+      phx-click={JS.set_attribute({"open", "open"}, to: "#validation-panel > details")}
       class="group inline-flex min-h-6 items-center gap-2"
     >
       <.validity_badge valid={@validation && @validation["valid"]} />
@@ -1005,62 +1009,66 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
     """
   end
 
-  # Closed until asked for, so the errors do not push the change's own text
-  # down the page; its title bar says how many there are.
+  # Starts open when the version has errors. The member's choice then lasts
+  # through refreshes, and the id gives each version its own start.
+  attr :version, :integer, required: true
   attr :validation, :any, required: true
 
   defp validation_panel(assigns) do
     ~H"""
-    <details
-      id="validation-panel"
-      phx-mounted={JS.ignore_attributes(["open"])}
-      class="section-card change-disclosure group scroll-mt-4"
-    >
-      <summary class="section-card-header">
-        <.icon name="hero-check-badge" class="size-4 shrink-0" />
-        <h2>Validation</h2>
-        <span
-          id="validation-summary"
-          class="ml-auto font-sans text-xs font-normal normal-case tracking-normal text-muted"
-        >
-          {validation_summary(@validation)}
-        </span>
-        <.icon
-          name="hero-chevron-right-mini"
-          class="size-4 shrink-0 text-muted transition-transform group-open:rotate-90"
-        />
-      </summary>
-      <div class="section-card-body">
-        <%= if @validation do %>
-          <p class="mb-4 max-w-[65ch] text-sm text-muted">
-            <span :if={validated_at(@validation)} id="validation-at">
-              Checked with the goodflows change rules at <span class="font-mono text-xs">{format_time(validated_at(@validation))}</span>.
-            </span>
-            The latest version is checked again when it moves to Ready for human or Ready for agent, and when it is pushed as archived.
-          </p>
-          <div class="space-y-4">
-            <.findings
-              id="validation-errors"
-              title="Errors"
-              none="No errors."
-              items={@validation["errors"] || []}
-              total={@validation["errors_total"]}
-            />
-            <.findings
-              id="validation-warnings"
-              title="Warnings"
-              none="No warnings."
-              items={@validation["warnings"] || []}
-              total={@validation["warnings_total"]}
-            />
-          </div>
-        <% else %>
-          <p id="not-validated" class="max-w-[65ch] text-sm text-muted">
-            This version has not been validated: it was stored before the server checked changes. Moving the change to Ready for human or Ready for agent checks its latest version.
-          </p>
-        <% end %>
-      </div>
-    </details>
+    <div id="validation-panel" class="scroll-mt-4">
+      <details
+        id={"validation-version-#{@version}"}
+        open={total(@validation, "errors") > 0}
+        phx-mounted={JS.ignore_attributes(["open"])}
+        class="section-card change-disclosure group"
+      >
+        <summary class="section-card-header">
+          <.icon name="hero-check-badge" class="size-4 shrink-0" />
+          <h2>Validation</h2>
+          <span
+            id="validation-summary"
+            class="ml-auto font-sans text-xs font-normal normal-case tracking-normal text-muted"
+          >
+            {validation_summary(@validation)}
+          </span>
+          <.icon
+            name="hero-chevron-right-mini"
+            class="size-4 shrink-0 text-muted transition-transform group-open:rotate-90"
+          />
+        </summary>
+        <div class="section-card-body">
+          <%= if @validation do %>
+            <p class="mb-4 max-w-[65ch] text-sm text-muted">
+              <span :if={validated_at(@validation)} id="validation-at">
+                Checked with the goodflows change rules at <span class="font-mono text-xs">{format_time(validated_at(@validation))}</span>.
+              </span>
+              The latest version is checked again when it moves to Ready for human or Ready for agent, and when it is pushed as archived.
+            </p>
+            <div class="space-y-4">
+              <.findings
+                id="validation-errors"
+                title="Errors"
+                none="No errors."
+                items={@validation["errors"] || []}
+                total={@validation["errors_total"]}
+              />
+              <.findings
+                id="validation-warnings"
+                title="Warnings"
+                none="No warnings."
+                items={@validation["warnings"] || []}
+                total={@validation["warnings_total"]}
+              />
+            </div>
+          <% else %>
+            <p id="not-validated" class="max-w-[65ch] text-sm text-muted">
+              This version has not been validated: it was stored before the server checked changes. Moving the change to Ready for human or Ready for agent checks its latest version.
+            </p>
+          <% end %>
+        </div>
+      </details>
+    </div>
     """
   end
 

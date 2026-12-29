@@ -736,6 +736,7 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
       {:ok, view, _html} = live(ctx.conn, show_path(ctx, "html-err"))
 
       assert has_element?(view, "#change-validity", "Invalid")
+      assert has_element?(view, "#validation-panel details[open] #validation-errors")
       assert has_element?(view, "#change-specs-commit", Fixture.commit())
 
       error =
@@ -761,6 +762,7 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
       assert has_element?(view, "#change-validity", "Valid")
       refute has_element?(view, "#change-validity", "Invalid")
       assert has_element?(view, "#no-validation-errors")
+      refute has_element?(view, "#validation-panel details[open]")
 
       assert length(version.validation["warnings"]) ==
                view
