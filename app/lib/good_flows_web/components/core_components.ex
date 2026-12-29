@@ -1325,31 +1325,59 @@ defmodule GoodFlowsWeb.CoreComponents do
     >
       <.icon
         name="hero-clipboard-document-micro"
-        class="size-4 shrink-0 group-data-[copied]:hidden"
+        class="size-4 shrink-0 group-data-[copied]:hidden group-data-[copy-failed]:hidden"
       />
       <.icon
         name="hero-check-micro"
         class="hidden size-4 shrink-0 text-primary group-data-[copied]:inline-block"
       />
+      <.icon
+        name="hero-x-mark-micro"
+        class="hidden size-4 shrink-0 text-error group-data-[copy-failed]:inline-block"
+      />
       <span :if={@inner_block != []}>{render_slot(@inner_block)}</span>
       <span class="sr-only" aria-live="polite" data-copy-status></span>
     </button>
     <script :type={Phoenix.LiveView.ColocatedHook} name=".CopyButton">
+      // Some browsers and embedded pages refuse navigator.clipboard but still
+      // allow the older copy command, which copies the selected text.
+      const copySelected = (button, value) => {
+        const field = document.createElement("textarea");
+        field.value = value;
+        field.readOnly = true;
+        field.style.cssText = "position:fixed;top:0;left:0;opacity:0";
+        button.after(field);
+        field.select();
+        try {
+          if (!document.execCommand("copy")) throw new Error("Copy refused");
+        } finally {
+          field.remove();
+          button.focus({preventScroll: true});
+        }
+      };
       export default {
         mounted() {
           this.el.addEventListener("click", async () => {
             const status = this.el.querySelector("[data-copy-status]");
             const show = (copied, text) => {
-              if (copied) this.el.dataset.copied = "true";
+              delete this.el.dataset.copied;
+              delete this.el.dataset.copyFailed;
+              this.el.dataset[copied ? "copied" : "copyFailed"] = "true";
               status.textContent = text;
               clearTimeout(this.timer);
               this.timer = setTimeout(() => {
                 delete this.el.dataset.copied;
+                delete this.el.dataset.copyFailed;
                 status.textContent = "";
               }, 2000);
             };
             try {
-              await navigator.clipboard.writeText(this.el.dataset.copyValue);
+              const value = this.el.dataset.copyValue;
+              try {
+                await navigator.clipboard.writeText(value);
+              } catch {
+                copySelected(this.el, value);
+              }
               show(true, "Copied");
             } catch {
               show(false, "Copy failed. Select and copy the text manually.");

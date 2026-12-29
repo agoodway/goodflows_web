@@ -1653,8 +1653,8 @@
     border-left: 2px solid var(--line);
   }
 
-  /* CoreComponents.copy_button/1. Its check icon replaces the clipboard
-     icon while `data-copied` is set (group-data variants in the template). */
+  /* CoreComponents.copy_button/1. Its check or cross replaces the clipboard
+     icon while `data-copied` or `data-copy-failed` is set (group-data variants in the template). */
   .copy-button {
     display: inline-flex;
     flex-shrink: 0;
