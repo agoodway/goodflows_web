@@ -30,7 +30,7 @@ scenarios:
 
 # QA: refuse-deleting-archived-changes
 
-Run these against the isolated GoodFlows server the verify skill launches, through `/api/v1` with the verify run's disposable `sk_` key of the account owner. Each scenario uses a change id no other scenario uses.
+Run these against the isolated GoodFlows server the verify skill launches, through `/api/v1` with the verify run's disposable `sk_` key. Each scenario uses a change id no other scenario uses.
 
 ## Scenarios
 
