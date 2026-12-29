@@ -225,8 +225,8 @@ defmodule GoodFlowsWeb.Api.V1.DeploymentController do
     summary: "List a project's environments",
     description:
       "Every environment the project has any deployment for, sorted by name, each with " <>
-        "`current`: the version, deployment id and `deployed_at` (its `finished_at`) of its " <>
-        "latest succeeded deployment, or null when none succeeded.",
+        "`current`: the version, commit, deployment id and `deployed_at` (its `finished_at`) " <>
+        "of its latest succeeded deployment, or null when none succeeded.",
     parameters: ApiParams.project(),
     responses: [
       ok: {"The environments", "application/json", EnvironmentListResponse},

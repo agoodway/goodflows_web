@@ -49,7 +49,12 @@ defmodule GoodFlows.Deployments do
   @max_page_size 200
 
   @typedoc "The current release of an environment, or nil."
-  @type current :: %{version: String.t(), deployment_id: Ecto.UUID.t(), deployed_at: DateTime.t()}
+  @type current :: %{
+          version: String.t(),
+          commit: String.t(),
+          deployment_id: Ecto.UUID.t(),
+          deployed_at: DateTime.t()
+        }
 
   @typedoc "A started deployment; `created` is false when the start repeated a stored one."
   @type started :: %{deployment: Deployment.t(), created: boolean()}
@@ -418,7 +423,7 @@ defmodule GoodFlows.Deployments do
 
   @doc """
   Every environment the project has any deployment for, sorted by name,
-  each with its current release: the version, deployment id and
+  each with its current release: the version, commit, deployment id and
   `finished_at` of its latest succeeded deployment, or nil when none
   succeeded.
   """
@@ -441,7 +446,12 @@ defmodule GoodFlows.Deployments do
           order_by: [asc: d.environment, desc: d.finished_at, desc: d.id],
           select:
             {d.environment,
-             %{version: r.version, deployment_id: d.id, deployed_at: d.finished_at}}
+             %{
+               version: r.version,
+               commit: r.commit,
+               deployment_id: d.id,
+               deployed_at: d.finished_at
+             }}
       )
       |> Map.new()
 

@@ -26,6 +26,7 @@ defmodule GoodFlowsWeb.Api.V1.DeploymentJSON do
   defp current(current),
     do: %{
       version: current.version,
+      commit: current.commit,
       deployment_id: current.deployment_id,
       deployed_at: time(current.deployed_at)
     }
@@ -34,6 +35,7 @@ defmodule GoodFlowsWeb.Api.V1.DeploymentJSON do
     %{
       id: deployment.id,
       version: deployment.release.version,
+      commit: deployment.release.commit,
       environment: deployment.environment,
       status: deployment.status,
       url: deployment.url,

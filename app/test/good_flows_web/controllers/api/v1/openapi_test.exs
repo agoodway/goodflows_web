@@ -273,7 +273,17 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
              ~w(succeeded failed)
 
     assert Enum.sort(schemas["Deployment"]["required"]) ==
-             ~w(environment external_id finished_at id started_at status url version)
+             ~w(commit environment external_id finished_at id started_at status url version)
+
+    current =
+      schemas["EnvironmentListResponse"]["properties"]["data"]["items"]["properties"]["current"]
+
+    assert Enum.sort(current["required"]) == ~w(commit deployed_at deployment_id version)
+
+    for schema <- [schemas["Deployment"], current] do
+      assert %{"type" => "string"} = commit = schema["properties"]["commit"]
+      refute commit["nullable"]
+    end
 
     assert schemas["Deployment"]["properties"]["external_id"]["nullable"]
     assert schemas["DeploymentRequest"]["properties"]["external_id"]["maxLength"] == 128

@@ -24,9 +24,14 @@ defmodule GoodFlowsWeb.Schemas.EnvironmentListResponse do
             current: %Schema{
               type: :object,
               nullable: true,
-              required: [:version, :deployment_id, :deployed_at],
+              required: [:version, :commit, :deployment_id, :deployed_at],
               properties: %{
                 version: %Schema{type: :string},
+                commit: %Schema{
+                  type: :string,
+                  description:
+                    "The current release's full commit SHA: 40 or 64 lowercase hex characters"
+                },
                 deployment_id: %Schema{type: :string, format: :uuid},
                 deployed_at: %Schema{
                   type: :string,

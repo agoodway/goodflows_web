@@ -13,6 +13,7 @@ defmodule GoodFlowsWeb.Schemas.Deployment do
     required: [
       :id,
       :version,
+      :commit,
       :environment,
       :status,
       :url,
@@ -23,6 +24,10 @@ defmodule GoodFlowsWeb.Schemas.Deployment do
     properties: %{
       id: %Schema{type: :string, format: :uuid},
       version: %Schema{type: :string, description: "The deployed release's version"},
+      commit: %Schema{
+        type: :string,
+        description: "The deployed release's full commit SHA: 40 or 64 lowercase hex characters"
+      },
       environment: %Schema{type: :string},
       status: %Schema{type: :string, enum: ~w(in_progress succeeded failed)},
       url: %Schema{type: :string, nullable: true},

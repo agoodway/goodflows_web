@@ -23,6 +23,7 @@ defmodule GoodFlowsWeb.Api.V1.DeploymentControllerTest do
   end
 
   @commit String.duplicate("c", 40)
+  @long_commit String.duplicate("d", 64)
 
   defp ppath(ctx, suffix), do: "/api/v1/projects/#{ctx.project.slug}" <> suffix
 
@@ -30,7 +31,7 @@ defmodule GoodFlowsWeb.Api.V1.DeploymentControllerTest do
     ctx.sk_conn
     |> post_json(ppath(ctx, "/releases"), %{
       "version" => version,
-      "commit" => @commit,
+      "commit" => Keyword.get(opts, :commit, @commit),
       "files" => []
     })
     |> json_response(201)
@@ -67,6 +68,7 @@ defmodule GoodFlowsWeb.Api.V1.DeploymentControllerTest do
   describe "scenario 9: deploy a release and finish the deployment" do
     test "start, finish once, idempotent retry, 409, 422, 404 and the list", ctx do
       release(ctx, "1.0.0")
+      release(ctx, "2.0.0", commit: @long_commit)
 
       started =
         ctx
@@ -81,6 +83,7 @@ defmodule GoodFlowsWeb.Api.V1.DeploymentControllerTest do
                "started_at" => started_at,
                "finished_at" => nil,
                "version" => "1.0.0",
+               "commit" => @commit,
                "environment" => "production",
                "url" => "https://app.example.com"
              } = started["data"]
@@ -89,12 +92,13 @@ defmodule GoodFlowsWeb.Api.V1.DeploymentControllerTest do
 
       finished = ctx |> finish(id, "succeeded") |> json_response(200)
       assert_schema(finished, "DeploymentResponse", ApiSpec.spec())
-      assert %{"status" => "succeeded", "finished_at" => finished_at} = finished["data"]
+
+      assert %{"status" => "succeeded", "finished_at" => finished_at, "commit" => @commit} =
+               finished["data"]
+
       assert finished_at
 
-      again = ctx |> finish(id, "succeeded") |> json_response(200)
-      assert again["data"]["status"] == "succeeded"
-      assert again["data"]["finished_at"] == finished_at
+      assert ctx |> finish(id, "succeeded") |> json_response(200) == finished
       assert length(events(ctx, "deployment_status_changed")) == 2
 
       assert %{"errors" => %{"detail" => detail}} =
@@ -103,13 +107,17 @@ defmodule GoodFlowsWeb.Api.V1.DeploymentControllerTest do
       assert detail =~ "succeeded"
       assert length(events(ctx, "deployment_status_changed")) == 2
 
-      other = ctx |> deploy("1.0.0", "staging") |> json_response(201)
+      other = ctx |> deploy("2.0.0", "staging") |> json_response(201)
+      assert other["data"]["commit"] == @long_commit
 
       assert %{"errors" => %{"status" => [_]}} =
                ctx |> finish(other["data"]["id"], "done") |> json_response(422)
 
       assert %{"errors" => %{"status" => [_]}} =
                ctx |> finish(other["data"]["id"], "in_progress") |> json_response(422)
+
+      failed = ctx |> finish(other["data"]["id"], "failed") |> json_response(200)
+      assert %{"status" => "failed", "commit" => @long_commit} = failed["data"]
 
       assert ctx |> finish(Ecto.UUID.generate(), "succeeded") |> json_response(404)
       assert ctx |> finish("not-a-uuid", "succeeded") |> json_response(404)
@@ -125,6 +133,7 @@ defmodule GoodFlowsWeb.Api.V1.DeploymentControllerTest do
                %{
                  "id" => ^id,
                  "version" => "1.0.0",
+                 "commit" => @commit,
                  "environment" => "production",
                  "status" => "succeeded",
                  "url" => "https://app.example.com",
@@ -132,6 +141,8 @@ defmodule GoodFlowsWeb.Api.V1.DeploymentControllerTest do
                  "finished_at" => ^finished_at
                }
              ] = listed["data"]
+
+      assert list(ctx) == [failed["data"], finished["data"]]
     end
 
     test "list is newest first, paged, and filters by environment, version and status", ctx do
@@ -210,7 +221,13 @@ defmodule GoodFlowsWeb.Api.V1.DeploymentControllerTest do
 
       first = ctx |> start(body) |> json_response(201)
       assert_schema(first, "DeploymentResponse", ApiSpec.spec())
-      assert %{"external_id" => ^external_id, "status" => "in_progress"} = first["data"]
+
+      assert %{
+               "external_id" => ^external_id,
+               "status" => "in_progress",
+               "commit" => @commit
+             } = first["data"]
+
       assert ctx |> start(body) |> json_response(200) == first
 
       owner = Repo.preload(ctx.sk_key, :account_user).account_user
@@ -413,7 +430,7 @@ defmodule GoodFlowsWeb.Api.V1.DeploymentControllerTest do
   describe "scenario 10: environments show only succeeded deployments" do
     test "in_progress and failed deployments never become current", ctx do
       release(ctx, "1.0.0")
-      release(ctx, "1.1.0")
+      release(ctx, "1.1.0", commit: @long_commit)
 
       prod = ctx |> deploy("1.0.0", "production") |> json_response(201)
       ctx |> finish(prod["data"]["id"], "succeeded") |> json_response(200)
@@ -425,10 +442,11 @@ defmodule GoodFlowsWeb.Api.V1.DeploymentControllerTest do
       assert_schema(body, "EnvironmentListResponse", ApiSpec.spec())
 
       assert [
-               %{"name" => "production", "current" => %{"version" => "1.0.0"} = current},
+               %{"name" => "production", "current" => current},
                %{"name" => "staging", "current" => nil}
              ] = body["data"]
 
+      assert %{"version" => "1.0.0", "commit" => @commit} = current
       assert current["deployment_id"] == prod["data"]["id"]
 
       done = ctx |> finish(newer["data"]["id"], "succeeded") |> json_response(200)
@@ -438,6 +456,7 @@ defmodule GoodFlowsWeb.Api.V1.DeploymentControllerTest do
 
       assert current == %{
                "version" => "1.1.0",
+               "commit" => @long_commit,
                "deployment_id" => newer["data"]["id"],
                "deployed_at" => done["data"]["finished_at"]
              }
@@ -445,16 +464,20 @@ defmodule GoodFlowsWeb.Api.V1.DeploymentControllerTest do
 
     test "current is the succeeded deployment that finished last (D18)", ctx do
       release(ctx, "1.0.0")
-      release(ctx, "2.0.0")
+      release(ctx, "2.0.0", commit: @long_commit)
       first = ctx |> deploy("1.0.0", "production") |> json_response(201)
       second = ctx |> deploy("2.0.0", "production") |> json_response(201)
       ctx |> finish(second["data"]["id"], "succeeded") |> json_response(200)
-      ctx |> finish(first["data"]["id"], "succeeded") |> json_response(200)
 
-      assert [%{"current" => %{"version" => "1.0.0", "deployment_id" => id}}] =
+      assert [%{"current" => %{"version" => "2.0.0", "commit" => @long_commit}}] =
                environments(ctx)["data"]
 
-      assert id == first["data"]["id"]
+      ctx |> finish(first["data"]["id"], "succeeded") |> json_response(200)
+
+      assert [%{"current" => %{"version" => "1.0.0", "commit" => @commit} = current}] =
+               environments(ctx)["data"]
+
+      assert current["deployment_id"] == first["data"]["id"]
     end
 
     test "a project with no deployments has no environments", ctx do
