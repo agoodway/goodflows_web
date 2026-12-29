@@ -1250,7 +1250,7 @@
   #changes-filter :has(> #add-filter-trigger):first-child { margin-left: -0.75rem; }
   #changes-filter [role="button"][id^="trigger-"] { min-height: 1.875rem; }
 
-  /* A change's title over its id, as one link. */
+  /* A change's title, as a link, over its id and copy button. */
   .change-name { display: block; min-width: 0; overflow-wrap: anywhere; }
   .change-name:hover .change-name-title { text-decoration: underline; text-underline-offset: 2px; }
 
@@ -1262,13 +1262,21 @@
   }
 
   .change-name-id {
-    display: block;
+    display: flex;
+    align-items: flex-start;
+    gap: 0.125rem;
+    overflow-wrap: anywhere;
     margin-top: 0.125rem;
     font-family: var(--font-mono);
     font-size: 0.75rem;
     line-height: 1rem;
     color: var(--text-muted);
   }
+
+  .change-name-id > span { min-width: 0; }
+
+  /* The button is taller than the id's line; the margin keeps the line's height. */
+  .change-name-id > .copy-button { margin-block: -0.25rem; }
 
   .change-crs { display: flex; flex-wrap: wrap; gap: 0.25rem 0.75rem; font-size: 0.75rem; }
   .change-crs li { display: flex; align-items: center; gap: 0.25rem; }

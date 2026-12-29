@@ -232,12 +232,16 @@ defmodule GoodFlowsWeb.StoredChangeBoardLiveTest do
       assert has_element?(view, "#card-b-two-validity", "Valid")
       assert has_element?(view, "#card-b-two-cr-#{cr.number}", "##{cr.number}")
       assert has_element?(view, "a#card-b-two-link[href='#{show_path(ctx, "b-two")}']")
+      assert has_element?(view, "button#card-b-two-copy[data-copy-value='b-two']")
+      refute has_element?(view, "a button")
     end
 
     test "?view=list shows the list; the board takes the filters in the URL", ctx do
       setup_b!(ctx)
       {:ok, list, _html} = live(ctx.conn, board_path(ctx, "?view=list"))
       assert has_element?(list, "#changes-row-b-one")
+      assert has_element?(list, "button#change-copy-b-one[data-copy-value='b-one']")
+      refute has_element?(list, "a button")
       refute has_element?(list, "#board")
 
       {:ok, view, _html} = live(ctx.conn, board_path(ctx, "?tag=ui"))

@@ -202,8 +202,8 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
             class="change-name"
           >
             <span id={"change-title-#{row.id}"} class="change-name-title">{row.change.title}</span>
-            <span class="change-name-id">{row.id}</span>
           </.link>
+          <.change_id copy_id={"change-copy-#{row.id}"} id={row.id} />
           <.change_tags id={"change-tags-#{row.id}"} tags={row.change.tags} class="mt-2" quiet />
           <div class="changes-list-meta">
             <span id={"change-version-#{row.id}"}>
@@ -300,6 +300,20 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
           Load more
         </.button>
       </div>
+    </div>
+    """
+  end
+
+  # A change's id under its title. It sits outside the title's link, so copying
+  # it does not open the change.
+  attr :id, :string, required: true
+  attr :copy_id, :string, required: true
+
+  defp change_id(assigns) do
+    ~H"""
+    <div class="change-name-id">
+      <span>{@id}</span>
+      <.copy_button id={@copy_id} value={@id} label={"Copy change id #{@id}"} />
     </div>
     """
   end
@@ -530,8 +544,8 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
         draggable="false"
       >
         <span id={"card-#{@id}-title"} class="change-name-title">{@change.title}</span>
-        <span class="change-name-id">{@id}</span>
       </.link>
+      <.change_id copy_id={"card-#{@id}-copy"} id={@id} />
       <.popover id={"card-#{@id}-menu"} align="end" arrow={false} class="board-card-panel">
         <:trigger
           variant="ghost"
