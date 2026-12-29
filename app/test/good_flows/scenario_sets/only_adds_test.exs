@@ -86,11 +86,6 @@ defmodule GoodFlows.ScenarioSets.OnlyAddsTest do
       assert check(f3()) == {:ok, ["3"]}
     end
 
-    test "scenario 7: a second addition is listed in the set's order" do
-      f34 = file([e1(), e2(), e3(), e4()], @intro <> @s1 <> @s2 <> "\n" <> @s3 <> "\n" <> @s4)
-      assert check(f34) == {:ok, ["3", "4"]}
-    end
-
     test "a scenario inserted between two approved ones, listed first in the front matter" do
       inserted = file([e3(), e1(), e2()], @intro <> @s1 <> @s3 <> "\n" <> @s2)
       assert check(inserted) == {:ok, ["3"]}

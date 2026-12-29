@@ -99,6 +99,9 @@ scenarios:
       - capability: "stored-changes"
         requirement: "An archive push stores the build's final version"
         implied: true
+      - capability: "stored-changes"
+        requirement: "A push names the version it was written against"
+        implied: true
   - id: 11
     name: "A second archive push is measured against the approved version"
     priority: should

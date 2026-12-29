@@ -110,9 +110,15 @@ decisions:
   - id: D16
     question: How does the only-adds check compare scenario ids, and how does it read a section nested inside another?
     answer: "Ids are compared in string form, as uploads compare them, so an approved entry whose id 1 is rewritten as \"1\" keeps its id. A section that lies inside another scenario's section is read as part of that outer section, so an approved section nested in an approved one is compared with it, and an approved section nested in an added one is dropped with it, which means the set does not qualify"
-    by: agent
-    why: "Found while building: the requirement said neither. Uploads, coverage rows and verify-run results already treat 1 and \"1\" as the same scenario. The alternating sequence of sections and text is only defined when sections do not overlap, and a reference file may nest one approved scenario's section inside another's"
+    by: user
+    why: "Accepted recommendation (tbrewer confirmed it after the build). Found while building: the requirement said neither. Uploads, coverage rows and verify-run results already treat 1 and \"1\" as the same scenario. The alternating sequence of sections and text is only defined when sections do not overlap, and a reference file may nest one approved scenario's section inside another's"
     rejected: ["compare ids as raw YAML values, so re-quoting an id disqualifies the set", "refuse every file with nested sections"]
+  - id: D17
+    question: Should the durable requirement that lists the order a push is checked in stop saying an archive push needs the approved bytes?
+    answer: "Yes. Its last clause now refuses an archive push whose qa-scenarios.md does not only add scenarios to the approved version's, as the archive push requirement says"
+    by: user
+    why: "Accepted recommendation: otherwise the durable spec would contradict the code once the change archives"
+    rejected: ["leave the durable requirement as it is"]
 left_to_builder:
   - "Wording of the archive push's 422 error and any other error a person reads, with the bar that each says which condition disqualified the file (an approved scenario changed, missing or reordered, a front matter value changed, text outside the added scenarios, an added scenario nested in another or without valid covers, or a reference file whose sections cannot be split) and may name scenario ids and requirement names, but never echoes other submitted text"
   - "How each requirement is tested, with the bar that breaking the behavior of any Must scenario fails an automated test"
