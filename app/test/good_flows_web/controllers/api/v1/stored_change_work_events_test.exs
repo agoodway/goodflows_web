@@ -243,6 +243,17 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeWorkEventsTest do
     assert unassigned |> Enum.map(& &1["data"]["change_id"]) |> Enum.sort() == ~w(also-mine mine)
   end
 
+  test "a description edit is recorded, and public keys see its text as null", ctx do
+    create(ctx, "d-1")
+    ctx |> edit("d-1", %{"description" => "Internal plan."}) |> json_response(200)
+
+    assert [%{"data" => data}] = new_events(ctx)
+    assert data == %{"change_id" => "d-1", "description" => "Internal plan."}
+
+    public = Enum.find(feed(ctx.pk_conn, ctx), &(&1["type"] == "change_updated"))
+    assert public["data"] == %{"change_id" => "d-1", "description" => nil}
+  end
+
   test "scenario 12: the OpenAPI document lists the new event types with their payloads", %{
     conn: conn
   } do
@@ -253,7 +264,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeWorkEventsTest do
 
     [_, updated] = Regex.run(~r/- `change_updated`:(.*?)\n- `/s, event["description"])
 
-    for field <- ~w(change_id title assignee priority tags rank),
+    for field <- ~w(change_id title description assignee priority tags rank),
         do: assert(updated =~ "`#{field}`")
 
     assert event["description"] =~ "`tag_created`: `name`, `color`"

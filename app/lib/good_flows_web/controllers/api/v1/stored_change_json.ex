@@ -85,6 +85,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeJSON do
         |> Map.merge(%{
           change_id: change.change_id,
           title: change.title,
+          description: change.description,
           links: nil,
           files: [],
           artifacts: [],
@@ -102,6 +103,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeJSON do
         |> Map.merge(work_fields(change, false))
         |> Map.merge(%{
           title: change.title,
+          description: change.description,
           links: version.links,
           files: files(version),
           artifacts: artifacts(version),

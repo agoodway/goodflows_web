@@ -187,8 +187,13 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
   end
 
   defp open(socket, :write) do
-    id = socket.assigns.change_id
-    files = %{"change.md" => change_template(id), "qa-scenarios.md" => scenarios_template(id)}
+    %{change_id: id, change: change} = socket.assigns
+
+    files = %{
+      "change.md" => change_template(id, change.description),
+      "qa-scenarios.md" => scenarios_template(id)
+    }
+
     open_draft(socket, 0, files, %{}, %{}, %{})
   end
 
@@ -247,9 +252,14 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
     end)
   end
 
-  @doc "The template `change.md` Write the change starts from."
-  @spec change_template(String.t()) :: String.t()
-  def change_template(id) do
+  @doc """
+  The template `change.md` Write the change starts from, with the change's
+  description, when it has one, under Why.
+  """
+  @spec change_template(String.t(), String.t() | nil) :: String.t()
+  def change_template(id, description) do
+    why = if description, do: "\n#{description}\n", else: ""
+
     """
     ---
     format: goodflows-change/2
@@ -266,7 +276,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
     ---
 
     ## Why
-
+    #{why}
     ## Context
 
     ## Approaches

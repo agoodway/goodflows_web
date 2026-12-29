@@ -5,7 +5,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
   `GoodFlowsWeb.StoredChangeLive.Actions`, move it with Move to (only the
   moves the server would allow, abandon and restore among them), approve
   it with Approve, order it in its column with Move up and Move down (not
-  in Done), and edit its title, assignee, priority and tags. A page
+  in Done), and edit its title, description, assignee, priority and tags. A page
   showing a version other than the latest offers no Approve and links to
   the latest version instead.
 
@@ -13,8 +13,10 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
   its assignee's email or Unassigned, its priority, its tags in their
   colors with literal names, and the approval that stands: the
   `approved_version`, the member who made the approving move and its time
-  (`GoodFlows.StoredChanges.approval/1`), or that no approval stands. A
-  change with no version says it has no content yet and shows that panel,
+  (`GoodFlows.StoredChanges.approval/1`), or that no approval stands. The
+  Description panel shows the change's description as escaped text with its
+  line breaks, and is left out when there is none. A
+  change with no version says it has no content yet and shows those panels,
   its change requests and its History panel, and no file panel.
 
   The Version panel shows whether the version is archived and approved, and shows the version's own fields, each null as not
@@ -479,6 +481,15 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
               <% end %>
             </:item>
           </.list>
+        </.panel>
+
+        <.panel
+          :if={@change.description}
+          id="description-panel"
+          title="Description"
+          icon="hero-document-text"
+        >
+          <p id="change-description" class="whitespace-pre-wrap break-words text-sm" phx-no-format>{@change.description}</p>
         </.panel>
 
         <div :if={!@latest} id="no-content">

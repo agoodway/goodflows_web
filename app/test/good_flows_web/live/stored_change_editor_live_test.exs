@@ -195,6 +195,18 @@ defmodule GoodFlowsWeb.StoredChangeEditorLiveTest do
       assert versions(ctx, "ed-new") == 0
     end
 
+    test "Write the change starts change.md with the description under Why", ctx do
+      create!(ctx, "ed-new")
+
+      {:ok, _change} =
+        StoredChanges.update(ctx.project, ctx.key, "ed-new", %{"description" => "One.\n\nTwo."})
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, "ed-new"))
+      view |> element("#write-change") |> render_click()
+
+      assert draft_text(view) =~ "## Why\n\nOne.\n\nTwo.\n\n## Context\n"
+    end
+
     test "a version pushed under an open Write the change editor shows no version panel", ctx do
       create!(ctx, "ed-w")
       {:ok, view, _html} = live(ctx.conn, show_path(ctx, "ed-w"))

@@ -8,8 +8,9 @@ defmodule GoodFlowsWeb.Schemas.StoredChangeUpdateRequest do
   OpenApiSpex.schema(%{
     title: "StoredChangeUpdateRequest",
     description: """
-    One or more of the fields, and no other key; only the fields sent change. `title` follows
-    the rules of creation. `assignee` is the email of a member of the account, matched
+    One or more of the fields, and no other key; only the fields sent change. `title` and
+    `description` follow the rules of creation, and a null or blank `description` clears it.
+    `assignee` is the email of a member of the account, matched
     ignoring case, or null to unassign. `tags` is the full list of the change's tag names,
     matched ignoring case, at most 20, and replaces its tags. `rank` holds exactly one of
     `before` and `after`, the id of another change of the project, and places the change
@@ -20,6 +21,7 @@ defmodule GoodFlowsWeb.Schemas.StoredChangeUpdateRequest do
     additionalProperties: false,
     properties: %{
       title: %Schema{type: :string, minLength: 1},
+      description: %Schema{type: :string, nullable: true},
       assignee: %Schema{type: :string, nullable: true},
       priority: %Schema{type: :string, enum: Change.priorities()},
       tags: %Schema{type: :array, items: %Schema{type: :string}, maxItems: 20},

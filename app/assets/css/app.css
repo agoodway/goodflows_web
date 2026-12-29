@@ -556,7 +556,8 @@
     pointer-events: none;
   }
 
-  .ui-textarea { min-height: 6rem; resize: vertical; }
+  /* Grows with its text, then scrolls. */
+  .ui-textarea { field-sizing: content; min-height: 6rem; max-height: 40dvh; resize: vertical; }
 
   .ui-checkbox {
     width: 1rem;

@@ -82,11 +82,15 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
     (`201`), and records the creation as a move from null to `backlog`. Push its files with
     `POST /changes/{change_id}/versions` and `base_version` 0. An id the project already has,
     in any state, is `409` `change_exists` with that change's `state` and `title`, creating
-    nothing. A body other than exactly `id` (1 to 64 bytes matching `[a-z0-9][a-z0-9-]*`)
-    and `title` (1 to 200 characters after trimming, no control characters) is `422`.
+    nothing. A body other than `id` (1 to 64 bytes matching `[a-z0-9][a-z0-9-]*`), `title`
+    (1 to 200 characters after trimming, no control characters) and an optional `description`
+    (plain text of at most 4,000 characters after trimming, no U+0000; null or blank for none)
+    is `422`.
     """,
     parameters: ApiParams.project(),
-    request_body: {"Id and title", "application/json", StoredChangeCreateRequest, required: true},
+    request_body:
+      {"Id, title and optional description", "application/json", StoredChangeCreateRequest,
+       required: true},
     responses: [
       created: {"The new change", "application/json", StoredChangeResponse},
       bad_request: {"Malformed JSON or unreadable body", "application/json", ErrorResponse},
@@ -101,7 +105,8 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
         {"Not `application/json`, or a `Content-Encoding` other than `identity`",
          "application/json", ErrorResponse},
       unprocessable_entity:
-        {"Invalid id, title, body or project slug", "application/json", ValidationErrorResponse}
+        {"Invalid id, title, description, body or project slug", "application/json",
+         ValidationErrorResponse}
     ]
   )
 
@@ -120,7 +125,8 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
   operation(:update,
     summary: "Edit a stored change's work fields",
     description: """
-    Sets the fields the body sends, any of `title`, `assignee`, `priority`, `tags` and `rank`,
+    Sets the fields the body sends, any of `title`, `description`, `assignee`, `priority`,
+    `tags` and `rank`,
     in every state, `done` and `abandoned` included, and answers `200` with the change as
     `GET /changes/{change_id}` returns it, without `files`. A field edit never stores a
     version, records a move, or changes the state or `approved_version`. One that changes a
@@ -128,7 +134,8 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
     already is, answers `200` and records nothing. Edits of different fields sent at once all
     stick, and for one field the edit that takes effect last wins.
 
-    `title` follows the rules of creation. `assignee` is a member's email, matched ignoring
+    `title` and `description` follow the rules of creation, and a null or blank `description`
+    clears it. `assignee` is a member's email, matched ignoring
     case, or null to unassign. `priority` is `none`, `low`, `medium`, `high` or `urgent`.
     `tags` is the full list of tag names, matched ignoring case, at most 20; it replaces the
     change's tags and never creates a tag. `rank` is `{"before": id}` or `{"after": id}` and
@@ -636,7 +643,8 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
   operation(:show,
     summary: "Show a stored change",
     description:
-      "The change's `state`, `title`, `approved_version`, `assignee`, `priority`, `tags` and " <>
+      "The change's `state`, `title`, `description`, `approved_version`, `assignee`, " <>
+        "`priority`, `tags` and " <>
         "`updated_at`, its latest version with every " <>
         "file (every version field null for a change with no version), and the project's " <>
         "change requests whose `change_id` is the id. Private keys only.",

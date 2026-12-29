@@ -656,6 +656,28 @@ defmodule GoodFlowsWeb.StoredChangeBoardLiveTest do
       assert change!(ctx, "o-2").title == "Ordering two"
     end
 
+    test "a description being written survives saving another field, then is saved", ctx do
+      {:ok, view, _html} = live(ctx.conn, board_path(ctx))
+      view |> element("#card-o-2-edit") |> render_click()
+
+      view
+      |> form("#edit-description-form", edit: %{description: "Why we do it"})
+      |> render_change()
+
+      view |> form("#edit-priority-form", edit: %{priority: "high"}) |> render_change()
+      assert has_element?(view, "#edit-description-form textarea", "Why we do it")
+      assert change!(ctx, "o-2").description == nil
+
+      view |> element("#edit-description-form") |> render_submit()
+      assert change!(ctx, "o-2").description == "Why we do it"
+
+      too_long = String.duplicate("a", 4_001)
+      view |> form("#edit-description-form", edit: %{description: too_long}) |> render_submit()
+      assert has_element?(view, "#edit-description-form", "at most 4000 characters")
+      assert has_element?(view, "#edit-description-form textarea", too_long)
+      assert change!(ctx, "o-2").description == "Why we do it"
+    end
+
     test "a tag deleted while the picker is open is dropped and named", ctx do
       {:ok, view, _html} = live(ctx.conn, board_path(ctx))
       view |> element("#card-o-2-edit") |> render_click()
@@ -719,10 +741,13 @@ defmodule GoodFlowsWeb.StoredChangeBoardLiveTest do
       assert {:error, :not_found} = StoredChanges.get(ctx.project, "Bad Id")
 
       view
-      |> form("#new-change-form", change: %{id: "b-one", title: "Again"})
+      |> form("#new-change-form",
+        change: %{id: "b-one", title: "Again", description: "Kept <b>text</b>\nLine two"}
+      )
       |> render_submit()
 
       assert has_element?(view, "#new-change-form", "change_exists")
+      assert has_element?(view, "#new-change-form textarea", "Kept <b>text</b>")
 
       assert {:error, {:live_redirect, %{to: to}}} =
                view
@@ -731,6 +756,10 @@ defmodule GoodFlowsWeb.StoredChangeBoardLiveTest do
 
       assert to == show_path(ctx, "from-ui")
       assert %{state: "backlog", title: "Made in the browser"} = change!(ctx, "from-ui")
+
+      {:ok, show, _html} = live(ctx.conn, to)
+      assert has_element?(show, "#change-description", ~r/^Kept <b>text<\/b>\s+Line two$/)
+      refute has_element?(show, "#change-description b")
 
       {:ok, list, _html} = live(ctx.conn, board_path(ctx, "?view=list"))
       assert has_element?(list, "#new-change")

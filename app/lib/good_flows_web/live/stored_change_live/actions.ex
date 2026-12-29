@@ -57,8 +57,8 @@ defmodule GoodFlowsWeb.StoredChangeLive.Actions do
     "abandoned" => "Abandoned"
   }
 
-  @events ~w(move confirm_move cancel_dialog edit save_title save_assignee save_priority
-             pick_tags save_tags new_tag new_change create_change)
+  @events ~w(move confirm_move cancel_dialog edit save_title draft_description save_description
+             save_assignee save_priority pick_tags save_tags new_tag new_change create_change)
 
   @doc "The events `handle_event/4` takes."
   @spec events() :: [String.t()]
@@ -464,7 +464,8 @@ defmodule GoodFlowsWeb.StoredChangeLive.Actions do
   @doc """
   Handles the shared events: `move` (from Move to, by `id` and `to`),
   `confirm_move` and `cancel_dialog`, the edit dialog's `edit`,
-  `save_title`, `save_assignee`, `save_priority`, `pick_tags`, `save_tags`
+  `save_title`, `draft_description`, `save_description`, `save_assignee`,
+  `save_priority`, `pick_tags`, `save_tags`
   and `new_tag`, and New change's `new_change` and `create_change`.
   """
   @spec handle_event(String.t(), map(), Phoenix.LiveView.Socket.t(), fun()) ::
@@ -555,6 +556,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Actions do
              change_id: id,
              change: change,
              title_form: to_form(%{"title" => change.title}, as: :edit),
+             description_form: to_form(%{"description" => change.description}, as: :edit),
              emails:
                socket.assigns.current_account
                |> Accounts.member_emails()
@@ -575,19 +577,27 @@ defmodule GoodFlowsWeb.StoredChangeLive.Actions do
   end
 
   def handle_event(event, params, %{assigns: %{dialog: %{kind: :edit}}} = socket, reload)
-      when event in ~w(save_title save_assignee save_priority pick_tags save_tags new_tag) do
+      when event in ~w(save_title draft_description save_description save_assignee save_priority
+                       pick_tags save_tags new_tag) do
     {:noreply, socket |> edit_event(event, params) |> reload.()}
   end
 
   def handle_event("new_change", _params, socket, _reload) do
     {:noreply,
      assign(socket,
-       dialog: %{kind: :new, form: to_form(%{"id" => "", "title" => ""}, as: :change)}
+       dialog: %{
+         kind: :new,
+         form: to_form(%{"id" => "", "title" => "", "description" => ""}, as: :change)
+       }
      )}
   end
 
   def handle_event("create_change", %{"change" => params}, socket, _reload) do
-    body = %{"id" => to_string(params["id"]), "title" => to_string(params["title"])}
+    body = %{
+      "id" => to_string(params["id"]),
+      "title" => to_string(params["title"]),
+      "description" => to_string(params["description"])
+    }
 
     {:noreply,
      as_member(socket, fn actor ->
@@ -625,6 +635,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Actions do
   defp create_errors(:not_found), do: [id: {"the project was deleted", []}]
 
   defp field_key("title"), do: :title
+  defp field_key("description"), do: :description
   defp field_key(_id), do: :id
 
   defp edit_event(socket, "save_title", %{"edit" => %{"title" => title}}) do
@@ -638,6 +649,30 @@ defmodule GoodFlowsWeb.StoredChangeLive.Actions do
       %{
         dialog
         | title_form: to_form(%{"title" => title}, as: :edit, errors: [title: {message, []}])
+      }
+    end)
+  end
+
+  # Keeps the text being written, so saving another field does not reset it.
+  defp edit_event(socket, "draft_description", %{"edit" => %{"description" => text}}) do
+    form = to_form(%{"description" => text}, as: :edit)
+    assign(socket, dialog: %{socket.assigns.dialog | description_form: form})
+  end
+
+  defp edit_event(socket, "save_description", %{"edit" => %{"description" => text}}) do
+    socket = edit_event(socket, "draft_description", %{"edit" => %{"description" => text}})
+
+    save_field(socket, %{"description" => text}, fn dialog, reason ->
+      message =
+        case reason do
+          {:invalid_body, %{"description" => messages}} -> Enum.join(messages, "; ")
+          other -> edit_error(other)
+        end
+
+      %{
+        dialog
+        | description_form:
+            to_form(%{"description" => text}, as: :edit, errors: [description: {message, []}])
       }
     end)
   end
@@ -913,6 +948,23 @@ defmodule GoodFlowsWeb.StoredChangeLive.Actions do
           </div>
           <.button id="edit-title-save" variant="outline" size="sm">Save title</.button>
         </.form>
+        <.form
+          for={@dialog.description_form}
+          id="edit-description-form"
+          phx-change="draft_description"
+          phx-submit="save_description"
+          class="space-y-2"
+        >
+          <.input
+            field={@dialog.description_form[:description]}
+            type="textarea"
+            label="Description"
+            phx-debounce="blur"
+          />
+          <.button id="edit-description-save" variant="outline" size="sm">
+            Save description
+          </.button>
+        </.form>
         <div class="grid gap-4 sm:grid-cols-2">
           <.form for={%{}} as={:edit} id="edit-assignee-form" phx-change="save_assignee">
             <.input
@@ -998,8 +1050,13 @@ defmodule GoodFlowsWeb.StoredChangeLive.Actions do
           autocomplete="off"
         />
         <.input field={@dialog.form[:title]} label="Title" autocomplete="off" />
+        <.input
+          field={@dialog.form[:description]}
+          type="textarea"
+          label="Description (optional)"
+        />
         <p class="text-sm text-muted">
-          The change starts in Backlog with no content; push its files to give it a version.
+          The change starts in Backlog. Write its files on its page or push them when you are ready.
         </p>
         <.dialog_actions>
           <.button type="button" variant="ghost" phx-click="cancel_dialog">Cancel</.button>
