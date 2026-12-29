@@ -923,6 +923,302 @@
     font-weight: 600;
   }
 
+  /* ---- Change editor (StoredChangeLive.Editor) ---- */
+
+  /* The panel clips without becoming a scroll container, so its foot can
+     stick to the bottom of the window. Its rows run edge to edge. */
+  .change-editor { overflow: clip; }
+  .change-editor > .section-card-body { padding: 0; }
+  .change-editor .ui-notice > div { max-width: 75ch; }
+
+  .change-editor-notices-shown { padding: 1rem 1rem 0.5rem; border-bottom: 1px solid var(--line); }
+  .change-editor-notices > * { margin-bottom: 0.5rem; }
+  .change-editor-notices > ul { max-height: 10rem; margin-bottom: 0; overflow-y: auto; }
+  .change-editor-notices li:last-child { margin-bottom: 0.5rem; }
+  .change-editor-notices li .ui-notice { padding-block: 0.5rem; font-size: 0.8125rem; }
+  .change-editor-notices li + li .ui-notice { border-top: 0; }
+
+  .change-editor-conflict {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.75rem;
+    padding: 1rem;
+    border-bottom: 1px solid var(--line);
+    background: color-mix(in oklch, var(--color-warning) 7%, transparent);
+    font-size: 0.875rem;
+  }
+
+  .change-editor-conflict > h3 { font-weight: 600; scroll-margin-top: 5rem; }
+  .change-editor-conflict > :is(h3, p) { max-width: 75ch; }
+  .change-editor-conflict > ul { margin-top: 0.25rem; }
+  .change-editor-conflict .stored-change-diff,
+  .change-editor-conflict .stored-change-plain-text pre { max-height: 20rem; }
+
+  .change-editor-files {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.5rem 1rem;
+    border-bottom: 1px solid var(--line-soft);
+    scroll-margin-top: 6.75rem;
+  }
+
+  .change-editor-files > ul { display: contents; }
+
+  .change-editor-file {
+    display: flex;
+    min-width: 0;
+    max-width: 100%;
+    height: 2rem;
+    border: 1px solid var(--line);
+    border-radius: 0.125rem;
+    transition: border-color 0.1s ease-out, background-color 0.1s ease-out;
+  }
+
+  .change-editor-file:hover { border-color: color-mix(in oklch, var(--color-base-content) 30%, var(--color-base-100)); }
+
+  .change-editor-file[data-selected] {
+    border-color: color-mix(in oklch, var(--color-primary) 45%, transparent);
+    background: color-mix(in oklch, var(--color-primary) 12%, transparent);
+  }
+
+  .change-editor-file-name {
+    min-width: 0;
+    padding-inline: 0.75rem;
+    overflow: hidden;
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+
+  .change-editor-file-name:not(:last-child) { padding-right: 0.25rem; }
+  .change-editor-file:hover .change-editor-file-name { color: var(--color-base-content); }
+  .change-editor-file[data-selected] .change-editor-file-name { color: var(--color-primary); font-weight: 600; }
+
+  .change-editor-remove {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 1.75rem;
+    min-height: 1.75rem;
+    border-radius: 0.125rem;
+    color: var(--text-muted);
+    cursor: pointer;
+    transition: background-color 0.1s ease-out, color 0.1s ease-out;
+  }
+
+  .change-editor-remove:hover:enabled {
+    background: color-mix(in oklch, var(--color-base-content) 8%, transparent);
+    color: var(--color-base-content);
+  }
+
+  .change-editor-remove:disabled { opacity: 0.5; cursor: not-allowed; }
+
+  /* One pane at a time, picked with the switch, until the editor itself is
+     wide enough for the text and its preview side by side. */
+  .change-editor-workspace { container-type: inline-size; border-bottom: 1px solid var(--line); }
+
+  .change-editor-toolbar {
+    display: flex;
+    min-height: 2.5rem;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.25rem 1rem;
+    border-bottom: 1px solid var(--line-soft);
+    background: color-mix(in oklch, var(--color-base-200) 50%, transparent);
+    color: var(--text-muted);
+    font-size: 0.75rem;
+  }
+
+  .change-editor-toolbar > label { min-width: 0; font-family: var(--font-mono); overflow-wrap: anywhere; }
+  .change-editor-toolbar > h3 { display: none; }
+
+  .change-editor-switch {
+    display: inline-flex;
+    flex: none;
+    border: 1px solid var(--line);
+    border-radius: 0.125rem;
+    background: var(--color-base-100);
+  }
+
+  .change-editor-switch button { min-height: 1.875rem; padding-inline: 0.75rem; cursor: pointer; }
+  .change-editor-switch button + button { border-left: 1px solid var(--line); }
+
+  .change-editor-switch button[aria-pressed="true"] {
+    background: color-mix(in oklch, var(--color-primary) 12%, transparent);
+    color: var(--color-primary);
+    font-weight: 600;
+  }
+
+  /* Both panes share a height that leaves the files above and Save below in view. */
+  .change-editor-panes { display: grid; height: clamp(20rem, 100dvh - 24rem, 56rem); }
+  .change-editor-panes > form { display: grid; min-width: 0; min-height: 0; }
+  .change-editor-panes .ui-field { display: grid; min-height: 0; }
+
+  .change-editor-text {
+    height: 100%;
+    min-height: 0;
+    padding: 0.75rem 1rem;
+    border: 0;
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
+    line-height: 1.6;
+    letter-spacing: 0;
+    resize: none;
+  }
+
+  .change-editor-text:focus-visible,
+  .change-editor-preview:focus-visible { outline-offset: -2px; }
+
+  .change-editor-preview {
+    min-width: 0;
+    min-height: 0;
+    padding: 0.75rem 1rem 1rem;
+    overflow-y: auto;
+  }
+
+  .change-editor-preview > * + * { margin-top: 0.75rem; }
+
+  .change-editor-workspace[data-view="write"] .change-editor-preview,
+  .change-editor-workspace[data-view="preview"] .change-editor-panes > form { display: none; }
+
+  @container (width >= 44rem) {
+    .change-editor-toolbar,
+    .change-editor-panes { grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); }
+
+    .change-editor-toolbar { display: grid; min-height: 2.25rem; gap: 0; padding-inline: 0; }
+    .change-editor-toolbar > :is(label, h3) { display: block; padding-inline: 1rem; }
+    .change-editor-switch { display: none; }
+    .change-editor-panes { height: clamp(20rem, 100dvh - 16rem, 56rem); }
+    .change-editor-workspace[data-view] .change-editor-panes > form { display: grid; }
+    .change-editor-workspace[data-view] .change-editor-preview { display: block; border-left: 1px solid var(--line); }
+  }
+
+  .change-editor-section {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.75rem;
+    padding: 1rem;
+    border-bottom: 1px solid var(--line-soft);
+  }
+
+  .change-editor-section > h3 {
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    scroll-margin-block: 5rem 50vh;
+  }
+
+  .change-editor-finding {
+    display: grid;
+    gap: 0.25rem 1rem;
+    padding: 0.625rem 1rem;
+    font-size: 0.8125rem;
+  }
+
+  .change-editor-finding:not(:last-child),
+  .change-editor-artifact:not(:last-child) { border-bottom: 1px solid var(--line-soft); }
+
+  .change-editor-finding > [data-role="path"] {
+    min-width: 0;
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    line-height: 1.25rem;
+    overflow-wrap: anywhere;
+  }
+
+  .change-editor-finding button {
+    min-height: 1.5rem;
+    margin-block: -0.125rem;
+    color: var(--color-primary);
+    font-weight: 500;
+    text-align: left;
+    text-underline-offset: 2px;
+    cursor: pointer;
+  }
+
+  .change-editor-finding button:hover { text-decoration: underline; }
+
+  @media (width >= 40rem) {
+    .change-editor-finding { grid-template-columns: 13rem minmax(0, 1fr); }
+  }
+
+  .change-editor-artifact { display: flex; align-items: flex-start; gap: 0.75rem; padding: 0.625rem 0.75rem 0.625rem 1rem; }
+
+  .change-editor-progress {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+  }
+
+  .change-editor-progress progress {
+    width: 100%;
+    max-width: 16rem;
+    height: 0.25rem;
+    appearance: none;
+    border: 0;
+    background: var(--line);
+  }
+
+  .change-editor-progress ::-webkit-progress-bar { background: var(--line); }
+  .change-editor-progress ::-webkit-progress-value { background: var(--color-primary); }
+  .change-editor-progress ::-moz-progress-bar { background: var(--color-primary); }
+
+  .change-editor input[type="file"] { height: 2.5rem; padding: 0.3125rem; line-height: 1.625rem; }
+  .change-editor input[type="file"]:enabled { background-color: var(--color-base-100); }
+
+  .change-editor ::file-selector-button {
+    height: 1.75rem;
+    margin-right: 0.75rem;
+    padding-inline: 0.625rem;
+    border-radius: 0.125rem;
+    background: color-mix(in oklch, var(--color-base-content) 8%, transparent);
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    font-weight: 500;
+  }
+
+  .change-editor-foot {
+    position: sticky;
+    bottom: 0;
+    z-index: 10;
+    display: grid;
+    gap: 0.75rem;
+    margin-top: -1px;
+    padding: 0.75rem 1rem;
+    border-top: 1px solid var(--line);
+    background: var(--color-base-100);
+  }
+
+  .change-editor-foot .ui-notice { max-height: 30dvh; overflow-y: auto; }
+
+  .change-editor-foot-row,
+  .change-editor-foot-actions,
+  .change-editor-status { display: flex; align-items: center; gap: 0.5rem; }
+
+  .change-editor-foot-row { flex-wrap: wrap; }
+  .change-editor-foot-actions { flex: 1 0 auto; }
+  .change-editor-foot-actions > p { margin-right: auto; }
+  .change-editor-status { min-height: 1.5rem; flex-basis: 100%; font-size: 0.75rem; }
+
+  .change-editor-status button { min-height: 1.5rem; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+
+  @media (width >= 40rem) {
+    .change-editor-foot-actions > p { margin-inline: auto 0.5rem; }
+    .change-editor-status { flex-basis: auto; }
+  }
+
   /* ---- Changes board (StoredChangeLive.Index) ---- */
 
   .view-switch {
