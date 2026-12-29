@@ -4,6 +4,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeStateTest do
   # archive locks, and the move history.
   use GoodFlowsWeb.ConnCase, async: true
 
+  import Ecto.Query, only: [from: 2]
   import GoodFlows.ChangeRequestFixtures
   import GoodFlows.SpryFixtures
   import OpenApiSpex.TestAssertions
@@ -1008,6 +1009,136 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeStateTest do
 
       assert number == cr["number"]
       assert length(versions(ctx, "add-login")) == 1
+    end
+
+    # Approves, starts and archive-pushes `id` through the API, opening no
+    # change request: the change is `in_progress` with version 2 archived.
+    defp archive!(ctx, id) do
+      ctx.sk_conn |> create(ctx, id) |> json_response(201)
+      ctx.sk_conn |> push(ctx, id, files(id), 0) |> json_response(201)
+      ctx.sk_conn |> move(ctx, id, %{"to" => "ready_for_human"}) |> json_response(200)
+
+      ctx.sk_conn
+      |> move(ctx, id, %{"to" => "ready_for_agent", "version" => 1})
+      |> json_response(200)
+
+      ctx.sk_conn |> move(ctx, id, %{"to" => "in_progress"}) |> json_response(200)
+
+      archive =
+        Map.put(
+          files(id, "Done.\n"),
+          "verification.md",
+          GoodFlows.StoredChangeFixtures.verification_md(id)
+        )
+
+      assert %{"data" => %{"version" => 2, "archived" => true}} =
+               ctx.sk_conn
+               |> push(ctx, id, archive, 1, %{"archive" => true})
+               |> json_response(201)
+    end
+
+    defp feed_count(ctx) do
+      ctx.sk_conn
+      |> get("/api/v1/projects/#{ctx.project.slug}/events")
+      |> json_response(200)
+      |> Map.fetch!("data")
+      |> length()
+    end
+
+    test "an archived change that no change request links is not deleted", ctx do
+      archive!(ctx, "add-login")
+      before = feed_count(ctx)
+
+      refused = ctx.sk_conn |> delete(cpath(ctx, "/add-login")) |> json_response(409)
+      assert_schema(refused, "StoredChangeArchivedDeleteResponse", ApiSpec.spec())
+
+      assert %{"error" => "change_archived", "archived_version" => 2, "detail" => detail} =
+               refused["errors"]
+
+      assert detail =~ "add-login"
+      assert detail =~ "version 2"
+      assert detail =~ "cannot be deleted"
+      assert detail =~ "new change id"
+
+      assert %{"data" => %{"state" => "in_progress"}} = read(ctx, "add-login")
+
+      assert [%{"version" => 2, "archived" => true}, %{"version" => 1}] =
+               versions(ctx, "add-login")
+
+      assert feed_count(ctx) == before
+      assert events(ctx, "change_deleted") == []
+    end
+
+    test "a change done before states existed, its latest version marked archived, is not deleted",
+         ctx do
+      ctx.sk_conn |> create(ctx, "add-login") |> json_response(201)
+      ctx.sk_conn |> push(ctx, "add-login", files("add-login"), 0) |> json_response(201)
+
+      ctx.sk_conn
+      |> push(ctx, "add-login", files("add-login", "Two.\n"), 1)
+      |> json_response(201)
+
+      # What the states migration does to a change stored as `archived`.
+      change = Repo.get_by!(Change, project_id: ctx.project.id, change_id: "add-login")
+      set_state!(ctx, "add-login", "done")
+
+      Repo.update_all(
+        from(v in Version, where: v.stored_change_id == ^change.id and v.version == 2),
+        set: [archived: true]
+      )
+
+      assert %{"errors" => %{"error" => "change_archived", "archived_version" => 2}} =
+               ctx.sk_conn |> delete(cpath(ctx, "/add-login")) |> json_response(409)
+
+      assert length(versions(ctx, "add-login")) == 2
+    end
+
+    test "a change archived twice names its latest archived version", ctx do
+      archive!(ctx, "add-login")
+
+      again =
+        Map.put(
+          files("add-login", "Done again.\n"),
+          "verification.md",
+          GoodFlows.StoredChangeFixtures.verification_md("add-login")
+        )
+
+      assert %{"data" => %{"version" => 3, "archived" => true}} =
+               ctx.sk_conn
+               |> push(ctx, "add-login", again, 2, %{"archive" => true})
+               |> json_response(201)
+
+      assert %{"errors" => %{"archived_version" => 3, "detail" => detail}} =
+               ctx.sk_conn |> delete(cpath(ctx, "/add-login")) |> json_response(409)
+
+      assert detail =~ "version 3"
+      assert length(versions(ctx, "add-login")) == 3
+    end
+
+    test "a linked archived change keeps the linked refusal", ctx do
+      archive!(ctx, "add-login")
+      cr = create_cr(ctx.sk_conn, ctx.project.slug, %{"change_id" => "add-login"})
+
+      refused = ctx.sk_conn |> delete(cpath(ctx, "/add-login")) |> json_response(409)
+      assert_schema(refused, "StoredChangeLinkedResponse", ApiSpec.spec())
+
+      assert refused["errors"]["change_requests"] == [
+               %{"number" => cr["number"], "state" => cr["state"]}
+             ]
+
+      refute Map.has_key?(refused["errors"], "error")
+      refute Map.has_key?(refused["errors"], "archived_version")
+      assert length(versions(ctx, "add-login")) == 2
+    end
+
+    test "a change with no archived version and no change request is still deleted", ctx do
+      ctx.sk_conn |> create(ctx, "add-login") |> json_response(201)
+      ctx.sk_conn |> push(ctx, "add-login", files("add-login"), 0) |> json_response(201)
+      assert [%{"version" => 1, "archived" => false}] = versions(ctx, "add-login")
+
+      assert ctx.sk_conn |> delete(cpath(ctx, "/add-login")) |> response(204)
+      assert [%{"data" => %{"change_id" => "add-login"}}] = events(ctx, "change_deleted")
+      assert ctx.sk_conn |> get(cpath(ctx, "/add-login")) |> json_response(404)
     end
   end
 

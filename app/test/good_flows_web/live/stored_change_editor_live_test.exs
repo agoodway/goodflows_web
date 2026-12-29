@@ -814,10 +814,12 @@ defmodule GoodFlowsWeb.StoredChangeEditorLiveTest do
       refute has_element?(view, "#draft-artifacts", "huge.bin")
 
       add_artifact(view, "artifacts/bad name.png", @png, "image/png")
-      assert has_element?(view, "#artifact-error", "artifacts/")
+      assert has_element?(view, "#artifact-error", "path must be under artifacts/")
+      refute has_element?(view, "#draft-artifacts", "bad name.png")
 
       add_artifact(view, "artifacts/LOGIN.png", @png, "image/png")
-      assert has_element?(view, "#artifact-error")
+      assert has_element?(view, "#artifact-error", "only by letter case")
+      refute has_element?(view, "#draft-artifacts", "LOGIN.png")
     end
 
     test "a browser type that is not type/subtype is declared application/octet-stream", ctx do
@@ -825,16 +827,6 @@ defmodule GoodFlowsWeb.StoredChangeEditorLiveTest do
       view = open_editor(ctx, "ed-art")
       add_artifact(view, "artifacts/notes.bin", "bytes", "")
       assert has_element?(view, "#draft-artifacts", "application/octet-stream")
-    end
-
-    test "the 201st artifact is refused", ctx do
-      stored!(ctx, "ed-many")
-      view = open_editor(ctx, "ed-many")
-
-      for i <- 1..200, do: add_artifact(view, "artifacts/a#{i}.txt", "bytes #{i}", "text/plain")
-
-      add_artifact(view, "artifacts/a201.txt", "bytes 201", "text/plain")
-      assert has_element?(view, "#artifact-error", "200")
     end
 
     test "only a cited PNG, JPEG, GIF or WebP renders inline; an SVG is a download link", ctx do

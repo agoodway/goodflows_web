@@ -10,6 +10,7 @@ defmodule GoodFlowsWeb.ProjectLive.Index do
   import GoodFlowsWeb.ProjectComponents
 
   alias GoodFlows.AccountContext
+  alias GoodFlows.Deployments
   alias GoodFlows.Projects
   alias GoodFlows.Projects.Project
 
@@ -190,8 +191,9 @@ defmodule GoodFlowsWeb.ProjectLive.Index do
       <p class="font-medium">Delete “{@delete_project.slug}”?</p>
       <p class="mt-2 text-muted">
         Its caches, cache keys, review policy, feature index, and events are deleted with it.
-        A project that still has recipes, test reports, workflow runs, change requests, or
-        verification runs can't be deleted. This can't be undone.
+        A project that still has recipes, test reports, workflow runs, change requests,
+        verification runs, stored changes, or releases can't be deleted, and a project with
+        deployments can never be deleted. This can't be undone.
       </p>
     </.confirm_dialog>
     """
@@ -344,7 +346,7 @@ defmodule GoodFlowsWeb.ProjectLive.Index do
          put_flash(
            socket,
            :error,
-           "“#{project.slug}” still has #{blocker(reason)}, so it can't be deleted."
+           "“#{project.slug}” still has #{blocker(reason)}, so it can't be deleted.#{deployments_note(project)}"
          )}
     end
   end
@@ -374,6 +376,18 @@ defmodule GoodFlowsWeb.ProjectLive.Index do
   defp blocker(:has_workflow_runs), do: "workflow runs"
   defp blocker(:has_change_requests), do: "change requests"
   defp blocker(:has_verify_runs), do: "verification runs"
+  defp blocker(:has_stored_changes), do: "stored changes"
+  defp blocker(:has_releases), do: "releases"
+  defp blocker(:has_deployments), do: "deployments"
+
+  # The delete reports only the first blocker, never deployments when there
+  # are releases, so clearing that blocker would not make the delete work.
+  defp deployments_note(project) do
+    if Deployments.environments(project) == [],
+      do: "",
+      else:
+        " A project with deployments can never be deleted, because deployments are kept as history."
+  end
 
   defp format_datetime(datetime), do: Calendar.strftime(datetime, "%Y-%m-%d %H:%M UTC")
 end

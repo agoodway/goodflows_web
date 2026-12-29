@@ -25,6 +25,8 @@ defmodule GoodFlowsWeb.Endpoint do
     from: :good_flows,
     gzip: not code_reloading?,
     only: GoodFlowsWeb.static_paths(),
+    # phx.digest puts the hash inside the name, such as favicon-<hash>.ico.
+    only_matching: ["favicon"],
     raise_on_missing_only: code_reloading?
 
   if Code.ensure_loaded?(Tidewave) do

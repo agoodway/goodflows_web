@@ -92,13 +92,11 @@ defmodule GoodFlowsWeb.StoredChangeComponents do
       <%= if @new_change do %>
         Create a change with New change, or with an API key through <code>POST /changes</code>
         under this project's API. Then push its files to <code>POST /changes/&lt;id&gt;/versions</code>: each push of the change's
-        <code>goodflows/changes/&lt;id&gt;/</code>
-        directory is stored here as a new version.
+        <code>goodflows/changes/&lt;id&gt;/</code> directory is stored here as a new version.
       <% else %>
         Create a change with an API key through <code>POST /changes</code>
         under this project's API, then push its files to <code>POST /changes/&lt;id&gt;/versions</code>: each push of the change's
-        <code>goodflows/changes/&lt;id&gt;/</code>
-        directory is stored here as a new version.
+        <code>goodflows/changes/&lt;id&gt;/</code> directory is stored here as a new version.
       <% end %>
       <:actions>
         <.button

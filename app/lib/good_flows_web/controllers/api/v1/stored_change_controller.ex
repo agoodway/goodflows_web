@@ -33,7 +33,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
     StoredChangeArtifactSizeMismatchResponse,
     StoredChangeConflictResponse,
     StoredChangeCreateRequest,
-    StoredChangeLinkedResponse,
+    StoredChangeDeleteConflictResponse,
     StoredChangeListResponse,
     StoredChangeMoveRequest,
     StoredChangePendingPushResponse,
@@ -797,7 +797,11 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
     summary: "Delete a stored change",
     description:
       "Deletes the change, every version and every recorded move (`204`). Refused with `409`, listing them, " <>
-        "while any change request of the project, in any state, has the id as `change_id`.",
+        "while any change request of the project, in any state, has the id as `change_id`. " <>
+        "Otherwise refused with `409` `change_archived`, with the latest archived version's " <>
+        "number in `archived_version`, while the change has any version marked archived, in " <>
+        "any state; no key or role deletes such a change. A refused delete removes nothing " <>
+        "and records no event.",
     parameters: ApiParams.project() ++ @change_id,
     responses: [
       no_content: "Deleted",
@@ -806,7 +810,8 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
       not_found: {"No such project or change", "application/json", ErrorResponse},
       not_acceptable: @not_acceptable,
       conflict:
-        {"Change requests link the change", "application/json", StoredChangeLinkedResponse},
+        {"Change requests link the change, or it has an archived version", "application/json",
+         StoredChangeDeleteConflictResponse},
       unprocessable_entity: @slug
     ]
   )

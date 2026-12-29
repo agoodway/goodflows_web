@@ -871,6 +871,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeControllerTest do
                ctx.sk_conn |> delete(project_path) |> json_response(409)
 
       assert detail =~ "stored changes"
+      assert detail =~ "archived version cannot be deleted"
       assert ctx.sk_conn |> get(changes_path(ctx, "/add-login")) |> json_response(200)
 
       ctx.sk_conn |> delete(changes_path(ctx, "/add-login")) |> response(204)
@@ -918,6 +919,26 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeControllerTest do
 
       assert ref =~ "StoredChangeConflictResponse"
     end
+
+    delete_op = paths[base <> "/{change_id}"]["delete"]
+
+    assert %{"$ref" => ref} =
+             delete_op["responses"]["409"]["content"]["application/json"]["schema"]
+
+    assert ref =~ "StoredChangeDeleteConflictResponse"
+    assert delete_op["description"] =~ "`change_archived`"
+
+    schemas =
+      conn |> get(~p"/api/v1/openapi") |> json_response(200) |> get_in(~w(components schemas))
+
+    assert [%{"$ref" => linked}, %{"$ref" => archived}] =
+             schemas["StoredChangeDeleteConflictResponse"]["oneOf"]
+
+    assert linked =~ "StoredChangeLinkedResponse"
+    assert archived =~ "StoredChangeArchivedDeleteResponse"
+
+    assert schemas["StoredChangeArchivedDeleteResponse"]["properties"]["errors"]["required"] ==
+             ~w(error archived_version detail)
   end
 
   test "OpenAPI states the move and archive rules change requests drive", %{conn: conn} do

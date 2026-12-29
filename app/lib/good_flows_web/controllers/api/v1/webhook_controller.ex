@@ -54,7 +54,12 @@ defmodule GoodFlowsWeb.Api.V1.WebhookController do
     registration. `url` must be `https`, at most 2048 bytes and without userinfo
     (`user@` or `user:pass@`); its host may not be an IP literal in a refused range. The URL is stored
     encrypted and never returned. A project holds at most 100 webhooks,
-    active or disabled; one more is `422` on `detail`.
+    active or disabled. A new webhook at the limit replaces the oldest
+    prunable one: a disabled webhook first, the one disabled earliest,
+    otherwise the webhook of a merged or closed change request that
+    finished earliest. The replaced webhook and its pending deliveries are
+    deleted as by `DELETE`, and the response is the usual `201`. When none
+    is prunable, a new webhook is `422` on `detail`.
 
     Each delivery is a `POST` of a `WebhookDelivery` body with
     `Content-Type: application/json`, `Idempotency-Key` (the event id),
@@ -93,8 +98,8 @@ defmodule GoodFlowsWeb.Api.V1.WebhookController do
          "application/json", ErrorResponse},
       unprocessable_entity:
         {"Invalid `url`, `types`, `change_request` or `auth_token`, an invalid body or project slug, or " <>
-           "the project already holds 100 webhooks (on `detail`)", "application/json",
-         ValidationErrorResponse}
+           "the project already holds 100 webhooks, none of them disabled or of a merged or " <>
+           "closed change request (on `detail`)", "application/json", ValidationErrorResponse}
     ]
   )
 

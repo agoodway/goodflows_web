@@ -5,8 +5,11 @@ defmodule GoodFlowsWeb.ProjectLiveTest do
   import Phoenix.LiveViewTest
 
   alias GoodFlows.Accounts
+  alias GoodFlows.Deployments
   alias GoodFlows.Projects
+  alias GoodFlows.Releases
   alias GoodFlows.SpryFixtures
+  alias GoodFlows.StoredChangeFixtures
 
   setup :register_and_log_in_user
 
@@ -117,6 +120,49 @@ defmodule GoodFlowsWeb.ProjectLiveTest do
     assert has_element?(view, "#flash-error", "still has recipes")
     assert has_element?(view, "#projects-#{project.id}")
     assert {:ok, _} = Projects.get_project(account, project.slug)
+  end
+
+  for {content, message, permanent?} <- [
+        {:stored_change, "still has stored changes", false},
+        {:draft_release, "still has releases", false},
+        {:deployment, "still has releases", true}
+      ] do
+    test "explains why a project with a #{content} can't be deleted", ctx do
+      {key, _token} = api_key_fixture(ctx.account_user, %{type: :private})
+      project = SpryFixtures.project_fixture(ctx.account)
+      add_content!(unquote(content), project, key)
+      {:ok, view, _html} = live(ctx.conn, ctx.path)
+
+      view |> element("#delete-#{project.id}") |> render_click()
+      view |> element("#delete-confirm-modal-confirm") |> render_click()
+
+      assert has_element?(view, "#flash-error", unquote(message))
+      assert has_element?(view, "#flash-error", "can never be deleted") == unquote(permanent?)
+      assert has_element?(view, "#projects-#{project.id}")
+      assert {:ok, _} = Projects.get_project(ctx.account, project.slug)
+    end
+  end
+
+  defp add_content!(:stored_change, project, key) do
+    StoredChangeFixtures.store_change!(project, key, "add-x")
+  end
+
+  defp add_content!(:draft_release, project, key) do
+    {:ok, _} =
+      Releases.create(project, key, %{
+        "version" => "1.0.0",
+        "commit" => String.duplicate("a", 40),
+        "notes" => "",
+        "files" => []
+      })
+  end
+
+  defp add_content!(:deployment, project, key) do
+    add_content!(:draft_release, project, key)
+    {:ok, _} = Releases.publish(project, key, "1.0.0")
+
+    {:ok, _} =
+      Deployments.start(project, key, %{"version" => "1.0.0", "environment" => "production"})
   end
 
   test "does not reach another account's projects", %{conn: conn, path: path} do

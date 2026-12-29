@@ -2157,18 +2157,25 @@ defmodule GoodFlows.StoredChanges do
 
   @doc """
   Deletes the stored change `change_id`, every version and every recorded
-  move. Returns `:ok`, `{:error, :not_found}`, or `{:error,
+  move. Returns `:ok`, `{:error, :not_found}`, `{:error,
   {:stored_change_linked, links}}` while any change request of the
-  project, in any state, links the id.
+  project, in any state, links the id, or otherwise `{:error,
+  {:stored_change_archived_delete, change_id, version}}` while the change
+  has a version marked archived, `version` being the latest such one.
   """
   @spec delete(Project.t(), ApiKey.t(), String.t()) ::
-          :ok | {:error, :not_found | {:stored_change_linked, [link()]}}
+          :ok
+          | {:error,
+             :not_found
+             | {:stored_change_linked, [link()]}
+             | {:stored_change_archived_delete, String.t(), pos_integer()}}
   def delete(%Project{} = project, %ApiKey{} = api_key, change_id) do
     Repo.transaction(fn ->
       ChangeRequests.lock_change_id(project.id, change_id)
 
       with {:ok, change} <- fetch(project, change_id),
-           [] <- links(project.id, change_id) do
+           {:links, []} <- {:links, links(project.id, change_id)},
+           {:archived, nil} <- {:archived, latest_archived_version(change)} do
         Repo.delete!(change)
 
         Repo.delete_all(
@@ -2184,7 +2191,8 @@ defmodule GoodFlows.StoredChanges do
         )
       else
         {:error, :not_found} -> Repo.rollback(:not_found)
-        links -> Repo.rollback({:stored_change_linked, links})
+        {:links, links} -> Repo.rollback({:stored_change_linked, links})
+        {:archived, n} -> Repo.rollback({:stored_change_archived_delete, change_id, n})
       end
     end)
     |> case do
@@ -2213,6 +2221,12 @@ defmodule GoodFlows.StoredChanges do
         select: {c.change_id, %{number: c.number, state: c.state}}
     )
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+  end
+
+  defp latest_archived_version(%Change{id: id}) do
+    Repo.one(
+      from v in Version, where: v.stored_change_id == ^id and v.archived, select: max(v.version)
+    )
   end
 
   defp links(project_id, change_id) do
