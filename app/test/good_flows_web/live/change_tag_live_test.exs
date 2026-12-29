@@ -60,6 +60,11 @@ defmodule GoodFlowsWeb.ChangeTagLiveTest do
 
     ord = tag(ctx, "ord")
 
+    view |> form("#tag-#{ord.id}-form", tag: %{name: "<I>X</I>"}) |> render_submit()
+    assert has_element?(view, "#tag-#{ord.id}-name[aria-invalid][value='<I>X</I>']")
+    assert has_element?(view, "#tag-#{ord.id}-form .ui-field-error", "tag_exists")
+    assert has_element?(view, "#tag-#{ord.id} .change-tag", "ord")
+
     view
     |> form("#tag-#{ord.id}-form", tag: %{name: "renamed", color: "teal"})
     |> render_submit()
@@ -78,6 +83,17 @@ defmodule GoodFlowsWeb.ChangeTagLiveTest do
              {ctx.member.id, nil, "dashboard"}
   end
 
+  test "each row's controls are named after their tag", ctx do
+    {:ok, _tag} = ChangeTags.create(ctx.project, ctx.key, %{"name" => "ord"})
+    {:ok, view, _html} = live(ctx.conn, tags_path(ctx))
+    row = "#tag-#{tag(ctx, "ord").id}"
+
+    assert has_element?(view, "#{row}-name[aria-label='Name of ord']")
+    assert has_element?(view, "#{row}-color[aria-label='Color of ord']")
+    assert has_element?(view, "#{row}-save[aria-label='Save ord']")
+    assert has_element?(view, "#{row}-delete[aria-label='Delete ord']")
+  end
+
   test "deleting asks to confirm with the count of changes that carry it", ctx do
     {:ok, _tag} = ChangeTags.create(ctx.project, ctx.key, %{"name" => "ord"})
 
@@ -90,6 +106,7 @@ defmodule GoodFlowsWeb.ChangeTagLiveTest do
     {:ok, view, _html} = live(ctx.conn, tags_path(ctx))
     view |> element("#tag-#{ord.id}-delete") |> render_click()
     assert has_element?(view, "#delete-tag", "2 changes carry it")
+    assert has_element?(view, "#delete-tag .change-tag", "ord")
     assert tag(ctx, "ord")
 
     view |> element("#delete-tag-confirm") |> render_click()
