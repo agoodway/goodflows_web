@@ -86,13 +86,17 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetController do
     accept uploads (`409`). Strict JSON, 1 MiB.
 
     An intent upload with `"approval": "change"` also asks for the change's
-    approval: when the version that approves the linked stored change (its
-    `approved_version`, else its archived version with the approving move
-    before it) has a `qa-scenarios.md` equal to `content` byte for byte, an
-    `approve` decision with channel `change` is recorded on the digest,
-    attributed to the membership and key that made the approving move,
-    under the current `scenarios.approver`. The upload succeeds either way;
-    `change_approval` says whether the approval stands and, when not, why.
+    approval. The reference file is the `qa-scenarios.md` of the version
+    the approving move named (the move of the change's `approved_version`,
+    else the move before its archive push). When `content` equals it byte
+    for byte or, under `scenarios.approver` `any`, only adds scenarios that
+    cover requirements of that version's spec deltas, with section digests
+    that match `content`, an `approve` decision with channel `change` is
+    recorded on the digest, attributed to the membership and key that made
+    the approving move, under the current `scenarios.approver`, with the
+    added scenario ids. The upload succeeds either way; `change_approval`
+    says whether the approval stands, with the `added` ids, and, when not,
+    why.
     Any other `approval` value, or `approval` on a diff set, is `422`.
     """,
     parameters: ApiParams.project() ++ @number_param,

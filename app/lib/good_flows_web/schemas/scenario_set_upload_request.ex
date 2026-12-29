@@ -17,13 +17,16 @@ defmodule GoodFlowsWeb.Schemas.ScenarioSetUploadRequest do
         enum: ["change"],
         description:
           "Intent sets only: ask for the change's approval. The set is approved, credited " <>
-            "to the approving move, when the version that approves the linked stored " <>
-            "change holds the same `qa-scenarios.md` bytes; the response's " <>
-            "`change_approval` says whether it was"
+            "to the approving move, when the version that move named holds the same " <>
+            "`qa-scenarios.md` bytes or, under `scenarios.approver` `any`, a file this set " <>
+            "only adds scenarios covering that version's delta requirements to; the " <>
+            "response's `change_approval` says whether it was"
       },
       content: %Schema{
         type: :string,
-        description: "The set file, byte for byte. Only its YAML front matter is read."
+        description:
+          "The set file, byte for byte. Only its YAML front matter is read, except that a " <>
+            "change approval splits its body to check that it only adds scenarios"
       },
       sections: %Schema{
         type: :array,

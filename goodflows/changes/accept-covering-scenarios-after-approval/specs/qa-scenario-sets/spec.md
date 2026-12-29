@@ -6,14 +6,14 @@
 ## ADDED Requirements
 
 ### Requirement: A set only adds scenarios when everything approved stays the same
-Refs: D1, D10, A1, A2
+Refs: D1, D10, D16, A1, A2
 A `qa-scenarios.md` file N SHALL only add scenarios to a reference file R exactly when all of these hold:
 - both are `qa-scenarios/2` intent sets whose front matter parses;
 - N's front matter, compared as parsed values, has the same keys and values as R's, except `scenarios`;
-- N's `scenarios` holds every entry of R with the same `id`, `name`, `priority` and `covers`, in the same relative order, and any further entries have ids R does not have (the added scenarios);
+- N's `scenarios` holds every entry of R with the same `id`, `name`, `priority` and `covers`, in the same relative order, and any further entries have ids R does not have (the added scenarios), where ids are compared in string form as uploads compare them, so `1` and `"1"` are the same id;
 - each scenario of R has exactly one section in R, and each scenario of N has exactly one section in N, under the rule the dashboard uses: under the `## Scenarios` heading, a level 3 or 4 heading `<id>. <name>` starts a section that runs to the next heading of the same or a higher level, or the end of the file, and headings inside fenced code blocks do not count;
 - no added scenario's section lies inside another scenario's section;
-- read each body (everything after the front matter) as an alternating sequence of scenario sections and the text between them, including the text before the first section and after the last; once N's added sections are dropped and the text on either side of each is joined, N's sequence equals R's piece for piece, with each piece byte-equal to R's except for trailing whitespace (spaces, tabs, carriage returns and newlines) at the end of the piece.
+- read each body (everything after the front matter) as an alternating sequence of scenario sections and the text between them, including the text before the first section and after the last, where a section that lies inside another scenario's section is part of that section; once N's added sections are dropped and the text on either side of each is joined, N's sequence equals R's piece for piece, with each piece byte-equal to R's except for trailing whitespace (spaces, tabs, carriage returns and newlines) at the end of the piece.
 
 A file byte-equal to R SHALL only add scenarios, with none added, even when R does not meet the conditions above. The server SHALL decide this from the bytes of N and R alone and MUST NOT rely on any section digest a client sent.
 

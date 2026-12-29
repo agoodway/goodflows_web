@@ -1660,6 +1660,110 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
       refute has_element?(view, line, " v")
     end
 
+    # accept-covering-scenarios-after-approval, QA scenario 12.
+    test "a change approval lists the scenarios added after the approval, and one with none lists none",
+         ctx do
+      policy!(ctx.sk_conn, ctx.slug, %{"scenarios" => %{"require_approved_intent" => true}})
+      {key, _token} = api_key_fixture(ctx.membership, %{type: :private})
+
+      ctx.sk_conn
+      |> put_json("/api/v1/projects/#{ctx.slug}/specs", %{
+        "commit" => String.duplicate("a", 40),
+        "files" => %{
+          "goodflows/specs/exports/spec.md" =>
+            "# exports Specification\n\n## Purpose\n\nExports.\n\n## Requirements\n"
+        },
+        "archived" => []
+      })
+      |> json_response(201)
+
+      entry = fn id, name ->
+        ~s(  - id: #{id}\n    name: "#{name}"\n    priority: must\n) <>
+          ~s(    covers:\n      - capability: "exports"\n        requirement: "Export is audited"\n) <>
+          "        implied: true\n"
+      end
+
+      s1 = "### 1. Export writes an audit entry (Must)\n\n1. Export a list.\n"
+      s3 = "### 3. Export of a deleted user (Must)\n\n1. Export a deleted user's list.\n"
+
+      qa = fn entries, sections ->
+        "---\nformat: qa-scenarios/2\nsource: intent\nchange: \"add-x\"\nspecs: uncommitted\n" <>
+          "review: null\nscenarios:\n" <>
+          Enum.join(entries) <> "---\n\n# QA: add-x\n\n## Scenarios\n\n" <> Enum.join(sections)
+      end
+
+      f = qa.([entry.(1, "Export writes an audit entry")], [s1])
+
+      f3 =
+        qa.(
+          [entry.(1, "Export writes an audit entry"), entry.(3, "Export of a deleted user")],
+          [s1 <> "\n", s3]
+        )
+
+      GoodFlows.StoredChangeFixtures.store_change!(ctx.project, ctx.sk_key, "add-x",
+        files: %{
+          "change.md" =>
+            GoodFlows.StoredChangeFixtures.change_md(
+              "add-x",
+              "capabilities: [exports]\n" <>
+                "decisions:\n" <>
+                "  - {id: D1, question: \"Audit?\", answer: \"Yes\", by: user, why: \"Asked\"}\n"
+            ),
+          "qa-scenarios.md" => f,
+          "specs/exports/spec.md" => """
+          ## ADDED Requirements
+
+          ### Requirement: Export is audited
+          Refs: D1
+          Every export SHALL write an audit entry.
+
+          #### Scenario: Audit entry written
+          - **WHEN** a member exports a list
+          - **THEN** an audit entry names the member
+          """
+        }
+      )
+
+      {:ok, _change} =
+        GoodFlows.StoredChanges.move(ctx.project, key, "add-x", %{
+          "to" => "ready_for_agent",
+          "version" => 1
+        })
+
+      cr = head!(ctx, %{"change_id" => "add-x"})
+      digest = fn text -> :sha256 |> :crypto.hash(text) |> Base.encode16(case: :lower) end
+
+      upload = fn content, sections ->
+        set!(ctx, cr.number, %{
+          "content" => content,
+          "sections" => for({id, text} <- sections, do: %{"id" => id, "sha256" => digest.(text)}),
+          "approval" => "change"
+        })
+      end
+
+      f_digest = upload.(f, [{"1", s1}])
+      f3_digest = upload.(f3, [{"1", s1 <> "\n"}, {"3", s3}])
+      assert [exact] = ScenarioSets.decisions(cr, f_digest)
+      assert [added] = ScenarioSets.decisions(cr, f3_digest)
+      assert added.added_scenarios == ["3"]
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+
+      line = "#qa-set-intent-decisions #decision-#{added.id}"
+      assert has_element?(view, line, "Approved with change add-x v1")
+      assert has_element?(view, line, "moved to Ready for agent by #{ctx.user.email}")
+      assert has_element?(view, "#decision-#{added.id}-added", "Added after the approval")
+      assert has_element?(view, "#decision-#{added.id}-added", "3")
+      refute has_element?(view, "#decision-#{added.id}-added", "1")
+
+      ^f_digest = upload.(f, [{"1", s1}])
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+
+      assert has_element?(view, "#qa-set-intent-decisions #decision-#{exact.id}", "add-x v1")
+      refute has_element?(view, "#decision-#{exact.id}-added")
+      refute has_element?(view, "#qa-set-intent-decisions", "Added after the approval")
+    end
+
     test "without require_approved_intent, the intent set shows no approval state", ctx do
       cr = head!(ctx, %{"change_id" => "add-export"})
       _v1 = set!(ctx, cr.number, set_body(intent_fm("add-export", [scenario("S1")])))

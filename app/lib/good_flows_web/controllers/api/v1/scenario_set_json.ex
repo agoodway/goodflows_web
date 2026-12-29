@@ -6,11 +6,12 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetJSON do
   `sections` as null; `source`, `version`, `digest`, `inserted_at`,
   `approved`, `accepted` and each scenario's `id` and `priority`
   (`scenarios`) are as stored. Decisions show `note` and `decided_by.user_id` as null;
-  a decision's `change` (`{id, version}` for a change approval, else null)
-  is as stored for every key.
+  a decision's `change` (`{id, version, added}` for a change approval,
+  else null) is as stored for every key, with `added` `[]` on a change
+  approval stored before it had one.
 
   An upload's response carries `change_approval` only when its body had
-  `approval`.
+  `approval`; `added` is in it only when `recorded` is true.
 
   `approved`, and `accepted` on intent versions, are left out when the
   project's policy has `scenarios.require_approved_intent` false
@@ -114,7 +115,9 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetJSON do
   end
 
   defp change(%Decision{change_id: nil}), do: nil
-  defp change(%Decision{change_id: id, change_version: version}), do: %{id: id, version: version}
+
+  defp change(%Decision{change_id: id, change_version: version} = decision),
+    do: %{id: id, version: version, added: Decision.added(decision)}
 
   defp user_id(%AccountUser{user_id: id}, false), do: id
   defp user_id(_account_user, _redact?), do: nil

@@ -11,9 +11,10 @@ defmodule GoodFlows.ScenarioSets do
   `change_id`. `decide/5` records an `approve` or `reject` decision on the
   current intent digest, under the policy's `scenarios.approver`. An
   intent upload with `"approval": "change"` records an approval with
-  channel `change`, credited to the approving move, when the version that
-  approves the linked stored change holds the same `qa-scenarios.md` bytes
-  (`change_approval/3`). A digest
+  channel `change`, credited to the approving move, when the version the
+  approving move named holds the same `qa-scenarios.md` bytes or, under
+  `scenarios.approver` `any`, a file the upload only adds covering
+  scenarios to (`change_approval/4`). A digest
   is approved when its latest decision is `approve` (`approved_digests/1`),
   so the approval follows the bytes, not the head.
 
@@ -38,7 +39,7 @@ defmodule GoodFlows.ScenarioSets do
   alias GoodFlows.Repo
   alias GoodFlows.Review
   alias GoodFlows.ReviewPolicies
-  alias GoodFlows.ScenarioSets.{Decision, Document, Version}
+  alias GoodFlows.ScenarioSets.{Decision, Document, OnlyAdds, Sections, Version}
   alias GoodFlows.StoredChanges.Change, as: StoredChange
   alias GoodFlows.StoredChanges.Transition
   alias GoodFlows.StoredChanges.Version, as: ChangeVersion
@@ -67,7 +68,7 @@ defmodule GoodFlows.ScenarioSets do
 
   A body with `"approval": "change"` (intent sets only) also asks for the
   change's approval, and the result has a fourth element, the
-  `t:change_approval/0`: see `change_approval/3`. The verdict is
+  `t:change_approval/0`: see `change_approval/4`. The verdict is
   recomputed once, after the approval is recorded.
   """
   @spec upload(ChangeRequest.t(), ApiKey.t(), term()) ::
@@ -110,7 +111,7 @@ defmodule GoodFlows.ScenarioSets do
 
     case current(change_request, upload.source) do
       %Version{digest: ^digest} = current ->
-        {approval, recorded?} = maybe_change_approval(change_request, upload, digest)
+        {approval, recorded?} = maybe_change_approval(change_request, upload, current)
         if recorded?, do: ChangeRequests.recompute(change_request)
         {:duplicate, current, approval}
 
@@ -135,7 +136,7 @@ defmodule GoodFlows.ScenarioSets do
         if version.source == "diff", do: Review.supersede_diff_answers(change_request)
 
         record_uploaded(change_request, api_key, version)
-        {approval, _recorded?} = maybe_change_approval(change_request, upload, digest)
+        {approval, _recorded?} = maybe_change_approval(change_request, upload, version)
         ChangeRequests.recompute(change_request)
         {:created, version, approval}
     end
@@ -151,17 +152,21 @@ defmodule GoodFlows.ScenarioSets do
     )
   end
 
-  defp maybe_change_approval(_change_request, %{approval: nil}, _digest), do: {nil, false}
+  # `version` is the stored version the upload names: for a duplicate,
+  # the one its first upload stored, with that upload's section digests.
+  defp maybe_change_approval(_change_request, %{approval: nil}, _version), do: {nil, false}
 
-  defp maybe_change_approval(change_request, %{approval: "change"} = upload, digest),
-    do: change_approval(change_request, upload.content, digest)
+  defp maybe_change_approval(change_request, %{approval: "change"}, %Version{} = version),
+    do: change_approval(change_request, version.content, version.digest, version.sections)
 
   @typedoc """
-  Whether an upload's change approval stands: `recorded` true, or false
-  with the `reason`.
+  Whether an upload's change approval stands: `recorded` true with the
+  ids `added` of the scenarios the standing approval recorded as added,
+  or false with the `reason`.
   """
   @type change_approval :: %{
           required(:recorded) => boolean(),
+          optional(:added) => [String.t()],
           optional(:reason) =>
             :digest_rejected
             | :no_approved_change_version
@@ -171,37 +176,44 @@ defmodule GoodFlows.ScenarioSets do
 
   @doc """
   Records a change approval of the current intent digest `digest`, whose
-  file is `content`, for a change request the caller has locked, in the
-  caller's transaction, without recomputing the verdict. Returns the
-  `t:change_approval/0` and whether a decision row was added.
+  file is `content` and whose stored section digests are `sections`, for
+  a change request the caller has locked, in the caller's transaction,
+  without recomputing the verdict. Returns the `t:change_approval/0` and
+  whether a decision row was added.
 
   Checked in order: the digest's latest decision is `reject`
   (`:digest_rejected`); it is a change approval of the change request's
-  linked change, which stands: recorded, with nothing new and no further
-  check. Then the version that approves the stored change named by the
-  change request's `change_id`: its `approved_version`, else its archived
-  version with the newest approving move (a move into `ready_for_agent`)
-  recorded before the archive push. None, or no stored change, is
-  `:no_approved_change_version`; a `qa-scenarios.md` not equal to
-  `content` byte for byte is `:content_differs`. The approving move's
+  linked change, which stands: recorded, with the ids it recorded as
+  added, nothing new and no further check. Then the version that approves
+  the stored change named by the change request's `change_id`: its
+  `approved_version`, else its archived version with the newest approving
+  move (a move into `ready_for_agent`) recorded before the archive push.
+  None, or no stored change, is `:no_approved_change_version`. The
+  reference file is the `qa-scenarios.md` of the version the move named.
+  `content` must be byte-equal to it or, when the current
+  `scenarios.approver` is `any`, only add scenarios to it
+  (`GoodFlows.ScenarioSets.OnlyAdds`, read with that version's deltas);
+  then, when it adds any, each of `sections` must equal the SHA-256 of
+  that scenario's section in `content` (`GoodFlows.ScenarioSets.Sections`).
+  Anything else is `:content_differs`. The approving move's
   membership must still exist, its key, when the move was made with one,
   must be active and unexpired (a dashboard move has none), and
   the current `scenarios.approver` must allow the membership, where
   `other_member` compares it with the membership that pushed the version
   the move named (`:approver_forbidden`). Then an `approve` decision with
   channel `change`, the mover's membership and key (none for a dashboard
-  move), and the change id and
-  approving version is recorded. Nothing here changes the change's state.
+  move), the change id and approving version, and the ids of the added
+  scenarios is recorded. Nothing here changes the change's state.
   """
-  @spec change_approval(ChangeRequest.t(), String.t(), String.t()) ::
+  @spec change_approval(ChangeRequest.t(), String.t(), String.t(), [map()]) ::
           {change_approval(), boolean()}
-  def change_approval(%ChangeRequest{} = change_request, content, digest) do
+  def change_approval(%ChangeRequest{} = change_request, content, digest, sections) do
     latest = latest_decision(change_request.id, digest)
 
     with :ok <- check_not_rejected(latest),
          :new <- standing_change_approval(latest, change_request),
          {:ok, version, move} <- approving_change_version(change_request),
-         :ok <- check_change_bytes(version, content),
+         {:ok, added} <- check_change_content(change_request, move, content, sections),
          {:ok, actor} <- change_actor(change_request, move) do
       {:created, _decision} =
         record_decision(change_request, actor, %{
@@ -209,12 +221,13 @@ defmodule GoodFlows.ScenarioSets do
           digest: digest,
           note: nil,
           change_id: change_request.change_id,
-          change_version: version.version
+          change_version: version.version,
+          added_scenarios: added
         })
 
-      {%{recorded: true}, true}
+      {%{recorded: true, added: added}, true}
     else
-      :standing -> {%{recorded: true}, false}
+      :standing -> {%{recorded: true, added: Decision.added(latest)}, false}
       {:error, reason} -> {%{recorded: false, reason: reason}, false}
     end
   end
@@ -276,11 +289,42 @@ defmodule GoodFlows.ScenarioSets do
     Repo.one(moves)
   end
 
-  defp check_change_bytes(%ChangeVersion{files: files}, content) do
-    if Map.get(files, "qa-scenarios.md") == content,
-      do: :ok,
-      else: {:error, :content_differs}
+  # The ids `content` adds to the `qa-scenarios.md` of the version the
+  # approving move named: none for its exact bytes; added scenarios only
+  # under `scenarios.approver` `any`, and, when it adds any, only with
+  # section digests that match `content`.
+  defp check_change_content(change_request, move, content, sections) do
+    files =
+      Repo.one(
+        from v in ChangeVersion,
+          where: v.stored_change_id == ^move.stored_change_id and v.version == ^move.version,
+          select: v.files
+      ) || %{}
+
+    cond do
+      Map.get(files, "qa-scenarios.md") == content ->
+        {:ok, []}
+
+      approver(change_request) != "any" ->
+        {:error, :content_differs}
+
+      true ->
+        with {:ok, added} <- OnlyAdds.check(content, files),
+             true <- added == [] or sections_match?(content, sections) do
+          {:ok, added}
+        else
+          _refused -> {:error, :content_differs}
+        end
+    end
   end
+
+  defp sections_match?(content, sections) do
+    digests = Sections.digests(content, Enum.map(sections, & &1["id"]))
+    Enum.all?(sections, &(Map.get(digests, &1["id"]) == &1["sha256"]))
+  end
+
+  defp approver(change_request),
+    do: ReviewPolicies.compiled(change_request.project_id).effective["scenarios"]["approver"]
 
   defp change_actor(change_request, %Transition{} = move) do
     account_user = move.account_user_id && Repo.get(AccountUser, move.account_user_id)
@@ -296,7 +340,7 @@ defmodule GoodFlows.ScenarioSets do
   # compares the mover with the pusher of the version the move named, and
   # a deleted pusher is someone else.
   defp change_approver?(change_request, move, account_user) do
-    case ReviewPolicies.compiled(change_request.project_id).effective["scenarios"]["approver"] do
+    case approver(change_request) do
       "any" ->
         true
 
@@ -567,7 +611,8 @@ defmodule GoodFlows.ScenarioSets do
   `source`, in the caller's transaction. Does not recompute the verdict.
   `attrs` of a change approval (actor channel `change`) also carry
   `change_id` and `change_version`, which the decision stores and its
-  event carries with `via` `change`. A decision with the `decision` and
+  event carries with `via` `change`, and `added_scenarios`, which only
+  the decision stores. A decision with the `decision` and
   `note` of the digest's latest one is `{:retry, latest}` and records
   nothing when both are change approvals of the same change version, or
   neither is a change approval and both were made by the same
@@ -586,7 +631,7 @@ defmodule GoodFlows.ScenarioSets do
     end
 
     latest = latest_decision(change_request.id, attrs.digest)
-    change = Map.take(attrs, [:change_id, :change_version])
+    change = Map.take(attrs, [:change_id, :change_version, :added_scenarios])
 
     if repeats?(latest, actor, attrs, change) do
       {:retry, latest}
@@ -601,6 +646,7 @@ defmodule GoodFlows.ScenarioSets do
             channel: actor.channel,
             change_id: change[:change_id],
             change_version: change[:change_version],
+            added_scenarios: change[:added_scenarios],
             account_user_id: account_user.id,
             api_key_id: actor.api_key && actor.api_key.id
           },

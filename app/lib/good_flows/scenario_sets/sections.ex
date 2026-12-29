@@ -3,7 +3,9 @@ defmodule GoodFlows.ScenarioSets.Sections do
   Splits a stored `qa-scenarios/2` set body into scenario sections for the
   dashboard, with the rules of the goodflows CLI (`markdown::sections`),
   and checks each against the digest the uploader's CLI sent. Uploads
-  never call it: they read only the front matter.
+  read only the front matter; the one other caller is the only-adds check
+  (`GoodFlows.ScenarioSets.OnlyAdds`) and the section digests a change
+  approval of a set with added scenarios compares (`digests/2`).
 
   A section lives under the body's `## Scenarios` heading, up to the next
   heading of level 2 or less. A level 3 or 4 heading `<id>. <name>`, with
@@ -38,8 +40,43 @@ defmodule GoodFlows.ScenarioSets.Sections do
     end)
   end
 
+  @doc """
+  The byte spans `{offset, length}` of each section of the scenarios
+  `ids` in `text`, in file order, keyed by ID: none for a scenario
+  without a heading, more than one for a heading written twice.
+  """
+  @spec spans(String.t(), [String.t()]) :: %{
+          String.t() => [{non_neg_integer(), non_neg_integer()}]
+        }
+  def spans(text, ids) when is_binary(text) and is_list(ids) do
+    headings = headings(text, body_start(text))
+
+    case Enum.drop_while(headings, &(not match?({_offset, 2, "Scenarios"}, &1))) do
+      [] ->
+        %{}
+
+      [_scenarios | after_first] ->
+        after_first
+        |> scenario_sections(MapSet.new(ids), text, [])
+        |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    end
+  end
+
+  @doc """
+  The lowercase hex SHA-256 of the section of each scenario of `ids` that
+  has exactly one section in `text`, keyed by ID.
+  """
+  @spec digests(String.t(), [String.t()]) :: %{String.t() => String.t()}
+  def digests(text, ids) do
+    for {id, [{start, length}]} <- spans(text, ids), into: %{} do
+      {id, sha256(binary_part(text, start, length))}
+    end
+  end
+
+  defp sha256(bytes), do: :sha256 |> :crypto.hash(bytes) |> Base.encode16(case: :lower)
+
   defp check(section, sha256) do
-    if :sha256 |> :crypto.hash(section) |> Base.encode16(case: :lower) == sha256,
+    if sha256(section) == sha256,
       do: {:ok, without_heading(section)},
       else: :unmatched
   end
@@ -57,17 +94,9 @@ defmodule GoodFlows.ScenarioSets.Sections do
   end
 
   defp sections_by_id(text, ids) do
-    headings = headings(text, body_start(text))
-
-    case Enum.drop_while(headings, &(not match?({_offset, 2, "Scenarios"}, &1))) do
-      [] ->
-        %{}
-
-      [_scenarios | after_first] ->
-        after_first
-        |> scenario_sections(MapSet.new(ids), text, [])
-        |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-    end
+    Map.new(spans(text, ids), fn {id, spans} ->
+      {id, Enum.map(spans, fn {start, length} -> binary_part(text, start, length) end)}
+    end)
   end
 
   defp scenario_sections([{_offset, level, _title} | _rest], _known, _text, acc) when level <= 2,
@@ -82,7 +111,7 @@ defmodule GoodFlows.ScenarioSets.Sections do
     with true <- level in 3..4,
          [id, _name] <- :binary.split(title, ". "),
          true <- MapSet.member?(known, id) do
-      [{id, binary_part(text, start, section_end(rest, level, text) - start)}]
+      [{id, {start, section_end(rest, level, text) - start}}]
     else
       _other -> []
     end
@@ -95,7 +124,9 @@ defmodule GoodFlows.ScenarioSets.Sections do
     end
   end
 
-  defp body_start(text) do
+  @doc "The byte offset where `text`'s body starts: after its front matter, else 0."
+  @spec body_start(String.t()) :: non_neg_integer()
+  def body_start(text) do
     case lines(text, 0) do
       [{_offset, first} | rest] ->
         if without_line_endings(first) == "---", do: front_matter_end(rest), else: 0

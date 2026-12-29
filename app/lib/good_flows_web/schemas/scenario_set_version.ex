@@ -54,6 +54,14 @@ defmodule GoodFlowsWeb.Schemas.ScenarioSetVersion do
         additionalProperties: false,
         properties: %{
           recorded: %Schema{type: :boolean},
+          added: %Schema{
+            type: :array,
+            items: %Schema{type: :string},
+            description:
+              "Only when `recorded` is true: the ids of the scenarios the standing change " <>
+                "approval recorded as added to the approved file, in the set's order; empty " <>
+                "when there are none"
+          },
           reason: %Schema{
             type: :string,
             enum:
@@ -61,7 +69,10 @@ defmodule GoodFlowsWeb.Schemas.ScenarioSetVersion do
             description:
               "Only when `recorded` is false: the digest's latest decision is a rejection; " <>
                 "the change has no approving move behind an approved or archived version; " <>
-                "that version does not hold these bytes; or `scenarios.approver` refuses " <>
+                "the file differs from the approved file and does not only add covering " <>
+                "scenarios to it, adds scenarios while `scenarios.approver` is not `any`, or " <>
+                "has a stored section digest that does not match its section; or " <>
+                "`scenarios.approver` refuses " <>
                 "the mover, whose membership is gone or whose key is revoked or expired"
           }
         }

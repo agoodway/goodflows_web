@@ -570,7 +570,7 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetControllerTest do
       assert change_state(ctx) == {"ready_for_agent", 1}
 
       created = ctx.sk_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(201)
-      assert created["data"]["change_approval"] == %{"recorded" => true}
+      assert created["data"]["change_approval"] == %{"recorded" => true, "added" => []}
       assert created["data"]["approved"] == true
       refute "scenario_set_approval" in verdict_rules(ctx)
 
@@ -602,7 +602,7 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetControllerTest do
              }
 
       again = ctx.sk_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(200)
-      assert again["data"]["change_approval"] == %{"recorded" => true}
+      assert again["data"]["change_approval"] == %{"recorded" => true, "added" => []}
       assert [_one] = events_of(ctx, "scenario_set_approved")
 
       edited = Map.update!(ctx.f, "content", &(&1 <> "One more line.\n"))
@@ -618,7 +618,7 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetControllerTest do
 
       created = ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(201)
       assert_schema(created, "ScenarioSetVersionResponse", ApiSpec.spec())
-      assert created["data"]["change_approval"] == %{"recorded" => true}
+      assert created["data"]["change_approval"] == %{"recorded" => true, "added" => []}
       assert created["data"]["approved"] == true
       assert length(events_of(ctx, "verdict_changed")) - verdicts_before == 1
       refute "scenario_set_approval" in verdict_rules(ctx)
@@ -762,9 +762,13 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetControllerTest do
       refute "scenario_set_approval" in verdict_rules(ctx)
     end
 
+    # Trailing whitespace at the end of a piece is not a difference (the
+    # only-adds check), so the differing byte is in the intro text.
     test "one differing byte approves nothing", ctx do
       push_change!(ctx.sk_conn, ctx, ctx.f["content"])
-      extra = Map.update!(ctx.f, "content", &(&1 <> "\n"))
+
+      extra =
+        Map.update!(ctx.f, "content", &String.replace(&1, "# QA scenarios", "# QA scenarioz"))
 
       created = ctx.k2_conn |> upload(ctx, with_approval(extra)) |> json_response(201)
       assert refused?(created, "content_differs")
@@ -812,7 +816,13 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetControllerTest do
 
     test "only the version the approving move named counts", ctx do
       push_change!(ctx.sk_conn, ctx, ctx.f["content"], "proposed")
-      push_change!(ctx.sk_conn, ctx, ctx.f["content"] <> "\n")
+
+      push_change!(
+        ctx.sk_conn,
+        ctx,
+        String.replace(ctx.f["content"], "# QA scenarios", "# QA v2")
+      )
+
       assert change_state(ctx) == {"ready_for_agent", 2}
 
       created = ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(201)
@@ -825,7 +835,7 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetControllerTest do
       push_change!(ctx.sk_conn, ctx, ctx.f["content"], "approved", ctx.mate_conn)
 
       created = ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(201)
-      assert created["data"]["change_approval"] == %{"recorded" => true}
+      assert created["data"]["change_approval"] == %{"recorded" => true, "added" => []}
 
       assert [row] = decisions_on(digest_of(ctx.f))
       assert {row.account_user_id, row.api_key_id} == {ctx.mate_au.id, ctx.mate_key.id}
@@ -850,7 +860,7 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetControllerTest do
         )
 
       created = ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(201)
-      assert created["data"]["change_approval"] == %{"recorded" => true}
+      assert created["data"]["change_approval"] == %{"recorded" => true, "added" => []}
 
       assert [row] = decisions_on(digest_of(ctx.f))
       assert {row.account_user_id, row.api_key_id, row.channel} == {ctx.mate_au.id, nil, "change"}
@@ -914,7 +924,7 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetControllerTest do
       Repo.delete!(ctx.mate_au)
 
       created = ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(201)
-      assert created["data"]["change_approval"] == %{"recorded" => true}
+      assert created["data"]["change_approval"] == %{"recorded" => true, "added" => []}
     end
 
     test "a mover's revoked key approves nothing; a pusher's revoked key does not matter", ctx do
@@ -935,7 +945,7 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetControllerTest do
 
       edited = Map.update!(ctx.f, "content", &(&1 <> "\n"))
       ok = ctx.k2_conn |> upload(ctx, with_approval(edited)) |> json_response(201)
-      assert ok["data"]["change_approval"] == %{"recorded" => true}
+      assert ok["data"]["change_approval"] == %{"recorded" => true, "added" => []}
     end
 
     test "a mover's expired key approves nothing", ctx do
@@ -1027,7 +1037,7 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetControllerTest do
       ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(201)
 
       again = ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(200)
-      assert again["data"]["change_approval"] == %{"recorded" => true}
+      assert again["data"]["change_approval"] == %{"recorded" => true, "added" => []}
       assert [_one] = decisions_on(d1)
 
       ctx.k2_conn
@@ -1037,7 +1047,7 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetControllerTest do
       assert [%{channel: "change"}, %{channel: "cli"}] = decisions_on(d1)
 
       third = ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(200)
-      assert third["data"]["change_approval"] == %{"recorded" => true}
+      assert third["data"]["change_approval"] == %{"recorded" => true, "added" => []}
 
       assert [%{channel: "change"}, %{channel: "cli"}, %{channel: "change"}] = decisions_on(d1)
       assert length(events_of(ctx, "scenario_set_approved")) == 3
@@ -1049,7 +1059,7 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetControllerTest do
       approver!(ctx, "other_member", 1)
 
       again = ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(200)
-      assert again["data"]["change_approval"] == %{"recorded" => true}
+      assert again["data"]["change_approval"] == %{"recorded" => true, "added" => []}
       assert count(Decision) == 1
     end
 
@@ -1075,7 +1085,7 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetControllerTest do
       assert shown["data"]["approved"] == true
 
       again = ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(200)
-      assert again["data"]["change_approval"] == %{"recorded" => true}
+      assert again["data"]["change_approval"] == %{"recorded" => true, "added" => []}
       assert count(Decision) == 1
     end
 
@@ -1107,7 +1117,7 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetControllerTest do
       set_cr!(ctx, "reopen")
 
       again = ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(200)
-      assert again["data"]["change_approval"] == %{"recorded" => true}
+      assert again["data"]["change_approval"] == %{"recorded" => true, "added" => []}
       assert [%{change_version: 1}] = decisions_on(digest_of(ctx.f))
     end
 
@@ -1162,7 +1172,7 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetControllerTest do
       assert change_state(ctx) == {"in_progress", 1}
 
       created = ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(201)
-      assert created["data"]["change_approval"] == %{"recorded" => true}
+      assert created["data"]["change_approval"] == %{"recorded" => true, "added" => []}
       assert [row] = decisions_on(digest_of(ctx.f))
 
       assert {row.account_user_id, row.api_key_id, row.change_version} ==
@@ -1181,7 +1191,7 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetControllerTest do
       )
 
       created = ctx.k2_conn |> upload(ctx, with_approval(ctx.f)) |> json_response(201)
-      assert created["data"]["change_approval"] == %{"recorded" => true}
+      assert created["data"]["change_approval"] == %{"recorded" => true, "added" => []}
       assert [row] = decisions_on(digest_of(ctx.f))
 
       assert {row.account_user_id, row.api_key_id, row.change_version} ==
@@ -1222,6 +1232,11 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetControllerTest do
       assert "change" in decision["properties"]["channel"]["enum"]
       assert decision["properties"]["change"]["nullable"] == true
       assert "change" in decision["required"]
+
+      assert change_approval["properties"]["added"]["items"]["type"] == "string"
+      change = decision["properties"]["change"]
+      assert Enum.sort(change["required"]) == ~w(added id version)
+      assert change["properties"]["added"]["items"]["type"] == "string"
     end
   end
 end

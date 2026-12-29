@@ -9,6 +9,10 @@ defmodule GoodFlows.ScenarioSets.Decision do
   version whose approved `qa-scenarios.md` it follows, and names the
   membership and key that made the change's approving move; both are null on every other decision, and
   are copied rather than referenced, so they outlive the stored change.
+  A change approval stores in `added_scenarios` the ids of the scenarios
+  the set adds to that version's file (`GoodFlows.ScenarioSets.OnlyAdds`),
+  in the set's order; a change approval stored before the column existed
+  has null there, read as none (`added/1`).
   The integer id
   orders decisions. Intent digests take decisions through the approval
   routes, the dashboard's QA panel and `scenario_set_approval` answers; diff digests only through `diff_set_weakened` answers. The
@@ -30,6 +34,7 @@ defmodule GoodFlows.ScenarioSets.Decision do
     field :channel, :string
     field :change_id, :string
     field :change_version, :integer
+    field :added_scenarios, {:array, :string}
 
     belongs_to :change_request, ChangeRequest
     belongs_to :account_user, AccountUser
@@ -37,4 +42,9 @@ defmodule GoodFlows.ScenarioSets.Decision do
 
     timestamps(type: :utc_datetime_usec, updated_at: false)
   end
+
+  @doc "The ids a change approval recorded as added, `[]` when it stored none."
+  @spec added(t()) :: [String.t()]
+  def added(%__MODULE__{added_scenarios: nil}), do: []
+  def added(%__MODULE__{added_scenarios: ids}), do: ids
 end

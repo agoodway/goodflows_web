@@ -698,6 +698,29 @@ defmodule GoodFlows.StoredChanges.Validator do
 
   ## Deltas
 
+  @doc """
+  The requirements a change's spec deltas (`specs/<capability>/spec.md`
+  of `files`) list under `## ADDED Requirements` or `## MODIFIED
+  Requirements`: capability to requirement name to the names of the
+  requirement's `#### Scenario:` headings, parsed as `check/1` parses
+  them. A delta with errors still gives the requirements it holds.
+  """
+  @spec delta_requirements(%{String.t() => String.t()}) ::
+          %{String.t() => %{String.t() => [String.t()]}}
+  def delta_requirements(files) do
+    {deltas, _errors} = deltas(files)
+
+    Map.new(deltas, fn delta ->
+      {delta.capability,
+       for(
+         r <- delta.requirements,
+         r.op in [:added, :modified],
+         into: %{},
+         do: {r.name, r.scenarios}
+       )}
+    end)
+  end
+
   defp deltas(files) do
     files
     |> Map.keys()

@@ -32,10 +32,18 @@ defmodule GoodFlowsWeb.Schemas.ScenarioSetDecision do
         nullable: true,
         description:
           "The stored change version a change approval follows; null for every other decision",
-        required: [:id, :version],
+        required: [:id, :version, :added],
         properties: %{
           id: %Schema{type: :string, description: "The change id"},
-          version: %Schema{type: :integer, minimum: 1, description: "The change version"}
+          version: %Schema{type: :integer, minimum: 1, description: "The change version"},
+          added: %Schema{
+            type: :array,
+            items: %Schema{type: :string},
+            description:
+              "The ids of the scenarios the set adds to the file the change approval follows, " <>
+                "in the set's order; empty for that exact file, and for a change approval " <>
+                "recorded before this field existed"
+          }
         }
       }
     }

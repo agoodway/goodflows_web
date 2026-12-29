@@ -309,8 +309,10 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
     (`409` `change_locked`). An archive push (`archive` true) is accepted in `in_progress`
     or `in_review`, whether or not the change has an archived version, and in `done` while
     its latest version is not archived (`409` `archive_not_allowed` in any other state). It
-    must carry `verification.md` and the approved version's `qa-scenarios.md` byte for byte
-    (`422`), stores the version marked archived, and changes no state. Once the change is
+    must carry `verification.md` and a `qa-scenarios.md` that only adds scenarios to the
+    approved version's, as an intent upload's change approval credit measures it, whatever
+    the project's `scenarios.approver` (`422` naming what disqualified the file), stores the
+    version marked archived, and changes no state. Once the change is
     `done` and its latest version is archived, every push other than a duplicate is `409`
     `change_archived`; before `done`, an archived version refuses no push.
 
@@ -452,8 +454,8 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
          "application/json",
          %Schema{oneOf: [StoredChangeUploadsMissingResponse, StoredChangeConflictResponse]}},
       unprocessable_entity:
-        {"An archive push's qa-scenarios.md no longer matches the approval, or project slug",
-         "application/json", ValidationErrorResponse},
+        {"An archive push's qa-scenarios.md does not only add scenarios to the approval, " <>
+           "or project slug", "application/json", ValidationErrorResponse},
       service_unavailable:
         {"No object store configured, the store cannot answer, or validation could not " <>
            "finish; retry after `retry-after`", "application/json", ErrorResponse}

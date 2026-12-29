@@ -104,6 +104,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   alias GoodFlows.Review.Packet
   alias GoodFlows.ReviewPolicies
   alias GoodFlows.ScenarioSets
+  alias GoodFlows.ScenarioSets.Decision
   alias GoodFlows.ScenarioSets.Sections
   alias GoodFlows.StoredChanges
   alias GoodFlows.VerifyRuns
@@ -2129,6 +2130,14 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
               class="whitespace-nowrap font-mono text-xs text-muted"
             >
               · {decision.channel} · {format_time(decision.inserted_at)}
+            </span>
+            <span
+              :if={decision.channel == "change" && Decision.added(decision) != []}
+              id={"decision-#{decision.id}-added"}
+              class="block text-muted"
+            >
+              Added after the approval:
+              <span class="font-mono text-base-content">{Enum.join(Decision.added(decision), ", ")}</span>
             </span>
             <span :if={decision.note} class="block break-words text-muted">“{decision.note}”</span>
           </li>

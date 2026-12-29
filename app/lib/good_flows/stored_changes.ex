@@ -15,7 +15,8 @@ defmodule GoodFlows.StoredChanges do
   `done` and `abandoned` (`change_locked`) or, for an archive push, a
   state other than `in_progress` or `in_review` (`archive_not_allowed`),
   a stale base (`version_conflict`), and an archive push's
-  `qa-scenarios.md` against the approved version's. A push to a change in
+  `qa-scenarios.md`, which must only add scenarios to the approved
+  version's (`GoodFlows.ScenarioSets.OnlyAdds`). A push to a change in
   `ready_for_agent` moves it to `ready_for_human` and clears the approval.
 
   `move/4` moves a change among the states before `in_progress`; moving it
@@ -72,6 +73,7 @@ defmodule GoodFlows.StoredChanges do
   alias GoodFlows.Repo
   alias GoodFlows.Review
   alias GoodFlows.ReviewPolicies
+  alias GoodFlows.ScenarioSets.OnlyAdds
 
   alias GoodFlows.StoredChanges.{
     Change,
@@ -582,31 +584,132 @@ defmodule GoodFlows.StoredChanges do
       push.base_version != (change.latest_version || 0) ->
         {:error, {:version_conflict, latest && preload(latest)}}
 
-      push.archive and not approved_scenarios?(change, push.files["qa-scenarios.md"]) ->
-        {:error,
-         {:invalid_body,
-          %{
-            "files.qa-scenarios.md" => [
-              "must equal the qa-scenarios.md of the approved version byte for byte; " <>
-                "push the approved scenarios unchanged with the archive"
-            ]
-          }}}
+      push.archive ->
+        case only_adds(change, push.files["qa-scenarios.md"]) do
+          :ok ->
+            nil
+
+          {:error, reason} ->
+            {:error,
+             {:invalid_body,
+              %{
+                "files.qa-scenarios.md" => [
+                  "must only add scenarios to the approved version's qa-scenarios.md: " <>
+                    only_adds_refusal(reason)
+                ]
+              }}}
+        end
 
       true ->
         nil
     end
   end
 
-  defp approved_scenarios?(%Change{approved_version: nil}, _text), do: false
-  defp approved_scenarios?(_change, nil), do: false
+  # An archive push's `qa-scenarios.md` is measured against the
+  # `approved_version`'s, never an earlier archived version's, with the
+  # same check as the change approval credit, whatever the project's
+  # `scenarios.approver`.
+  defp only_adds(%Change{approved_version: nil}, _text), do: {:error, :no_approved_version}
+  defp only_adds(_change, nil), do: {:error, :missing}
 
-  defp approved_scenarios?(change, text) do
-    Repo.exists?(
-      from v in Version,
-        where: v.stored_change_id == ^change.id and v.version == ^change.approved_version,
-        where: fragment("? ->> 'qa-scenarios.md'", v.files) == ^text
-    )
+  defp only_adds(change, text) do
+    files =
+      Repo.one!(
+        from v in Version,
+          where: v.stored_change_id == ^change.id and v.version == ^change.approved_version,
+          select: v.files
+      )
+
+    case OnlyAdds.check(text, files) do
+      {:ok, _added} -> :ok
+      error -> error
+    end
   end
+
+  # The way to a version that can be approved again from the states an
+  # archive push is refused in: in_progress and in_review only move to
+  # abandoned, once no change request is draft or open, and done never moves.
+  @reapprove "close the change's draft and open change requests, abandon the change " <>
+               "and restore it, push a version with a valid qa-scenarios.md, approve it by " <>
+               "moving the change to Ready for agent, start it and archive again; " <>
+               "a change in Done cannot be moved, so carry the work in a new change"
+
+  # Names the input or state at fault, the condition, at most a scenario
+  # id, and what to do next; never other text of the files.
+  defp only_adds_refusal(:no_approved_version),
+    do: "the change has no approved version to measure it against; " <> @reapprove
+
+  defp only_adds_refusal(:missing),
+    do:
+      "the archive push carries no qa-scenarios.md; " <>
+        "send the approved version's qa-scenarios.md, with any added scenarios"
+
+  defp only_adds_refusal(:not_an_intent_set),
+    do:
+      "the pushed qa-scenarios.md is not a qa-scenarios/2 intent set whose front matter parses; " <>
+        "fix its front matter and push again"
+
+  defp only_adds_refusal(:reference_not_an_intent_set),
+    do:
+      "the approved version's qa-scenarios.md is not an intent set whose front matter parses, " <>
+        "so nothing can be measured against it; " <> @reapprove
+
+  defp only_adds_refusal(:front_matter_changed),
+    do:
+      "a front matter value other than scenarios changed; " <>
+        "restore the approved version's values"
+
+  defp only_adds_refusal({:approved_scenario_changed, id}),
+    do:
+      "the front matter entry of approved scenario #{id} changed; " <>
+        "restore its id, name, priority and covers as approved"
+
+  defp only_adds_refusal({:approved_scenario_missing, id}),
+    do:
+      "approved scenario #{id} is missing; " <>
+        "restore its front matter entry and its section as approved"
+
+  defp only_adds_refusal(:approved_scenarios_reordered),
+    do:
+      "the approved scenarios' front matter entries are in another order; " <>
+        "put them back in the approved order"
+
+  defp only_adds_refusal({:added_scenario_uncovered, id}),
+    do:
+      "added scenario #{id} does not cover requirements of the approved version's deltas; " <>
+        "give it covers that name each requirement by its capability and exact name " <>
+        "under ADDED or MODIFIED, or remove the scenario"
+
+  defp only_adds_refusal(:reference_unsplittable),
+    do:
+      "the approved version's qa-scenarios.md does not give each scenario exactly one section, " <>
+        "so only its exact bytes are accepted; push that file unchanged"
+
+  defp only_adds_refusal({:sections_unsplittable, id}),
+    do:
+      "scenario #{id} does not have exactly one section in the pushed qa-scenarios.md; " <>
+        "give it exactly one heading `#{id}. <name>` at level 3 or 4 under ## Scenarios"
+
+  defp only_adds_refusal({:added_scenario_nested, id}),
+    do:
+      "added scenario #{id} is nested inside another scenario's section; " <>
+        "move it to a section of its own under ## Scenarios"
+
+  defp only_adds_refusal(:approved_sections_moved),
+    do:
+      "the approved scenarios' top-level sections no longer match the approved file: " <>
+        "one moved, changed heading level or sits inside another scenario's section; " <>
+        "restore each approved section's heading, level and position as approved"
+
+  defp only_adds_refusal({:approved_section_changed, id}),
+    do:
+      "the section of approved scenario #{id} changed; " <>
+        "restore its section as approved"
+
+  defp only_adds_refusal(:text_changed),
+    do:
+      "text outside the added scenarios changed; " <>
+        "restore the approved version's text outside the scenario sections"
 
   # Stores the push as the change's next version. A push to a change in
   # `ready_for_agent` (never an archive push, which `decide_push/3` only
@@ -2638,7 +2741,8 @@ defmodule GoodFlows.StoredChanges do
   save whose membership is gone, checked again under the commit's locks),
   `{:uploads_missing, paths}` (the push stays committable),
   a `t:push_conflict/0` (the push ends), `{:invalid_body, errors}` for an
-  archive push whose `qa-scenarios.md` no longer matches the approval,
+  archive push whose `qa-scenarios.md` does not only add scenarios to the
+  approved version's,
   `:object_store_unconfigured` and `:object_store_unavailable`.
   """
   @spec commit(Project.t(), ApiKey.t() | Review.actor(), String.t()) ::
