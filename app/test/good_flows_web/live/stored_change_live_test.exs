@@ -479,21 +479,14 @@ defmodule GoodFlowsWeb.StoredChangeLiveTest do
       assert to == "#{cr_path}/#{cr12.number}"
     end
 
-    test "a missing size or door is a muted dash, like missing capabilities", ctx do
+    test "a missing size, door or capabilities is only read by assistive technology", ctx do
       store!(ctx, "add-login", size: "huge", door: "sideways", capabilities: [])
       {:ok, view, _html} = live(ctx.conn, list_path(ctx))
 
       for field <- ~w(size door capabilities) do
         cell = "#changes-row-add-login #change-#{field}-add-login"
-        assert has_element?(view, "#{cell} .text-muted", "—")
+        assert has_element?(view, "#{cell}.sr-only", "not given")
         refute has_element?(view, "#{cell} .font-mono")
-      end
-
-      document = view |> render() |> LazyHTML.from_fragment()
-
-      for field <- ~w(size door) do
-        td = LazyHTML.query(document, "td:has(> #change-#{field}-add-login)")
-        refute td |> LazyHTML.attribute("class") |> Enum.join(" ") =~ "font-mono"
       end
     end
 

@@ -16,6 +16,10 @@ defmodule GoodFlowsWeb.StoredChangeComponents do
   - `change_priority/1`, `change_assignee/1` and `change_tags/1`: the
     work fields, `Unassigned` and `No tags` when unset. Each tag is a
     `.change-tag` chip colored by its `data-color`, its name as text.
+
+  With `quiet`, for the cards and rows people scan, an unset work field is
+  only read by assistive technology and only an invalid version gets a
+  badge.
   """
   use Phoenix.Component
   use GoodFlowsWeb, :verified_routes
@@ -54,6 +58,17 @@ defmodule GoodFlowsWeb.StoredChangeComponents do
   or no version) a `neutral` Not validated.
   """
   attr :valid, :any, required: true
+  attr :quiet, :boolean, default: false, doc: "plain text unless invalid"
+
+  def validity_badge(%{quiet: true, valid: valid} = assigns) when valid != false do
+    ~H"""
+    <span class="flex items-center gap-1 whitespace-nowrap text-xs text-muted">
+      <.icon :if={@valid} name="hero-check-micro" class="size-3.5 text-primary" />{if @valid,
+        do: "Valid",
+        else: "Not validated"}
+    </span>
+    """
+  end
 
   def validity_badge(assigns) do
     ~H"""
@@ -132,10 +147,18 @@ defmodule GoodFlowsWeb.StoredChangeComponents do
   @doc "Renders a change's priority in words, `None` muted."
   attr :id, :string, required: true
   attr :priority, :atom, required: true
+  attr :quiet, :boolean, default: false, doc: "hides None and stresses High and Urgent"
 
   def change_priority(assigns) do
     ~H"""
-    <span id={@id} class={["whitespace-nowrap text-xs", @priority == :none && "text-muted"]}>
+    <span
+      id={@id}
+      class={[
+        "whitespace-nowrap text-xs",
+        @priority == :none && if(@quiet, do: "sr-only", else: "text-muted"),
+        @quiet && @priority in [:high, :urgent] && "font-semibold text-base-content"
+      ]}
+    >
       {priority_label(@priority)}
     </span>
     """
@@ -144,10 +167,20 @@ defmodule GoodFlowsWeb.StoredChangeComponents do
   @doc "Renders a change's assignee email, or that it is unassigned."
   attr :id, :string, required: true
   attr :assignee, :any, required: true
+  attr :quiet, :boolean, default: false, doc: "hides Unassigned and wraps an email before its @"
+
+  def change_assignee(%{quiet: true, assignee: %{user: user}} = assigns) do
+    [name, domain] = String.split(user.email, "@", parts: 2)
+    assigns = assign(assigns, name: name, domain: domain)
+
+    ~H"""
+    <span id={@id} class="wrap-anywhere text-xs">{@name}<wbr />@{@domain}</span>
+    """
+  end
 
   def change_assignee(assigns) do
     ~H"""
-    <span id={@id} class="break-all text-xs">
+    <span id={@id} class={["break-all text-xs", @quiet && "sr-only"]}>
       <%= if @assignee do %>
         {@assignee.user.email}
       <% else %>
@@ -164,6 +197,7 @@ defmodule GoodFlowsWeb.StoredChangeComponents do
   attr :id, :string, required: true
   attr :tags, :list, required: true
   attr :class, :any, default: nil
+  attr :quiet, :boolean, default: false, doc: "hides No tags"
 
   def change_tags(assigns) do
     assigns =
@@ -174,7 +208,10 @@ defmodule GoodFlowsWeb.StoredChangeComponents do
       )
 
     ~H"""
-    <span id={@id} class={["flex flex-wrap gap-1", @class]}>
+    <span
+      id={@id}
+      class={if @quiet and @tags == [], do: "sr-only", else: ["flex flex-wrap gap-1", @class]}
+    >
       <span
         :for={tag <- @tags}
         class="change-tag"

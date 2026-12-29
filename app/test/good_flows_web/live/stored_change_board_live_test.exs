@@ -223,8 +223,10 @@ defmodule GoodFlowsWeb.StoredChangeBoardLiveTest do
 
       assert text(view, "#card-b-one-title") =~ "<b>bold</b>"
       assert has_element?(view, "#card-b-one-tags .change-tag[data-color='purple']", "ui")
-      assert has_element?(view, "#card-b-one-validity", "Not validated")
-      assert has_element?(view, "#card-b-one-assignee", "Unassigned")
+      assert has_element?(view, "#card-b-one-validity.sr-only", "Not validated")
+      assert has_element?(view, "#card-b-one-assignee.sr-only", "Unassigned")
+      assert has_element?(view, "#card-b-one-priority.sr-only", "None")
+      assert has_element?(view, "#card-b-one", "No content yet")
       assert has_element?(view, "#card-b-two-assignee", ctx.email)
       assert has_element?(view, "#card-b-two-priority", "High")
       assert has_element?(view, "#card-b-two-validity", "Valid")
