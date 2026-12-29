@@ -37,7 +37,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
   import Phoenix.LiveView,
     only: [start_async: 3, push_event: 3, put_flash: 3]
 
-  import GoodFlowsWeb.StoredChangeComponents, only: [validity_badge: 1]
+  import GoodFlowsWeb.StoredChangeComponents, only: [count_noun: 2, validity_badge: 1]
 
   alias GoodFlows.Caches.ObjectStore
   alias GoodFlows.ProjectEvents
@@ -1872,7 +1872,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
                       class={["stored-change-diff-line", "stored-change-diff-#{row.op}"]}
                     >
                       <%= if row.op == :skip do %>
-                        <span class="stored-change-diff-text">{count(row.count, "unchanged line")}</span>
+                        <span class="stored-change-diff-text">{count_noun(row.count, "unchanged line")}</span>
                       <% else %>
                         <span class="stored-change-diff-number">{row.old}</span>
                         <span class="stored-change-diff-number">{row.new}</span>
@@ -1970,7 +1970,8 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
     """
   end
 
-  defp problems(%{kind: :refused, errors: errors}), do: count(length(refusals(errors)), "error")
+  defp problems(%{kind: :refused, errors: errors}),
+    do: count_noun(length(refusals(errors)), "error")
 
   defp problems(%{kind: :result, result: result}) do
     errors = result["errors_total"] || length(result["errors"] || [])
@@ -1978,14 +1979,11 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
 
     case Enum.reject([{errors, "error"}, {warnings, "warning"}], &(elem(&1, 0) == 0)) do
       [] -> nil
-      counts -> Enum.map_join(counts, ", ", fn {n, noun} -> count(n, noun) end)
+      counts -> Enum.map_join(counts, ", ", fn {n, noun} -> count_noun(n, noun) end)
     end
   end
 
   defp problems(_validation), do: nil
-
-  defp count(1, noun), do: "1 #{noun}"
-  defp count(n, noun), do: "#{n} #{noun}s"
 
   attr :validation, :map, default: nil
   attr :validating?, :boolean, default: false

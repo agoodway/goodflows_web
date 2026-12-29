@@ -1000,7 +1000,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
       <span
         :if={@errors > 0}
         class="text-base-content underline decoration-[var(--line)] underline-offset-2 group-hover:decoration-current"
-      >{count(@errors, "error")}</span>
+      >{count_noun(@errors, "error")}</span>
     </a>
     """
   end
@@ -1069,18 +1069,15 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
   defp validation_summary(validation) do
     case {total(validation, "errors"), total(validation, "warnings")} do
       {0, 0} -> "No errors or warnings"
-      {0, warnings} -> count(warnings, "warning")
-      {errors, 0} -> count(errors, "error")
-      {errors, warnings} -> "#{count(errors, "error")}, #{count(warnings, "warning")}"
+      {0, warnings} -> count_noun(warnings, "warning")
+      {errors, 0} -> count_noun(errors, "error")
+      {errors, warnings} -> "#{count_noun(errors, "error")}, #{count_noun(warnings, "warning")}"
     end
   end
 
   # The server keeps the full count when it stored fewer than it found.
   defp total(nil, _key), do: 0
   defp total(validation, key), do: validation["#{key}_total"] || length(validation[key] || [])
-
-  defp count(1, noun), do: "1 #{noun}"
-  defp count(n, noun), do: "#{n} #{noun}s"
 
   # The opened version's own fields: what it declares and who pushed it,
   # then where it came from behind a disclosure.

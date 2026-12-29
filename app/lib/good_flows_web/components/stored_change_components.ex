@@ -137,6 +137,11 @@ defmodule GoodFlowsWeb.StoredChangeComponents do
     urgent: "Urgent"
   }
 
+  @doc "A count with its noun, such as `1 error` or `5 errors`."
+  @spec count_noun(non_neg_integer(), String.t()) :: String.t()
+  def count_noun(1, noun), do: "1 #{noun}"
+  def count_noun(n, noun), do: "#{n} #{noun}s"
+
   @doc "A priority (`:none` to `:urgent`) in words."
   @spec priority_label(atom() | String.t()) :: String.t()
   def priority_label(priority) when is_binary(priority),
