@@ -231,7 +231,7 @@ defmodule GoodFlows.MCPOrchestratorToolsTest do
       assert {:error, "version_conflict: " <> detail} =
                tool(ctx, "move_change", %{move | "version" => 2})
 
-      assert detail =~ "latest version is 1"
+      assert detail =~ "review version 1"
 
       assert {:error, message} = tool(ctx, "move_change", Map.put(move, "dry_run", true))
       assert message =~ "dry_run"
