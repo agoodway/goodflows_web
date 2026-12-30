@@ -426,7 +426,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
 
     ~H"""
     <Editor.root>
-      <div :if={@gone && @editor} class="mx-auto max-w-5xl space-y-4 lg:space-y-6">
+      <div :if={@gone && @editor} class="space-y-4 lg:space-y-6">
         <.header icon="hero-document-duplicate">
           <span id="change-id" class="break-all font-mono">{@change_id}</span>
           <:subtitle>Deleted</:subtitle>
@@ -438,7 +438,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
           board_path={list_path(@current_account, @project)}
         />
       </div>
-      <div :if={assigns[:change]} class="mx-auto max-w-5xl space-y-4 lg:space-y-6">
+      <div :if={assigns[:change]} class="space-y-4 lg:space-y-6">
         <div class="[&>header>div:first-child]:items-start xl:[&>header]:flex-nowrap xl:[&>header]:items-start">
           <.header icon="hero-document-duplicate">
             <span id="change-title" class="break-words">{@change.title}</span>

@@ -85,7 +85,7 @@ defmodule GoodFlowsWeb.ChangeTagLive.Index do
     assigns = assign(assigns, :row_columns, @row_columns)
 
     ~H"""
-    <div class="mx-auto max-w-4xl space-y-4 lg:space-y-6">
+    <div class="space-y-4 lg:space-y-6">
       <.header icon="hero-tag">
         Tags
         <:actions>
@@ -96,7 +96,7 @@ defmodule GoodFlowsWeb.ChangeTagLive.Index do
       </.header>
 
       <.panel :if={!@project_archived?} id="new-tag-panel" title="New tag" icon="hero-plus">
-        <.form for={@new_form} id="new-tag-form" phx-submit="create_tag">
+        <.form for={@new_form} id="new-tag-form" class="max-w-5xl" phx-submit="create_tag">
           <.field_row class="sm:grid-cols-[minmax(0,1fr)_8rem_10.5rem]">
             <.input field={@new_form[:name]} label="Name" autocomplete="off" />
             <.input
@@ -135,7 +135,7 @@ defmodule GoodFlowsWeb.ChangeTagLive.Index do
           <%!-- Each field names itself and its tag, so these are for sight only. --%>
           <div
             aria-hidden="true"
-            class={["hidden gap-x-2 text-xs font-medium sm:grid", @row_columns]}
+            class={["hidden max-w-5xl gap-x-2 text-xs font-medium sm:grid", @row_columns]}
           >
             <span>Tag</span><span>Name</span><span>Color</span>
           </div>
@@ -151,6 +151,7 @@ defmodule GoodFlowsWeb.ChangeTagLive.Index do
               :if={!@project_archived?}
               for={tag_form(tag, @errors)}
               id={"tag-#{tag.id}-form"}
+              class="max-w-5xl"
               phx-submit="update_tag"
               phx-value-id={tag.id}
             >

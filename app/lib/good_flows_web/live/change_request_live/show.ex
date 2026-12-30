@@ -460,7 +460,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
       )
 
     ~H"""
-    <div class="mx-auto max-w-5xl space-y-4 lg:space-y-6">
+    <div class="space-y-4 lg:space-y-6">
       <.header icon="hero-arrows-right-left">
         <span class="font-mono text-muted">#{@change_request.number}</span>
         <span id="change-request-title" class="break-words">{@change_request.title}</span>
@@ -2319,7 +2319,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
     <div class="space-y-4">
       <%= case @section do %>
         <% {:ok, text} -> %>
-          <div id={"#{@dom_id}-text"} class="scenario-markdown">
+          <div id={"#{@dom_id}-text"} class="scenario-markdown max-w-5xl">
             {ScenarioMarkdown.to_html(text)}
           </div>
         <% _unmatched -> %>

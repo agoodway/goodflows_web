@@ -113,7 +113,7 @@ defmodule GoodFlowsWeb.WorkflowRunLive.Show do
     assigns = assign(assigns, jobs: jobs(assigns.doc, assigns.order))
 
     ~H"""
-    <div class="mx-auto max-w-5xl space-y-4 lg:space-y-6">
+    <div class="space-y-4 lg:space-y-6">
       <.header icon="hero-play-circle">
         <span class="inline-flex flex-wrap items-center gap-2">
           <span id="run-workflow" class="font-mono">{@run.workflow}</span>

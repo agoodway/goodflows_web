@@ -7,11 +7,9 @@ defmodule GoodFlowsWeb.MCP.AuthPlug do
   scope that covers the request, and belong to a user who is still a member of
   the account. Browser session cookies are never accepted.
 
-  The scopes are checked against the request `Plug.Parsers` decoded, and that
-  same term is what Arbor runs: it is passed on as `conn.assigns.raw_body`,
-  which Arbor reads instead of the body. A body that is not JSON
-  (`application/json` or `application/*+json`) is passed on as `null`, which
-  Arbor answers with a `400` JSON-RPC error.
+  The request whose scope is checked is the request that runs: Arbor is given
+  that request as its body, and never reads one itself. A `POST` that is not
+  JSON is `415`, because its body was not parsed and so cannot be checked.
 
   An authorized request is handed to `Arbor.MCP.HttpPlug` with a
   `GoodFlows.MCP.Scope` as its application context. The user is the
@@ -87,42 +85,51 @@ defmodule GoodFlowsWeb.MCP.AuthPlug do
   defp authorize_member(conn, user, token, auth_info) do
     account = conn.assigns.mcp_account
     granted = auth_info.scopes
-    request = request(conn)
 
-    with {:member, true} <- {:member, AccountContext.full_member?(user, account)},
-         :ok <- Authorization.authorize(request, granted) do
-      conn
-      |> assign(:raw_body, Jason.encode!(request))
-      |> assign(:mcp_user, user)
-      |> assign(:mcp_scope, %Scope{user: user, account: account, scopes: granted})
-      |> assign(:mcp_token_client_id, token.client && token.client.id)
-      |> HttpPlug.put_auth_info(auth_info)
-      |> dispatch()
-    else
-      {:member, false} -> Error.not_found(conn)
-      {:error, missing} -> Error.insufficient_scope(conn, missing, granted)
+    cond do
+      not AccountContext.full_member?(user, account) ->
+        Error.not_found(conn)
+
+      conn.method == "POST" and not json?(conn) ->
+        Error.unsupported_media_type(conn)
+
+      match?({:error, _missing}, authorize_request(conn, granted)) ->
+        {:error, missing} = authorize_request(conn, granted)
+        Error.insufficient_scope(conn, missing, granted)
+
+      true ->
+        conn
+        |> assign(:mcp_user, user)
+        |> assign(:mcp_scope, %Scope{user: user, account: account, scopes: granted})
+        |> assign(:mcp_token_client_id, token.client && token.client.id)
+        |> HttpPlug.put_auth_info(auth_info)
+        |> put_checked_body()
+        |> dispatch()
     end
   end
 
-  # The request this conn carries, or nil when its body is empty or not JSON.
-  # Plug.Parsers puts a JSON body that is not an object, such as a batch,
-  # under "_json". An object there was sent that way, so it stays wrapped.
-  defp request(conn) do
-    case {json?(conn), conn.body_params} do
-      {true, %{"_json" => value} = params} when map_size(params) == 1 and not is_map(value) ->
-        value
-
-      {true, params} when not is_struct(params) and map_size(params) > 0 ->
-        params
-
-      _no_json ->
-        nil
-    end
+  defp authorize_request(%Plug.Conn{method: "POST"} = conn, granted) do
+    conn |> request() |> Authorization.authorize(granted)
   end
 
+  defp authorize_request(_conn, granted), do: Authorization.authorize(nil, granted)
+
+  # Arbor uses `raw_body` instead of reading or rebuilding a body.
+  defp put_checked_body(%Plug.Conn{method: "POST"} = conn),
+    do: assign(conn, :raw_body, conn |> request() |> Jason.encode!())
+
+  defp put_checked_body(conn), do: conn
+
+  # `Plug.Parsers` puts JSON that is not an object, such as a batch, under `_json`.
+  defp request(%Plug.Conn{body_params: %{"_json" => value} = params}) when map_size(params) == 1,
+    do: value
+
+  defp request(%Plug.Conn{body_params: params}), do: params
+
+  # The types `Plug.Parsers.JSON` parses.
   defp json?(conn) do
-    with [type | _] <- get_req_header(conn, "content-type"),
-         {:ok, "application", subtype, _params} <- Utils.content_type(type) do
+    with [value | _] <- get_req_header(conn, "content-type"),
+         {:ok, "application", subtype, _params} <- Utils.content_type(value) do
       subtype == "json" or String.ends_with?(subtype, "+json")
     else
       _other -> false

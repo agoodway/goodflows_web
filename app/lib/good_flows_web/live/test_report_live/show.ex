@@ -175,7 +175,7 @@ defmodule GoodFlowsWeb.TestReportLive.Show do
       )
 
     ~H"""
-    <div class="mx-auto max-w-5xl space-y-4 lg:space-y-6">
+    <div class="space-y-4 lg:space-y-6">
       <.header icon="hero-clipboard-document-list">
         <span class="inline-flex flex-wrap items-center gap-2">
           <span id="report-job" class="font-mono">{@report.job}</span>

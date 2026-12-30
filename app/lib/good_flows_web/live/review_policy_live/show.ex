@@ -167,7 +167,7 @@ defmodule GoodFlowsWeb.ReviewPolicyLive.Show do
   @impl true
   def render(assigns) do
     ~H"""
-    <div :if={assigns[:version]} class="mx-auto max-w-5xl space-y-4 lg:space-y-6">
+    <div :if={assigns[:version]} class="space-y-4 lg:space-y-6">
       <.header icon="hero-scale">
         Review policy
         <:subtitle>

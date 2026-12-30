@@ -747,6 +747,7 @@ defmodule GoodFlowsWeb.Api.V1.CacheEntryControllerTest do
     end
 
     test "201 has upload_parts in order and no single upload URL", ctx do
+      before = DateTime.utc_now(:second)
       body = ctx.sk_conn |> reserve(ctx.project, hex(:k), ctx.attrs) |> json_response(201)
       assert_schema(body, "CacheReservationResponse", ApiSpec.spec())
       data = body["data"]
@@ -765,7 +766,8 @@ defmodule GoodFlowsWeb.Api.V1.CacheEntryControllerTest do
       assert signed["partNumber"] == "1"
 
       {:ok, expires, _} = DateTime.from_iso8601(data["upload_url_expires_at"])
-      assert DateTime.diff(expires, DateTime.utc_now()) in 7_190..7_200
+      assert DateTime.compare(expires, DateTime.add(before, 7_200)) != :lt
+      assert DateTime.compare(expires, DateTime.add(DateTime.utc_now(:second), 7_200)) != :gt
     end
 
     test "a single-PUT reservation has no upload_parts", ctx do

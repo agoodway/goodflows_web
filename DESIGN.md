@@ -146,9 +146,16 @@ CSS (`text-transform`), so the accessible text stays sentence case.
   background (`.bg-grid`). Below 1024px the sidebar becomes a drawer.
 - The sidebar holds the brand mark, navigation grouped under `// ` labels,
   and the account switcher at its foot.
-- Main content uses 16px padding, increasing to 24px at `lg`, in a column of
-  at most `max-w-5xl`. Public pages (home, log in, settings) use the public
-  layout with a `max-w-2xl` column.
+- Main content uses 16px padding, increasing to 24px at `lg`, starts at the
+  sidebar and fills the window: a dashboard page sets no width of its own, so
+  headers, panels, tables and the board share the same two edges on every page.
+  What is read or filled in stays narrower inside its panel: form fields, detail
+  rows and rendered Markdown stop at `max-w-5xl`. Public pages (home, log in,
+  settings) use the public layout with a centered `max-w-2xl` column.
+- Use a wide window for more content, not wider content: the project overview
+  puts its panels side by side from 98rem, and a board column shows its cards two
+  across once each gets 17.75rem. From 768px, a board column with no cards folds
+  to a 2.75rem rail with its name, unless the whole board is empty.
 - Page headers have no bottom border; the panel that follows owns its border.
 - Use the spacing rhythm 4, 8, 12, 16, 24, and 32px. Match the surrounding
   component instead of introducing arbitrary gaps.

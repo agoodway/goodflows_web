@@ -788,7 +788,7 @@ defmodule GoodFlowsWeb.CoreComponents do
 
   def menu(assigns) do
     ~H"""
-    <div class={["dropdown", "dropdown-#{@position}", @class]}>
+    <div class={["dropdown", menu_position(@position), @class]}>
       <div
         tabindex="0"
         role="button"
@@ -804,6 +804,11 @@ defmodule GoodFlowsWeb.CoreComponents do
     </div>
     """
   end
+
+  # Written out in full: Tailwind only generates the classes it can read here.
+  defp menu_position("start"), do: "dropdown-start"
+  defp menu_position("end"), do: "dropdown-end"
+  defp menu_position("top"), do: "dropdown-top"
 
   @doc """
   Renders a popover: a button that opens a small panel of content beside it,

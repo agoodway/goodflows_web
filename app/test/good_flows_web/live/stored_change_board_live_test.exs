@@ -219,6 +219,8 @@ defmodule GoodFlowsWeb.StoredChangeBoardLiveTest do
 
       refute has_element?(view, "#column-abandoned")
       assert card_ids(view, "backlog") == ~w(b-one b-two)
+      refute has_element?(view, "#column-backlog.board-column-rail")
+      assert has_element?(view, "#column-done.board-column-rail", "Done")
       refute has_element?(view, "#card-b-gone")
 
       assert text(view, "#card-b-one-title") =~ "<b>bold</b>"
@@ -251,6 +253,7 @@ defmodule GoodFlowsWeb.StoredChangeBoardLiveTest do
       assert has_element?(view, "#column-backlog")
       assert card_ids(view, "backlog") == []
       assert has_element?(view, "#board-filter-empty", "Urgent")
+      refute has_element?(view, ".board-column-rail")
 
       {:ok, view, _html} = live(ctx.conn, board_path(ctx, "?view=other"))
       assert has_element?(view, "#board")

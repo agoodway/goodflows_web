@@ -23,13 +23,12 @@ defmodule GoodFlowsWeb.MCP.Error do
 
   @doc "Generic JSON HTTP 404 that does not disclose account data."
   @spec not_found(Plug.Conn.t()) :: Plug.Conn.t()
-  def not_found(conn) do
-    conn
-    |> put_cors_origin()
-    |> put_resp_header("vary", "Origin")
-    |> put_resp_content_type("application/json")
-    |> send_resp(404, Jason.encode!(%{error: "not_found", error_description: "Not found"}))
-    |> halt()
+  def not_found(conn), do: send_error(conn, 404, "not_found", "Not found")
+
+  @doc "JSON HTTP 415 for a request body that is not JSON."
+  @spec unsupported_media_type(Plug.Conn.t()) :: Plug.Conn.t()
+  def unsupported_media_type(conn) do
+    send_error(conn, 415, "unsupported_media_type", "Content-Type must be application/json.")
   end
 
   @doc "Echo an allowed request Origin on MCP error responses."
@@ -60,6 +59,11 @@ defmodule GoodFlowsWeb.MCP.Error do
   defp send_auth_error(conn, status, error, description, opts) do
     conn
     |> put_resp_header("www-authenticate", www_authenticate(conn, error, description, opts))
+    |> send_error(status, error, description)
+  end
+
+  defp send_error(conn, status, error, description) do
+    conn
     |> put_cors_origin()
     |> put_resp_header("vary", "Origin")
     |> put_resp_content_type("application/json")
