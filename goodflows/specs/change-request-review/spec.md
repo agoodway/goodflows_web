@@ -33,7 +33,7 @@ The packet SHALL return `data` with `number`, `head`, `base` (`branch`, `merge_b
 - **THEN** the packet has `head` null, `base` null, `verdict` `pending`, an empty `items` list, and a `pending` entry with rule `git_facts_missing`
 
 #### Scenario: Intent set to approve before code
-- **WHEN** change request 42 links a change, has no `git-facts` report, `scenarios.require_approved_intent` is `true`, and its current intent version has unapproved digest `5e1c…`
+- **WHEN** change request 42 links a change not approved as a `chore`, has no `git-facts` report, `scenarios.require_approved_intent` is `true`, and its current intent version has unapproved digest `5e1c…`
 - **THEN** the packet has `head` null, `base` null, `verdict` `pending`, a `pending` entry with rule `git_facts_missing`, and exactly one item, of kind `scenario_set_approval` with subject `["5e1c…"]` and `answer` null
 
 #### Scenario: Mergeable change request
@@ -41,7 +41,7 @@ The packet SHALL return `data` with `number`, `head`, `base` (`branch`, `merge_b
 - **THEN** the packet has `verdict` `mergeable` and empty `items`, `pending` and `blocked` lists
 
 ### Requirement: Pending and blocked reasons are context only
-Every `pending` and `blocked` reason of the verdict SHALL appear in the packet's `pending` or `blocked` list with its `rule`, `subject` and `message`. These entries MUST NOT be items, MUST NOT carry an `id` or allowed answers, and MUST NOT be answerable. The one exception is a `scenario_set_approval` reason whose `subject` names a digest (an intent version exists): it SHALL be an item although its outcome is `pending`. With `subject` `[]` it stays in the `pending` list.
+Every `pending` and `blocked` reason of the verdict SHALL appear in the packet's `pending` or `blocked` list with its `rule`, `subject` and `message`. These entries MUST NOT be items, MUST NOT carry an `id` or allowed answers, and MUST NOT be answerable. The one exception is a `scenario_set_approval` reason whose `subject` names a digest (an intent version exists): it SHALL be an item although its outcome is `pending`. With `subject` `[]` it stays in the `pending` list. A linked change whose approved version is a `chore` gives no `scenario_set_approval` reason, so its packet SHALL have neither the item nor the `pending` entry.
 
 #### Scenario: Missing workflow run
 - **WHEN** change request 42 has no run of required workflow `ci` on its head
@@ -52,11 +52,11 @@ Every `pending` and `blocked` reason of the verdict SHALL appear in the packet's
 - **THEN** the packet's `blocked` list has a `must_failed` entry with subject `["intent", "S3"]` and no item for `S3` exists
 
 #### Scenario: No intent set yet
-- **WHEN** change request 42 links a change, has no intent set, and `scenarios.require_approved_intent` is `true`
+- **WHEN** change request 42 links a change not approved as a `chore`, has no intent set, and `scenarios.require_approved_intent` is `true`
 - **THEN** the packet's `pending` list has a `scenario_set_approval` entry with subject `[]` and no `scenario_set_approval` item exists
 
 #### Scenario: Unapproved intent set
-- **WHEN** change request 42's current intent set version is not approved and `scenarios.require_approved_intent` is `true`
+- **WHEN** change request 42 links a change not approved as a `chore`, its current intent set version is not approved and `scenarios.require_approved_intent` is `true`
 - **THEN** the packet has a `scenario_set_approval` item, and the `pending` list does not repeat that reason
 
 ### Requirement: One item per reason that needs a person

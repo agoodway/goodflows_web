@@ -755,7 +755,7 @@ From this phase the verdict SHALL apply the review policy's `scenarios`, `eviden
 - **THEN** the active settings include `scenarios.require_approved_intent`, `scenarios.should_failures`, `scenarios.spec_gaps`, `scenarios.approver`, `scenarios.diff_only`, `evidence.ignore_paths`, `coverage.unmapped_areas` and `coverage.undriven_features`
 
 ### Requirement: An approved intent set is required
-With `scenarios.require_approved_intent` true and a linked change, the verdict MUST be `pending` with reason `scenario_set_approval` while the change request has no intent set or its current intent version's digest is not approved (its latest decision is not `approve`). The reason's `subject` MUST be `[<current digest>]`, or `[]` when no intent set exists.
+With `scenarios.require_approved_intent` true and a linked change whose approved version is not a `chore`, or that has no approved version, the verdict MUST be `pending` with reason `scenario_set_approval` while the change request has no intent set or its current intent version's digest is not approved (its latest decision is not `approve`). The reason's `subject` MUST be `[<current digest>]`, or `[]` when no intent set exists. A linked change whose approved version is a `chore` SHALL add no `scenario_set_approval` reason; an intent set uploaded for it that no one approved SHALL stay ungraded, as today. No other verdict rule SHALL depend on the type. The type SHALL take effect the next time a verdict is computed; the approving move SHALL NOT recompute verdicts.
 
 #### Scenario: No intent set yet
 - **WHEN** change request 42 links `add-export`, has no intent set, and the policy requires an approved intent set
