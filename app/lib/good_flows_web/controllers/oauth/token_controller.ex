@@ -1,6 +1,9 @@
 defmodule GoodFlowsWeb.Oauth.TokenController do
   @moduledoc """
   OAuth token endpoint (authorization-code + PKCE and refresh).
+
+  A refreshed token keeps the scopes the member granted: they can differ
+  from the ones the client asked for, so a `scope` in the refresh is ignored.
   """
 
   @behaviour Boruta.Oauth.TokenApplication
@@ -49,11 +52,14 @@ defmodule GoodFlowsWeb.Oauth.TokenController do
 
   defp exchange_token(conn) do
     if Oauth.request_param(conn, "grant_type") == "refresh_token" do
-      rotate_refresh(conn)
+      conn |> ignore_scope() |> rotate_refresh()
     else
       oauth_module().token(conn, __MODULE__)
     end
   end
+
+  defp ignore_scope(%{body_params: params} = conn),
+    do: %{conn | body_params: Map.delete(params, "scope")}
 
   defp rotate_refresh(conn) do
     case Repo.transaction(fn -> token_inside_transaction(conn) end) do

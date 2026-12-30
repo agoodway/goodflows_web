@@ -1,8 +1,16 @@
 defmodule GoodFlowsWeb.OauthTest do
   use GoodFlows.MCPCase, async: false
 
+  import Ecto.Query
+  import Phoenix.LiveViewTest
+
+  alias Boruta.Ecto.ScopeStore
+  alias Boruta.Oauth.Scope
   alias GoodFlows.Oauth
+  alias GoodFlows.Oauth.Consent
+  alias GoodFlows.Oauth.MetadataCache
   alias GoodFlowsWeb.ConnCase
+  alias GoodFlowsWeb.Oauth.ConsentChoice
 
   setup do
     user = user_fixture()
@@ -32,6 +40,12 @@ defmodule GoodFlowsWeb.OauthTest do
     build_conn() |> ConnCase.log_in_user(user) |> get("/oauth/authorize", params)
   end
 
+  defp register(body) do
+    build_conn()
+    |> put_req_header("content-type", "application/json")
+    |> post("/oauth/register", Jason.encode!(body))
+  end
+
   describe "discovery" do
     test "protected-resource metadata names the account's MCP URL and this issuer", %{
       account: account
@@ -43,7 +57,7 @@ defmodule GoodFlowsWeb.OauthTest do
 
       assert metadata["resource"] == Oauth.account_mcp_url(account.slug)
       assert metadata["authorization_servers"] == [Oauth.issuer()]
-      assert metadata["scopes_supported"] == ["mcp:read", "mcp:write"]
+      assert metadata["scopes_supported"] == ["mcp:read", "mcp:write", "mcp:decide"]
     end
 
     test "protected-resource metadata is a 404 for an unknown account" do
@@ -61,6 +75,7 @@ defmodule GoodFlowsWeb.OauthTest do
       assert metadata["token_endpoint"] == Oauth.issuer() <> "/oauth/token"
       assert metadata["registration_endpoint"] == Oauth.issuer() <> "/oauth/register"
       assert metadata["code_challenge_methods_supported"] == ["S256"]
+      assert metadata["scopes_supported"] == ["mcp:read", "mcp:write", "mcp:decide"]
     end
   end
 
@@ -81,40 +96,6 @@ defmodule GoodFlowsWeb.OauthTest do
       assert %URI{host: "127.0.0.1", path: "/callback", query: query} = client_redirect(conn)
       assert %{"code" => code, "state" => "xyz"} = URI.decode_query(query)
       assert code != ""
-    end
-
-    test "does not ask again once this client was allowed for this account", %{
-      user: user,
-      account: account
-    } do
-      client =
-        build_conn()
-        |> put_req_header("content-type", "application/json")
-        |> post("/oauth/register", Jason.encode!(%{"redirect_uris" => [Oauth.redirect_uri()]}))
-        |> json_response(201)
-
-      params = authorize_params(account, %{"client_id" => client["client_id"]})
-      user |> authorize(params) |> allow_consent()
-
-      conn = authorize(user, params)
-
-      assert %{"code" => _} =
-               conn |> client_redirect() |> Map.fetch!(:query) |> URI.decode_query()
-
-      # Another account of the same user is a different grant.
-      other = account_fixture()
-      account_user_fixture(other, user)
-      conn = authorize(user, authorize_params(other, %{"client_id" => client["client_id"]}))
-      assert redirected_to(conn) == "/oauth/consent"
-    end
-
-    test "the shared local client is asked for consent every time", %{
-      user: user,
-      account: account
-    } do
-      user |> authorize(authorize_params(account)) |> allow_consent()
-
-      assert redirected_to(authorize(user, authorize_params(account))) == "/oauth/consent"
     end
 
     test "refuses an account the user does not belong to", %{user: user} do
@@ -144,6 +125,293 @@ defmodule GoodFlowsWeb.OauthTest do
       conn = authorize(user, authorize_params(account, %{"code_challenge_method" => "plain"}))
 
       assert response(conn, 400) =~ "code_challenge_method must be S256"
+    end
+  end
+
+  describe "the mcp:decide choice" do
+    @box "#oauth-consent-decide"
+    @all "mcp:read mcp:write mcp:decide"
+
+    setup do
+      client =
+        %{"redirect_uris" => [Oauth.redirect_uri()]} |> register() |> json_response(201)
+
+      %{client_id: client["client_id"]}
+    end
+
+    defp screen(ctx, overrides \\ %{}) do
+      params = Map.merge(%{"client_id" => ctx.client_id, "scope" => ""}, overrides)
+      ctx.user |> authorize(authorize_params(ctx.account, params)) |> consent_view()
+    end
+
+    defp ticked?(view), do: has_element?(view, @box <> "[checked]")
+
+    defp allow(ctx, opts \\ []) do
+      opts = Keyword.merge([client_id: ctx.client_id, scope: nil], opts)
+      token_response(ctx.user, ctx.account, opts)
+    end
+
+    defp refresh(ctx, response, scope) do
+      build_conn()
+      |> post("/oauth/token", %{
+        "grant_type" => "refresh_token",
+        "refresh_token" => response["refresh_token"],
+        "client_id" => ctx.client_id,
+        "scope" => scope,
+        "resource" => Oauth.account_mcp_url(ctx.account.slug)
+      })
+      |> json_response(200)
+    end
+
+    # A box changed before the page connects would be reset by the join, and
+    # Allow would send the form as a plain GET.
+    test "cannot be made before the page is connected, which then says why", ctx do
+      params = authorize_params(ctx.account, %{"client_id" => ctx.client_id, "scope" => ""})
+      conn = authorize(ctx.user, params)
+
+      for query <- ["", "?consent[decide]=true&decide=true"] do
+        page = conn |> recycle() |> get("/oauth/consent" <> query)
+        html = page |> html_response(200) |> LazyHTML.from_document()
+        found? = &(html |> LazyHTML.query(&1) |> Enum.any?())
+
+        assert found?.("[inert] " <> @box)
+        for id <- ~w(allow deny), do: assert(found?.("#oauth-consent-#{id}[disabled]"))
+        assert found?.("#oauth-consent-connecting")
+        refute found?.(@box <> "[checked]")
+      end
+
+      {:ok, view, _html} = conn |> recycle() |> live("/oauth/consent?consent[decide]=true")
+      refute has_element?(view, "[inert]")
+      for id <- ~w(allow deny), do: refute(has_element?(view, "#oauth-consent-#{id}[disabled]"))
+      refute has_element?(view, "#oauth-consent-connecting")
+      refute ticked?(view)
+    end
+
+    test "is offered unticked to a client that did not ask, and left out", ctx do
+      view = screen(ctx)
+      assert has_element?(view, @box)
+      refute ticked?(view)
+      assert has_element?(view, "#oauth-consent-permission-mcp-read")
+      assert has_element?(view, "#oauth-consent-permission-mcp-write")
+
+      assert allow(ctx)["scope"] == "mcp:read mcp:write"
+    end
+
+    test "is given at one sign-in, kept by a refresh, and taken back at another", ctx do
+      assert allow(ctx)["scope"] == "mcp:read mcp:write"
+
+      # A client the member allowed before is asked again.
+      refute ticked?(screen(ctx))
+      given = allow(ctx, decide: true)
+      assert given["scope"] == @all
+
+      refreshed = refresh(ctx, given, "mcp:read mcp:write")
+      assert refreshed["scope"] == @all
+      mcp = %{account: ctx.account, token: refreshed["access_token"]}
+      # Past the scope check, the made-up project is what is refused.
+      move = %{"project" => "nope", "change_id" => "a", "to" => "backlog"}
+      assert {:error, "Not found" <> _} = call_tool(mcp, "move_change", move)
+
+      assert ticked?(screen(ctx))
+      taken = allow(ctx, decide: false)
+      assert taken["scope"] == "mcp:read mcp:write"
+      refute ticked?(screen(ctx))
+
+      refreshed = refresh(ctx, taken, @all)
+      assert refreshed["scope"] == "mcp:read mcp:write"
+      mcp = %{mcp | token: refreshed["access_token"]}
+      conn = mcp_post(mcp, "tools/call", %{"name" => "move_change", "arguments" => move})
+      assert json_response(conn, 403)["error"] == "insufficient_scope"
+    end
+
+    test "starts ticked for a client that asks, whatever was chosen before", ctx do
+      assert allow(ctx, decide: false)["scope"] == "mcp:read mcp:write"
+      view = screen(ctx, %{"scope" => "mcp:read mcp:decide"})
+      assert ticked?(view)
+      refute has_element?(view, "#oauth-consent-permission-mcp-decide")
+      refute has_element?(view, "#oauth-consent-permission-mcp-write")
+
+      assert allow(ctx, scope: "mcp:read mcp:decide")["scope"] == "mcp:read mcp:decide"
+      assert allow(ctx, scope: "mcp:read mcp:decide", decide: false)["scope"] == "mcp:read"
+    end
+
+    test "is remembered per account and member, through a rename of the account", ctx do
+      allow(ctx, decide: true)
+      other = account_fixture()
+      account_user_fixture(other, ctx.user)
+      refute ticked?(screen(%{ctx | account: other}))
+
+      mate = user_fixture()
+      account_user_fixture(ctx.account, mate)
+      refute ticked?(screen(%{ctx | user: mate}))
+
+      {:ok, renamed} = GoodFlows.Accounts.rename_account(ctx.account, ctx.account.slug <> "-new")
+      assert ticked?(screen(%{ctx | account: renamed}))
+      # The newest choice counts, whichever of the account's URLs it was made at.
+      GoodFlows.Repo.update_all(GoodFlows.Oauth.Consent,
+        set: [updated_at: ~U[2026-01-01 00:00:00Z]]
+      )
+
+      allow(%{ctx | account: renamed}, decide: false)
+      refute ticked?(screen(ctx))
+    end
+
+    test "is not remembered once the server dropped the client's consent", ctx do
+      allow(ctx, decide: true)
+      assert ticked?(screen(ctx))
+      Consent.revoke_for_client(ctx.client_id)
+      refute ticked?(screen(ctx))
+    end
+
+    test "is not remembered once the client's metadata adds a redirect address", ctx do
+      url = "https://client.example/metadata.json"
+      ctx = %{ctx | client_id: url}
+      oauth = Application.fetch_env!(:good_flows, :oauth)
+
+      serve = fn redirects ->
+        document = Jason.encode!(%{"client_id" => url, "redirect_uris" => redirects})
+        headers = %{"content-type" => ["application/json"]}
+        http = fn ^url, _ips -> {:ok, %{status: 200, headers: headers, body: document}} end
+        fetch = [cimd_dns: fn _host -> {:ok, [{93, 184, 216, 34}]} end, cimd_http: http]
+        Application.put_env(:good_flows, :oauth, Keyword.merge(oauth, fetch))
+        MetadataCache.reset()
+      end
+
+      on_exit(fn ->
+        Application.put_env(:good_flows, :oauth, oauth)
+        MetadataCache.reset()
+      end)
+
+      serve.([Oauth.redirect_uri(), "http://127.0.0.1/other"])
+      assert allow(ctx, decide: true)["scope"] == @all
+      assert ticked?(screen(ctx))
+
+      # Dropping an address, or reading the same ones again, changes nothing.
+      serve.([Oauth.redirect_uri()])
+      assert ticked?(screen(ctx))
+      serve.([Oauth.redirect_uri()])
+      assert ticked?(screen(ctx))
+
+      serve.([Oauth.redirect_uri(), "http://127.0.0.1/added"])
+      refute ticked?(screen(ctx))
+    end
+
+    test "is not remembered for the shared local client", ctx do
+      ctx = %{ctx | client_id: Oauth.client_id()}
+      asked = %{"scope" => "mcp:read mcp:decide"}
+      assert ticked?(screen(ctx, asked))
+      assert allow(ctx, scope: asked["scope"])["scope"] == "mcp:read mcp:decide"
+      refute ticked?(screen(ctx, %{"scope" => "mcp:read"}))
+    end
+
+    test "cannot be unticked when it is all the client asked for", ctx do
+      conn =
+        authorize(
+          ctx.user,
+          authorize_params(ctx.account, %{"client_id" => ctx.client_id, "scope" => "mcp:decide"})
+        )
+
+      view = consent_view(conn)
+      assert ticked?(view)
+      refute has_element?(view, "#oauth-consent-allow[disabled]")
+
+      form = form(view, "#oauth-consent-form", %{"consent" => %{"decide" => "false"}})
+      render_change(form)
+      assert has_element?(view, "#oauth-consent-allow[disabled]")
+      assert has_element?(view, "#oauth-consent-nothing span")
+
+      # The server refuses it too, whatever the button shows.
+      render_submit(form)
+      assert has_element?(view, "#oauth-consent-form")
+      assert GoodFlows.Repo.aggregate(GoodFlows.Oauth.Consent, :count) == 0
+
+      assert allow(ctx, scope: "mcp:decide", decide: true)["scope"] == "mcp:decide"
+    end
+
+    test "is enforced by the server, not by the address the browser returns with", ctx do
+      params = authorize_params(ctx.account, %{"client_id" => ctx.client_id, "scope" => ""})
+      conn = authorize(ctx.user, params)
+      view = consent_view(conn)
+
+      {:error, {:redirect, %{to: path}}} =
+        view |> form("#oauth-consent-form") |> render_submit()
+
+      %URI{path: "/oauth/authorize", query: query} = URI.parse(path)
+      query = URI.decode_query(query)
+      back = &(conn |> recycle() |> get("/oauth/authorize", &1))
+
+      # A choice that is missing or changed is asked for again.
+      for choice <- [nil, "", "made-up", query["consent_ok"] <> "x"] do
+        again = Map.put(params, "consent_ok", choice)
+        assert redirected_to(back.(again)) == "/oauth/consent"
+      end
+
+      # The scopes come from the choice, whatever the query asks for.
+      asked = back.(%{query | "scope" => @all})
+      code = code_from_redirect(asked)
+
+      assert GoodFlows.Repo.one!(
+               from t in "oauth_tokens", where: t.value == ^code, select: t.scope
+             ) ==
+               "mcp:read mcp:write"
+
+      # A choice counts only in the session whose screen it was made on, even
+      # while that session has a screen of its own open.
+      mate = user_fixture()
+      account_user_fixture(ctx.account, mate)
+
+      for user <- [ctx.user, mate] do
+        other = authorize(user, params)
+        nonce = get_session(other, :oauth_consent_nonce)
+        assert is_binary(nonce)
+        taken = other |> recycle() |> get("/oauth/authorize", query)
+        assert redirected_to(taken) == "/oauth/consent"
+
+        # The same request with that session's own choice does get a code.
+        own = %{query | "consent_ok" => ConsentChoice.sign(nonce, ["mcp:read"])}
+        assert other |> recycle() |> get("/oauth/authorize", own) |> code_from_redirect()
+      end
+
+      # A choice is good for one code.
+      again = asked |> recycle() |> get("/oauth/authorize", query)
+      assert redirected_to(again) == "/oauth/consent"
+    end
+
+    # A node of the previous release reads only `scope`, not the choice.
+    test "is named in the address the browser returns with, which never ticks the box", ctx do
+      ctx = %{ctx | client_id: Oauth.client_id()}
+
+      for {asked, decide, named, ticked} <- [
+            {"", true, @all, false},
+            {"", false, "mcp:read mcp:write", false},
+            {"mcp:read mcp:decide", false, "mcp:read", true}
+          ] do
+        params = authorize_params(ctx.account, %{"client_id" => ctx.client_id, "scope" => asked})
+        conn = authorize(ctx.user, params)
+        fields = %{"consent" => %{"decide" => to_string(decide)}}
+
+        {:error, {:redirect, %{to: path}}} =
+          conn |> consent_view() |> form("#oauth-consent-form", fields) |> render_submit()
+
+        query = URI.decode_query(URI.parse(path).query)
+        assert query["scope"] == named
+
+        # Reopened later, the link asks again for what the client asked for.
+        back = conn |> recycle() |> get(path)
+        assert code_from_redirect(back)
+        assert back |> recycle() |> get(path) |> consent_view() |> ticked?() == ticked
+      end
+    end
+
+    # During a rolling deploy an old node holds the scope list Boruta cached
+    # before this scope existed, and replicates it to a new one.
+    test "works while Boruta's replicated cache still holds the old scopes", ctx do
+      old = for name <- ~w(mcp:read mcp:write), do: %Scope{name: name, public: true}
+      ScopeStore.put_public(old)
+      on_exit(fn -> ScopeStore.invalidate(:public) end)
+
+      assert allow(ctx, decide: true)["scope"] == @all
+      assert allow(ctx, scope: @all)["scope"] == @all
     end
   end
 
@@ -195,12 +463,6 @@ defmodule GoodFlowsWeb.OauthTest do
   end
 
   describe "dynamic client registration" do
-    defp register(body) do
-      build_conn()
-      |> put_req_header("content-type", "application/json")
-      |> post("/oauth/register", Jason.encode!(body))
-    end
-
     test "registers a public client with a loopback redirect" do
       client =
         %{"client_name" => "Inspector", "redirect_uris" => ["http://127.0.0.1:6274/callback"]}

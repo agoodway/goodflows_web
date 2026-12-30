@@ -136,7 +136,9 @@ config :good_flows, :oauth,
   redirect_uri: "http://127.0.0.1/callback",
   client_id: "11111111-1111-4111-8111-111111111111",
   provision_local_client: false,
-  scopes: ["mcp:read", "mcp:write"],
+  scopes: ["mcp:read", "mcp:write", "mcp:decide"],
+  # What a client that names no scope is told to ask for, and gets.
+  default_scopes: ["mcp:read", "mcp:write"],
   dcr_body_limit: 16_384,
   dcr_max_client_name_length: 128,
   dcr_max_redirects: 8,
@@ -166,7 +168,8 @@ config :boruta, Boruta.Oauth,
   repo: GoodFlows.Repo,
   issuer: "http://localhost:4000",
   contexts: [
-    resource_owners: GoodFlows.Oauth.ResourceOwners
+    resource_owners: GoodFlows.Oauth.ResourceOwners,
+    scopes: GoodFlows.Oauth.Scopes
   ]
 
 # Sentry error tracking. Events are only sent when SENTRY_DSN is set (runtime.exs).

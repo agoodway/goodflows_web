@@ -38,9 +38,10 @@ defmodule GoodFlows.MCPToolsTest do
     tools = json_response(mcp_post(mcp, "tools/list", %{}), 200)["result"]["tools"]
 
     assert tools |> Enum.map(& &1["name"]) |> Enum.sort() ==
-             ~w(answer_review_item close_change_request complete_review_task
-                get_change_request get_review get_workflow_run list_change_requests
-                list_projects list_review_tasks list_run_tests list_workflow_runs ready_change_request
+             ~w(answer_question answer_review_item approve_merge close_change_request
+                complete_review_task get_change get_change_request get_review get_workflow_run
+                list_change_requests list_changes list_projects list_questions list_review_tasks
+                list_run_tests list_workflow_runs move_change ready_change_request
                 reopen_change_request)
   end
 

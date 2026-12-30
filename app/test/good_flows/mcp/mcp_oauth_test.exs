@@ -1,10 +1,14 @@
 defmodule GoodFlows.MCPOAuthTest do
   use GoodFlows.MCPCase, async: false
 
+  import Ecto.Query
   import GoodFlows.SpryFixtures, only: [project_fixture: 1]
+  import GoodFlows.StoredChangeFixtures, only: [store_change!: 3]
 
+  alias GoodFlows.Accounts
   alias GoodFlows.MCP.Authorization
   alias GoodFlows.Oauth
+  alias GoodFlows.Oauth.TokenResource
   alias GoodFlows.Repo
 
   setup :setup_mcp_account
@@ -14,6 +18,11 @@ defmodule GoodFlows.MCPOAuthTest do
   defp challenge(conn) do
     assert [value] = get_resp_header(conn, "www-authenticate")
     value
+  end
+
+  defp challenged_scopes(conn) do
+    [_all, scope] = Regex.run(~r/ scope="([^"]*)"/, challenge(conn))
+    String.split(scope)
   end
 
   describe "the bearer token" do
@@ -26,12 +35,15 @@ defmodule GoodFlows.MCPOAuthTest do
 
       assert challenge(conn) =~
                ~s(resource_metadata="#{Oauth.protected_resource_metadata_url(account.slug)}")
+
+      assert challenged_scopes(conn) == ["mcp:read", "mcp:write"]
     end
 
     test "a made-up token is refused", %{account: account} do
       conn = mcp_post(%{account: account, token: "not-a-token"}, "tools/list", %{})
 
       assert error_body(conn, 401) == "invalid_token"
+      assert challenged_scopes(conn) == ["mcp:read", "mcp:write"]
     end
 
     test "a browser session is not accepted in place of a token", %{user: user, account: account} do
@@ -105,7 +117,8 @@ defmodule GoodFlows.MCPOAuthTest do
         })
 
       assert error_body(conn, 403) == "insufficient_scope"
-      assert challenge(conn) =~ ~s(scope="mcp:write")
+      assert challenged_scopes(conn) == ["mcp:read", "mcp:write"]
+      assert json_response(conn, 403)["error_description"] =~ "Sign in again"
     end
 
     test "a write token cannot read", %{user: user, account: account} do
@@ -114,7 +127,69 @@ defmodule GoodFlows.MCPOAuthTest do
       conn = mcp_post(mcp, "tools/call", %{"name" => "list_projects", "arguments" => %{}})
 
       assert error_body(conn, 403) == "insufficient_scope"
-      assert challenge(conn) =~ ~s(scope="mcp:read")
+      assert challenged_scopes(conn) == ["mcp:read", "mcp:write"]
+    end
+
+    test "deciding needs mcp:decide, which no other scope implies", ctx do
+      %{user: user, account: account, mcp: mcp} = ctx
+      project = project_fixture(account)
+      {key, _sk} = api_key_fixture(Accounts.get_account_user(user, account), %{type: :private})
+      store_change!(project, key, "a-change")
+      cr = %{"project" => project.slug, "number" => 1}
+      move = %{"project" => project.slug, "change_id" => "a-change", "to" => "abandoned"}
+
+      for {tool, arguments} <- [
+            {"move_change", move},
+            {"answer_question",
+             Map.merge(cr, %{"question_id" => Ecto.UUID.generate(), "answer" => "Yes"})},
+            {"approve_merge", cr}
+          ] do
+        conn = mcp_post(mcp, "tools/call", %{"name" => tool, "arguments" => arguments})
+        assert error_body(conn, 403) == "insufficient_scope"
+        assert challenged_scopes(conn) == ["mcp:read", "mcp:write", "mcp:decide"]
+
+        # What to do next, also for a client that never asks for the scope.
+        next = "Sign in again and tick the box for mcp:decide"
+        assert json_response(conn, 403)["error_description"] =~ next
+        assert challenge(conn) =~ next
+      end
+
+      get = %{"project" => project.slug, "change_id" => "a-change"}
+      assert {:ok, %{"data" => %{"state" => "backlog"}}} = call_tool(mcp, "get_change", get)
+
+      # The scopes the challenge named give a client both tools.
+      scope = "mcp:read mcp:write mcp:decide"
+      mcp = %{mcp | token: access_token(user, account, scope: scope)}
+      assert {:ok, %{"data" => %{"state" => "abandoned"}}} = call_tool(mcp, "move_change", move)
+      assert {:ok, _} = call_tool(mcp, "list_changes", %{"project" => project.slug})
+    end
+
+    test "mcp:decide implies neither reading nor writing", %{user: user, account: account} do
+      mcp = %{account: account, token: access_token(user, account, scope: "mcp:decide")}
+
+      for {tool, scopes} <- [
+            {"list_changes", ["mcp:read", "mcp:decide"]},
+            {"list_questions", ["mcp:read", "mcp:decide"]},
+            {"close_change_request", ["mcp:write", "mcp:decide"]}
+          ] do
+        arguments = %{"project" => "any", "number" => 1}
+        conn = mcp_post(mcp, "tools/call", %{"name" => tool, "arguments" => arguments})
+        assert error_body(conn, 403) == "insufficient_scope"
+        assert challenged_scopes(conn) == scopes
+      end
+    end
+
+    test "a token with no MCP scope is told to ask for reading and writing", %{mcp: mcp} do
+      TokenResource
+      |> Repo.get_by!(value: mcp.token)
+      |> then(&from(t in "oauth_tokens", where: t.id == type(^&1.id, :binary_id)))
+      |> Repo.update_all(set: [scope: "openid"])
+
+      Boruta.Cache.delete_all!()
+      conn = mcp_post(mcp, "tools/list", %{})
+
+      assert error_body(conn, 403) == "insufficient_scope"
+      assert challenged_scopes(conn) == ["mcp:read", "mcp:write"]
     end
   end
 

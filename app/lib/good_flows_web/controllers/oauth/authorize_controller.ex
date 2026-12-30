@@ -1,6 +1,9 @@
 defmodule GoodFlowsWeb.Oauth.AuthorizeController do
   @moduledoc """
-  Authorization-code + PKCE authorize endpoint. Requires login, then consent.
+  Authorization-code + PKCE authorize endpoint. Requires login, then consent
+  for every request: a code is issued only when the browser returns with the
+  `GoodFlowsWeb.Oauth.ConsentChoice` made on the screen, and it carries the
+  scopes of that choice instead of the ones in the query.
   """
 
   @behaviour Boruta.Oauth.AuthorizeApplication
@@ -11,9 +14,9 @@ defmodule GoodFlowsWeb.Oauth.AuthorizeController do
   alias Boruta.Oauth.Error
   alias GoodFlows.AccountContext
   alias GoodFlows.Oauth
-  alias GoodFlows.Oauth.Consent
   alias GoodFlows.Oauth.ResourceOwners
   alias GoodFlows.Oauth.TokenResource
+  alias GoodFlowsWeb.Oauth.ConsentChoice
 
   @doc "OAuth implementation module (overridable in tests)."
   def oauth_module, do: Application.get_env(:good_flows, :oauth_module, Boruta.Oauth)
@@ -84,12 +87,33 @@ defmodule GoodFlowsWeb.Oauth.AuthorizeController do
       requested_scopes(conn) == [] ->
         invalid_scope(conn)
 
-      remembered_grant?(conn, user) ->
-        oauth_module().authorize(conn, resource_owner, __MODULE__)
-
       true ->
-        oauth_module().preauthorize(conn, resource_owner, __MODULE__)
+        authorize_consent(conn, resource_owner)
     end
+  end
+
+  defp authorize_consent(conn, resource_owner) do
+    nonce = get_session(conn, :oauth_consent_nonce)
+
+    case ConsentChoice.verify(conn.query_params["consent_ok"], nonce) do
+      {:ok, scopes} ->
+        conn |> Oauth.put_scopes(scopes) |> oauth_module().authorize(resource_owner, __MODULE__)
+
+      :error ->
+        conn |> restore_asked_scope() |> oauth_module().preauthorize(resource_owner, __MODULE__)
+    end
+  end
+
+  # The way back from the consent screen names the scopes the member allowed.
+  # When it is refused, such as a link reopened from the browser's history,
+  # the screen is for what the client asked for, not for that choice.
+  defp restore_asked_scope(conn) do
+    asked = get_session(conn, :oauth_authorize_params) || %{}
+
+    if conn.query_params["consent_ok"] &&
+         asked["code_challenge"] == conn.query_params["code_challenge"],
+       do: Oauth.put_scopes(conn, Oauth.requested_scopes(asked["scope"])),
+       else: conn
   end
 
   @impl Boruta.Oauth.AuthorizeApplication
@@ -175,28 +199,8 @@ defmodule GoodFlowsWeb.Oauth.AuthorizeController do
     is_struct(client, Boruta.Ecto.Client) and Oauth.redirect_matches_client?(client, requested)
   end
 
-  defp remembered_grant?(conn, user) do
-    just_allowed?(conn) or unique_remembered_grant?(conn, user)
-  end
-
-  defp just_allowed?(conn) do
-    nonce = Plug.Conn.get_session(conn, :oauth_consent_nonce)
-    presented = conn.query_params["consent_ok"]
-    is_binary(nonce) and nonce != "" and presented == nonce
-  end
-
   defp consent_nonce do
     16 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
-  end
-
-  defp unique_remembered_grant?(conn, user) do
-    Oauth.unique_identity?(conn.assigns[:oauth_identity_basis]) and
-      Consent.granted?(
-        user,
-        conn.query_params["client_id"],
-        requested_scopes(conn),
-        conn.query_params["resource"]
-      )
   end
 
   defp requested_scopes(conn) do

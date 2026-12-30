@@ -7,6 +7,12 @@ defmodule GoodFlowsWeb.MCP.AuthPlug do
   scope that covers the request, and belong to a user who is still a member of
   the account. Browser session cookies are never accepted.
 
+  The scopes are checked against the request `Plug.Parsers` decoded, and that
+  same term is what Arbor runs: it is passed on as `conn.assigns.raw_body`,
+  which Arbor reads instead of the body. A body that is not JSON
+  (`application/json` or `application/*+json`) is passed on as `null`, which
+  Arbor answers with a `400` JSON-RPC error.
+
   An authorized request is handed to `Arbor.MCP.HttpPlug` with a
   `GoodFlows.MCP.Scope` as its application context. The user is the
   request's principal and the account its tenant, so MCP sessions and stored
@@ -29,6 +35,7 @@ defmodule GoodFlowsWeb.MCP.AuthPlug do
   alias GoodFlows.Oauth
   alias GoodFlows.Oauth.TokenResource
   alias GoodFlowsWeb.MCP.Error
+  alias Plug.Conn.Utils
 
   @impl Plug
   def init(opts), do: opts
@@ -80,30 +87,47 @@ defmodule GoodFlowsWeb.MCP.AuthPlug do
   defp authorize_member(conn, user, token, auth_info) do
     account = conn.assigns.mcp_account
     granted = auth_info.scopes
+    request = request(conn)
 
-    cond do
-      not AccountContext.full_member?(user, account) ->
-        Error.not_found(conn)
-
-      match?({:error, _missing}, authorize_request(conn, granted)) ->
-        {:error, missing} = authorize_request(conn, granted)
-        Error.insufficient_scope(conn, missing)
-
-      true ->
-        conn
-        |> assign(:mcp_user, user)
-        |> assign(:mcp_scope, %Scope{user: user, account: account, scopes: granted})
-        |> assign(:mcp_token_client_id, token.client && token.client.id)
-        |> HttpPlug.put_auth_info(auth_info)
-        |> dispatch()
+    with {:member, true} <- {:member, AccountContext.full_member?(user, account)},
+         :ok <- Authorization.authorize(request, granted) do
+      conn
+      |> assign(:raw_body, Jason.encode!(request))
+      |> assign(:mcp_user, user)
+      |> assign(:mcp_scope, %Scope{user: user, account: account, scopes: granted})
+      |> assign(:mcp_token_client_id, token.client && token.client.id)
+      |> HttpPlug.put_auth_info(auth_info)
+      |> dispatch()
+    else
+      {:member, false} -> Error.not_found(conn)
+      {:error, missing} -> Error.insufficient_scope(conn, missing, granted)
     end
   end
 
-  defp authorize_request(%Plug.Conn{method: "POST"} = conn, granted) do
-    Authorization.authorize(conn.body_params, granted)
+  # The request this conn carries, or nil when its body is empty or not JSON.
+  # Plug.Parsers puts a JSON body that is not an object, such as a batch,
+  # under "_json". An object there was sent that way, so it stays wrapped.
+  defp request(conn) do
+    case {json?(conn), conn.body_params} do
+      {true, %{"_json" => value} = params} when map_size(params) == 1 and not is_map(value) ->
+        value
+
+      {true, params} when not is_struct(params) and map_size(params) > 0 ->
+        params
+
+      _no_json ->
+        nil
+    end
   end
 
-  defp authorize_request(_conn, granted), do: Authorization.authorize(nil, granted)
+  defp json?(conn) do
+    with [type | _] <- get_req_header(conn, "content-type"),
+         {:ok, "application", subtype, _params} <- Utils.content_type(type) do
+      subtype == "json" or String.ends_with?(subtype, "+json")
+    else
+      _other -> false
+    end
+  end
 
   defp bearer_token(conn) do
     case get_req_header(conn, "authorization") do

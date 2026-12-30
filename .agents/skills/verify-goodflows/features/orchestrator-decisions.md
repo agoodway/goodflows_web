@@ -10,11 +10,13 @@ paths:
   - "app/lib/good_flows_web/schemas/merge_approval_*.ex"
   - "app/lib/good_flows_web/schemas/decision_*.ex"
   - "app/lib/good_flows_web/live/change_request_live/show.ex"
+  - "app/lib/good_flows_web/mcp/tools.ex"
   - "app/priv/repo/migrations/*_create_orchestrator_decisions.exs"
   - "app/test/good_flows/orchestrator_decisions*.exs"
   - "app/test/good_flows/review_policies/orchestrator_test.exs"
   - "app/test/good_flows_web/controllers/api/v1/orchestrator_*.exs"
   - "app/test/good_flows_web/live/*_orchestrator_live_test.exs"
+  - "app/test/good_flows/mcp/mcp_orchestrator_tools_test.exs"
   - ".agents/skills/verify-goodflows/features/orchestrator-decisions.md"
   - "goodflows/specs/orchestrator-decisions/**"
   - "goodflows/changes/archive/*-add-orchestrator-decisions.md"
@@ -33,12 +35,14 @@ A project's review policy can name one plain member as its orchestrator and limi
 - `od-approve-change` limits the orchestrator's move of a stored change to `ready_for_agent`, in the API and on the change's page.
 - `od-reviews` limits the orchestrator's answers to review items: under `answer_reviews` `ordinary` it gets 403 on `sensitive_path`, `one_way_door` and `question` items. Under `none` it also cannot approve or reject a scenario set.
 - `od-events` records `question_asked`, `question_answered` and `merge_approved` once each in the project feed and its webhooks, without the text of a question, answer or note.
+- `od-mcp` offers the same decisions to an MCP client: `list_changes`, `get_change` and `list_questions` with `mcp:read`, and `move_change`, `answer_question` and `approve_merge` with `mcp:decide`. They act as the member who signed in, under the same limits, with `key_id` null and event `channel` `mcp`.
 - `od-page` shows the Builder questions panel (`#questions-panel`), with each question (`#question-<id>`) marked `Open` or `Answered` and `Risky`, its answer (`#question-<id>-answer`), and the merge approval (`#merge-approval`), updated without a reload.
 - `od-page-limits` leaves a review item the limit refuses without answer actions, with `The project's orchestrator limit refuses this: orchestrator.<setting> is <value>.` Once another member answered it, the orchestrator is offered only `Unapprove` or `Withdraw choice`.
 
 ## How to get to it (user POV)
 
 - The API routes under `$GF_URL/api/v1/projects/<slug>/change-requests/<n>/`, also in Swagger UI at `$GF_URL/api/v1/docs` under `Orchestrator decisions`. They need an `sk_` key of the account.
+- The account's MCP server, signed in as the orchestrator, with the `mcp:decide` box ticked on the consent screen, as in [Account MCP server](./mcp-server.md).
 - The policy: `PUT /api/v1/projects/<slug>/review-policy` with an owner's or admin's `sk_` key, and the project's Review policy page (`#setting-orchestrator-<setting>`), as in [Review policy](./review-policy.md).
 - The page: sign in and open `/dashboard/accounts/acme-corp/projects/<slug>/change-requests/<n>`. The questions and the merge approval have no controls there; review items do.
 - A stored change's page, `/dashboard/accounts/acme-corp/projects/<slug>/changes/<id>`, for the approving move (`#approve`, then `#move-dialog-confirm`).
@@ -59,6 +63,7 @@ Preconditions:
 - **Read the page.** Run `$C login`, open the change request, and `$C browser wait '#questions-panel'`. The first question's answer reads `Answered by the orchestrator, member@example.com`, the second is marked `Risky`, and `#merge-approval` reads `Merge approved by the orchestrator, member@example.com`. Post another question through the API: it appears without a reload.
 - **Limits on the page.** On a change request with a `sensitive_path` and a `size` review item (a policy with `"paths":[{"glob":"priv/**","outcome":"needs_review"}]` and `"size":{"max_changed_files":1}`, then Git facts that change `lib/a.ex` and `priv/b.sql`), run `$C login --as member` and open the page with `$C browser --as member`. The size item offers `Approve`; the sensitive path item offers nothing and says that `orchestrator.answer_reviews is ordinary`.
 - **Change approval.** On the page of a stored change whose `change.md` has `door: one_way`, as the member, click `#approve`, then `#move-dialog-confirm`. An error names `orchestrator.approve_changes`, and `GET …/changes/<id>` still has `approved_version` null. A two-way change becomes `ready_for_agent`.
+- **Decide over MCP.** Get a token with `mcp:decide` as `member@example.com` and define `mcp`, as in [Account MCP server](./mcp-server.md) with `$C browser --as member`. On a change request with an open ordinary and an open risky question, `mcp od-lq tools/call '{"name":"list_questions","arguments":{"project":"od1","number":<n>,"state":"open"}}' list_questions` returns both. `answer_question` with `question_id` and `answer` returns the ordinary one answered, with `by_orchestrator` true and `answered_by.key_id` null; another answer is `isError` with `already_answered: …`, and the risky one is `isError` with `orchestrator_forbidden: …`. With `"merge":"any"` in the policy, `approve_merge` twice returns the same `approved_at`. The feed's `question_answered` and `merge_approved` events have `actor.channel` `mcp`.
 - **Feed.** `GET /api/v1/projects/od1/events?change_request=1&wait=0` holds one `question_asked` per question, one `question_answered` per answer and one `merge_approved`, and none of the texts above.
 - **Proof.** Keep the `api/` files, a screenshot and an ARIA snapshot of `#questions-panel` and `#merge-approval`, and `$C db "select question, risk, answer, by_orchestrator from change_request_questions order by inserted_at" orchestrator-decisions/db-questions.txt`.
 

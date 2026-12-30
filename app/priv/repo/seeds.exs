@@ -9,7 +9,7 @@ alias GoodFlows.Accounts.{Account, AccountUser, User}
 alias GoodFlows.Projects
 alias GoodFlows.Repo
 
-# MCP OAuth scopes, and in dev the shared loopback client.
+# In dev, the shared loopback client for MCP OAuth.
 :ok = GoodFlows.Oauth.Provisioning.provision()
 
 email = "user@example.com"

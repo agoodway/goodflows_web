@@ -52,7 +52,9 @@ defmodule GoodFlows.MCPCase do
   @doc """
   Runs the OAuth flow as `user` for `account` and returns the access token.
 
-  Options: `:scope` (default both MCP scopes).
+  Options: `:scope` (default `mcp:read mcp:write`; nil sends none),
+  `:client_id` (default the shared local client) and `:decide`, as in
+  `allow_consent/2`.
   """
   def access_token(user, account, opts \\ []) do
     token_response(user, account, opts)["access_token"]
@@ -62,21 +64,23 @@ defmodule GoodFlows.MCPCase do
   def token_response(user, account, opts \\ []) do
     {verifier, challenge} = pkce_pair()
     resource = Oauth.account_mcp_url(account.slug)
+    client_id = Keyword.get(opts, :client_id, Oauth.client_id())
+    scope = Keyword.get(opts, :scope, "mcp:read mcp:write")
 
     code =
       build_conn()
       |> GoodFlowsWeb.ConnCase.log_in_user(user)
       |> get("/oauth/authorize", %{
         "response_type" => "code",
-        "client_id" => Oauth.client_id(),
+        "client_id" => client_id,
         "redirect_uri" => Oauth.redirect_uri(),
         "code_challenge" => challenge,
         "code_challenge_method" => "S256",
-        "scope" => Keyword.get(opts, :scope, "mcp:read mcp:write"),
+        "scope" => scope || "",
         "state" => "test-state",
         "resource" => resource
       })
-      |> allow_consent()
+      |> allow_consent(opts)
       |> code_from_redirect()
 
     build_conn()
@@ -84,7 +88,7 @@ defmodule GoodFlows.MCPCase do
       "grant_type" => "authorization_code",
       "code" => code,
       "redirect_uri" => Oauth.redirect_uri(),
-      "client_id" => Oauth.client_id(),
+      "client_id" => client_id,
       "code_verifier" => verifier,
       "resource" => resource
     })
@@ -98,15 +102,31 @@ defmodule GoodFlows.MCPCase do
     {verifier, challenge}
   end
 
-  @doc "Clicks Allow on the consent screen an authorize request redirected to."
-  def allow_consent(conn) do
-    assert redirected_to(conn) == "/oauth/consent"
-    {:ok, view, _html} = conn |> recycle() |> live("/oauth/consent")
+  @doc """
+  Allows the request on the consent screen an authorize request redirected
+  to. `decide: true` or `false` ticks or unticks `mcp:decide` first; without
+  it the box stays as the screen shows it.
+  """
+  def allow_consent(conn, opts \\ []) do
+    view = consent_view(conn)
+
+    fields =
+      case Keyword.fetch(opts, :decide) do
+        {:ok, decide} -> %{"consent" => %{"decide" => to_string(decide)}}
+        :error -> %{}
+      end
 
     {:error, {:redirect, %{to: authorize_path}}} =
-      view |> element("#oauth-consent-allow") |> render_click()
+      view |> form("#oauth-consent-form", fields) |> render_submit()
 
     conn |> recycle() |> get(authorize_path)
+  end
+
+  @doc "The consent screen an authorize request redirected to."
+  def consent_view(conn) do
+    assert redirected_to(conn) == "/oauth/consent"
+    {:ok, view, _html} = conn |> recycle() |> live("/oauth/consent")
+    view
   end
 
   @doc "Where the authorize page sends the browser: the client's redirect URI with its query."

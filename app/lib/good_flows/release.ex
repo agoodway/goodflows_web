@@ -25,8 +25,8 @@ defmodule GoodFlows.Release do
   end
 
   @doc """
-  Inserts the MCP scopes, and the shared loopback client when
-  `provision_local_client` is on. Safe to run again.
+  Inserts the configured introspection client, and the shared loopback
+  client when `provision_local_client` is on. Safe to run again.
   """
   @spec provision_oauth() :: :ok
   def provision_oauth do
