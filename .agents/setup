@@ -125,7 +125,7 @@ elif ! goodflows_tag=$(gh release view --repo agoodway/goodflows --json tagName 
   echo 'warning: cannot read the agoodway/goodflows release; skipping the goodflows CLI' >&2
 elif [[ "$(goodflows --version 2>/dev/null)" != "goodflows ${goodflows_tag#v}" ]]; then
   echo "Installing goodflows $goodflows_tag"
-  asset="goodflows-$goodflows_tag-x86_64-unknown-linux-gnu.tar.gz"
+  asset="goodflows-blood-$goodflows_tag-x86_64-unknown-linux-gnu.tar.gz"
   download=$(mktemp -d)
   gh release download "$goodflows_tag" --repo agoodway/goodflows \
     --pattern "$asset" --pattern "$asset.sha256" --dir "$download"

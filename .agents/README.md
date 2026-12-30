@@ -52,11 +52,10 @@ directory; it takes about two minutes on a fresh orb and exits nonzero on
 any failed check.
 
 It runs `mix setup`, starts its own dev `mix phx.server` on port 4123
-(`SMOKE_PORT`) so it can stop and restart it, and builds the CLI from
-agoodway/goodflows `main` (`GOODFLOWS_CLI_REF`) with `cargo install`,
-installing rustup if needed. `GOODFLOWS_BIN=/path/to/goodflows` skips the
-build. It creates a private API key for the seeded `user@example.com` in
-Acme Corp and a new `e2e-smoke-<timestamp>` project, then runs workflows in
+(`SMOKE_PORT`) so it can stop and restart it, and uses the `goodflows` CLI
+on `PATH` that setup installs from the latest release;
+`GOODFLOWS_BIN=/path/to/goodflows` uses another binary. It creates a
+private API key for the seeded `user@example.com` in Acme Corp and a new `e2e-smoke-<timestamp>` project, then runs workflows in
 a temporary git checkout: a parent that calls a child workflow, a
 GitHub Actions-style `pull_request` run on a detached checkout and a `push`
 run on a branch, and a run made while the server is down whose spooled
