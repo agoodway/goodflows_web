@@ -40,7 +40,7 @@ defmodule GoodFlows.MCPToolsTest do
     assert tools |> Enum.map(& &1["name"]) |> Enum.sort() ==
              ~w(answer_review_item close_change_request complete_review_task
                 get_change_request get_review get_workflow_run list_change_requests
-                list_projects list_review_tasks list_workflow_runs ready_change_request
+                list_projects list_review_tasks list_run_tests list_workflow_runs ready_change_request
                 reopen_change_request)
   end
 

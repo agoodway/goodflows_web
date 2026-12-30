@@ -7,7 +7,9 @@ defmodule GoodFlowsWeb.Api.V1.WorkflowRunController do
   `:api_write`, `:load_project`) so a public key is `403` and a missing
   key is `401` before `GoodFlowsWeb.Plugs.WorkflowRunBody` reads the body.
   `GET` is on the project read pipeline (`:api`, `:api_authenticated`,
-  `:load_project`): any valid key of the account can list and show.
+  `:load_project`): any valid key of the account can list and show. The
+  tests of a run have a pipeline of their own (`:run_tests_read`), which
+  takes private keys only.
   `LoadProject` resolves the slug before the body plug, so an invalid slug
   is `422` and an unknown slug is `404` without reading the body.
 
@@ -18,6 +20,7 @@ defmodule GoodFlowsWeb.Api.V1.WorkflowRunController do
   use OpenApiSpex.ControllerSpecs
 
   alias GoodFlows.Accounts.ApiKey
+  alias GoodFlows.TestReports.RunTests
   alias GoodFlows.WorkflowRuns
   alias GoodFlowsWeb.ApiParams
   alias GoodFlowsWeb.Plugs.WorkflowRunBody
@@ -26,6 +29,7 @@ defmodule GoodFlowsWeb.Api.V1.WorkflowRunController do
   alias GoodFlowsWeb.Schemas.{
     ConflictResponse,
     ErrorResponse,
+    RunTestListResponse,
     ValidationErrorResponse,
     WorkflowRunAcknowledgement,
     WorkflowRunListResponse,
@@ -293,6 +297,123 @@ defmodule GoodFlowsWeb.Api.V1.WorkflowRunController do
 
     with {:ok, result} <- WorkflowRuns.get_run(account, project, run_id) do
       render(conn, :show, Map.put(result, :redact?, not ApiKey.can_write?(api_key)))
+    end
+  end
+
+  operation(:tests,
+    summary: "List the tests of a workflow run",
+    description: """
+    The tests of every test report stored for the run, one row per `group`,
+    `path`, `name` and `parameter_id` in each report. `sort=slowest` puts the
+    longest first. A test that ran more than once in a report is its last
+    attempt, with every attempt in `attempts`. A test that never finished is
+    not listed.
+
+    `reports` lists every report of the run, whatever the filters. A report
+    whose `status` is `incomplete` was cut off, so tests may be missing from
+    it. `counts` has the tests under each `outcome` that match `job` and
+    `search`; a test that passed on retry counts as `passed` and `retried`.
+
+    Pass `next_cursor` as `cursor`, with the same filters and `sort`, for the
+    next page. A report stored in between neither repeats nor skips a test of
+    the reports stored before it. A cursor sent with other filters goes on
+    from its position under them. Unknown query parameters are ignored.
+
+    Private keys only: test names and file paths describe private code. A
+    read that is not done after 15 seconds is `503`. At most 3 reads run at
+    once on a server node, and 2 for one account; one more is refused with
+    the same `503` without waiting.
+    """,
+    parameters:
+      ApiParams.project() ++
+        [
+          run_id: [
+            in: :path,
+            type: :string,
+            description:
+              "Lowercase canonical UUID. Any other spelling, including uppercase, is `404`.",
+            required: true
+          ],
+          outcome: [
+            in: :query,
+            schema: %Schema{type: :string, enum: RunTests.outcomes(), default: "all"},
+            description:
+              "`failed` keeps tests whose last outcome is `failed` or `errored`; `retried` " <>
+                "keeps those that passed after a failed or errored attempt.",
+            required: false
+          ],
+          job: [
+            in: :query,
+            schema: @document_props["workflow"],
+            description: "Exact job name. A value that breaks the name rule is `422`.",
+            required: false
+          ],
+          search: [
+            in: :query,
+            schema: %Schema{type: :string, minLength: 1, maxLength: RunTests.max_search_bytes()},
+            description:
+              "Keeps tests whose group, path and name, joined with ` › `, contain it, " <>
+                "ignoring case. 1 to #{RunTests.max_search_bytes()} bytes without U+0000, and " <>
+                "not only whitespace.",
+            required: false
+          ],
+          sort: [
+            in: :query,
+            schema: %Schema{type: :string, enum: RunTests.sorts(), default: "order"},
+            description:
+              "`order` is by `job`, then `report_id`, then the test's first finish in the " <>
+                "report. `slowest` is by `duration_us`, longest first and nulls last, with " <>
+                "ties in `order`.",
+            required: false
+          ],
+          limit: [
+            in: :query,
+            schema: %Schema{type: :integer, minimum: 1, maximum: 200, default: 50},
+            description: "Page size from 1 to 200. The default is 50.",
+            required: false
+          ],
+          cursor: [
+            in: :query,
+            type: :string,
+            description:
+              "The `next_cursor` of the previous page. A value from another run or `sort`, " <>
+                "or any other value, is `422`.",
+            required: false
+          ]
+        ],
+    responses: [
+      ok: {"One page of tests", "application/json", RunTestListResponse},
+      unauthorized: {"Missing, expired or revoked API key", "application/json", ErrorResponse},
+      forbidden: {"Public or cache keys", "application/json", ErrorResponse},
+      not_found:
+        {"No such project, or no stored run with that lowercase id, even when test reports " <>
+           "name it", "application/json", ErrorResponse},
+      not_acceptable: {"`Accept` does not allow JSON", "application/json", ErrorResponse},
+      unprocessable_entity:
+        {"Invalid filter, sort, limit, cursor or project slug", "application/json",
+         ValidationErrorResponse},
+      service_unavailable:
+        {"Too many reads are running, the read took over 15 seconds or the database could " <>
+           "not answer; retry after `Retry-After`", "application/json", ErrorResponse}
+    ]
+  )
+
+  @doc "Lists one page of the tests of a run's test reports."
+  def tests(conn, %{"run_id" => run_id} = params) do
+    %{current_account: account, project: project} = conn.assigns
+
+    case RunTests.list(account, project, run_id, params) do
+      {:ok, page} ->
+        render(conn, :tests, page: page)
+
+      {:error, :not_found} ->
+        {:error,
+         {:not_found,
+          "The project stores no workflow run with this run_id; list its runs with GET " <>
+            "/api/v1/projects/#{project.slug}/workflow-runs"}}
+
+      {:error, _reason} = error ->
+        error
     end
   end
 end

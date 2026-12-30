@@ -18,6 +18,8 @@ defmodule GoodFlowsWeb.MCP.Tools do
   alias GoodFlows.{Accounts, ChangeRequests, Projects, Review, WorkflowRuns}
   alias GoodFlows.MCP.{Result, Scope}
   alias GoodFlows.ReviewPolicies.Orchestrator
+  alias GoodFlows.StorageErrors
+  alias GoodFlows.TestReports.RunTests
   alias GoodFlowsWeb.Api.V1.{ChangeRequestJSON, ProjectJSON, ReviewJSON, WorkflowRunJSON}
   alias GoodFlowsWeb.ChangesetJSON
 
@@ -149,6 +151,40 @@ defmodule GoodFlowsWeb.MCP.Tools do
     end)
   end
 
+  tool "list_run_tests",
+       "List the tests in all test reports of a workflow run, to find slow, failed or retried ones. Pass sort=slowest for the slowest tests. counts has the totals per outcome; a report whose status in reports is incomplete was cut off and may be missing tests" do
+    annotations(readOnlyHint: true)
+    param(:project, :string, required: true, description: "Project slug from list_projects")
+
+    param(:run_id, :string,
+      required: true,
+      description: "Lowercase run UUID from list_workflow_runs"
+    )
+
+    param(:outcome, :string,
+      description:
+        "all (default), failed (failed or errored), passed, skipped, or retried (passed after a failed attempt)"
+    )
+
+    param(:job, :string, description: "Only tests of this job")
+
+    param(:search, :string,
+      description: "Only tests whose group, path and name, joined with ' › ', contain this text"
+    )
+
+    param(:sort, :string,
+      description: "order (default: by job, report and run order) or slowest (longest first)"
+    )
+
+    param(:limit, :integer, minimum: 1, maximum: 200, description: "Page size, default 50")
+
+    param(:cursor, :string,
+      description: "next_cursor from the previous page, with the same run and sort"
+    )
+
+    run(fn args, state -> {:ok, args |> run_tests() |> fit_page(), state} end)
+  end
+
   tool "list_review_tasks",
        "List a change request's review tasks, oldest first: open and stale ones unless state is given" do
     annotations(readOnlyHint: true)
@@ -254,6 +290,33 @@ defmodule GoodFlowsWeb.MCP.Tools do
     run(fn args, state -> {:ok, transition(args, :reopen), state} end)
   end
 
+  defp run_tests(args) do
+    with_project(args, fn account, project ->
+      params = page_params(args, ~w(outcome job search sort))
+
+      case RunTests.list(account, project, args[:run_id], params) do
+        {:ok, page} -> {:ok, WorkflowRunJSON.tests(%{page: page})}
+        {:error, :not_found} -> {:error, :run_not_stored}
+        {:error, _reason} = error -> error
+      end
+    end)
+  rescue
+    error in [DBConnection.ConnectionError, Postgrex.Error] ->
+      if StorageErrors.transient_error?(error),
+        do: error(:run_tests_unavailable, args),
+        else: reraise(error, __STACKTRACE__)
+  end
+
+  defp fit_page(result) do
+    if Result.fits_message?(result),
+      do: result,
+      else:
+        Result.error(
+          "This page is too large for one MCP message. Call again with a lower limit " <>
+            "(it is 50 when left out)."
+        )
+  end
+
   defp transition(args, action) do
     with_change_request(args, fn account, project, change_request ->
       with {:ok, actor} <- actor(),
@@ -318,6 +381,20 @@ defmodule GoodFlowsWeb.MCP.Tools do
   defp error(:not_found, args) do
     Result.error(
       "Not found in project #{inspect(args[:project])}. Call list_projects for its slugs."
+    )
+  end
+
+  defp error(:run_not_stored, args) do
+    Result.error(
+      "Project #{inspect(args[:project])} stores no workflow run with this run_id. Call " <>
+        "list_workflow_runs for its run ids."
+    )
+  end
+
+  defp error(:run_tests_unavailable, _args) do
+    Result.error(
+      "Too many reads of tests are running, or the database did not answer in time. Try " <>
+        "again, and name a job to read fewer reports if it keeps failing."
     )
   end
 

@@ -56,7 +56,8 @@ defmodule GoodFlowsWeb.Api.V1.TestReportController do
     `max_failures_reached` and `truncated` false); failed tests do not make a
     report incomplete, and one partition never completes a whole workflow
     invocation. On `503` the report may or may not be stored: retry the same
-    body. There is no read API for stored reports.
+    body. `GET /api/v1/projects/{project}/workflow-runs/{run_id}/tests` reads
+    the tests of a run's reports.
     """,
     parameters: ApiParams.project(),
     request_body: {"Test report", "application/json", TestReportRequest, required: true},

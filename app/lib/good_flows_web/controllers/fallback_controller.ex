@@ -617,6 +617,19 @@ defmodule GoodFlowsWeb.FallbackController do
     |> json(%{errors: %{detail: "The test report could not be stored; retry the same request"}})
   end
 
+  def call(conn, {:error, :run_tests_unavailable}) do
+    conn
+    |> put_status(:service_unavailable)
+    |> put_resp_header("retry-after", "1")
+    |> json(%{
+      errors: %{
+        detail:
+          "Too many reads of tests are running, or the database did not answer in time; " <>
+            "send the request again, and name a job to read fewer reports if it keeps failing"
+      }
+    })
+  end
+
   def call(conn, {:error, {:invalid_workflow_run, errors}}) when is_map(errors) do
     conn
     |> put_status(:unprocessable_entity)

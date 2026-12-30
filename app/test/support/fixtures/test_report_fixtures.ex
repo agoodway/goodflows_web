@@ -91,6 +91,60 @@ defmodule GoodFlows.TestReportFixtures do
   end
 
   @doc """
+  A valid report `report_id` of `job` for the run `run_id`, holding one
+  `test_started` and `test_finished` pair per entry of `tests`, in order.
+
+  Each entry is a map of `name` plus any of `outcome` (default `passed`),
+  `duration_us` (default 1), `group` (default `M`), `path`, `file`, `line`
+  and `meta`. Options: `:partition` (default nil) and `:complete` (default
+  true; false leaves out the `suite_finished`).
+  """
+  def report_of_tests(run_id, job, report_id, tests, opts \\ []) do
+    base = report("complete")
+    partition = opts[:partition]
+    common = %{"suite_id" => base["report"]["suite_id"], "report_id" => report_id}
+
+    [started | _] = records(base)
+    started = Map.merge(started, %{"partition" => partition, "partition_count" => nil})
+    finished = base |> records() |> List.last() |> Map.put("counts", %{})
+
+    test_records =
+      tests
+      |> Enum.with_index(1)
+      |> Enum.flat_map(fn {test, id} -> test_pair(test, id, common) end)
+
+    base
+    |> Map.merge(%{"workflow_run_id" => run_id, "job" => job})
+    |> put_at(["report", "partition"], partition)
+    |> put_at(["report", "partition_count"], nil)
+    |> with_records(
+      [started | test_records] ++ if(Keyword.get(opts, :complete, true), do: [finished], else: [])
+    )
+    |> with_report_id(report_id)
+  end
+
+  defp test_pair(test, id, common) do
+    started =
+      %{"group" => "M", "path" => [], "file" => "test/m_test.exs", "line" => id}
+      |> Map.merge(Map.drop(test, ["outcome", "duration_us"]))
+      |> Map.merge(common)
+      |> Map.merge(%{
+        "event" => "test_started",
+        "received_offset_us" => id,
+        "execution_id" => id,
+        "started_offset_us" => id
+      })
+
+    finished = %{
+      "event" => "test_finished",
+      "outcome" => Map.get(test, "outcome", "passed"),
+      "duration_us" => Map.get(test, "duration_us", 1)
+    }
+
+    [started, Map.merge(started, finished)]
+  end
+
+  @doc """
   A valid, complete report of exactly `records` records (an even number of
   at least 4): `suite_started`, `(records - 2) / 2` passed tests of group
   `M` (without group events), and a consistent `suite_finished`. Each

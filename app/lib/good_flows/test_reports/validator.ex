@@ -88,6 +88,16 @@ defmodule GoodFlows.TestReports.Validator do
   @spec outcomes() :: [String.t()]
   def outcomes, do: @outcomes
 
+  @doc """
+  Whether `value` is a `job` a report may have. A name of only whitespace is
+  one, although `GoodFlows.WorkflowRuns.Validator.valid_name?/1` refuses it.
+  """
+  @spec valid_job?(term()) :: boolean()
+  def valid_job?(value) when is_binary(value),
+    do: String.valid?(value) and Shape.check(value, name(), []) == []
+
+  def valid_job?(_value), do: false
+
   @doc "Accepted `job_status` values."
   @spec job_statuses() :: [String.t()]
   def job_statuses, do: @job_statuses

@@ -74,6 +74,7 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
     {"/api/v1/projects/{project}/workflow-runs", "get"},
     {"/api/v1/projects/{project}/workflow-runs", "post"},
     {"/api/v1/projects/{project}/workflow-runs/{run_id}", "get"},
+    {"/api/v1/projects/{project}/workflow-runs/{run_id}/tests", "get"},
     {"/api/v1/projects/{project}/review-policy", "get"},
     {"/api/v1/projects/{project}/review-policy", "put"},
     {"/api/v1/projects/{project}/review-policy/versions", "get"},
@@ -432,7 +433,8 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
 
       assert description =~ "## Test reports"
       assert description =~ "POST /api/v1/projects/{project}/test-reports"
-      assert description =~ "there is no read"
+      assert description =~ "GET /api/v1/projects/{project}/workflow-runs/{run_id}/tests"
+      refute Jason.encode!(doc) =~ ~r/no read/i
       assert description =~ "Per-report completeness"
       assert description =~ "exact retry"
       assert description =~ "33,554,432 bytes"

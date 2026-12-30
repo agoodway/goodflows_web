@@ -1,7 +1,13 @@
 defmodule GoodFlows.MCP.Result do
   @moduledoc "Builds MCP tool results from plain Elixir values."
 
-  alias Arbor.MCP.Server.Result
+  alias Arbor.MCP.Server.{Context, Result}
+
+  # Arbor's default `max_output_frame_bytes` and `max_output_term_bytes`. It
+  # drops a larger message, and the call then ends without an answer.
+  @max_message_bytes 1_048_576
+  # The keys Arbor adds around a result, such as `_meta`.
+  @envelope_bytes 1_024
 
   @doc "A successful result carrying `value` as both JSON text and structured content."
   @spec ok(term()) :: map()
@@ -13,6 +19,20 @@ defmodule GoodFlows.MCP.Result do
   @doc "A tool error the calling model can read and correct."
   @spec error(String.t()) :: map()
   def error(message) when is_binary(message), do: Result.error(message)
+
+  @doc """
+  Whether `result`, as the answer to the request being served, fits in one
+  MCP message. Arbor limits both the JSON it sends, in which the JSON text of
+  `ok/1` is escaped, and the size of the Erlang term it is made from.
+  """
+  @spec fits_message?(map()) :: boolean()
+  def fits_message?(result) do
+    message = %{"jsonrpc" => "2.0", "id" => Context.request_id(), "result" => result}
+    limit = @max_message_bytes - @envelope_bytes
+
+    :erlang.external_size(message) <= limit and
+      message |> Jason.encode_to_iodata!() |> IO.iodata_length() <= limit
+  end
 
   @doc "Converts structs, atoms, dates and decimals into JSON-encodable values."
   @spec jsonable(term()) :: term()

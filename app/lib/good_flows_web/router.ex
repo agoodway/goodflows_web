@@ -80,6 +80,13 @@ defmodule GoodFlowsWeb.Router do
     plug GoodFlowsWeb.Plugs.DeploymentStart
   end
 
+  # Authenticates (private keys only) and loads the project for the read of a
+  # run's tests, which answers a transient database failure there with a
+  # retryable `503`.
+  pipeline :run_tests_read do
+    plug GoodFlowsWeb.Plugs.RunTestsRead
+  end
+
   pipeline :load_account do
     plug GoodFlowsWeb.Plugs.LoadAccount
   end
@@ -360,6 +367,13 @@ defmodule GoodFlowsWeb.Router do
     post "/webhooks", WebhookController, :create
     delete "/webhooks/:id", WebhookController, :delete
     post "/webhooks/:id/rotate_secret", WebhookController, :rotate_secret
+  end
+
+  # A run's tests: private keys only, checked in one plug.
+  scope "/api/v1/projects/:project", GoodFlowsWeb.Api.V1, as: :api_v1 do
+    pipe_through [:api, :run_tests_read]
+
+    get "/workflow-runs/:run_id/tests", WorkflowRunController, :tests
   end
 
   # Starting a deployment: the same checks as the writes above, in one plug.

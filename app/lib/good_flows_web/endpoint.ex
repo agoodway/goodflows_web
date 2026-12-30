@@ -58,7 +58,7 @@ defmodule GoodFlowsWeb.Endpoint do
     json_decoder: Phoenix.json_library(),
     body_reader: {GoodFlowsWeb.Plugs.CacheBody, :read_body, []}
 
-  plug Sentry.PlugContext, body_scrubber: {GoodFlowsWeb.SentryScrubber, :scrub}
+  plug GoodFlowsWeb.Plugs.SentryContext, body_scrubber: {GoodFlowsWeb.SentryScrubber, :scrub}
   plug Plug.MethodOverride
   plug Plug.Head
   plug Plug.Session, @session_options

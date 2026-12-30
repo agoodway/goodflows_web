@@ -8,6 +8,9 @@ defmodule GoodFlowsWeb.Plugs.LoadProject do
   come before slug errors. An invalid slug halts with `422` and an error on
   `project` without querying; a valid slug with no project row halts with
   `404`. A missing project is never created here.
+
+  Options: `:not_found_detail`, a function from the slug to the `detail` of
+  that `404` (default: the API's shared `404` body).
   """
   @behaviour Plug
 
@@ -22,11 +25,11 @@ defmodule GoodFlowsWeb.Plugs.LoadProject do
   def init(opts), do: opts
 
   @impl Plug
-  def call(conn, _opts) do
+  def call(conn, opts) do
     slug = conn.path_params["project"]
 
     if Project.valid_slug?(slug) do
-      load(conn, slug)
+      load(conn, slug, opts)
     else
       conn
       |> put_status(:unprocessable_entity)
@@ -35,7 +38,7 @@ defmodule GoodFlowsWeb.Plugs.LoadProject do
     end
   end
 
-  defp load(conn, slug) do
+  defp load(conn, slug, opts) do
     case Projects.get_project(conn.assigns.current_account, slug) do
       {:ok, project} ->
         assign(conn, :project, project)
@@ -43,10 +46,13 @@ defmodule GoodFlowsWeb.Plugs.LoadProject do
       {:error, :not_found} ->
         conn
         |> put_status(:not_found)
-        |> json(ErrorJSON.render("404.json", %{}))
+        |> json(not_found(slug, opts[:not_found_detail]))
         |> halt()
     end
   end
+
+  defp not_found(_slug, nil), do: ErrorJSON.render("404.json", %{})
+  defp not_found(slug, detail), do: %{errors: %{detail: detail.(slug)}}
 
   defp invalid_slug_changeset(slug) do
     {%{}, %{project: :string}}

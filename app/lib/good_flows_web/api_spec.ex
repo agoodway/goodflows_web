@@ -121,8 +121,11 @@ defmodule GoodFlowsWeb.ApiSpec do
         slug selects it (an invalid slug is `422` on `project`, a slug the
         account does not have is `404`). The body has no `project` or
         `account_id`. Authentication and the project are checked before the
-        body is read. This is storage only: there is no read, query, grouping
-        or retention API, and storing a report never starts a Spry run.
+        body is read. Storing a report never starts a Spry run, and there is
+        no delete or retention API.
+
+        `GET /api/v1/projects/{project}/workflow-runs/{run_id}/tests` reads
+        the tests of every report of a stored run (see **Workflow runs**).
 
         The body (`Content-Type: application/json`, no `Content-Encoding`
         other than `identity`, otherwise `415`) has exactly these keys:
@@ -288,6 +291,17 @@ defmodule GoodFlowsWeb.ApiSpec do
         then `report_id`, without report contents. There is no foreign key
         either way: reports often arrive before the run, and either side may
         be absent.
+
+        `GET /api/v1/projects/{project}/workflow-runs/{run_id}/tests` lists
+        the tests in those reports to a private key; a public key is `403`.
+        `sort=slowest` puts the longest first, `outcome` (`all`, `failed`,
+        `passed`, `skipped`, `retried`), `job` and `search` filter, and
+        `limit` and `cursor` page. Beside `data`, each page has `counts` per
+        outcome and `reports`, whose `status` says whether a report is
+        `complete`; an `incomplete` one may be missing tests. At most 3
+        such reads run at once on a server node, and 2 for one account. A read
+        over either cap is `503` with `Retry-After` at once, and so is one that
+        takes over 15 seconds.
 
         ## Change requests
 

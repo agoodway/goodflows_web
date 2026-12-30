@@ -113,7 +113,7 @@ config :phoenix, :json_library, Jason
 # (Test report bodies never become params: the endpoint does not parse that
 # route, see GoodFlowsWeb.Plugs.BodyParsers.)
 # A webhook URL is a credential too ("url").
-config :phoenix, :filter_parameters, ["password", "token", "url"]
+config :phoenix, :filter_parameters, ["password", "token", "url", "search"]
 
 # Project event webhooks (GoodFlows.Webhooks). The loopback-webhooks setting
 # lets an http URL to a loopback host register and be delivered to; it is on

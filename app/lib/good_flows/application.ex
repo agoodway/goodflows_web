@@ -29,19 +29,26 @@ defmodule GoodFlows.Application do
         {Registry, keys: :duplicate, name: GoodFlows.ProjectEvents.waiters()},
         GoodFlows.ProjectEvents.Listener,
         GoodFlows.Oauth.MetadataCache,
+        # The two byte limits are for the unsent answers of the whole node, before
+        # and while they are written. An answer counts about twice its size, so
+        # three pages of `list_run_tests` can pass the 4 MiB defaults, and a call
+        # over either limit ends in an internal error.
         {Arbor.MCP.Server.Runtime,
          name: GoodFlows.MCP.Runtime,
          transport: :mounted_http,
          handler: GoodFlowsWeb.MCP.Server,
          handler_args: [],
          request_timeout_ms: 30_000,
+         max_output_bytes: 33_554_432,
+         max_http_io_bytes: 33_554_432,
          services: [replay_cache: []]}
       ] ++
         webhook_children() ++
         pgflow_children() ++
         [
           {DNSCluster, query: Application.get_env(:good_flows, :dns_cluster_query) || :ignore},
-          GoodFlowsWeb.TestReportAdmission,
+          {GoodFlows.Admission, name: GoodFlowsWeb.TestReportAdmission},
+          {GoodFlows.Admission, name: GoodFlows.TestReports.RunTests},
           GoodFlowsWeb.PublicDownloadLimiter,
           GoodFlowsWeb.Endpoint
         ]

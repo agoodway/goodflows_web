@@ -59,6 +59,19 @@ defmodule GoodFlowsWeb.Api.V1.WorkflowRunJSON do
     %{data: Enum.map(runs, &summary/1), next_cursor: next_cursor}
   end
 
+  @doc """
+  Renders one page of a run's tests, with the totals and every report of the
+  run beside `data`. The rows and reports are rendered as read.
+  """
+  def tests(%{page: page}) do
+    %{
+      data: page.tests,
+      next_cursor: page.next_cursor,
+      counts: page.counts,
+      reports: page.reports
+    }
+  end
+
   defp summary(%Run{} = run) do
     %{
       id: run.id,
