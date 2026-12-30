@@ -126,7 +126,6 @@ defmodule GoodFlows.CachesTest do
         )
 
       single = reservation_fixture(ctx.project, upload_expires_at: future)
-      before = DateTime.utc_now()
       Repo.delete!(multipart)
       Repo.delete!(single)
 
@@ -138,8 +137,9 @@ defmodule GoodFlows.CachesTest do
         |> Map.new()
 
       {"up+load/id=", multipart_after} = rows[multipart.object_key]
-      multipart_after = DateTime.from_naive!(multipart_after, "Etc/UTC")
-      assert DateTime.diff(multipart_after, before, :second) in -1..1
+      # The trigger's now() is the start of the transaction the test runs in.
+      %{rows: [[transaction_start]]} = Repo.query!("SELECT timezone('UTC', now())")
+      assert NaiveDateTime.compare(multipart_after, transaction_start) == :eq
 
       {nil, single_after} = rows[single.object_key]
       assert DateTime.compare(DateTime.from_naive!(single_after, "Etc/UTC"), future) == :eq
@@ -652,12 +652,12 @@ defmodule GoodFlows.CachesTest do
     test "409 aborts the upload it started and queues it", ctx do
       key = hex(:k)
       entry_fixture(ctx.project, key: key, scope: "main")
-      before = DateTime.utc_now()
+      before = DateTime.utc_now(:second)
 
       assert {:error, :cache_conflict} = reserve(ctx, key, parts_body(52_428_800, @mib16, 4))
       assert [{upload_id, object_key, :aborted}] = Fake.uploads(prefix(ctx))
       assert {^upload_id, delete_after} = deletion_row(object_key)
-      assert NaiveDateTime.diff(delete_after, DateTime.to_naive(before)) in 0..2
+      assert_expires_in(DateTime.from_naive!(delete_after, "Etc/UTC"), 0, before)
     end
 
     test "507 aborts the upload it started and queues it, evicting nothing", ctx do
