@@ -763,8 +763,9 @@ defmodule GoodFlowsWeb.Api.V1.CiHealthTest do
     end
 
     test "an answer of more than 4 MiB is 422 on limit", ctx do
-      # Each row takes about 128 kB, so 2 environments of 20 pass the limit.
-      path = List.duplicate(String.duplicate("p", 4_000), 32)
+      # Each row takes about 128 kB, so 2 environments of 20 pass the limit. In
+      # characters they take half of that, which would not.
+      path = List.duplicate(String.duplicate("é", 2_000), 32)
 
       for environment <- ["orb", "mac"] do
         tests = for n <- 1..20, do: Map.put(passed("t#{n}", 1), "path", path)
@@ -776,6 +777,16 @@ defmodule GoodFlowsWeb.Api.V1.CiHealthTest do
 
       assert [%{"slow_tests" => [_, _]}, %{"slow_tests" => [_, _]}] =
                read(ctx, %{"limit" => "2"})["environments"]
+    end
+
+    test "an answer just under 4 MiB is 200", ctx do
+      # 32 rows of about 128 kB take 4.1 MB, and 33 pass the limit.
+      path = List.duplicate(String.duplicate("p", 4_000), 32)
+      tests = for n <- 1..33, do: Map.put(passed("t#{n}", 1), "path", path)
+      report(ctx, run(ctx), tests)
+
+      assert length(slow(ctx, %{"limit" => "32"})) == 32
+      assert_too_large(ctx, %{"limit" => "33"})
     end
 
     test "flaky tests count towards the 4 MiB", ctx do

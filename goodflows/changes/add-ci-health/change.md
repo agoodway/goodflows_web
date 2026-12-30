@@ -109,8 +109,8 @@ decisions:
   - id: D16
     question: How large may an answer be?
     answer: "4 MiB of JSON for the rows of all lists together. A larger answer is 422 on limit, and over MCP the tool error for a result that is too large. Both say to lower limit or name one environment"
-    by: agent
-    why: "Found while building: limit applies to each environment and a test's path can hold 128 KB, so one read of 100 environments returned 205 MB and used over 500 MB of the server's memory. 100 slow tests and 10 flaky ones with names of ordinary length take 37 KB"
+    by: user
+    why: "Found while building: limit applies to each environment and a test's path can hold 128 KB, so one read of 100 environments returned 205 MB and used over 500 MB of the server's memory. 100 slow tests and 10 flaky ones with names of ordinary length take 37 KB. Asked whether such an answer may be refused this way, tbrewer answered \"1 yes\" on 2026-12-30"
     rejected: [no limit, cut the lists without saying so, one limit across all environments]
   - id: D17
     question: What do a bad key and a malformed project slug get?
