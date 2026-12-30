@@ -12,6 +12,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeValidationFailureTest do
   alias GoodFlows.Caches.ObjectStore.Fake
   alias GoodFlows.ChangeValidationFixture, as: Fixture
   alias GoodFlows.Repo
+  alias GoodFlows.StoredChangeFixtures
   alias GoodFlows.StoredChanges.{Change, ValidationSlots}
 
   defmodule Crashing do
@@ -295,6 +296,78 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeValidationFailureTest do
     archived = ctx.sk_conn |> post_json(path, Fixture.push_body(edited, 1)) |> json_response(409)
     assert archived["errors"]["error"] == "change_archived"
     refute_received {:validated, _id}
+  end
+
+  defmodule Held do
+    alias GoodFlows.StoredChanges.Validator
+
+    def check(input) do
+      send(:validation_probe, {:validating, self()})
+
+      receive do
+        :go -> Validator.check(input)
+      after
+        4_000 -> raise "the test never let the validation finish"
+      end
+    end
+  end
+
+  test "an approval approves no change created again under its id while it validates", ctx do
+    path = ctx.base <> "/changes/fail-one"
+    qa = StoredChangeFixtures.qa_md("fail-one")
+
+    feature = %{
+      "change.md" => StoredChangeFixtures.change_md("fail-one"),
+      "qa-scenarios.md" => qa
+    }
+
+    chore = %{
+      feature
+      | "change.md" => StoredChangeFixtures.change_md("fail-one", "type: chore\n")
+    }
+
+    ctx.sk_conn
+    |> post_json(path <> "/versions", Fixture.push_body(feature))
+    |> json_response(201)
+
+    use_validator(Held)
+    Process.register(self(), :validation_probe)
+
+    approving =
+      Task.async(fn ->
+        post_json(ctx.member_sk_conn, path <> "/state", %{
+          "to" => "ready_for_agent",
+          "version" => 1
+        })
+      end)
+
+    assert_receive {:validating, validator}, 2_000
+    Application.delete_env(:good_flows, :stored_change_validator)
+
+    ctx.sk_conn |> delete(path) |> response(204)
+    ctx.sk_conn |> post_json(ctx.base <> "/changes", %{"id" => "fail-one", "title" => "t"})
+
+    replacement =
+      ctx.sk_conn
+      |> post_json(path <> "/versions", Fixture.push_body(chore))
+      |> json_response(201)
+
+    assert %{"version" => 1, "validation" => %{"valid" => false} = validation} =
+             replacement["data"]
+
+    send(validator, :go)
+    refused = approving |> Task.await() |> json_response(409)
+
+    assert %{"error" => "version_conflict", "latest_version" => 1, "detail" => detail} =
+             refused["errors"]
+
+    assert detail =~ "was replaced; review version 1"
+
+    change = Repo.get_by!(Change, project_id: ctx.project.id, change_id: "fail-one")
+    assert {change.state, change.approved_version, change.valid} == {"backlog", nil, false}
+
+    stored = ctx.sk_conn |> get(path <> "/versions/1") |> json_response(200)
+    assert stored["data"]["validation"] == validation
   end
 
   test "an archive push whose validation cannot finish is 503 and stores nothing", ctx do

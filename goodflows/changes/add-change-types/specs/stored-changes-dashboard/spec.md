@@ -1,8 +1,8 @@
 ## ADDED Requirements
 
 ### Requirement: The dashboard shows a change's type
-Refs: D8, G1, G2
-Each board card, each list row, the detail page and the approve dialog SHALL show the change's type: on the detail page the opened version's, in the approve dialog the version's being approved, and for a change with no version the one it was created with.
+Refs: D8, D9, G1, G2
+Each board card, each list row, the detail page and the approve dialog SHALL show the change's type: on the detail page the opened version's, in the approve dialog the version's being approved, and for a change with no version the one it was created with. A move confirmed in a dialog whose change was deleted and created again under its id since the dialog opened SHALL be refused, changing nothing, even when the version number is the same; on the board and the list the dialog SHALL say the change was replaced, and the detail page SHALL do what *A change deleted while open redirects* requires.
 
 ## MODIFIED Requirements
 

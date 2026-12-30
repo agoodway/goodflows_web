@@ -24,11 +24,17 @@ defmodule GoodFlows.Migrations.AddStatesToStoredChangesMigrationTest do
   @done_at_version 20_261_209_120_000
   @done_at GoodFlows.Repo.Migrations.AddDoneAtToStoredChanges
 
+  # The type migration's archive trigger reads `archived` and
+  # `approved_version`, so it is rolled back first and migrated up last.
+  @type_version 20_261_230_210_000
+  @type_migration GoodFlows.Repo.Migrations.AddTypeToStoredChanges
+
   setup_all do
     for {module, file} <- [
           {@migration, "#{@version}_add_states_to_stored_changes.exs"},
           {@work_fields, "#{@work_fields_version}_add_work_fields_to_stored_changes.exs"},
-          {@done_at, "#{@done_at_version}_add_done_at_to_stored_changes.exs"}
+          {@done_at, "#{@done_at_version}_add_done_at_to_stored_changes.exs"},
+          {@type_migration, "#{@type_version}_add_type_to_stored_changes.exs"}
         ],
         not Code.ensure_loaded?(module) do
       Code.require_file(file, Migrator.migrations_path(Repo))
@@ -38,6 +44,7 @@ defmodule GoodFlows.Migrations.AddStatesToStoredChangesMigrationTest do
   end
 
   defp migrate(:down) do
+    [@type_version] = run(@type_version, @type_migration, :down)
     [@done_at_version] = run(@done_at_version, @done_at, :down)
     [@work_fields_version] = run(@work_fields_version, @work_fields, :down)
     run(@version, @migration, :down)
@@ -47,6 +54,7 @@ defmodule GoodFlows.Migrations.AddStatesToStoredChangesMigrationTest do
     result = run(@version, @migration, :up)
     [@work_fields_version] = run(@work_fields_version, @work_fields, :up)
     [@done_at_version] = run(@done_at_version, @done_at, :up)
+    [@type_version] = run(@type_version, @type_migration, :up)
     result
   end
 

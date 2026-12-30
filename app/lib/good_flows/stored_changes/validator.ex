@@ -3,7 +3,9 @@ defmodule GoodFlows.StoredChanges.Validator do
   The rules of goodflows 0.15.0's `goodflows change validate` (`check()` in
   `src/change_requests/changes.rs` of agoodway/goodflows), ported to run on
   a stored change's files, with `goodflows-change/2` in place of
-  `goodflows-change/1` and its `status` key.
+  `goodflows-change/1` and its `status` key, and with the rules of the
+  change's `type` (`feature`, `fix` or `chore`) that 0.15.0 does not have. A
+  change without a `type` is a `feature`, held to 0.15.0's rules.
 
   `check/1` is pure. It takes the change's files (path within the change
   to text), its declared artifact paths, the project's specs snapshot
@@ -31,7 +33,7 @@ defmodule GoodFlows.StoredChanges.Validator do
 
   alias GoodFlows.FrontMatter
   alias GoodFlows.JsonDocument
-  alias GoodFlows.StoredChanges.Files
+  alias GoodFlows.StoredChanges.{Change, Files}
   alias GoodFlows.TestReports.Shape
   alias GoodFlows.WorkflowRuns.Validator, as: RunValidator
 
@@ -41,6 +43,7 @@ defmodule GoodFlows.StoredChanges.Validator do
   @specs "goodflows/specs"
   @keys ~w(format id size door capabilities depends_on goals non_goals anti_goals decisions
            left_to_builder)
+  @optional_keys ~w(links type)
   @stamp_keys ~w(format change base deltas files open)
   @artifacts "artifacts/"
   @no_to "a RENAMED FROM: line has no TO: line; add its - TO: `### Requirement: <new name>` line"
@@ -65,10 +68,13 @@ defmodule GoodFlows.StoredChanges.Validator do
   The change and everything its validation reads. `active` holds the
   project's other active stored changes (not abandoned, latest version
   not archived), id to the spec deltas of their latest version, for the
-  hint naming the change that adds a missing delta target.
+  hint naming the change that adds a missing delta target. `untyped` is
+  true for a version stored by a server that did not read `type`: it is
+  checked as a `feature`, and a `type` in it is an error.
   """
   @type input :: %{
           optional(:active) => %{String.t() => %{String.t() => String.t()}},
+          optional(:untyped) => boolean(),
           id: String.t(),
           files: %{String.t() => String.t()},
           artifacts: [String.t()],
@@ -94,6 +100,7 @@ defmodule GoodFlows.StoredChanges.Validator do
 
     specs = input.specs
 
+    {type, type_errors} = type(change_fm, Map.get(input, :untyped, false))
     {meta, meta_errors, meta_warnings} = read_meta(change_fm, id)
     {deltas, delta_errors} = deltas(files)
     order = order(graph)
@@ -108,10 +115,14 @@ defmodule GoodFlows.StoredChanges.Validator do
         else: merge(deltas, specs, graph, order)
 
     {ref_errors, ref_warnings, cited} = refs(deltas, meta)
-    {uncited_errors, uncited_warnings} = uncited(meta, cited, deltas)
+
+    {uncited_errors, uncited_warnings} =
+      if cites?(type, deltas), do: uncited(meta, cited), else: {[], []}
 
     errors =
       meta_errors ++
+        type_errors ++
+        chore_errors(type, meta, files, deltas) ++
         delta_errors ++
         dependency_errors ++
         cycle_errors ++
@@ -119,6 +130,7 @@ defmodule GoodFlows.StoredChanges.Validator do
         merge_errors ++
         ref_errors ++
         uncited_errors ++
+        missing_scenarios(type, files) ++
         scenarios(
           files["qa-scenarios.md"],
           scenarios_fm,
@@ -127,11 +139,13 @@ defmodule GoodFlows.StoredChanges.Validator do
           merged,
           {specs, graph, order}
         ) ++
+        must_errors(type, scenarios_fm) ++
         artifact_errors(input.artifacts) ++
         leftovers(files) ++
         stamp_errors(files["verification.md"], id)
 
-    %{errors: errors, warnings: meta_warnings ++ ref_warnings ++ uncited_warnings}
+    warnings = meta_warnings ++ ref_warnings ++ uncited_warnings ++ budget_warnings(meta, deltas)
+    %{errors: errors, warnings: warnings}
   end
 
   ## change.md
@@ -272,7 +286,7 @@ defmodule GoodFlows.StoredChanges.Validator do
       List.wrap(links(fields)) ++
         for(
           key <- keys,
-          key not in @keys and key != "links",
+          key not in @keys and key not in @optional_keys,
           do: "unknown field #{key}; remove it"
         ) ++
         for(key <- @keys, not Map.has_key?(fields, key), do: "#{key} is required") ++
@@ -280,13 +294,13 @@ defmodule GoodFlows.StoredChanges.Validator do
         if(fields["id"] != id, do: ["id must be #{id}, the change's id"], else: [])
 
     {size, size_errors} = pick(fields, "size", ~w(small project))
-    {_door, door_errors} = pick(fields, "door", ~w(one_way two_way))
+    {door, door_errors} = pick(fields, "door", ~w(one_way two_way))
     {capabilities, capability_errors} = capabilities(fields)
     {depends_on, depends_errors} = depends_on(fields)
     {ids, id_errors} = ids(fields)
     {left_errors, left_warnings} = left_to_builder(fields)
 
-    meta = %{size: size, capabilities: capabilities, depends_on: depends_on, ids: ids}
+    meta = %{size: size, door: door, capabilities: capabilities, depends_on: depends_on, ids: ids}
 
     {meta,
      errors ++
@@ -550,6 +564,105 @@ defmodule GoodFlows.StoredChanges.Validator do
     do:
       is_binary(value) and byte_size(value) in 1..64 and
         Regex.match?(~r/\A[a-z0-9][a-z0-9-]*\z/, value)
+
+  ## Type
+
+  defp type({:ok, %{"type" => _type}}, true),
+    do:
+      {"feature",
+       [
+         {"change.md",
+          "type was not read when this version was stored, so the version is a feature; " <>
+            "push the change again with an edit to store its type"}
+       ]}
+
+  defp type({:ok, %{"type" => type}}, false) do
+    if type in Change.types(),
+      do: {type, []},
+      else:
+        {"feature",
+         [
+           {"change.md",
+            "type must be feature, fix or chore#{found_type(type)}; set one of them, or " <>
+              "delete the line for a feature. The change is checked as a feature until then"}
+         ]}
+  end
+
+  defp type(_parsed, _untyped), do: {"feature", []}
+
+  defp found_type(type) when is_binary(type) do
+    short = if String.length(type) > 32, do: String.slice(type, 0, 32) <> "…", else: type
+    ", not #{inspect(short)}"
+  end
+
+  defp found_type(_type), do: ""
+
+  defp chore_errors("chore", meta, files, deltas) do
+    delta_errors =
+      for delta <- deltas,
+          do:
+            {delta.file,
+             "a chore changes no behavior, so it has no spec delta; delete this file, or set " <>
+               "type to feature or fix in change.md"}
+
+    scenarios_errors =
+      if Map.has_key?(files, "qa-scenarios.md"),
+        do: [
+          {"qa-scenarios.md",
+           "a chore changes no behavior, so it has no scenarios; delete this file, or set " <>
+             "type to feature or fix in change.md"}
+        ],
+        else: []
+
+    door_errors =
+      if meta.door == "one_way",
+        do: [
+          {"change.md",
+           "a chore's door must be two_way; set door to two_way, or set type to feature or " <>
+             "fix when the work cannot be undone"}
+        ],
+        else: []
+
+    door_errors ++ delta_errors ++ scenarios_errors
+  end
+
+  defp chore_errors(_type, _meta, _files, _deltas), do: []
+
+  # Whether the type's goals and decisions need a requirement citing them.
+  defp cites?("chore", _deltas), do: false
+  defp cites?("fix", deltas), do: deltas != []
+  defp cites?("feature", _deltas), do: true
+
+  defp missing_scenarios(_type, %{"qa-scenarios.md" => _text}), do: []
+  defp missing_scenarios("chore", _files), do: []
+
+  defp missing_scenarios("fix", _files),
+    do: [
+      {"qa-scenarios.md",
+       "missing; a fix needs a Must scenario that proves the bug is gone; add " <>
+         "qa-scenarios.md with format qa-scenarios/2 and source intent"}
+    ]
+
+  defp missing_scenarios("feature", _files),
+    do: [
+      {"qa-scenarios.md",
+       "missing; a feature needs an intent scenario set; add qa-scenarios.md with " <>
+         "format qa-scenarios/2 and source intent"}
+    ]
+
+  defp must_errors("fix", {:ok, fields}) do
+    scenarios = if is_list(fields["scenarios"]), do: fields["scenarios"], else: []
+
+    if Enum.any?(scenarios, &match?(%{"priority" => "must"}, &1)),
+      do: [],
+      else: [
+        {"qa-scenarios.md",
+         "has no Must scenario; a fix needs one that proves the bug is gone; add it, or set " <>
+           "an existing scenario's priority to must"}
+      ]
+  end
+
+  defp must_errors(_type, _parsed), do: []
 
   ## Dependencies
 
@@ -1295,9 +1408,9 @@ defmodule GoodFlows.StoredChanges.Validator do
     {unknown, Enum.reduce(refs, cited, &MapSet.put(&2, &1))}
   end
 
-  defp uncited(nil, _cited, _deltas), do: {[], []}
+  defp uncited(nil, _cited), do: {[], []}
 
-  defp uncited(meta, cited, deltas) do
+  defp uncited(meta, cited) do
     {errors, warnings} =
       meta.ids
       |> Enum.sort()
@@ -1330,31 +1443,29 @@ defmodule GoodFlows.StoredChanges.Validator do
         end
       end)
 
+    {at("change.md", errors), at("change.md", warnings)}
+  end
+
+  defp budget_warnings(nil, _deltas), do: []
+
+  defp budget_warnings(meta, deltas) do
     count = deltas |> Enum.map(&length(&1.requirements)) |> Enum.sum()
     budget = if meta.size == "small", do: 8, else: 20
 
-    budget_warnings =
-      if count > budget,
-        do: [
-          {nil,
-           "#{count} requirements is more than #{budget} for a #{meta.size} change; check " <>
-             "for over-specification or split the change"}
-        ],
-        else: []
-
-    {at("change.md", errors), at("change.md", warnings) ++ budget_warnings}
+    if count > budget,
+      do: [
+        {nil,
+         "#{count} requirements is more than #{budget} for a #{meta.size} change; check " <>
+           "for over-specification or split the change"}
+      ],
+      else: []
   end
 
   ## qa-scenarios.md
 
   @file_scenarios "qa-scenarios.md"
 
-  defp scenarios(nil, _parsed, _id, _deltas, _merged, _context),
-    do: [
-      {@file_scenarios,
-       "missing; every change needs an intent scenario set; add qa-scenarios.md with " <>
-         "format qa-scenarios/2 and source intent"}
-    ]
+  defp scenarios(nil, _parsed, _id, _deltas, _merged, _context), do: []
 
   defp scenarios(text, parsed, id, deltas, merged, context) do
     set_errors =

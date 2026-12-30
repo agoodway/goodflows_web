@@ -17,11 +17,12 @@ defmodule GoodFlowsWeb.StoredChangeLive.Actions do
   hold up the page or its refreshes; a change whose move is in flight
   takes no other move until it returns. The approving move, sending a
   change back from `ready_for_agent`, abandoning and restoring open the
-  move dialog first: the approve dialog names the latest version and its
-  stored validity, and confirming sends the approving move with that
+  move dialog first: the approve dialog names the latest version, its
+  type and its stored validity, and confirming sends the approving move with that
   version. A move refused while its dialog is open shows the reason in the
   dialog; after `version_conflict` the dialog shows the new latest version
-  and waits for another confirm.
+  and waits for another confirm. A move of a change that was deleted and
+  created again meanwhile is refused, and the member has to start it again.
 
   The host LiveView passes its own `reload` function, called after each
   write and each move result, and routes `events/0`, `handle_async/4` and
@@ -165,10 +166,12 @@ defmodule GoodFlowsWeb.StoredChangeLive.Actions do
           dialog: %{
             kind: :move,
             change_id: change.change_id,
+            stored_change_id: change.id,
             from: change.state,
             to: to,
             version: change.latest_version,
             valid: change.valid,
+            type: Change.type(change),
             place: place,
             error: nil,
             pending?: false,
@@ -177,11 +180,11 @@ defmodule GoodFlowsWeb.StoredChangeLive.Actions do
         )
 
       true ->
-        send_move(socket, change.change_id, %{"to" => to}, place, reload)
+        send_move(socket, {change.change_id, change.id}, %{"to" => to}, place, reload)
     end
   end
 
-  defp send_move(socket, change_id, body, place, reload) do
+  defp send_move(socket, {change_id, stored_change_id}, body, place, reload) do
     as_member(socket, fn actor ->
       project = socket.assigns.project
 
@@ -192,7 +195,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Actions do
         Map.put(pending_places(socket), change_id, place)
       )
       |> start_async({:move, change_id}, fn ->
-        StoredChanges.move(project, actor, change_id, body)
+        StoredChanges.move(project, actor, change_id, body, stored_change_id: stored_change_id)
       end)
       |> reload.()
     end)
@@ -322,23 +325,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Actions do
 
   defp refused(%{assigns: %{dialog: %{kind: :move, change_id: id} = dialog}} = socket, id, reason) do
     dialog = %{dialog | pending?: false, error: move_error(id, dialog.to, reason)}
-
-    dialog =
-      case reason do
-        {:version_conflict, latest} when latest > 0 ->
-          valid =
-            case StoredChanges.get(socket.assigns.project, id) do
-              {:ok, %{change: change}} -> change.valid
-              _gone -> nil
-            end
-
-          %{dialog | version: latest, valid: valid}
-
-        _other ->
-          dialog
-      end
-
-    assign(socket, dialog: dialog)
+    assign(socket, dialog: newer_version(dialog, reason, socket.assigns.project))
   end
 
   # No dialog of this move is open, such as one the member closed while it
@@ -362,12 +349,39 @@ defmodule GoodFlowsWeb.StoredChangeLive.Actions do
     put_flash(socket, :error, message)
   end
 
+  # After a version conflict the dialog shows the latest version, its
+  # validity and its type from one read, so they belong together even when
+  # another version was pushed since the refusal.
+  defp newer_version(dialog, {:version_conflict, refused}, project) when refused > 0 do
+    %{stored_change_id: id} = dialog
+
+    case StoredChanges.get(project, dialog.change_id) do
+      {:ok, %{change: %{id: ^id, latest_version: latest} = change}} ->
+        %{
+          dialog
+          | version: latest,
+            valid: change.valid,
+            type: Change.type(change),
+            error: move_error(dialog.change_id, dialog.to, {:version_conflict, latest})
+        }
+
+      {:ok, _replaced} ->
+        %{dialog | error: move_error(dialog.change_id, dialog.to, :change_replaced)}
+
+      {:error, :not_found} ->
+        %{dialog | error: move_error(dialog.change_id, dialog.to, :not_found)}
+    end
+  end
+
+  defp newer_version(dialog, _reason, _project), do: dialog
+
   # Whether move_error/3's text for `reason` already names the change.
   defp names_change?({:transition_not_allowed, _from, _to}), do: true
   defp names_change?({:state_derived, from, _to}), do: from in ~w(in_progress in_review done)
   defp names_change?({:change_request_active, _crs}), do: true
   defp names_change?({:version_conflict, 0}), do: true
   defp names_change?(:not_found), do: true
+  defp names_change?(:change_replaced), do: true
   defp names_change?(_reason), do: false
 
   @doc "Says why the server refused a move of `change_id`, and what to do next."
@@ -413,6 +427,11 @@ defmodule GoodFlowsWeb.StoredChangeLive.Actions do
       end)
 
   def move_error(id, _to, :not_found), do: "#{id} was deleted, so it was not moved."
+
+  def move_error(id, _to, :change_replaced),
+    do:
+      "#{id} was deleted and created again as another change, so it was not moved. Read the " <>
+        "new change, then start the move again from its menu or detail page."
 
   def move_error(_id, _to, :validation_unfinished),
     do:
@@ -515,7 +534,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Actions do
     {:noreply,
      socket
      |> assign(dialog: dialog)
-     |> send_move(dialog.change_id, body, dialog.place, reload)}
+     |> send_move({dialog.change_id, dialog.stored_change_id}, body, dialog.place, reload)}
   end
 
   def handle_event("confirm_move", _params, socket, _reload), do: {:noreply, socket}
@@ -573,7 +592,10 @@ defmodule GoodFlowsWeb.StoredChangeLive.Actions do
      assign(socket,
        dialog: %{
          kind: :new,
-         form: to_form(%{"id" => "", "title" => "", "description" => ""}, as: :change),
+         form:
+           to_form(%{"id" => "", "title" => "", "type" => "feature", "description" => ""},
+             as: :change
+           ),
          focus: nil
        }
      )}
@@ -583,6 +605,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Actions do
     body = %{
       "id" => to_string(params["id"]),
       "title" => to_string(params["title"]),
+      "type" => to_string(params["type"] || "feature"),
       "description" => to_string(params["description"])
     }
 
@@ -599,7 +622,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Actions do
 
          {:error, reason} ->
            errors = create_errors(reason, body["id"])
-           first = Enum.find(~w(title id description)a, &errors[&1])
+           first = Enum.find(~w(title id type description)a, &errors[&1])
            dialog = %{kind: :new, form: to_form(body, as: :change, errors: errors)}
            assign(socket, dialog: focus(dialog, "#change_#{first}"))
        end
@@ -625,6 +648,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Actions do
   defp create_errors(:not_found, _id), do: [id: {"the project was deleted", []}]
 
   defp field_key("title"), do: :title
+  defp field_key("type"), do: :type
   defp field_key("description"), do: :description
   defp field_key(_id), do: :id
 
@@ -911,6 +935,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Actions do
             <p>
               Version <span id="move-dialog-version" class="font-mono">{@dialog.version}</span>, the latest
             </p>
+            <.change_type id="move-dialog-type" of={@dialog} />
             <span id="move-dialog-validity"><.validity_badge valid={@dialog.valid} /></span>
           </div>
           <p class="text-muted">The server validates it again before approving it.</p>
@@ -1123,6 +1148,13 @@ defmodule GoodFlowsWeb.StoredChangeLive.Actions do
           autocomplete="off"
           autocapitalize="none"
           spellcheck="false"
+        />
+        <.input
+          field={@dialog.form[:type]}
+          type="select"
+          label="Type"
+          options={Enum.map(Change.types(), &{type_label(&1), &1})}
+          hint="A fix needs a scenario that proves the bug is gone. A chore changes no behavior, so it has no specs or scenarios."
         />
         <.input
           field={@dialog.form[:description]}

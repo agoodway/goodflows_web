@@ -18,7 +18,7 @@ defmodule GoodFlowsWeb.Schemas.StoredChangeResponse do
     description:
       "A stored change's state, title, description and `approved_version` (null when no approval stands), " <>
         "its work fields (`assignee`, `priority`, `tags`, `updated_at`), its latest version with its files, and its linked change requests. A change with no " <>
-        "version has every version field null, `links` null and no files or artifacts.",
+        "version has the `type` it was created with, every other version field null, `links` null and no files or artifacts.",
     type: :object,
     required: [:data],
     properties: %{

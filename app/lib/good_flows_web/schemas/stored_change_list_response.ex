@@ -2,6 +2,7 @@ defmodule GoodFlowsWeb.Schemas.StoredChangeListResponse do
   @moduledoc "OpenAPI schema: one page of a project's stored changes."
   require OpenApiSpex
 
+  alias GoodFlows.StoredChanges.Change
   alias GoodFlowsWeb.Schemas.{StoredChangeLink, StoredChangeState, StoredChangeWorkFields}
   alias OpenApiSpex.Schema
 
@@ -21,7 +22,7 @@ defmodule GoodFlowsWeb.Schemas.StoredChangeListResponse do
         items: %Schema{
           type: :object,
           required:
-            ~w(change_id state title valid approved_version version size door
+            ~w(change_id state title valid approved_version version type size door
                capabilities depends_on last_pushed_at change_requests)a ++
               StoredChangeWorkFields.required(),
           properties:
@@ -42,6 +43,13 @@ defmodule GoodFlowsWeb.Schemas.StoredChangeListResponse do
                 minimum: 1,
                 nullable: true,
                 description: "The latest version"
+              },
+              type: %Schema{
+                type: :string,
+                enum: Change.types(),
+                description:
+                  "The latest version's type, or the one the change was created with while it " <>
+                    "has no version"
               },
               size: %Schema{type: :string, nullable: true},
               door: %Schema{type: :string, nullable: true},

@@ -65,6 +65,12 @@ decisions:
     by: agent
     why: The person approving is the check on whether chore is the right type. The editor can remove qa-scenarios.md but not add it today, so changing a chore to a fix would be stuck.
     rejected: [show the type only on the detail page]
+  - id: D9
+    question: What does a move confirmed in a dialog do when the change was deleted and created again under its id since the dialog opened?
+    answer: The server refuses it and changes nothing, even when the version number is the same. On the board and the list the dialog says the change was replaced. The detail page treats the change as deleted, as it already does.
+    by: agent
+    why: "Found while building: version numbers start again at 1, so a member could approve a replacement they never read, of another type than the dialog showed."
+    rejected: [compare only the version number]
 left_to_builder:
   - How the type looks on a card, a row, the detail page and the dialog, as long as it is readable as text and not told apart by color alone.
   - The prose headings in the draft for a fix or a chore, as long as a fix prompts for the symptom, the cause and the expected behavior.

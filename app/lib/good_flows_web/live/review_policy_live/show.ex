@@ -42,7 +42,9 @@ defmodule GoodFlowsWeb.ReviewPolicyLive.Show do
   @sections [
     {"scenarios", "Scenarios",
      [
-       {"require_approved_intent", "Hold the verdict pending until an intent set is approved"},
+       {"require_approved_intent",
+        "Hold the verdict pending until an intent set is approved; a linked change approved " <>
+          "as a chore needs none"},
        {"should_failures", "Outcome when a Should scenario fails"},
        {"spec_gaps", "Outcome when a spec scenario has no check"},
        {"approver", "Who may approve a scenario set"},

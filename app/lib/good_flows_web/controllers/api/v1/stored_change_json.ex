@@ -22,6 +22,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeJSON do
     :version,
     :archived,
     :approved,
+    :type,
     :size,
     :door,
     :capabilities,
@@ -73,7 +74,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeJSON do
   @doc """
   Renders a change's state, title and approval, its latest version with
   its files, and its linked change requests. A change with no version has
-  every version field null and no files.
+  the type it was created with, every other version field null and no files.
   """
   def show(%{change: %Change{} = change, version: nil, change_requests: change_requests}) do
     %{
@@ -84,6 +85,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeJSON do
         |> Map.merge(work_fields(change, false))
         |> Map.merge(%{
           change_id: change.change_id,
+          type: Change.type(change),
           title: change.title,
           description: change.description,
           links: nil,
@@ -204,6 +206,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeJSON do
       valid: change.valid,
       approved_version: change.approved_version,
       version: change.latest_version,
+      type: Change.type(change),
       size: change.size,
       door: change.door,
       capabilities: change.capabilities,
@@ -218,6 +221,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeJSON do
       version: version.version,
       archived: version.archived,
       approved: version.version == version.stored_change.approved_version,
+      type: Change.type(version),
       size: version.size,
       door: version.door,
       capabilities: version.capabilities,

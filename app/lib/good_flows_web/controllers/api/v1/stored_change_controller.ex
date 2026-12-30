@@ -84,14 +84,15 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
     `POST /changes/{change_id}/versions` and `base_version` 0. An id the project already has,
     in any state, is `409` `change_exists` with that change's `state` and `title`, creating
     nothing. A body other than `id` (1 to 64 bytes matching `[a-z0-9][a-z0-9-]*`), `title`
-    (1 to 200 characters after trimming, no control characters) and an optional `description`
+    (1 to 200 characters after trimming, no control characters), an optional `description`
     (plain text of at most 4,000 characters after trimming, no U+0000; null or blank for none)
-    is `422`.
+    and an optional `type` (`feature`, the default, `fix` or `chore`) is `422`. The first push
+    replaces `type` with the one in its `change.md`.
     """,
     parameters: ApiParams.project(),
     request_body:
-      {"Id, title and optional description", "application/json", StoredChangeCreateRequest,
-       required: true},
+      {"Id, title, optional description and optional type", "application/json",
+       StoredChangeCreateRequest, required: true},
     responses: [
       created: {"The new change", "application/json", StoredChangeResponse},
       bad_request: {"Malformed JSON or unreadable body", "application/json", ErrorResponse},
@@ -106,7 +107,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
         {"Not `application/json`, or a `Content-Encoding` other than `identity`",
          "application/json", ErrorResponse},
       unprocessable_entity:
-        {"Invalid id, title, description, body or project slug", "application/json",
+        {"Invalid id, title, description, type, body or project slug", "application/json",
          ValidationErrorResponse}
     ]
   )
@@ -216,7 +217,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
     `orchestrator_forbidden` when the mover is the project's orchestrator and its
     `orchestrator.approve_changes` does not allow the latest version's `size` and `door`; `409`
     `version_conflict` when `version` is not the latest; `422` when the approved version has
-    no `qa-scenarios.md`. Answers with the change's `state`, `title` and `approved_version`.
+    no `qa-scenarios.md` and is not a `chore`. Answers with the change's `state`, `title` and `approved_version`.
 
     Last, the move from `backlog` to `ready_for_human` and the approving move validate the
     latest version again against the specs snapshot current when the request starts, outside
@@ -308,14 +309,16 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
     clears the approval.
 
     `base_version` names the latest version the push was written against (0 for none); any
-    other is `409` `version_conflict` with the latest version's number, files and artifacts.
+    other is `409` `version_conflict` with the latest version's number, type, files and
+    artifacts.
     A change in `in_progress`, `in_review`, `done` or `abandoned` takes no ordinary push
     (`409` `change_locked`). An archive push (`archive` true) is accepted in `in_progress`
     or `in_review`, whether or not the change has an archived version, and in `done` while
     its latest version is not archived (`409` `archive_not_allowed` in any other state). It
-    must carry `verification.md` and a `qa-scenarios.md` that only adds scenarios to the
-    approved version's, as an intent upload's change approval credit measures it, whatever
-    the project's `scenarios.approver` (`422` naming what disqualified the file), stores the
+    must carry `verification.md`, the approved version's type, and a `qa-scenarios.md` that
+    only adds scenarios to the approved version's, as an intent upload's change approval
+    credit measures it, whatever the project's `scenarios.approver`, or none when the
+    approved version has none (`422` naming what disqualified the file), stores the
     version marked archived, and changes no state. Once the change is
     `done` and its latest version is archived, every push other than a duplicate is `409`
     `change_archived`; before `done`, an archived version refuses no push.
@@ -343,11 +346,14 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
     declared without an object store; or, with `retry-after: 1`, a store that cannot answer),
     `507` (new artifacts over the project's storage cap), then the duplicate `200`,
     `change_archived`, `change_locked` or `archive_not_allowed`, `version_conflict`, and the
-    archive push's `qa-scenarios.md` (`422`), and last, for an archive push, `409`
+    archive push's type and `qa-scenarios.md` (`422`), and last, for an archive push, `409`
     `change_invalid`. Any private key may push. Presigned URLs are bearer credentials.
 
-    Every stored version is validated with goodflows 0.15.0's change rules against the
-    project's current specs snapshot, and the answer carries the result as `validation`. A
+    `type` in `change.md` is `feature`, `fix` or `chore`; a version without it, or with any
+    other value, is stored as a `feature`, and any other value is a validation error.
+
+    Every stored version is validated with goodflows 0.15.0's change rules, and those of its
+    type, against the project's current specs snapshot, and the answer carries the result as `validation`. A
     validation error never refuses a push other than an archive push, which passes when the
     version is valid against the current snapshot or the one the approving move validated
     against; otherwise `409` `change_invalid`, storing nothing. A validation that cannot
@@ -458,7 +464,8 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
          "application/json",
          %Schema{oneOf: [StoredChangeUploadsMissingResponse, StoredChangeConflictResponse]}},
       unprocessable_entity:
-        {"An archive push's qa-scenarios.md does not only add scenarios to the approval, " <>
+        {"An archive push's type is not the approval's, or its qa-scenarios.md does not only " <>
+           "add scenarios to the approval's, " <>
            "or project slug", "application/json", ValidationErrorResponse},
       service_unavailable:
         {"No object store configured, the store cannot answer, or validation could not " <>
@@ -649,10 +656,10 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
   operation(:show,
     summary: "Show a stored change",
     description:
-      "The change's `state`, `title`, `description`, `approved_version`, `assignee`, " <>
+      "The change's `state`, `title`, `type`, `description`, `approved_version`, `assignee`, " <>
         "`priority`, `tags` and " <>
         "`updated_at`, its latest version with every " <>
-        "file (every version field null for a change with no version), and the project's " <>
+        "file (every version field but `type` null for a change with no version), and the project's " <>
         "change requests whose `change_id` is the id. Private keys only.",
     parameters: ApiParams.project() ++ @change_id,
     responses: [

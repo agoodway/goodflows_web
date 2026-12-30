@@ -3,8 +3,10 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
   The editor of a change's files on its detail page
   (`GoodFlowsWeb.StoredChangeLive.Show`): Edit on the latest version of a
   change in Backlog, Ready for human or Ready for agent, or Write the change
-  for a change in Backlog with no version, which starts from a template
-  `change.md` and `qa-scenarios.md`.
+  for a change in Backlog with no version, which starts from the template
+  `change.md` of the change's type and, except for a chore, a template
+  `qa-scenarios.md`. A draft without `qa-scenarios.md` offers to add that
+  template.
 
   The editor holds one draft of every file and artifact. The page's
   `.ChangeEditor` hook keeps a copy of it in the browser and sends it back
@@ -44,7 +46,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
   alias GoodFlows.ProjectEvents
   alias GoodFlows.Projects
   alias GoodFlows.StoredChanges
-  alias GoodFlows.StoredChanges.{Artifacts, Files, Push}
+  alias GoodFlows.StoredChanges.{Artifacts, Change, Files, Push}
   alias GoodFlowsWeb.ArchivedProject
   alias GoodFlowsWeb.ScenarioMarkdown
   alias GoodFlowsWeb.StoredChangeLive.Actions
@@ -65,7 +67,8 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
   @url_max_age_s 300
 
   @events ~w(edit_content write_change editor_cancel discard_confirm discard_cancel select_file
-             draft_change add_spec remove_file add_artifact remove_artifact editor_save
+             draft_change add_spec add_scenarios remove_file add_artifact remove_artifact
+             editor_save
              save_confirm_ok save_confirm_cancel upload_progress uploads_finished conflict_keep
              conflict_discard restore_draft)
 
@@ -206,11 +209,13 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
 
   defp open(socket, :write) do
     %{change_id: id, change: change} = socket.assigns
+    type = Change.type(change)
+    files = %{"change.md" => change_template(id, change.description, type)}
 
-    files = %{
-      "change.md" => change_template(id, change.description),
-      "qa-scenarios.md" => scenarios_template(id)
-    }
+    files =
+      if type == "chore",
+        do: files,
+        else: Map.put(files, "qa-scenarios.md", scenarios_template(id))
 
     open_draft(socket, 0, files, %{}, %{}, %{})
   end
@@ -272,18 +277,21 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
   end
 
   @doc """
-  The template `change.md` Write the change starts from, with the change's
-  description, when it has one, under Why.
+  The template `change.md` Write the change starts from for a change of
+  `type`, with the change's description, when it has one, under Why. A
+  feature's names no type, which means feature.
   """
-  @spec change_template(String.t(), String.t() | nil) :: String.t()
-  def change_template(id, description) do
+  @spec change_template(String.t(), String.t() | nil, String.t()) :: String.t()
+  def change_template(id, description, type) do
     why = if description, do: "\n#{description}\n", else: ""
+    type_line = if type == "feature", do: "", else: "type: #{type}\n"
+    headings = Enum.map_join(headings(type), "\n", &"## #{&1}\n")
 
     """
     ---
     format: goodflows-change/2
     id: #{id}
-    size: small
+    #{type_line}size: small
     door: two_way
     capabilities: []
     depends_on: []
@@ -296,13 +304,19 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
 
     ## Why
     #{why}
-    ## Context
-
-    ## Approaches
+    #{headings}\
     """
   end
 
-  @doc "The template intent `qa-scenarios.md` Write the change starts from."
+  # What the draft asks for after Why.
+  defp headings("feature"), do: ["Context", "Approaches"]
+  defp headings("fix"), do: ["Symptom", "Cause", "Expected behavior"]
+  defp headings("chore"), do: ["What changes"]
+
+  @doc """
+  The template intent `qa-scenarios.md` Write the change starts from and
+  Add qa-scenarios.md adds.
+  """
   @spec scenarios_template(String.t()) :: String.t()
   def scenarios_template(id) do
     """
@@ -520,7 +534,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
   # While a save runs its body is already sent, and a deleted change or an
   # archived project takes no save, so the draft takes no edits.
   def handle_event(event, _params, %{assigns: %{editor: editor}} = socket, _reload)
-      when event in ~w(draft_change add_spec remove_file add_artifact remove_artifact) and
+      when event in ~w(draft_change add_spec add_scenarios remove_file add_artifact remove_artifact) and
              (editor.saving != nil or editor.deleted or editor.archived),
       do: {:noreply, socket}
 
@@ -566,6 +580,24 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
     end
   end
 
+  def handle_event("add_scenarios", _params, %{assigns: %{editor: editor}} = socket, _reload) do
+    path = "qa-scenarios.md"
+
+    if Map.has_key?(editor.files, path) do
+      {:noreply, socket}
+    else
+      files = Map.put(editor.files, path, scenarios_template(socket.assigns.change_id))
+      editor = %{editor | files: files, selected: path, rev: editor.rev + 1}
+
+      {:noreply,
+       socket
+       |> put_editor(editor)
+       |> schedule_validation()
+       |> push_draft()
+       |> focus("#draft-text")}
+    end
+  end
+
   def handle_event("remove_file", %{"file" => path}, socket, _reload) do
     editor = socket.assigns.editor
 
@@ -575,7 +607,9 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
       selected = if editor.selected == path, do: "change.md", else: editor.selected
       files = Map.delete(editor.files, path)
       editor = %{editor | files: files, selected: selected, rev: editor.rev + 1}
-      {:noreply, socket |> put_editor(editor) |> schedule_validation() |> push_draft()}
+      socket = socket |> put_editor(editor) |> schedule_validation() |> push_draft()
+
+      {:noreply, if(path == "qa-scenarios.md", do: focus(socket, "#add-scenarios"), else: socket)}
     end
   end
 
@@ -1551,6 +1585,19 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
             </button>
           </li>
         </ul>
+        <.button
+          :if={!@editor.files["qa-scenarios.md"]}
+          id="add-scenarios"
+          type="button"
+          variant="outline"
+          size="sm"
+          icon="hero-plus-micro"
+          class="ui-button-muted"
+          phx-click={show_view("write") |> JS.push("add_scenarios")}
+          disabled={@frozen?}
+        >
+          Add qa-scenarios.md
+        </.button>
         <.popover id="spec-delta" align="start" class="w-[28rem]" restore_focus>
           <:trigger size="sm" icon="hero-plus-micro" class="ui-button-muted" disabled={@frozen?}>
             Add spec delta
