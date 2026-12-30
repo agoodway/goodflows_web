@@ -40,6 +40,7 @@ Preconditions:
 - **Stored user.** Run `$C db "select email, confirmed_at is null from users where email = '<email>'" registration/db-user-before.txt`. One row ends in `|t` (unconfirmed).
 - **Confirm.** Open `$GF_URL/dev/mailbox` and choose `GoodFlows Confirmation instructions`. Read its link with `$C browser get attr 'a[href*="/users/log-in/"]' href` and open it with `localhost` replaced by `127.0.0.1`. The heading reads `Welcome <email>`. Choose `Confirm and log in only this time`. The browser lands on `/`, `#flash-info` reads `User confirmed successfully.`, and the header has a `/users/log-out` link. The same `db` query now ends in `|f`.
 - **Their account.** Open `$GF_URL/dashboard`. The browser lands on `/dashboard/accounts/verify-new`.
+- **Used link.** Open the same confirmation link again. The browser lands on `/users/log-in` and `#flash-error` reads `Magic link is invalid or it has expired.`
 - **Proof.** Keep screenshots of the duplicate error, the post-submit flash, the mailbox message, the confirmed state, and the new account's dashboard, plus both `db` files.
 
 ## Gotchas

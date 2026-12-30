@@ -28,7 +28,7 @@ An agent uploads the folder a verify skill wrote after driving a scenario set, w
 - `runs-upload-again` reports `final (already stored)` for a second upload of the same folder.
 - `runs-unknown-set` refuses a run whose `scenarios.md` is not a stored set with 422 on `scenario_set.digest`.
 - `runs-artifacts` returns 503 for a run with evidence files when the server has no object storage (a launch with `VERIFY_OBJECT_STORE=none`).
-- `runs-list` lists the project's runs at `/api/v1/projects/<slug>/verify-runs`.
+- `verify-runs-list` lists the project's runs at `/api/v1/projects/<slug>/verify-runs`.
 
 ## How to get to it (user POV)
 

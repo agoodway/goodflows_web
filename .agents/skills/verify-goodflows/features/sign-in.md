@@ -23,12 +23,12 @@ A registered user signs in with email and password, or with a one-time link mail
 - `signin-remember` signs in with `Log in and stay logged in`, which sets the `_good_flows_web_user_remember_me` cookie.
 - `signin-wrong-password` keeps the user on `/users/log-in` with the alert `Invalid email or password` and no session.
 - `signin-magic` sends a login link from `Log in with email`, and opening it signs the user in. A used link is refused.
-- `signin-protected-redirect` sends a signed-out visitor from `/dashboard` to `/users/log-in`.
+- `signin-protected-redirect` sends a signed-out visitor from `/dashboard` to `/users/log-in` with the alert `You must log in to access this page.`
 - `signout` ends the session from the `Log out` link on `/` or in the dashboard's `Your account` menu, with the alert `Logged out successfully.`
 
 ## How to get to it (user POV)
 
-- Choose `Log in` in the header of `/`, or open `/users/log-in`.
+- Choose `Log in` in the header of `/`, or open `/users/log-in`. The page body of `/` has a second `Log in` link (`#home-login-link`) that goes to the same page.
 - Open any protected page, such as `/dashboard` or `/users/settings`, while signed out.
 - On the dashboard, open the `Your account` menu (it shows the user's email) and choose `Log out`. On `/`, choose `Log out`.
 
@@ -38,9 +38,9 @@ Preconditions:
 
 - Baseline state. The browser session is signed out (fresh after launch, or after `$C browser close`).
 
-- **Protected redirect.** Run `$C browser open "$GF_URL/dashboard"`, `$C browser set viewport 1280 800 2`, and `$C browser wait --url '**/users/log-in'`. The login page shows two forms: `#login_form_magic` and `#login_form_password`.
+- **Protected redirect.** Run `$C browser open "$GF_URL/dashboard"`, `$C browser set viewport 1280 800 2`, and `$C browser wait --url '**/users/log-in'`. The login page shows two forms: `#login_form_magic` and `#login_form_password`, and `$C browser get text '#flash-error'` reads `You must log in to access this page.`
 - **Wrong password.** Run `$C browser fill '#login_form_password input[type=email]' "user@example.com"`, `$C browser fill '#login_form_password input[type=password]' "wrong-password-123"`, and `$C browser find role button click --name "Log in only this time"`. The URL stays `/users/log-in`, `$C browser get text '#flash-error'` reads `Invalid email or password`, and the page has no `a[href="/users/log-out"]`. Then run `$C browser open "$GF_URL/dashboard"` and check that it lands on `/users/log-in` again, which shows no session was created.
-- **Password login.** Run `$C login`. It prints the landing URL: `$GF_URL/` from a fresh session, or `/dashboard/accounts/<id>` when `/dashboard` bounced the user to log in first. On `/`, `$C browser snapshot -i` lists the links `Dashboard`, `Settings`, and `Log out`.
+- **Password login.** Run `$C login`. It prints the landing URL: `$GF_URL/` from a fresh session, or `/dashboard/accounts/<account-slug>` when `/dashboard` bounced the user to log in first. On `/`, `$C browser snapshot -i` lists the links `Dashboard`, `Settings`, and `Log out`.
 - **Session reaches protected pages.** Run `$C browser open "$GF_URL/users/settings"`. The settings page loads with `#email_form` and `#password_form` instead of redirecting.
 - **Sign out from `/`.** Run `$C browser open "$GF_URL/"`, dismiss any flash with `$C browser click '#flash-info'`, and run `$C browser find role link click --name "Log out"`. The header shows `Log in` and `Register`, and `$C browser open "$GF_URL/dashboard"` lands on `/users/log-in` again.
 - **Sign out from the dashboard.** Sign in, open `$GF_URL/dashboard`, then run `$C browser find role button click --name "Your account"` and `$C browser find role link click --name "Log out"`. The browser lands on `/`, `#flash-info` reads `Logged out successfully.`, and `$C browser get count 'a[href="/users/log-out"]'` prints `0`.
@@ -51,9 +51,11 @@ Preconditions:
 
 ## Gotchas
 
+- In `/dev/mailbox` the message body loads after the subject is chosen. Wait for `a[href*="/users/log-in/"]` before reading the link.
 - Login returns to the page that sent the user to log in, and only falls back to `/`. Wait for an `a[href="/users/log-out"]` link, not a fixed URL.
 - On `/` and the auth pages, `Log out` is a header link. On the dashboard it is inside the `Your account` menu. Both point to `/users/log-out`.
 - A flash covers the header's `Log out` link on `/` for a few seconds, so the click fails with `covered by <div#flash-info>`. Click the flash first. A sign-out that silently failed leaves the session signed in, and a later "used link refused" check then proves nothing: count `a[href="/users/log-out"]` after every sign-out.
+- Signed out, `/` has two links named `Log in`: one in the header and `#home-login-link` in the page body. Scope a role lookup to the header, or use `#home-login-link`.
 - Both login forms have an `Email` field. Always scope selectors to `#login_form_password` or `#login_form_magic`.
 - `$C browser set viewport` fails before the first `open` in a new session. `$C login` already orders them correctly.
 - Mailed links use `http://localhost:<port>`, but the browser session's cookies belong to `127.0.0.1`. Opening the link unchanged starts a separate, signed-out session. Replace the host before opening it.
