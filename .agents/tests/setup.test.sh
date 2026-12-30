@@ -13,7 +13,7 @@ run_setup() {
   work=$(mktemp -d)
   mkdir -p "$work/repo/.agents" "$work/repo/app" "$work/bin" "$work/home/.mix/archives/hex-2.0.0" \
     "$work/home/.mix/elixir/1-19-otp-28" "$work/home/.local/share/goodflows/elixir-1.19.4/bin" \
-    "$work/home/.local/share/goodflows/otp-28.1.1/bin"
+    "$work/home/.local/share/goodflows/otp-28.3.3/bin"
   cp "$repo/.agents/setup" "$work/repo/.agents/setup"
   touch "$work/home/.mix/elixir/1-19-otp-28/rebar3"
 
@@ -23,7 +23,7 @@ run_setup() {
   stub sudo "" "$bin/sudo"
   stub dpkg-query "echo 'install ok installed'" "$bin/dpkg-query"
   stub mix "" "$tc/elixir-1.19.4/bin/mix"
-  stub erl "" "$tc/otp-28.1.1/bin/erl"
+  stub erl "" "$tc/otp-28.3.3/bin/erl"
   stub elixir "" "$tc/elixir-1.19.4/bin/elixir"
   if [[ $1 == token ]]; then
     stub git 'cat >/dev/null; echo password=test-token' "$bin/git"
