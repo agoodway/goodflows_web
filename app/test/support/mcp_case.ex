@@ -133,29 +133,39 @@ defmodule GoodFlows.MCPCase do
   `Authorization` header.
   """
   def mcp_post(mcp, method, params, extra_headers \\ []) do
+    headers = [{"content-type", "application/json"} | modern_headers(method)] ++ extra_headers
+    mcp_post_body(mcp, method |> mcp_request(params) |> Jason.encode!(), headers)
+  end
+
+  @doc "The headers of a stateless MCP 2026-07-28 request, without a content type."
+  def modern_headers(method) do
+    [
+      {"accept", "application/json"},
+      {"mcp-protocol-version", @protocol},
+      {"mcp-method", method}
+    ]
+  end
+
+  @doc "A stateless MCP 2026-07-28 JSON-RPC request."
+  def mcp_request(method, params) do
     meta = %{
       "io.modelcontextprotocol/protocolVersion" => @protocol,
       "io.modelcontextprotocol/clientCapabilities" => %{}
     }
 
-    body = %{
+    %{
       "jsonrpc" => "2.0",
       "id" => 1,
       "method" => method,
       "params" => Map.put(params, "_meta", meta)
     }
+  end
 
-    headers =
-      [
-        {"content-type", "application/json"},
-        {"accept", "application/json"},
-        {"mcp-protocol-version", @protocol},
-        {"mcp-method", method}
-      ] ++ bearer(mcp[:token]) ++ extra_headers
-
-    headers
+  @doc "POSTs `body` as it is to an account's MCP endpoint and returns the conn."
+  def mcp_post_body(mcp, body, headers) do
+    (bearer(mcp[:token]) ++ headers)
     |> Enum.reduce(build_conn(), fn {key, value}, conn -> put_req_header(conn, key, value) end)
-    |> post(mcp_path(mcp.account), Jason.encode!(body))
+    |> post(mcp_path(mcp.account), body)
   end
 
   defp bearer(nil), do: []

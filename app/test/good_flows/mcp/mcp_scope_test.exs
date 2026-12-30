@@ -1,0 +1,159 @@
+defmodule GoodFlows.MCPScopeTest do
+  @moduledoc """
+  The scope check reads the request Arbor runs, whatever form the body has.
+
+  Each form sends `close_change_request` and `list_projects`, first with a token
+  that lacks the tool's scope and then with one that has it.
+  """
+  use GoodFlows.MCPCase, async: false
+
+  import GoodFlows.ChangeRequestFixtures, only: [create_cr: 3]
+  import GoodFlows.SpryFixtures, only: [project_fixture: 1]
+
+  alias GoodFlows.Accounts
+  alias GoodFlowsWeb.ConnCase
+
+  @legacy "2025-03-26"
+
+  setup :setup_mcp_account
+
+  setup %{user: user, account: account} do
+    project = project_fixture(account)
+    {_key, sk} = api_key_fixture(Accounts.get_account_user(user, account), %{type: :private})
+    api = ConnCase.api_conn(sk)
+    %{"number" => number} = create_cr(api, project.slug, %{})
+
+    tokens =
+      Map.new(~w(mcp:read mcp:write), &{&1, access_token(user, account, scope: &1)})
+
+    %{
+      api: api,
+      path: "/api/v1/projects/#{project.slug}/change-requests/#{number}",
+      close: %{"project" => project.slug, "number" => number},
+      tokens: tokens
+    }
+  end
+
+  defp state(ctx), do: ctx.api |> get(ctx.path) |> json_response(200) |> get_in(~w(data state))
+
+  # Posts one call of `tool`, put in a body by `form`, as a stateless request.
+  defp send_modern(ctx, scope, tool, args, content_type, form) do
+    body = "tools/call" |> mcp_request(%{"name" => tool, "arguments" => args}) |> form.()
+    headers = [{"mcp-name", tool} | modern_headers("tools/call")] ++ content_type
+    mcp_post_body(%{account: ctx.account, token: ctx.tokens[scope]}, body, headers)
+  end
+
+  # The same in an initialized session, the only place Arbor takes a batch.
+  defp send_legacy(ctx, scope, tool, args, content_type, form) do
+    mcp = %{account: ctx.account, token: ctx.tokens[scope]}
+    json = [{"content-type", "application/json"}, {"accept", "application/json"}]
+
+    started =
+      mcp_post_body(
+        mcp,
+        Jason.encode!(%{
+          "jsonrpc" => "2.0",
+          "id" => 1,
+          "method" => "initialize",
+          "params" => %{
+            "protocolVersion" => @legacy,
+            "capabilities" => %{},
+            "clientInfo" => %{"name" => "test", "version" => "1"}
+          }
+        }),
+        json
+      )
+
+    assert started.status == 200
+    [session] = get_resp_header(started, "mcp-session-id")
+
+    headers = [
+      {"accept", "application/json"},
+      {"mcp-session-id", session},
+      {"mcp-protocol-version", @legacy}
+    ]
+
+    initialized = Jason.encode!(%{"jsonrpc" => "2.0", "method" => "notifications/initialized"})
+    mcp_post_body(mcp, initialized, headers ++ [{"content-type", "application/json"}])
+
+    body =
+      form.(%{
+        "jsonrpc" => "2.0",
+        "id" => 2,
+        "method" => "tools/call",
+        "params" => %{"name" => tool, "arguments" => args}
+      })
+
+    mcp_post_body(mcp, body, headers ++ content_type)
+  end
+
+  @json [{"content-type", "application/json"}]
+  @ping %{"jsonrpc" => "2.0", "id" => 9, "method" => "ping"}
+
+  defp single_forms do
+    [
+      {"a call", &Jason.encode!/1},
+      {"a call as the only value of _json", &Jason.encode!(%{"_json" => &1})},
+      {"a call beside an empty _json", &Jason.encode!(Map.put(&1, "_json", []))},
+      {"a call beside a _json batch", &Jason.encode!(Map.put(&1, "_json", [@ping]))}
+    ]
+  end
+
+  defp batch_forms do
+    [
+      {"a batch", &Jason.encode!([@ping, &1])},
+      {"a batch under _json", &Jason.encode!(%{"_json" => [@ping, &1]})}
+    ]
+  end
+
+  for era <- [:modern, :legacy] do
+    test "a #{era} call runs only with its tool's scope, in every form Arbor accepts", ctx do
+      {send, forms} =
+        case unquote(era) do
+          :modern -> {&send_modern/6, single_forms()}
+          :legacy -> {&send_legacy/6, single_forms() ++ batch_forms()}
+        end
+
+      for {label, form} <- forms do
+        read = send.(ctx, "mcp:write", "list_projects", %{}, @json, form)
+        assert response(read, 403) =~ "insufficient_scope", label
+        close = send.(ctx, "mcp:read", "close_change_request", ctx.close, @json, form)
+        assert response(close, 403) =~ "insufficient_scope", label
+        assert state(ctx) == "draft", label
+
+        read = send.(ctx, "mcp:read", "list_projects", %{}, @json, form)
+        assert response(read, 200) =~ ctx.close["project"], label
+      end
+
+      {_label, form} = List.last(forms)
+      close = send.(ctx, "mcp:write", "close_change_request", ctx.close, @json, form)
+      assert response(close, 200)
+      assert state(ctx) == "closed"
+    end
+
+    test "a #{era} body that was not parsed as JSON is refused and runs nothing", ctx do
+      send =
+        case unquote(era) do
+          :modern -> &send_modern/6
+          :legacy -> &send_legacy/6
+        end
+
+      for type <- ["", "text/plain", "text/json", "json", "application/x-www-form-urlencoded"],
+          scope <- ~w(mcp:read mcp:write) do
+        headers = [{"content-type", type}]
+        conn = send.(ctx, scope, "close_change_request", ctx.close, headers, &Jason.encode!/1)
+
+        assert json_response(conn, 415)["error"] == "unsupported_media_type", inspect(type)
+        assert state(ctx) == "draft", inspect(type)
+      end
+    end
+  end
+
+  test "a JSON type with a suffix or a charset is still accepted", ctx do
+    for type <- ["application/json; charset=utf-8", "application/vnd.mcp+json"] do
+      headers = [{"content-type", type}]
+      conn = send_modern(ctx, "mcp:read", "list_projects", %{}, headers, &Jason.encode!/1)
+      assert response(conn, 200) =~ ctx.close["project"], type
+    end
+  end
+end

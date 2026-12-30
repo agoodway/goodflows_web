@@ -42,16 +42,16 @@ defmodule GoodFlows.MCP.Authorization do
   def granted(_scope), do: []
 
   @doc """
-  Checks a parsed JSON-RPC body against the granted scopes.
+  Checks a JSON-RPC request, or a batch of them, against the granted scopes.
 
   A `tools/call` needs its tool's scope. Everything else, including a call to
   a tool that does not exist, needs any one MCP scope. Returns the missing
   scopes when the request is not allowed.
   """
   @spec authorize(term(), [String.t()]) :: :ok | {:error, [String.t()]}
-  def authorize(_body, []), do: {:error, scopes()}
+  def authorize(_request, []), do: {:error, scopes()}
 
-  def authorize(%{"_json" => batch}, granted) when is_list(batch) do
+  def authorize(batch, granted) when is_list(batch) do
     Enum.find_value(batch, :ok, fn request ->
       case authorize(request, granted) do
         :ok -> nil
@@ -67,5 +67,5 @@ defmodule GoodFlows.MCP.Authorization do
     end
   end
 
-  def authorize(_body, _granted), do: :ok
+  def authorize(_request, _granted), do: :ok
 end
