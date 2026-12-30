@@ -56,7 +56,7 @@ decisions:
     question: What happens to a policy write that is over the MCP server's own limits?
     answer: The server refuses it before the tool runs, as it refuses any call that large or that deep, and the refusal need not name an argument.
     by: user
-    why: "tbrewer answered \"1 yes\" when asked. Found while building: the endpoint stops reading a request at 1,000,000 bytes and answers 413, and the MCP library refuses arguments nested deeper than 64 levels. Both limits are far above the API's, so the tool still names the argument for every call between the two."
+    why: "tbrewer answered \"1 yes\" when asked. Found while building: the endpoint stops reading a request at 1,000,000 bytes and answers 413, and the MCP library refuses arguments nested deeper than 64 levels. Library limits on memory and checking time also refuse some calls without naming the argument: on an idle server only calls of more than 380,000 bytes, and on a busy server also large calls within the API's limits."
     rejected: [raise the server's limits for this tool]
   - id: D8
     question: Which scopes does the refusal of a call that lacks its tool's scope name?
