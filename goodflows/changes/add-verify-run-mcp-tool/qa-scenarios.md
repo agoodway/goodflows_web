@@ -46,6 +46,13 @@ scenarios:
       - capability: "verify-runs"
         requirement: "A shown run can be narrowed by scenario and result"
         implied: true
+  - id: 6
+    name: "Refuse MCP requests that are not JSON or lack the tool's scope"
+    priority: must
+    covers:
+      - capability: "verify-runs"
+        requirement: "MCP requests are JSON"
+        implied: true
 ---
 
 # QA: add-verify-run-mcp-tool
@@ -111,3 +118,14 @@ Make each request through the API with the private key and through `get_verify_r
 
 1. Ask the API for scenario `2` of R with the public key.
    - Expect: `200` with the result `failed`, its `reason` and `failed_step` null, and the artifacts `shared.png` and `two.json` without links.
+
+### 6. Refuse MCP requests that are not JSON or lack the tool's scope (Must)
+
+Open a draft change request in project `web`, and get a second MCP token for the same account with only the scope `mcp:write`.
+
+1. With the `mcp:write` token, send a `close_change_request` call for it as a JSON body three times: with the content type `text/plain`, with `application/x-www-form-urlencoded`, and with no content type.
+   - Expect: `415` with `error` `unsupported_media_type` each time. The change request is still a draft.
+2. With the `mcp:read` token, send the same call as `application/json` in three forms: on its own, as the only value of a `_json` key, and with an empty `_json` list added beside its other keys.
+   - Expect: `403` `insufficient_scope` that names `mcp:write` each time. The change request is still a draft.
+3. With the `mcp:write` token, send the call on its own as `application/json; charset=utf-8`.
+   - Expect: `200`, and the change request is closed.

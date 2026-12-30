@@ -88,6 +88,18 @@ decisions:
     by: agent
     why: "Every MCP tool of every account shares 4 MiB of pending output, so changing it is a decision about the whole MCP server. In a test on that library, 3 of 16 parallel 80 KB answers failed. A read is safe to repeat"
     rejected: [raise the shared limit in this change, cap how many get_verify_run calls run at once]
+  - id: D13
+    question: What does the MCP endpoint do with a POST that is not marked as JSON?
+    answer: It answers 415 and runs no tool, for every tool. The scope it checks is always the scope of the request that runs
+    by: user
+    why: "Accepted recommendation: the server does not parse such a body, so it cannot check which tool the body calls. A client that left out the content type has to send application/json"
+    rejected: [keep accepting a POST without a JSON content type]
+  - id: D14
+    question: What about a call sent in a JSON-RPC batch?
+    answer: The tool's description tells clients to send the call on its own, not in a batch
+    by: user
+    why: "Accepted recommendation: a call sent in a batch fails when its answer is over about 5 KB. The MCP library sets that limit, and it applies to every tool"
+    rejected: []
 left_to_builder:
   - The wording of errors, as long as each error the tool or the route writes itself names the input or state at fault and what to do next
   - The tool's description, as long as an agent can tell from it where to get a run id, that a filter leaves out files no matching result names, that links expire, and that anyone who has a link can open the file until then
