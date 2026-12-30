@@ -1,5 +1,0 @@
-## ADDED Requirements
-
-### Requirement: An archived project's merge queue stands still
-Refs: D23, D9, D36, G2, A1
-While a project is archived, nothing SHALL promote or remove an entry of its merge queues: not the sweep, not the advance that follows a lease's expiry, and not a verdict recompute. An advance already running when the project is archived SHALL finish before the archive takes effect. Every entry SHALL keep its position and state, and a `ready` entry whose claim window was still open at the archive SHALL stay listed as `ready`, with its old `claim_by`, after that time passes. A lease held when the project was archived SHALL still expire on its timer and record its `lease_expired` event. When the project is unarchived, an entry that was `ready` with its claim window still open at the archive SHALL get a new claim window of the usual five minutes starting at the unarchive, in the same step that ends the archive and without a new `merge_queue_ready` event, while a `ready` entry whose claim window had already passed at the archive SHALL be removed as `claim_expired`. The queues SHALL then advance again as they do for any project.
