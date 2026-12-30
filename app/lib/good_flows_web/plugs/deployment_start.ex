@@ -6,8 +6,9 @@ defmodule GoodFlowsWeb.Plugs.DeploymentStart do
 
   It runs the plugs of every other project write, in the same order, and
   stops at the first that halts: `GoodFlowsWeb.Plugs.ApiAuth`, its
-  `:require_write_access` check, `GoodFlowsWeb.Plugs.RequireParsedBody` and
-  `GoodFlowsWeb.Plugs.LoadProject`.
+  `:require_write_access` check, `GoodFlowsWeb.Plugs.RequireParsedBody`,
+  `GoodFlowsWeb.Plugs.LoadProject` and
+  `GoodFlowsWeb.Plugs.RefuseArchivedProject`.
 
   When a database call of theirs fails, the request halts with the `503`
   that `GoodFlows.Deployments.start/3` leads to, so a caller retries
@@ -28,7 +29,14 @@ defmodule GoodFlowsWeb.Plugs.DeploymentStart do
 
   alias GoodFlows.StorageErrors
   alias GoodFlowsWeb.FallbackController
-  alias GoodFlowsWeb.Plugs.{ApiAuth, JsonBody, LoadProject, RequireParsedBody}
+
+  alias GoodFlowsWeb.Plugs.{
+    ApiAuth,
+    JsonBody,
+    LoadProject,
+    RefuseArchivedProject,
+    RequireParsedBody
+  }
 
   @body_opts [limit: :change_request_max_body_bytes, default: 65_536]
 
@@ -38,7 +46,8 @@ defmodule GoodFlowsWeb.Plugs.DeploymentStart do
           {ApiAuth, []},
           {ApiAuth, :require_write_access},
           {RequireParsedBody, []},
-          {LoadProject, []}
+          {LoadProject, []},
+          {RefuseArchivedProject, []}
         ],
         do: {plug, plug.init(opts)}
   end

@@ -68,6 +68,10 @@
     </header>
 
     <main id="main" tabindex="-1" class="bg-grid flex-1 p-4 lg:p-6">
+      <.project_archived_banner
+        project={assigns[:project]}
+        current_account={assigns[:current_account]}
+      />
       {@inner_content}
     </main>
   </div>

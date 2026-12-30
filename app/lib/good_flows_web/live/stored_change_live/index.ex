@@ -41,6 +41,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
   """
   use GoodFlowsWeb, :live_view
 
+  alias GoodFlowsWeb.ArchivedProject
   alias GoodFlowsWeb.Breadcrumbs
 
   import GoodFlowsWeb.ChangeRequestComponents, only: [state_badge: 1, format_time: 1]
@@ -61,6 +62,9 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
   @open ~w(backlog ready_for_human ready_for_agent in_progress in_review)
   @columns ~w(backlog ready_for_human ready_for_agent in_progress in_review done)
   @driven ~w(in_progress in_review done)
+  # Refused while the project is archived (`GoodFlowsWeb.ArchivedProject`).
+  @write_events ~w(drop place move confirm_move edit save_edit create_tag new_change
+                   create_change)
 
   @impl true
   def mount(%{"slug" => slug}, _session, socket) do
@@ -88,6 +92,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
            columns: %{}
          )
          |> Actions.init()
+         |> ArchivedProject.guard(@write_events)
          |> stream_configure(:changes, dom_id: &"changes-row-#{&1.id}")
          |> configure_columns()}
 
@@ -174,7 +179,14 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
           >
             Tags
           </.button>
-          <.button id="new-change" variant="primary" size="sm" icon="hero-plus" phx-click="new_change">
+          <.button
+            :if={!@project_archived?}
+            id="new-change"
+            variant="primary"
+            size="sm"
+            icon="hero-plus"
+            phx-click="new_change"
+          >
             New change
           </.button>
         </:actions>
@@ -284,7 +296,11 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
               </:actions>
             </.empty_state>
           <% else %>
-            <.push_empty_state id="changes-empty" account={@current_account} new_change />
+            <.push_empty_state
+              id="changes-empty"
+              account={@current_account}
+              new_change={!@project_archived?}
+            />
           <% end %>
         </:empty_state>
       </.table>
@@ -373,7 +389,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
                 :for={{dom_id, card} <- @streams[column_stream(state)]}
                 id={dom_id}
                 data-change-id={card.id}
-                draggable="true"
+                draggable={if @project_archived?, do: "false", else: "true"}
                 class={["board-card", MapSet.member?(@pending, card.id) && "board-card-pending"]}
               >
                 <.card
@@ -382,6 +398,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
                   account={@current_account}
                   project={@project}
                   pending?={MapSet.member?(@pending, card.id)}
+                  archived?={@project_archived?}
                 />
               </li>
             </ol>
@@ -506,7 +523,11 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
         }
       </script>
     <% else %>
-      <.push_empty_state id="changes-empty" account={@current_account} new_change />
+      <.push_empty_state
+        id="changes-empty"
+        account={@current_account}
+        new_change={!@project_archived?}
+      />
     <% end %>
     """
   end
@@ -526,6 +547,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
   attr :account, :any, required: true
   attr :project, :any, required: true
   attr :pending?, :boolean, default: false
+  attr :archived?, :boolean, default: false
 
   defp card(assigns) do
     assigns =
@@ -546,7 +568,13 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
         <span id={"card-#{@id}-title"} class="change-name-title">{@change.title}</span>
       </.link>
       <.change_id copy_id={"card-#{@id}-copy"} id={@id} />
-      <.popover id={"card-#{@id}-menu"} align="end" arrow={false} class="board-card-panel">
+      <.popover
+        :if={!@archived?}
+        id={"card-#{@id}-menu"}
+        align="end"
+        arrow={false}
+        class="board-card-panel"
+      >
         <:trigger
           variant="ghost"
           size="sm"

@@ -27,6 +27,7 @@ defmodule GoodFlowsWeb.Api.V1.ReviewPolicyController do
   }
 
   plug :require_admin when action in [:update]
+  plug GoodFlowsWeb.Plugs.RefuseArchivedProject when action in [:update]
   plug JsonBody, [limit: :review_policy_max_body_bytes, default: 262_144] when action in [:update]
 
   action_fallback GoodFlowsWeb.FallbackController

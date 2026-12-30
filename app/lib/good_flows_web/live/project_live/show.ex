@@ -31,6 +31,7 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
   """
   use GoodFlowsWeb, :live_view
 
+  alias GoodFlowsWeb.ArchivedProject
   alias GoodFlowsWeb.Breadcrumbs
   alias GoodFlowsWeb.StoredChangeLive.Actions
 
@@ -78,6 +79,7 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
            refresh_scheduled: false
          )
          |> Actions.init()
+         |> ArchivedProject.guard(~w(new_change create_change))
          |> load()}
 
       {:error, :not_found} ->
@@ -127,7 +129,7 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
               <code id="project-default-branch" class="break-all">{@project.default_branch}</code>
             </span>
             <.text_link
-              :if={@project.visibility == :public}
+              :if={@project.visibility == :public and not @project_archived?}
               id="public-project-link"
               href={"/p/#{@current_account.slug}/#{@project.slug}"}
             >
@@ -232,7 +234,11 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
           </.text_link>
         </:actions>
         <%= if @change_counts |> Map.values() |> Enum.sum() == 0 do %>
-          <.push_empty_state id="changes-card-empty" account={@current_account} new_change />
+          <.push_empty_state
+            id="changes-card-empty"
+            account={@current_account}
+            new_change={!@project_archived?}
+          />
         <% else %>
           <dl id="change-counts" class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
             <div

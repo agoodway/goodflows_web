@@ -22,6 +22,7 @@ defmodule GoodFlowsWeb.Api.V1.CacheEntryController do
   alias GoodFlows.Caches
   alias GoodFlows.Caches.Rules
   alias GoodFlowsWeb.ApiParams
+  alias GoodFlowsWeb.Plugs.RefuseArchivedProject
 
   alias GoodFlowsWeb.Schemas.{
     CacheEntryResponse,
@@ -170,6 +171,7 @@ defmodule GoodFlowsWeb.Api.V1.CacheEntryController do
     %{current_account: account, project: project, current_api_key: api_key} = conn.assigns
 
     with :ok <- precheck(conn, body_scope(conn.body_params), :write),
+         :ok <- RefuseArchivedProject.check(conn),
          :ok <- require_json(conn),
          true <- Rules.valid_hex64?(key) || {:error, :not_found},
          {:ok, reservation} <- Caches.reserve(account, project, api_key, key, conn.body_params) do

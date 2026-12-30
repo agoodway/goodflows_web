@@ -1,7 +1,9 @@
 defmodule GoodFlowsWeb.ProjectLive.Settings do
   @moduledoc """
   Project configuration and public page details. Members can inspect the
-  saved settings; only account owners and admins can change them.
+  saved settings; only account owners and admins can change them, and
+  archive an active project behind a confirmation. An archived project's
+  settings are read-only for everyone.
   """
   use GoodFlowsWeb, :live_view
 
@@ -10,6 +12,7 @@ defmodule GoodFlowsWeb.ProjectLive.Settings do
   alias GoodFlows.AccountContext
   alias GoodFlows.Projects
   alias GoodFlows.Projects.Project
+  alias GoodFlowsWeb.ArchivedProject
   alias GoodFlowsWeb.Breadcrumbs
   alias GoodFlowsWeb.Endpoint
 
@@ -32,9 +35,11 @@ defmodule GoodFlowsWeb.ProjectLive.Settings do
              %{label: "Projects", to: ~p"/dashboard/accounts/#{account.slug}/projects"},
              Breadcrumbs.project(account, project),
              %{label: "Settings"}
-           ]
+           ],
+           confirm_archive: false
          )
-         |> assign_project(project)}
+         |> assign_project(project)
+         |> ArchivedProject.guard(~w(save))}
 
       {:error, :not_found} ->
         {:ok, project_not_found(socket)}
@@ -52,7 +57,7 @@ defmodule GoodFlowsWeb.ProjectLive.Settings do
         </:subtitle>
       </.header>
 
-      <%= if @can_manage? do %>
+      <%= if @can_manage? and not @project_archived? do %>
         <.form
           for={@form}
           id="project-settings-form"
@@ -115,7 +120,11 @@ defmodule GoodFlowsWeb.ProjectLive.Settings do
       <% else %>
         <.panel id="project-settings-read-only" title="Settings" icon="hero-lock-closed">
           <p class="mb-4 text-sm text-muted">
-            Only account owners and admins can change these settings.
+            <%= if @project_archived? do %>
+              The project is archived. It must be unarchived before these settings can change.
+            <% else %>
+              Only account owners and admins can change these settings.
+            <% end %>
           </p>
           <.public_link :if={@public_url} url={@public_url} />
           <.list>
@@ -133,7 +142,47 @@ defmodule GoodFlowsWeb.ProjectLive.Settings do
           </.list>
         </.panel>
       <% end %>
+
+      <.panel
+        :if={@can_manage? and not @project_archived?}
+        id="archive-project-panel"
+        title="Archive"
+        icon="hero-archive-box"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <p class="max-w-prose text-sm text-muted">
+            Retire a project nobody works on. It keeps everything it holds and can be unarchived
+            from the Archived view of the Projects page.
+          </p>
+          <.button
+            id="archive-project-btn"
+            type="button"
+            variant="outline"
+            size="sm"
+            icon="hero-archive-box"
+            phx-click="confirm_archive"
+          >
+            Archive project
+          </.button>
+        </div>
+      </.panel>
     </div>
+
+    <.confirm_dialog
+      :if={@confirm_archive}
+      id="archive-confirm-modal"
+      title="Archive project"
+      confirm_label="Archive project"
+      on_confirm="archive_project"
+      on_cancel="cancel_archive"
+    >
+      <p class="font-medium">Archive “{@project.slug}”?</p>
+      <p class="mt-2 text-muted">
+        It leaves the project lists and public pages, and it refuses writes from the dashboard,
+        the API, MCP and CI until an owner or admin unarchives it. Everything it holds is kept and
+        stays readable.
+      </p>
+    </.confirm_dialog>
     """
   end
 
@@ -154,6 +203,39 @@ defmodule GoodFlowsWeb.ProjectLive.Settings do
   def handle_event("validate", %{"project" => params}, socket) do
     changeset = Project.update_changeset(socket.assigns.project, settings(params))
     {:noreply, assign(socket, form: to_form(changeset, action: :validate))}
+  end
+
+  def handle_event("confirm_archive", _params, socket) do
+    {:noreply, assign(socket, confirm_archive: socket.assigns.can_manage?)}
+  end
+
+  def handle_event("cancel_archive", _params, socket) do
+    {:noreply, assign(socket, confirm_archive: false)}
+  end
+
+  def handle_event("archive_project", _params, socket) do
+    %{current_scope: scope, current_account: account, project: project} = socket.assigns
+    socket = assign(socket, confirm_archive: false)
+
+    with true <- AccountContext.admin?(scope.user, account),
+         {:ok, archived} <- Projects.archive_project(account, project) do
+      {:noreply,
+       socket
+       |> assign_project(archived)
+       |> put_flash(:info, "Project “#{archived.slug}” archived.")}
+    else
+      false ->
+        {:noreply,
+         socket
+         |> assign(can_manage?: false)
+         |> put_flash(
+           :error,
+           "Only account owners and admins can archive a project. Ask an owner or admin to archive it."
+         )}
+
+      {:error, :not_found} ->
+        {:noreply, project_not_found(socket)}
+    end
   end
 
   def handle_event("save", %{"project" => params}, socket) do
@@ -200,12 +282,14 @@ defmodule GoodFlowsWeb.ProjectLive.Settings do
   end
 
   defp assign_project(socket, project) do
+    # An archived project's public pages answer 404.
     public_url =
-      if project.visibility == :public,
+      if project.visibility == :public and not Project.archived?(project),
         do: "#{Endpoint.url()}/p/#{socket.assigns.current_account.slug}/#{project.slug}"
 
     assign(socket,
       project: project,
+      project_archived?: Project.archived?(project),
       public_url: public_url,
       form: to_form(Project.update_changeset(project, %{}))
     )

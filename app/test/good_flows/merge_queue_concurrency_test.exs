@@ -20,6 +20,7 @@ defmodule GoodFlows.MergeQueueConcurrencyTest do
   alias GoodFlows.MergeQueue.Entry
   alias GoodFlows.ProjectEvents
   alias GoodFlows.ProjectEvents.Event
+  alias GoodFlows.Projects
   alias GoodFlows.Repo
   alias GoodFlows.ReviewPolicies
 
@@ -110,6 +111,36 @@ defmodule GoodFlows.MergeQueueConcurrencyTest do
       send(parent, {:held, self()})
       receive(do: (:release -> :ok))
     end)
+  end
+
+  # Holds `project_id`'s archive lock, `:exclusive` as an archive or
+  # unarchive takes it or `:shared` as an advance does, in its own
+  # transaction until sent `:release`; returns the task once it is held.
+  defp hold_archive_lock(project_id, mode) do
+    parent = self()
+
+    task = Task.async(fn -> unboxed(fn -> hold_archive(project_id, mode, parent) end) end)
+
+    assert_receive {:held, _pid}, 5_000
+    task
+  end
+
+  defp hold_archive(project_id, mode, parent) do
+    Repo.transaction(fn ->
+      take_archive_lock(project_id, mode)
+      send(parent, {:held, self()})
+      receive(do: (:release -> :ok))
+    end)
+  end
+
+  defp take_archive_lock(project_id, mode) do
+    if mode == :exclusive,
+      do: MergeQueue.lock_archive(project_id),
+      else:
+        Repo.query!(
+          "SELECT pg_advisory_xact_lock_shared(hashtextextended('merge_archive:' || $1, 0))",
+          [project_id]
+        )
   end
 
   defp unboxed_task(fun), do: Task.async(fn -> unboxed(fun) end) |> Task.await(10_000)
@@ -526,5 +557,28 @@ defmodule GoodFlows.MergeQueueConcurrencyTest do
     unboxed(fn -> MergeQueue.sweep() end)
     assert [%Entry{state: "ready"}] = entries(ctx, ~w(waiting ready))
     assert advance_rows(ctx.project.id) == 0
+  end
+
+  test "archiving waits for an advance in progress, and an advance waits for an unarchive",
+       ctx do
+    advance = hold_archive_lock(ctx.project.id, :shared)
+
+    archiving =
+      Task.async(fn -> unboxed(fn -> Projects.archive_project(ctx.account, ctx.project) end) end)
+
+    await_lock_wait()
+    refute unboxed(fn -> Projects.archived_id?(ctx.project.id) end)
+    release_rows(advance)
+    assert {:ok, %{archived_at: %DateTime{}}} = Task.await(archiving, 10_000)
+
+    unarchive = hold_archive_lock(ctx.project.id, :exclusive)
+
+    advancing =
+      Task.async(fn -> unboxed(fn -> MergeQueue.advance(ctx.project.id, "main") end) end)
+
+    await_lock_wait()
+    refute Task.yield(advancing, 50)
+    release_rows(unarchive)
+    assert :ok = Task.await(advancing, 10_000)
   end
 end

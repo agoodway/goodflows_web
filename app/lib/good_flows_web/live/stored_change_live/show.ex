@@ -57,6 +57,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
   """
   use GoodFlowsWeb, :live_view
 
+  alias GoodFlowsWeb.ArchivedProject
   alias GoodFlowsWeb.Breadcrumbs
 
   import GoodFlowsWeb.ChangeRequestComponents, only: [state_badge: 1, format_time: 1]
@@ -76,6 +77,15 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
   @draft_wait_ms 5_000
   @ordered ~w(backlog ready_for_human ready_for_agent in_progress in_review)
   @history_page 50
+  # The Actions and Editor events that only change what the page shows.
+  # Every other event of theirs, and place, is refused while the project
+  # is archived (`GoodFlowsWeb.ArchivedProject`), so a new event is refused
+  # unless it is listed here. A draft restored while the project is
+  # archived opens read-only, with no Save.
+  @read_events ~w(cancel_dialog draft_edit toggle_new_tag editor_cancel discard_confirm
+                  discard_cancel select_file draft_change add_spec remove_file add_artifact
+                  remove_artifact save_confirm_cancel upload_progress conflict_discard
+                  restore_draft)
   @max_page_size 200
   @git_diff_step "To see what changed, compare the two versions with git diff in the change's repository."
 
@@ -85,7 +95,10 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
 
     case Projects.get_project(account, slug) do
       {:ok, project} ->
-        {:ok, mount_change(socket, project, change_id, draft_uuid(socket))}
+        {:ok,
+         socket
+         |> mount_change(project, change_id, draft_uuid(socket))
+         |> ArchivedProject.guard(write_events(), &Editor.archived_refusal/1)}
 
       {:error, :not_found} ->
         {:ok,
@@ -94,6 +107,8 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
          |> push_navigate(to: ~p"/dashboard/accounts/#{account.slug}/projects")}
     end
   end
+
+  defp write_events, do: ["place" | Actions.events() ++ Editor.events()] -- @read_events
 
   defp mount_change(socket, project, change_id, draft_uuid) do
     case StoredChanges.get(project, change_id) do
@@ -454,6 +469,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
             </:subtitle>
             <:actions>
               <.change_actions
+                :if={!@project_archived?}
                 change={@change}
                 moves={Actions.offered_moves(@change, @change_requests)}
                 latest?={@version == nil or @version.version == @latest.version}
@@ -523,6 +539,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
                 </span>
                 <:actions>
                   <.edit_offer
+                    :if={!@project_archived?}
                     offer={@offer}
                     latest_path={show_path(@current_account, @project, @change_id)}
                   />
@@ -545,7 +562,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
             >
               <:actions>
                 <.edit_offer
-                  :if={@offer == :edit}
+                  :if={@offer == :edit and !@project_archived?}
                   offer={:edit}
                   latest_path={show_path(@current_account, @project, @change_id)}
                 />
@@ -555,6 +572,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
                 class="border-b border-[var(--line-soft)] px-4 py-3"
               >
                 <.edit_offer
+                  :if={!@project_archived?}
                   offer={@offer}
                   latest_path={show_path(@current_account, @project, @change_id)}
                 />

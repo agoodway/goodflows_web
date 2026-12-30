@@ -837,7 +837,8 @@ defmodule GoodFlows.ChangeRequests do
   dependencies include `change_id`, in one transaction, locked in `number`
   order, and returns how many were recomputed. Run by
   `GoodFlows.ChangeRequests.RecomputeJob` after a change request linking
-  `change_id` changes state.
+  `change_id` changes state. An archived project's change requests are
+  skipped.
   """
   @spec recompute_dependents(Ecto.UUID.t(), String.t()) :: non_neg_integer()
   def recompute_dependents(project_id, change_id) do
@@ -846,8 +847,10 @@ defmodule GoodFlows.ChangeRequests do
         change_requests =
           Repo.all(
             from c in dependents_query(project_id, change_id),
+              join: p in assoc(c, :project),
+              where: is_nil(p.archived_at),
               order_by: c.number,
-              lock: "FOR UPDATE"
+              lock: fragment("FOR UPDATE OF ?", c)
           )
 
         if change_requests != [] do
@@ -1748,7 +1751,8 @@ defmodule GoodFlows.ChangeRequests do
 
   @doc """
   Recomputes every `draft` and `open` change request of the project, in
-  one transaction, and returns how many were recomputed.
+  one transaction, and returns how many were recomputed. An archived
+  project's change requests are skipped (none is recomputed).
   """
   @spec recompute_project(Ecto.UUID.t()) :: non_neg_integer()
   def recompute_project(project_id) do
@@ -1757,9 +1761,11 @@ defmodule GoodFlows.ChangeRequests do
         change_requests =
           Repo.all(
             from c in ChangeRequest,
+              join: p in assoc(c, :project),
               where: c.project_id == ^project_id and c.state in @active_states,
+              where: is_nil(p.archived_at),
               order_by: c.number,
-              lock: "FOR UPDATE"
+              lock: fragment("FOR UPDATE OF ?", c)
           )
 
         Follow.lock(project_id, change_requests)
@@ -1773,8 +1779,8 @@ defmodule GoodFlows.ChangeRequests do
   end
 
   @doc """
-  Recomputes every `draft` and `open` change request of every project,
-  each in its own transaction under its row lock (`FOR UPDATE`, the lock
+  Recomputes every `draft` and `open` change request of every project
+  that is not archived, each in its own transaction under its row lock (`FOR UPDATE`, the lock
   answers take). A change request that left `draft` and `open` before its
   turn is skipped. A change request whose recompute raises is rolled back
   and logged with its project and number, and the run goes on to the next
@@ -1789,7 +1795,7 @@ defmodule GoodFlows.ChangeRequests do
   def recompute_active do
     from(c in ChangeRequest,
       join: p in assoc(c, :project),
-      where: c.state in @active_states,
+      where: c.state in @active_states and is_nil(p.archived_at),
       order_by: [c.project_id, c.number],
       select: {c.id, p.id, p.slug, c.number}
     )
