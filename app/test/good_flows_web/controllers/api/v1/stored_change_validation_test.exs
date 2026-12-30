@@ -782,7 +782,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeValidationTest do
     assert validate
 
     assert validate["responses"] |> Map.keys() |> Enum.sort() ==
-             ~w(200 400 401 403 404 406 408 413 415 422 503)
+             ~w(200 400 401 403 404 406 408 409 413 415 422 503)
 
     for {route, verb} <- [
           {base <> "/{change_id}/state", "post"},

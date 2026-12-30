@@ -153,6 +153,15 @@ defmodule GoodFlowsWeb.FallbackController do
     })
   end
 
+  def call(conn, {:error, {:project_archived, slug}}) do
+    conflict(conn, %{
+      error: "project_archived",
+      detail:
+        "Project #{slug} is archived, so it takes no writes. An owner or admin of the " <>
+          "account must unarchive it first (POST /api/v1/projects/#{slug}/unarchive)."
+    })
+  end
+
   def call(conn, {:error, {:stored_change_archived, change_id}}) do
     conn
     |> put_status(:conflict)

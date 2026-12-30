@@ -1220,6 +1220,10 @@ defmodule GoodFlowsWeb.CoreComponents do
   Escape, the ESC button and a click outside the panel all push
   `on_cancel`. Keyboard focus moves into the dialog when it opens, stays
   inside it, and returns to the control that opened it when it closes.
+  When that control is gone, or focus was on the page itself when the
+  dialog opened, it moves to the first element `return_focus` matches,
+  else to `#main`; without `return_focus` it stays where the browser
+  leaves it.
 
   Put the closing buttons in `dialog_actions/1`. For a one-action
   confirmation use `confirm_dialog/1`.
@@ -1240,6 +1244,11 @@ defmodule GoodFlowsWeb.CoreComponents do
   attr :title, :string, required: true
   attr :on_cancel, :string, required: true, doc: "the event pushed when the dialog is dismissed"
   attr :size, :string, default: "md", values: ~w(sm md lg), doc: "lg fits a full-size image"
+
+  attr :return_focus, :string,
+    default: nil,
+    doc: "a query selector of where focus goes on close when the opening control is gone"
+
   slot :inner_block, required: true
 
   def editor_dialog(assigns) do
@@ -1254,6 +1263,7 @@ defmodule GoodFlowsWeb.CoreComponents do
       phx-key="Escape"
       phx-hook=".DialogFocus"
       data-focus-first={"##{@id}-body"}
+      data-return-focus={@return_focus}
     >
       <div class="modal-backdrop-blur" aria-hidden="true" phx-click={@on_cancel}></div>
       <.focus_wrap id={"#{@id}-panel"} class={["modal-panel", "modal-panel-#{@size}"]}>
@@ -1275,10 +1285,13 @@ defmodule GoodFlowsWeb.CoreComponents do
     </div>
     <script :type={Phoenix.LiveView.ColocatedHook} name=".DialogFocus">
       // Remembers the control that opened the dialog, moves focus to the
-      // first control in the dialog body, and hands focus back on close.
+      // first control in the dialog body, and hands focus back on close:
+      // to the opener, or, when it is gone or was the page itself, to the
+      // data-return-focus element, else #main.
       export default {
         mounted() {
           this.opener = document.activeElement;
+          this.returnFocus = this.el.dataset.returnFocus;
           const body = this.el.querySelector(this.el.dataset.focusFirst);
           const first = body && body.querySelector(
             "input:not([type=hidden]), select, textarea, button, a[href], [tabindex]:not([tabindex='-1'])"
@@ -1286,7 +1299,16 @@ defmodule GoodFlowsWeb.CoreComponents do
           if (first) requestAnimationFrame(() => first.focus());
         },
         destroyed() {
-          if (this.opener && this.opener.isConnected) this.opener.focus();
+          const opener = this.opener;
+          if (opener && opener.isConnected && opener !== document.body) {
+            opener.focus();
+          } else if (this.returnFocus) {
+            const target =
+              document.querySelector(this.returnFocus) || document.getElementById("main");
+            if (target) target.focus();
+          } else if (opener && opener.isConnected) {
+            opener.focus();
+          }
         }
       }
     </script>
@@ -1428,11 +1450,22 @@ defmodule GoodFlowsWeb.CoreComponents do
   attr :on_confirm, :string, required: true, doc: "the event pushed by the confirm button"
   attr :on_cancel, :string, required: true, doc: "the event pushed when the dialog is dismissed"
   attr :destructive, :boolean, default: true
+
+  attr :return_focus, :string,
+    default: nil,
+    doc: "a query selector of where focus goes on close when the opening control is gone"
+
   slot :inner_block, required: true
 
   def confirm_dialog(assigns) do
     ~H"""
-    <.editor_dialog id={@id} title={@title} on_cancel={@on_cancel} size="sm">
+    <.editor_dialog
+      id={@id}
+      title={@title}
+      on_cancel={@on_cancel}
+      size="sm"
+      return_focus={@return_focus}
+    >
       <div class="text-sm">{render_slot(@inner_block)}</div>
       <.dialog_actions>
         <.button type="button" variant="ghost" phx-click={@on_cancel}>{gettext("Cancel")}</.button>

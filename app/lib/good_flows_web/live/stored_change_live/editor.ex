@@ -30,7 +30,8 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
 
   While the editor is open, each project event about the change shows as a
   banner. A change deleted (or deleted and created again) while the draft
-  has unsaved edits keeps the page and refuses to save.
+  has unsaved edits keeps the page and refuses to save. A draft restored
+  while its project is archived is shown read-only, with no Save.
   """
   use GoodFlowsWeb, :html
 
@@ -41,8 +42,10 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
 
   alias GoodFlows.Caches.ObjectStore
   alias GoodFlows.ProjectEvents
+  alias GoodFlows.Projects
   alias GoodFlows.StoredChanges
   alias GoodFlows.StoredChanges.{Artifacts, Files, Push}
+  alias GoodFlowsWeb.ArchivedProject
   alias GoodFlowsWeb.ScenarioMarkdown
   alias GoodFlowsWeb.StoredChangeLive.Actions
 
@@ -114,6 +117,19 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
   end
 
   def keep_deleted(_socket), do: :redirect
+
+  @doc """
+  After the page refused an editor event because the project is archived:
+  a save waiting on its uploads ends, with the archived message, so the
+  draft can be edited and closed again.
+  """
+  @spec archived_refusal(Phoenix.LiveView.Socket.t()) :: Phoenix.LiveView.Socket.t()
+  def archived_refusal(%{assigns: %{editor: %{saving: :uploading} = editor}} = socket) do
+    message = ArchivedProject.message(socket.assigns.project)
+    put_editor(socket, %{editor | saving: nil, save_error: message})
+  end
+
+  def archived_refusal(socket), do: socket
 
   @doc """
   After a refresh, adds a banner for each event about the change since the
@@ -225,6 +241,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
       banners: [],
       cursor: ProjectEvents.newest_id(socket.assigns.project),
       deleted: false,
+      archived: false,
       store?: ObjectStore.configured?(),
       urls: %{},
       urls_at: nil,
@@ -500,11 +517,11 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
     end
   end
 
-  # While a save runs its body is already sent, and a deleted change takes
-  # no save, so the draft takes no edits.
+  # While a save runs its body is already sent, and a deleted change or an
+  # archived project takes no save, so the draft takes no edits.
   def handle_event(event, _params, %{assigns: %{editor: editor}} = socket, _reload)
       when event in ~w(draft_change add_spec remove_file add_artifact remove_artifact) and
-             (editor.saving != nil or editor.deleted),
+             (editor.saving != nil or editor.deleted or editor.archived),
       do: {:noreply, socket}
 
   def handle_event("add_spec", %{"spec" => %{"capability" => capability}}, socket, _reload) do
@@ -692,7 +709,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
 
   defp put_editor(socket, editor), do: assign(socket, editor: editor)
 
-  defp frozen?(editor), do: editor.saving != nil or editor.deleted
+  defp frozen?(editor), do: editor.saving != nil or editor.deleted or editor.archived
 
   defp push_selected(socket),
     do: push_event(socket, "editor:selected", %{selected: socket.assigns.editor.selected})
@@ -719,7 +736,15 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
 
       selected = if Map.has_key?(files, selected), do: selected, else: "change.md"
       socket = open_draft(socket, base, base_files, base_artifacts, base_files, base_artifacts)
-      editor = %{socket.assigns.editor | files: files, artifacts: artifacts, selected: selected}
+
+      editor = %{
+        socket.assigns.editor
+        | files: files,
+          artifacts: artifacts,
+          selected: selected,
+          archived: Projects.archived_id?(socket.assigns.project.id)
+      }
+
       editor = sign_urls(socket, editor)
       socket |> put_editor(editor) |> schedule_validation() |> push_draft()
     else
@@ -746,7 +771,8 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
         | files: files,
           artifacts: restored_artifacts(params["artifacts"]),
           selected: selected,
-          deleted: true
+          deleted: true,
+          archived: Projects.archived_id?(socket.assigns.project.id)
       }
 
       socket |> put_editor(sign_urls(socket, editor)) |> push_draft()
@@ -1451,7 +1477,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
         images: image_fun(editor),
         max_bytes: Artifacts.max_bytes(),
         debounce_ms: @debounce_ms,
-        frozen?: editor.saving != nil or editor.deleted
+        frozen?: frozen?(editor)
       )
 
     ~H"""
@@ -1702,7 +1728,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
           <.draft_status
             validation={@validation}
             validating?={@editor.validating != nil}
-            refused?={@locked? or @editor.deleted}
+            refused?={@locked? or @editor.deleted or @editor.archived}
           />
           <div class="change-editor-foot-actions">
             <p class="text-xs text-muted">
@@ -1719,6 +1745,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Editor do
               Cancel
             </.button>
             <.button
+              :if={not @editor.archived}
               id="editor-save"
               type="button"
               variant="primary"

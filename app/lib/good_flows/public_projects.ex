@@ -33,7 +33,7 @@ defmodule GoodFlows.PublicProjects do
     Repo.all(
       from p in Project,
         as: :project,
-        where: p.account_id == ^account_id and p.visibility == :public,
+        where: p.account_id == ^account_id and p.visibility == :public and is_nil(p.archived_at),
         left_lateral_join: r in subquery(latest),
         on: true,
         order_by: p.slug,
@@ -41,7 +41,7 @@ defmodule GoodFlows.PublicProjects do
     )
   end
 
-  @doc "Returns a public project under an active account, or nil."
+  @doc "Returns a public, unarchived project under an active account, or nil."
   def project(account, slug) do
     if Account.valid_slug?(account) and Project.valid_slug?(slug) do
       Repo.one(
@@ -49,7 +49,7 @@ defmodule GoodFlows.PublicProjects do
           join: a in assoc(p, :account),
           where:
             a.slug == ^account and a.status == :active and p.slug == ^slug and
-              p.visibility == :public
+              p.visibility == :public and is_nil(p.archived_at)
       )
     end
   end

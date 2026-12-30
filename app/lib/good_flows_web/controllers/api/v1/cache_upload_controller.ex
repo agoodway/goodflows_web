@@ -11,6 +11,7 @@ defmodule GoodFlowsWeb.Api.V1.CacheUploadController do
   alias GoodFlows.Caches
   alias GoodFlowsWeb.Api.V1.CacheEntryJSON
   alias GoodFlowsWeb.ApiParams
+  alias GoodFlowsWeb.Plugs.RefuseArchivedProject
   alias GoodFlowsWeb.Schemas.{CacheEntryResponse, ErrorResponse, ValidationErrorResponse}
 
   action_fallback GoodFlowsWeb.FallbackController
@@ -68,6 +69,7 @@ defmodule GoodFlowsWeb.Api.V1.CacheUploadController do
     # A key reserves only in its bound scope, so committing needs write
     # access to that scope; a read key is refused before any lookup.
     with :ok <- ApiKey.precheck_cache_access(api_key, project, api_key.scope, :write),
+         :ok <- RefuseArchivedProject.check(conn),
          {:ok, entry} <- Caches.commit(project, api_key, upload_id) do
       conn
       |> put_view(json: CacheEntryJSON)

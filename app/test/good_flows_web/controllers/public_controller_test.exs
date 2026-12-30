@@ -780,6 +780,68 @@ defmodule GoodFlowsWeb.PublicControllerTest do
     end
   end
 
+  describe "an archived public project" do
+    setup :populate
+
+    @archived_routes [
+      "",
+      "/releases",
+      "/releases/1.1.0",
+      "/releases/latest",
+      "/releases.atom",
+      "/releases/1.1.0/files/two.gz",
+      "/releases/latest/files/two.gz"
+    ]
+
+    defp answer(path, type) do
+      conn = request(path, type)
+      body = Regex.replace(~r/nonce(-|=")[A-Za-z0-9+\/=_-]+/, conn.resp_body, "nonce")
+
+      headers =
+        for key <-
+              ~w(content-type cache-control vary x-frame-options x-content-type-options referrer-policy),
+            do: {key, header(conn, key)}
+
+      location = conn |> header("location") |> String.split("?") |> hd()
+      {conn.status, body, headers, location}
+    end
+
+    defp answers(ctx, project) do
+      for rest <- @archived_routes, type <- ~w(text/html application/json text/markdown) do
+        {rest, type, answer(ctx.root <> "/" <> project <> rest, type)}
+      end
+    end
+
+    defp listed(ctx) do
+      for type <- ~w(text/html text/markdown application/json),
+          do: {type, request(ctx.root, type) |> response(200) =~ "pub-cli"}
+    end
+
+    test "leaves the account page and answers a private project's 404 until unarchived", ctx do
+      before = answers(ctx, "pub-cli")
+      assert Enum.all?(before, fn {_, _, {status, _, _, _}} -> status in [200, 302] end)
+      assert Enum.all?(listed(ctx), &elem(&1, 1))
+
+      {:ok, archived} = GoodFlows.Projects.archive_project(ctx.account, ctx.project)
+      assert archived.visibility == :public
+
+      assert Enum.all?(listed(ctx), &(not elem(&1, 1)))
+      assert [] == for(p <- json(ctx.root)["data"]["projects"], p["slug"] == "pub-cli", do: p)
+
+      private = answers(ctx, "private-tool")
+
+      for {{rest, type, got}, {rest, type, expected}} <-
+            Enum.zip(answers(ctx, "pub-cli"), private) do
+        assert elem(expected, 0) == 404
+        assert got == expected, "#{rest} as #{type} differs from a private project's 404"
+      end
+
+      {:ok, _} = GoodFlows.Projects.unarchive_project(ctx.account, archived)
+      assert Enum.all?(listed(ctx), &elem(&1, 1))
+      assert answers(ctx, "pub-cli") == before
+    end
+  end
+
   describe "a renamed account" do
     test "redirects every old public URL, keeping the path and query", ctx do
       publish(ctx, "1.0", ["app.zip"])

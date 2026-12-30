@@ -5,17 +5,133 @@ defmodule GoodFlows.Projects do
   """
   import Ecto.Query
 
+  require Logger
+
   alias GoodFlows.Accounts.Account
   alias GoodFlows.Projects.Project
   alias GoodFlows.Repo
 
-  @doc "Lists the account's projects ordered by slug."
-  @spec list_projects(Account.t()) :: [Project.t()]
-  def list_projects(%Account{id: account_id}) do
-    Project
-    |> where(account_id: ^account_id)
-    |> order_by([p], asc: p.slug)
-    |> Repo.all()
+  @doc """
+  Lists the account's active projects ordered by slug, or with
+  `archived: true` its archived ones.
+  """
+  @spec list_projects(Account.t(), keyword()) :: [Project.t()]
+  def list_projects(%Account{id: account_id}, opts \\ []) do
+    query = from p in Project, where: p.account_id == ^account_id, order_by: [asc: p.slug]
+
+    query =
+      if Keyword.get(opts, :archived, false),
+        do: where(query, [p], not is_nil(p.archived_at)),
+        else: where(query, [p], is_nil(p.archived_at))
+
+    Repo.all(query)
+  end
+
+  @doc """
+  Archives an active project: sets `archived_at` and `updated_at` to now.
+  An archived project is returned unchanged. Nothing the project holds
+  changes, and no project event is recorded. From then on its merge queue
+  stands still (`GoodFlows.MergeQueue.lock_archive/1`).
+  """
+  @spec archive_project(Account.t(), Project.t()) :: {:ok, Project.t()} | {:error, :not_found}
+  def archive_project(%Account{} = account, %Project{} = project) do
+    now = DateTime.utc_now()
+
+    with {:ok, archived, _changed?} <-
+           under_archive_lock(project, fn ->
+             set_archived_at(account, project, now, now, dynamic([p], is_nil(p.archived_at)))
+           end) do
+      {:ok, archived}
+    end
+  end
+
+  @doc """
+  Unarchives an archived project: sets `archived_at` to `nil` and
+  `updated_at` to now, and in the same transaction gives each merge queue
+  turn that was open at the archive a new claim window starting now
+  (`GoodFlows.MergeQueue.renew_turns/2`) and recomputes the verdicts of
+  its `draft` and `open` change requests, which recomputes skipped while
+  it was archived, inline or through a queued job above the inline limit
+  (`GoodFlows.ChangeRequests.recompute_after_policy_write/1`). After the
+  commit it advances its merge queues (`GoodFlows.MergeQueue.resume/1`);
+  an advance that fails there is logged and left for the sweep. An active
+  project is returned unchanged. When the job can't be queued nothing
+  changes and the result is `{:error, {:enqueue_failed, reason}}`.
+  """
+  @spec unarchive_project(Account.t(), Project.t()) ::
+          {:ok, Project.t()} | {:error, :not_found | {:enqueue_failed, term()}}
+  def unarchive_project(%Account{} = account, %Project{} = project) do
+    now = DateTime.utc_now()
+
+    with {:ok, unarchived, changed?} <-
+           under_archive_lock(project, fn -> unarchive_in_lock(account, project, now) end) do
+      if changed?, do: resume_queues(unarchived)
+      {:ok, unarchived}
+    end
+  end
+
+  defp unarchive_in_lock(account, project, now) do
+    GoodFlows.MergeQueue.renew_turns(project.id, now)
+
+    with {:ok, unarchived, true} <-
+           set_archived_at(account, project, nil, now, dynamic([p], not is_nil(p.archived_at))) do
+      GoodFlows.ChangeRequests.recompute_after_policy_write(unarchived)
+      {:ok, unarchived, true}
+    end
+  end
+
+  defp resume_queues(%Project{id: id, slug: slug}) do
+    GoodFlows.MergeQueue.resume(id)
+  rescue
+    error ->
+      Logger.error(
+        "Advancing the merge queues of project #{slug} (#{id}) after its unarchive failed; " <>
+          "the sweep advances them. " <> Exception.format(:error, error, __STACKTRACE__)
+      )
+  end
+
+  # Archive and unarchive serialize with every merge queue advance of the
+  # project through its archive lock.
+  defp under_archive_lock(%Project{id: id}, fun) do
+    Repo.transaction(fn ->
+      GoodFlows.MergeQueue.lock_archive(id)
+
+      case fun.() do
+        {:ok, project, changed?} -> {project, changed?}
+        {:error, reason} -> Repo.rollback(reason)
+      end
+    end)
+    |> case do
+      {:ok, {project, changed?}} -> {:ok, project, changed?}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  # One conditional UPDATE, so a repeat (or a concurrent archive) changes
+  # nothing; when no row changed, the current row is returned as it is.
+  defp set_archived_at(%Account{id: account_id}, %Project{id: id}, value, now, condition) do
+    query =
+      from p in Project,
+        where: p.id == ^id and p.account_id == ^account_id,
+        where: ^condition,
+        select: p
+
+    case Repo.update_all(query, set: [archived_at: value, updated_at: now]) do
+      {1, [updated]} ->
+        {:ok, updated, true}
+
+      {0, _} ->
+        case Repo.get_by(Project, id: id, account_id: account_id) do
+          nil -> {:error, :not_found}
+          current -> {:ok, current, false}
+        end
+    end
+  end
+
+  @doc "Whether the project with `project_id` exists and is archived."
+  @spec archived_id?(Ecto.UUID.t()) :: boolean()
+  def archived_id?(project_id) do
+    Repo.exists?(from p in Project, where: p.id == ^project_id and not is_nil(p.archived_at))
   end
 
   @doc "Fetches the account's project with `slug`."

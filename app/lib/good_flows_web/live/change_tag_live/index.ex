@@ -17,6 +17,7 @@ defmodule GoodFlowsWeb.ChangeTagLive.Index do
   alias GoodFlows.ChangeTags.Tag
   alias GoodFlows.ProjectEvents
   alias GoodFlows.Projects
+  alias GoodFlowsWeb.ArchivedProject
   alias GoodFlowsWeb.Breadcrumbs
   alias GoodFlowsWeb.StoredChangeLive.Actions
 
@@ -57,6 +58,7 @@ defmodule GoodFlowsWeb.ChangeTagLive.Index do
            new_form: new_form()
          )
          |> stream_configure(:tags, dom_id: &"tag-#{&1.id}")
+         |> ArchivedProject.guard(~w(create_tag update_tag confirm_delete delete_tag))
          |> load()}
 
       {:error, :not_found} ->
@@ -93,7 +95,7 @@ defmodule GoodFlowsWeb.ChangeTagLive.Index do
         </:actions>
       </.header>
 
-      <.panel id="new-tag-panel" title="New tag" icon="hero-plus">
+      <.panel :if={!@project_archived?} id="new-tag-panel" title="New tag" icon="hero-plus">
         <.form for={@new_form} id="new-tag-form" phx-submit="create_tag">
           <.field_row class="sm:grid-cols-[minmax(0,1fr)_8rem_10.5rem]">
             <.input field={@new_form[:name]} label="Name" autocomplete="off" />
@@ -120,7 +122,11 @@ defmodule GoodFlowsWeb.ChangeTagLive.Index do
 
       <.panel id="tags-panel" title={panel_title(@tag_count)}>
         <.empty_state :if={@tag_count == 0} id="no-tags" icon="hero-tag" title="No tags yet">
-          Create the first one above, or while editing a change.
+          <%= if @project_archived? do %>
+            The project is archived, so no tags can be added.
+          <% else %>
+            Create the first one above, or while editing a change.
+          <% end %>
         </.empty_state>
         <div :if={@tag_count > 0} class="mb-3 space-y-4 sm:mb-1">
           <p class="text-sm text-muted">
@@ -136,7 +142,13 @@ defmodule GoodFlowsWeb.ChangeTagLive.Index do
         </div>
         <ul id="tags" phx-update="stream" class="-mx-4 -mb-4">
           <li :for={{dom_id, tag} <- @streams.tags} id={dom_id} class="run-row sm:py-2">
+            <span
+              :if={@project_archived?}
+              class="change-tag wrap-anywhere"
+              data-color={tag.color}
+            >{tag.name}</span>
             <.form
+              :if={!@project_archived?}
               for={tag_form(tag, @errors)}
               id={"tag-#{tag.id}-form"}
               phx-submit="update_tag"

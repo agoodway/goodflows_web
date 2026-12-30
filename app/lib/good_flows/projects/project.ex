@@ -47,6 +47,8 @@ defmodule GoodFlows.Projects.Project do
     field :homepage_url, :string
     field :repository_url, :string
     field :install_command, :string
+    # Set while the project is archived; see `GoodFlows.Projects.archive_project/2`.
+    field :archived_at, :utc_datetime_usec
 
     # Last change request number handed out; see `GoodFlows.ChangeRequests`.
     field :change_request_seq, :integer, default: 0
@@ -64,6 +66,10 @@ defmodule GoodFlows.Projects.Project do
 
     timestamps(type: :utc_datetime_usec)
   end
+
+  @doc "Whether the project is archived."
+  @spec archived?(t()) :: boolean()
+  def archived?(%__MODULE__{archived_at: archived_at}), do: archived_at != nil
 
   @doc "Human-readable description of the slug rule, for error messages."
   @spec slug_rule() :: String.t()
