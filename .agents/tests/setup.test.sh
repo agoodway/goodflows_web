@@ -55,6 +55,8 @@ check "no credential: never calls gh" bash -c "! grep -q '^gh ' '$work/calls.log
 
 read -r work status < <(run_setup token)
 check "credential: setup exits 0" test "$status" -eq 0
-check "credential: downloads the release" grep -q '^gh release download v9.9.9' "$work/calls.log"
+check "credential: downloads the release's Blood archive" grep -q \
+  '^gh release download v9.9.9 .*--pattern goodflows-blood-v9.9.9-x86_64-unknown-linux-gnu.tar.gz ' \
+  "$work/calls.log"
 
 exit $((failures > 0))

@@ -6,8 +6,8 @@
 #   scripts/e2e-cli-smoke.sh
 #
 # SMOKE_PORT (default 4123) is the port of the Phoenix server this script
-# starts and stops. GOODFLOWS_BIN skips the CLI build and uses that binary;
-# otherwise GOODFLOWS_CLI_REF (default main) of agoodway/goodflows is built.
+# starts and stops. It uses the goodflows CLI on PATH, which .agents/setup
+# installs from the latest release, or the binary GOODFLOWS_BIN names.
 set -euo pipefail
 
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -57,17 +57,10 @@ fi
 start_server
 
 say "goodflows CLI"
-if [[ -n ${GOODFLOWS_BIN:-} ]]; then
-  goodflows=$GOODFLOWS_BIN
-else
-  if ! command -v cargo >/dev/null; then
-    [[ -f "$HOME/.cargo/env" ]] || curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal >/dev/null
-    source "$HOME/.cargo/env"
-  fi
-  cli_root="$HOME/.local/share/goodflows/cli"
-  cargo install --quiet --locked --root "$cli_root" \
-    --git https://github.com/agoodway/goodflows --branch "${GOODFLOWS_CLI_REF:-main}"
-  goodflows="$cli_root/bin/goodflows"
+goodflows=${GOODFLOWS_BIN:-$(command -v goodflows || true)}
+if [[ -z $goodflows ]]; then
+  echo "no goodflows CLI on PATH: run .agents/setup or set GOODFLOWS_BIN" >&2
+  exit 1
 fi
 "$goodflows" --version
 
