@@ -1,0 +1,74 @@
+---
+format: goodflows-change/2
+id: add-review-policy-mcp-tools
+size: small
+door: one_way
+capabilities: [review-policy]
+depends_on: []
+goals:
+  - {id: G1, text: "A member reads the project's review policy from an MCP client"}
+  - {id: G2, text: "An owner or admin edits the review policy from an MCP client"}
+non_goals:
+  - {id: N1, text: "Changing the review policy API, its rules or the policy format"}
+  - {id: N2, text: "An MCP tool that lists policy versions"}
+anti_goals:
+  - {id: A1, text: "A client that is already connected gaining the power to change policy without its member agreeing"}
+links:
+  threads: ["https://ampcode.com/threads/T-8e29ac23-1dcd-4cd5-9c70-171d73179f78"]
+decisions:
+  - id: D1
+    question: Who may write the policy over MCP?
+    answer: Owners and admins of the account.
+    by: user
+    why: "tbrewer asked for it: \"owners and admins should be able to edit the policy over MCP\"."
+    rejected: []
+  - id: D2
+    question: Which OAuth scope does the write tool need?
+    answer: A new scope, mcp:policy.
+    by: user
+    why: "Accepted recommendation: members agreed to mcp:write as changing change requests and reviews, so policy writes need their own consent."
+    rejected: [reuse mcp:write]
+  - id: D3
+    question: What does a client that asks for no scope get?
+    answer: mcp:read and mcp:write, as today. The sign-in challenge names those two as well, and only the refusal of a policy write names mcp:policy.
+    by: agent
+    why: Today such a client gets every scope the server has. MCP clients ask for what the challenge names, or for every supported scope when it names none, so without this most would ask for policy writes at first sign-in (A1).
+    rejected: [every scope, leave mcp:policy out of the supported scopes]
+  - id: D4
+    question: What are the tools called, and what do they take?
+    answer: get_review_policy takes project and an optional version. set_review_policy takes project, previous_version, policy and note.
+    by: agent
+    why: The names follow the other tools, and the fields are the API's.
+    rejected: []
+  - id: D5
+    question: Is the note required over MCP?
+    answer: Yes, although the API leaves it optional.
+    by: agent
+    why: An agent usually makes this write, and the note is the only record of why.
+    rejected: [optional, as in the API]
+  - id: D6
+    question: Who does the history say made an MCP write?
+    answer: The signed-in member, with no API key, and the project event has channel mcp.
+    by: agent
+    why: The other MCP write tools already record it this way.
+    rejected: []
+left_to_builder:
+  - The tools' descriptions and the consent screen's text for mcp:policy, as long as a member can tell it lets the client change the rules that decide whether change requests can merge.
+  - The wording of refusals, with the bar that each names the input, role or version at fault and what to do next, and that a refused policy write never talks about answering review items.
+  - How each requirement is tested, with the bar that breaking the behavior of any Must scenario fails an automated test.
+---
+
+## Why
+
+tbrewer wants owners and admins to manage the review policy from an MCP client, where they already answer reviews. Today that takes the CLI or the API.
+
+## Context
+
+The API has routes to read, write and list policy versions. The MCP server has 12 tools for projects, change requests, reviews and workflow runs, and none for the policy. Its scopes are `mcp:read` and `mcp:write`, and neither implies the other. A call without its tool's scope is refused with a challenge that names the scope, so a client can ask its member for it.
+
+Policy writes need an API key today and are recorded as made through the CLI. A stored version can already have no key, so no stored data changes. The API checks the body's size, nesting, integer range, duplicate keys and U+0000 while it reads the HTTP body, before the policy rules run, so an MCP write would skip all of them. An MCP call's arguments arrive already parsed, so the tool cannot see a duplicate key.
+
+## Approaches
+
+- A tool that replaces the whole policy, picked. It keeps the API's rules and its check against overwriting a newer version.
+- A tool that changes single settings. Calls are smaller, but it needs merge rules the API does not have.
