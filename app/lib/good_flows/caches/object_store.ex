@@ -3,8 +3,9 @@ defmodule GoodFlows.Caches.ObjectStore do
   The S3-compatible bucket that holds cache archives (Cloudflare R2 in
   production, MinIO locally).
 
-  The app never streams an archive. It hands out presigned URLs and checks
-  and deletes objects. The implementation is
+  The app never streams an archive. It hands out presigned URLs, checks and
+  deletes objects, and reads the first bytes of one for a text preview
+  (`read/2`). The implementation is
   `config :good_flows, GoodFlows.Caches.ObjectStore, adapter: …`
   (`GoodFlows.Caches.ObjectStore.S3`, or the in-memory
   `GoodFlows.Caches.ObjectStore.Fake` in tests). Caches are enabled only
@@ -49,6 +50,10 @@ defmodule GoodFlows.Caches.ObjectStore do
   @doc "Reads an object's length, recorded SHA-256 (checksum mode enabled) and ETag."
   @callback head(object_key :: String.t()) ::
               {:ok, object_info()} | {:error, :not_found} | {:error, term()}
+
+  @doc "Reads at most the first `max_bytes` bytes of an object."
+  @callback read(object_key :: String.t(), max_bytes :: pos_integer()) ::
+              {:ok, binary()} | {:error, :not_found} | {:error, term()}
 
   @doc "Deletes an object. `{:error, :not_found}` means it is already gone."
   @callback delete(object_key :: String.t()) :: :ok | {:error, :not_found} | {:error, term()}
@@ -184,6 +189,11 @@ defmodule GoodFlows.Caches.ObjectStore do
   @doc "See the `c:head/1` callback."
   @spec head(String.t()) :: {:ok, object_info()} | {:error, :not_found} | {:error, term()}
   def head(object_key), do: adapter().head(object_key)
+
+  @doc "See the `c:read/2` callback."
+  @spec read(String.t(), pos_integer()) ::
+          {:ok, binary()} | {:error, :not_found} | {:error, term()}
+  def read(object_key, max_bytes), do: adapter().read(object_key, max_bytes)
 
   @doc "See the `c:delete/1` callback."
   @spec delete(String.t()) :: :ok | {:error, :not_found} | {:error, term()}

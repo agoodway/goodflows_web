@@ -68,8 +68,11 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   from the run the row's result came from, the failed step, reason and
   evidence, each linking to `GoodFlowsWeb.VerifyRunArtifactController`
   unless expired. Open rows are kept in `open_scenarios`. Image evidence
-  also shows as a strip of thumbnails; a thumbnail opens the `lightbox`,
-  which steps through that scenario's images.
+  shows as a strip of thumbnails and the rest as a grid of files. A
+  thumbnail or a file with a preview (`EvidencePreview.kind/1`) opens the
+  `lightbox`, which steps through that scenario's images, then its files.
+  A text file's start is read from the object store when it is shown and
+  renders escaped, never as HTML.
 
   A member approves every unanswered `unmapped_area` or `undriven_feature`
   item at once from its group (`GoodFlows.Review.approve_all/5`); the list
@@ -120,6 +123,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   alias GoodFlows.StoredChanges
   alias GoodFlows.VerifyRuns
   alias GoodFlows.WorkflowRuns
+  alias GoodFlowsWeb.ChangeRequestLive.EvidencePreview
   alias GoodFlowsWeb.ChangeRequestLive.ReasonText
   alias GoodFlowsWeb.ScenarioMarkdown
 
@@ -1542,11 +1546,11 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
         %{"source" => source, "id" => id, "artifact" => artifact_id},
         socket
       ) do
-    with {run_id, images} <- scenario_images(socket.assigns.evidence, source, id),
-         index when is_integer(index) <- Enum.find_index(images, &(&1.id == artifact_id)) do
-      {:noreply, assign(socket, lightbox: %{run_id: run_id, images: images, index: index})}
+    with {run_id, items} <- scenario_previews(socket.assigns.evidence, source, id),
+         index when is_integer(index) <- Enum.find_index(items, &(&1.id == artifact_id)) do
+      {:noreply, show_evidence(socket, %{run_id: run_id, items: items, index: index})}
     else
-      _not_an_image -> {:noreply, socket}
+      _not_previewable -> {:noreply, socket}
     end
   end
 
@@ -1554,10 +1558,10 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
     do: {:noreply, step_lightbox(socket, String.to_integer(by))}
 
   def handle_event("evidence_key", %{"key" => "ArrowLeft"}, socket),
-    do: {:noreply, step_lightbox(socket, -1)}
+    do: {:noreply, step_by_key(socket, -1)}
 
   def handle_event("evidence_key", %{"key" => "ArrowRight"}, socket),
-    do: {:noreply, step_lightbox(socket, 1)}
+    do: {:noreply, step_by_key(socket, 1)}
 
   def handle_event("evidence_key", _params, socket), do: {:noreply, socket}
 
@@ -1709,25 +1713,51 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
         &(&1.source == source and Enum.any?(&1.rows, fn r -> r["id"] == id end))
       )
 
-  defp scenario_images(nil, _source, _id), do: nil
+  # The evidence the lightbox steps through, in the order the row shows it.
+  defp scenario_previews(nil, _source, _id), do: nil
 
-  defp scenario_images(evidence, source, id) do
+  defp scenario_previews(evidence, source, id) do
     with %{} = set <- Enum.find(evidence.sets, &(&1.source == source)),
          %{"run_id" => run_id} when is_binary(run_id) <- Enum.find(set.rows, &(&1["id"] == id)),
          %{evidence: artifacts} <- get_in(set.details, [run_id, id]) do
-      {run_id, Enum.filter(artifacts, &image?/1)}
+      {images, files} = Enum.split_with(artifacts, &image?/1)
+      {run_id, images ++ Enum.filter(files, &EvidencePreview.kind/1)}
     else
       _no_result -> nil
     end
   end
 
-  defp image?(artifact),
-    do: !artifact.expired and String.starts_with?(artifact.content_type || "", "image/")
+  defp image?(artifact), do: EvidencePreview.kind(artifact) == :image
+
+  defp show_evidence(socket, box) do
+    artifact = Enum.at(box.items, box.index)
+    project = socket.assigns.project
+    socket = assign(socket, lightbox: Map.put(box, :text, :loading))
+
+    if EvidencePreview.kind(artifact) == :text do
+      start_async(socket, :evidence_text, fn ->
+        {artifact.id, EvidencePreview.text(project, box.run_id, artifact)}
+      end)
+    else
+      socket
+    end
+  end
+
+  # In a video the arrow keys seek, so they do not step there.
+  defp step_by_key(%{assigns: %{lightbox: box}} = socket, by) do
+    if box && EvidencePreview.kind(Enum.at(box.items, box.index)) == :video,
+      do: socket,
+      else: step_lightbox(socket, by)
+  end
 
   defp step_lightbox(%{assigns: %{lightbox: nil}} = socket, _by), do: socket
 
-  defp step_lightbox(%{assigns: %{lightbox: box}} = socket, by),
-    do: assign(socket, lightbox: %{box | index: Integer.mod(box.index + by, length(box.images))})
+  defp step_lightbox(%{assigns: %{lightbox: box}} = socket, by) do
+    case Integer.mod(box.index + by, length(box.items)) do
+      index when index == box.index -> socket
+      index -> show_evidence(socket, %{box | index: index})
+    end
+  end
 
   defp close_dialog(socket), do: assign(socket, dialog: nil, answer_form: nil)
   defp close_bulk(socket), do: assign(socket, bulk: nil, bulk_form: nil)
@@ -1798,6 +1828,20 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
 
   defp bulk_approved({:error, reason}, _params, socket) do
     {:noreply, socket |> close_bulk() |> put_flash(:error, error_message(reason)) |> reload()}
+  end
+
+  @impl true
+  def handle_async(:evidence_text, _result, %{assigns: %{lightbox: nil}} = socket),
+    do: {:noreply, socket}
+
+  def handle_async(:evidence_text, result, %{assigns: %{lightbox: box}} = socket) do
+    shown = Enum.at(box.items, box.index).id
+
+    case result do
+      {:ok, {^shown, text}} -> {:noreply, assign(socket, lightbox: %{box | text: text})}
+      {:ok, {_left, _text}} -> {:noreply, socket}
+      {:exit, _reason} -> {:noreply, assign(socket, lightbox: %{box | text: {:error, :exit}})}
+    end
   end
 
   @impl true
@@ -2320,7 +2364,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
                 <.link
                   id={"#{@dom_id}-evidence-#{artifact.id}-download"}
                   class="evidence-download"
-                  href={@artifact_path.(@run_id, artifact.id)}
+                  href={@artifact_path.(@run_id, artifact.id) <> "?download=1"}
                   aria-label={"Download #{artifact.path || artifact.id}"}
                   title="Download"
                 >
@@ -2329,26 +2373,41 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
               </span>
             </li>
           </ul>
-          <ul :if={@files != []} id={"#{@dom_id}-evidence"} class="space-y-1">
+          <ul :if={@files != []} id={"#{@dom_id}-evidence"} class="evidence-files">
             <li
               :for={artifact <- @files}
               id={"#{@dom_id}-evidence-#{artifact.id}"}
-              class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs"
+              class="evidence-file"
             >
-              <span class="min-w-0 break-all font-mono">{artifact.path || artifact.id}</span>
-              <%= if artifact.expired do %>
+              <button
+                :if={EvidencePreview.kind(artifact)}
+                id={"#{@dom_id}-view-#{artifact.id}"}
+                type="button"
+                class="evidence-file-name evidence-file-view"
+                phx-click="open_evidence"
+                phx-value-source={@source}
+                phx-value-id={@scenario_id}
+                phx-value-artifact={artifact.id}
+                aria-label={"View #{artifact.path || artifact.id}"}
+              >
+                <.evidence_file_name artifact={artifact} />
+              </button>
+              <span :if={!EvidencePreview.kind(artifact)} class="evidence-file-name">
+                <.evidence_file_name artifact={artifact} />
+              </span>
+              <span :if={artifact.expired} class="flex-none px-2">
                 <.status_badge>Expired</.status_badge>
-              <% else %>
-                <.link
-                  id={"#{@dom_id}-evidence-#{artifact.id}-download"}
-                  class="evidence-download"
-                  href={@artifact_path.(@run_id, artifact.id)}
-                  aria-label={"Download #{artifact.path || artifact.id}"}
-                  title="Download"
-                >
-                  <.icon name="hero-arrow-down-tray" class="size-4" />
-                </.link>
-              <% end %>
+              </span>
+              <.link
+                :if={!artifact.expired}
+                id={"#{@dom_id}-evidence-#{artifact.id}-download"}
+                class="evidence-download"
+                href={@artifact_path.(@run_id, artifact.id) <> "?download=1"}
+                aria-label={"Download #{artifact.path || artifact.id}"}
+                title="Download"
+              >
+                <.icon name="hero-arrow-down-tray" class="size-4" />
+              </.link>
             </li>
           </ul>
         </div>
@@ -2357,27 +2416,108 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
     """
   end
 
+  attr :artifact, :map, required: true
+
+  defp evidence_file_name(assigns) do
+    path = assigns.artifact.path || assigns.artifact.id
+    name = Path.basename(path)
+
+    assigns =
+      assign(assigns,
+        name: name,
+        folder: String.replace_suffix(path, name, ""),
+        icon:
+          case EvidencePreview.kind(assigns.artifact) do
+            :video -> "hero-film"
+            :text -> "hero-document-text"
+            _none -> "hero-document"
+          end
+      )
+
+    ~H"""
+    <.icon name={@icon} class="size-4 flex-none text-muted" />
+    <span class="min-w-0 [overflow-wrap:anywhere]"><span class="text-muted">{@folder}</span>{@name}</span>
+    """
+  end
+
   attr :box, :map, required: true
   attr :artifact_path, :any, required: true
 
   defp evidence_lightbox(assigns) do
+    item = Enum.at(assigns.box.items, assigns.box.index)
+
     assigns =
       assign(assigns,
-        image: Enum.at(assigns.box.images, assigns.box.index),
-        count: length(assigns.box.images)
+        item: item,
+        kind: EvidencePreview.kind(item),
+        name: item.path || item.id,
+        src: assigns.artifact_path.(assigns.box.run_id, item.id),
+        count: length(assigns.box.items)
       )
 
-    assigns = assign(assigns, name: assigns.image.path || assigns.image.id)
+    assigns = assign(assigns, status: evidence_status(assigns.kind, assigns.box.text))
 
     ~H"""
     <.editor_dialog id="evidence-lightbox" title={@name} on_cancel="close_evidence" size="lg">
-      <div phx-window-keydown="evidence_key" class="space-y-4">
-        <img
-          id="evidence-lightbox-image"
-          src={@artifact_path.(@box.run_id, @image.id)}
-          alt={@name}
-          class="evidence-full"
-        />
+      <div class="space-y-4">
+        <p id="evidence-lightbox-status" role="status" class="sr-only">
+          {@name}, {@box.index + 1} of {@count}. {@status}
+        </p>
+        <%!-- It stays through every step, so the keyboard focus it holds does too. --%>
+        <div
+          id="evidence-lightbox-stage"
+          class={["evidence-stage", @kind == :text && "evidence-stage-text"]}
+          tabindex="0"
+          role="region"
+          aria-label={@name}
+          aria-describedby="evidence-lightbox-status"
+          data-item={@item.id}
+          phx-hook=".EvidenceStage"
+        >
+          <img
+            :if={@kind == :image}
+            id="evidence-lightbox-image"
+            src={@src}
+            alt={@name}
+            class="evidence-full"
+          />
+          <video
+            :if={@kind == :video}
+            id={"evidence-lightbox-video-#{@item.id}"}
+            src={@src}
+            aria-label={@name}
+            class="evidence-full"
+            controls
+            playsinline
+            preload="metadata"
+          ></video>
+          <.evidence_text :if={@kind == :text} name={@name} text={@box.text} />
+        </div>
+        <script :type={Phoenix.LiveView.ColocatedHook} name=".EvidenceStage">
+          // Starts each file at its top. The arrow keys step to another file, or
+          // seek in a video; the player seeks by itself when it has the focus.
+          // With a modifier they are the browser's, such as to extend a selection.
+          export default {
+            mounted() {
+              this.item = this.el.dataset.item;
+              this.onKey = (e) => {
+                const by = { ArrowLeft: -5, ArrowRight: 5 }[e.key];
+                if (!by || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return;
+                const video = this.el.querySelector("video");
+                if (!video) this.pushEvent("evidence_key", { key: e.key });
+                else if (e.target !== video) video.currentTime += by;
+              };
+              window.addEventListener("keydown", this.onKey);
+            },
+            updated() {
+              if (this.item !== this.el.dataset.item) this.el.scrollTop = 0;
+              this.item = this.el.dataset.item;
+            },
+            destroyed() {
+              window.removeEventListener("keydown", this.onKey);
+            }
+          }
+        </script>
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div :if={@count > 1} class="flex items-center gap-2">
             <.button
@@ -2389,7 +2529,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
               phx-click="step_evidence"
               phx-value-by="-1"
             >
-              <span class="sr-only">Previous image</span>
+              <span class="sr-only">Previous file</span>
             </.button>
             <span id="evidence-lightbox-position" class="font-mono text-xs text-muted">
               {@box.index + 1} of {@count}
@@ -2403,12 +2543,12 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
               phx-click="step_evidence"
               phx-value-by="1"
             >
-              <span class="sr-only">Next image</span>
+              <span class="sr-only">Next file</span>
             </.button>
           </div>
           <.text_link
             id="evidence-lightbox-original"
-            href={@artifact_path.(@box.run_id, @image.id)}
+            href={@src}
             target="_blank"
             rel="noopener"
           >
@@ -2417,6 +2557,48 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
         </div>
       </div>
     </.editor_dialog>
+    """
+  end
+
+  # What a screen reader hears after the file's name and position.
+  defp evidence_status(:text, :loading), do: "Loading."
+  defp evidence_status(:text, {:ok, _text}), do: "Loaded."
+  defp evidence_status(:text, {:error, reason}), do: evidence_error(reason)
+  defp evidence_status(_kind, _text), do: nil
+
+  defp evidence_error(:binary),
+    do: "This file isn't text, so it can't be shown here. Open the original instead."
+
+  defp evidence_error(:not_found),
+    do: "This file is no longer stored. Reload the page to see which files are left."
+
+  defp evidence_error(_reason),
+    do: "The preview couldn't be loaded. Close it and open the file again, or open the original."
+
+  attr :name, :string, required: true
+
+  attr :text, :any,
+    required: true,
+    doc: "`EvidencePreview.text/3`'s result, `:loading` until it arrives"
+
+  defp evidence_text(assigns) do
+    ~H"""
+    <%= case @text do %>
+      <% :loading -> %>
+        <p id="evidence-lightbox-loading" class="text-center text-sm text-muted">
+          Loading {Path.basename(@name)}…
+        </p>
+      <% {:ok, %{text: text, truncated: truncated}} -> %>
+        <p :if={truncated} id="evidence-lightbox-truncated" class="evidence-truncated">
+          Only the first {EvidencePreview.limit_label()} is shown. Open the original to read the rest.
+        </p>
+        <%!-- Not a pre: HTML drops a newline that starts one. --%>
+        <div id="evidence-lightbox-text" class="evidence-text" phx-no-format>{text}</div>
+      <% {:error, reason} -> %>
+        <.notice kind={if reason == :binary, do: "neutral", else: "warning"}>
+          {evidence_error(reason)}
+        </.notice>
+    <% end %>
     """
   end
 

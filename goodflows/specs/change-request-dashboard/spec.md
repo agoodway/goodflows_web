@@ -370,11 +370,11 @@ The page MUST show a scenario's section only when the SHA-256 of the section, he
 - **THEN** scenario `S2`'s details row says its text could not be matched to the set file and shows no text
 
 ### Requirement: Details show the run result of the scenario
-The details row SHALL show, from the verify run the row's result came from, the result's failed step as `Failed at <step>` and its reason when either is set, and each artifact the result lists as evidence, in order, with its path, content type and size. An artifact whose object exists SHALL link to its download; an expired artifact MUST show `Expired` and no link. When the row has no result from a counted run, the details row SHALL say that no verify run result exists for the scenario.
+The details row SHALL show, from the verify run the row's result came from, the result's failed step as `Failed at <step>` and its reason when either is set, and each artifact the result lists as evidence, unexpired images first and then the others, each group in evidence order, an image with the last segment of its path and any other with its whole path. An artifact whose object exists SHALL link to its download; an expired artifact MUST show `Expired` and no link. When the row has no result from a counted run, the details row SHALL say that no verify run result exists for the scenario.
 
 #### Scenario: Failed scenario with evidence
 - **WHEN** diff scenario `retry-backoff` failed in run `3b9e…` with failed step `3`, reason `Banner read "Saved"` and evidence `shot-3` (`image/png`, 120,000 bytes)
-- **THEN** its details row shows `Failed at 3`, the reason, and `shot-3`'s path, `image/png` and its size, linking to its download
+- **THEN** its details row shows `Failed at 3`, the reason, and `shot-3`'s file name, linking to its download
 
 #### Scenario: Expired evidence
 - **WHEN** a result's evidence artifact was deleted by retention
@@ -389,7 +389,7 @@ The details row SHALL show, from the verify run the row's result came from, the 
 - **THEN** the row shows the text of the version and the result details of run `3b9e…` from the stored verdict
 
 ### Requirement: Members download verify run evidence from the dashboard
-`GET /dashboard/accounts/:account_slug/projects/:slug/verify-runs/:run_id/artifacts/:artifact_id` SHALL redirect a signed-in member of the account to a short-lived presigned download URL for that artifact of a `final` run. Presigned URLs MUST NOT appear in the detail page's HTML.
+`GET /dashboard/accounts/:account_slug/projects/:slug/verify-runs/:run_id/artifacts/:artifact_id` SHALL redirect a signed-in member of the account to a short-lived presigned download URL for that artifact of a `final` run. The download links on the page SHALL make the object store serve the file as an attachment named by the last segment of its path, and no path may add to or end that header's file name. The route's plain address SHALL let the browser show the file. Presigned URLs MUST NOT appear in the detail page's HTML.
 
 #### Scenario: Download evidence
 - **WHEN** a member follows the download link of artifact `shot-3` of final run `3b9e…`
@@ -459,3 +459,9 @@ The project change request list SHALL distinguish the active holder, the next CR
 
 ### Requirement: The detail page shows builders' questions and the orchestrator's decisions
 The change request detail page SHALL show each question with its recommendation, whether it is risky, and its answer with who gave it, when and any note, and the merge approval with who gave it, when and any note. It SHALL show submitted text as plain text, never as markup, and SHALL show a new question, answer or merge approval without a reload.
+
+### Requirement: Evidence files preview in a dialog
+In a scenario's details row, each unexpired image, video or text artifact SHALL open in one dialog on the page. The dialog SHALL step through that scenario's previewable artifacts in the order the details row lists them, with its previous and next controls and with the left and right arrow keys, except that the arrow keys do not step away from a video. Stepping past the last artifact SHALL show the first, and stepping back from the first the last. The dialog SHALL link to the shown artifact's plain download address, opening in a new tab. Image and video artifacts are those whose content type is `image/*` or `video/*`, whatever their extension. Text artifacts are those that are not image or video artifacts and whose content type is `text/*`, any type ending in `+json`, `+xml` or `+yaml`, or `application/` followed by `json`, `jsonl`, `x-jsonlines`, `x-ndjson`, `xml`, `yaml`, `x-yaml`, `toml`, `sql`, `x-sh`, `javascript` or `typescript`; and those stored as `application/octet-stream` whose extension is `.txt`, `.log`, `.out`, `.err`, `.md`, `.markdown`, `.html`, `.htm`, `.css`, `.csv`, `.tsv`, `.json`, `.jsonl`, `.ndjson`, `.har`, `.xml`, `.yaml`, `.yml`, `.toml`, `.ini`, `.conf`, `.diff`, `.patch`, `.sql`, `.sh`, `.js`, `.jsx`, `.ts`, `.tsx`, `.ex`, `.exs`, `.py`, `.rb`, `.go` or `.rs`. No other artifact SHALL have a preview.
+
+### Requirement: Text previews are inert and bounded
+A text preview SHALL show the file's characters as text and MUST NOT render or run markup in it. It SHALL show at most the first 262,144 bytes and say so when the file is longer. A complete, valid JSON file, one stored with a JSON content type or as `application/octet-stream` with the extension `.json`, SHALL be indented by changing only its whitespace, or show as uploaded when nesting could make its indented text longer than 1,048,576 bytes; the server MUST NOT build text longer than that. A file is not text when the part read holds a NUL byte; other bytes that are not UTF-8 show as replacement characters, except that a character the size limit cuts in two is left out. JSON the server cannot decode, such as a string with half a surrogate pair, shows as uploaded. A file that is not text, and a file the object store does not return, whether it refuses or stops answering, SHALL get a message in place of the text, and the page SHALL keep working meanwhile. Text that arrives after the reader moved to another file MUST NOT show. The preview MUST read only an unexpired artifact of a `final` run of the page's project.

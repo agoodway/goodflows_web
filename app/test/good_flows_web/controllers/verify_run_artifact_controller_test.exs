@@ -54,6 +54,11 @@ defmodule GoodFlowsWeb.VerifyRunArtifactControllerTest do
       "/dashboard/accounts/#{account_slug || ctx.account.slug}/projects/#{ctx.project.slug}" <>
         "/verify-runs/#{run_id}/artifacts/#{artifact_id}"
 
+  defp disposition(conn) do
+    query = conn |> redirected_to(302) |> URI.parse() |> Map.fetch!(:query)
+    URI.decode_query(query)["response-content-disposition"]
+  end
+
   test "a member is redirected to a presigned URL of the artifact's object", ctx do
     conn = get(ctx.conn, artifact_url(ctx, ctx.run.run_id, "shot-3"))
     url = redirected_to(conn, 302)
@@ -63,6 +68,24 @@ defmodule GoodFlowsWeb.VerifyRunArtifactControllerTest do
     object_key = url |> URI.parse() |> Map.fetch!(:path) |> String.trim_leading("/")
     expected = ctx.declared["sha256"] |> Base.decode16!(case: :lower) |> Base.encode64()
     assert {:ok, %{checksum_sha256: ^expected}} = Fake.head(object_key)
+    refute url =~ "response-content-disposition"
+  end
+
+  test "download=1 has the store serve the file as an attachment with its name", ctx do
+    conn = get(ctx.conn, artifact_url(ctx, ctx.run.run_id, "shot-3") <> "?download=1")
+
+    assert disposition(conn) ==
+             ~s(attachment; filename="shot-3.png"; filename*=UTF-8''shot-3.png)
+  end
+
+  test "a hostile file name cannot add to the attachment header", ctx do
+    path = ~s(shots/é"; filename=x.html)
+    document = put_in(ctx.run.document, ["artifacts", Access.at(0), "path"], path)
+    ctx.run |> Ecto.Changeset.change(document: document) |> Repo.update!()
+
+    conn = get(ctx.conn, artifact_url(ctx, ctx.run.run_id, "shot-3") <> "?download=1")
+    name = "%C3%A9%22%3B%20filename%3Dx.html"
+    assert disposition(conn) == ~s(attachment; filename="#{name}"; filename*=UTF-8''#{name})
   end
 
   test "an expired artifact is 404", ctx do

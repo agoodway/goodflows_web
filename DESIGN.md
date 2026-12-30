@@ -255,16 +255,28 @@ sanitizer.
 Image evidence (an unexpired artifact whose content type is `image/*`) shows
 as an `.evidence-gallery` strip: each `.evidence-shot` is an `.evidence-thumb`
 button with its file name under it as an `.evidence-caption`, next to a
-download icon link. Other evidence is a list of names, each with the same
-download icon (`hero-arrow-down-tray`, labelled `Download <path>`, in the
-neutral `.evidence-download` color rather than the link accent) or
-`Expired`. Neither shows content
-types or sizes. The strip scrolls sideways with scroll snap, and its
-thumbnails are narrow enough that the next one peeks in at 400px. A
-thumbnail opens an `editor_dialog/1` of size `lg` showing the image whole
-(`.evidence-full`), with previous and next buttons, the arrow keys, and an
-`Open original` link. Images load through the members-only download route;
-the CSP allows the object store's origin in `img-src` for its redirect.
+download icon link. Other evidence is an `.evidence-files` grid, as many
+columns as fit: each `.evidence-file` has a type icon, the path with its folder
+muted, and the same download icon (`hero-arrow-down-tray`, labelled
+`Download <path>`, in the neutral `.evidence-download` color rather than the
+link accent) or `Expired`. Neither shows content types or sizes. The strip
+scrolls sideways with scroll snap, and its thumbnails are narrow enough that
+the next one peeks in at 400px. A thumbnail, or the name of a text or video
+file, opens an `editor_dialog/1` of size `lg` with previous and next buttons,
+the arrow keys (which seek in a video instead), and an `Open original` link; it
+steps through the images, then the files. Every file fills one
+`.evidence-stage`, whose height does not depend on the file, so the buttons
+stay put. The stage takes the keyboard focus and keeps it from file to file,
+and a visually hidden status line says each file's name, position and loading
+state. It shows an image or video whole (`.evidence-full`); for text it is the
+scrolling box (`.evidence-stage-text`), and long lines wrap. Valid JSON is
+indented unless it is cut off or its indented text would pass 1 MiB, HTML and
+Markdown show as source, and a file over 256 KB shows its start and says so. A
+file with no preview only downloads. The download icon saves the file under
+its own name; `Open original` opens it in a new tab, where the browser shows
+the types it can. Images and videos load through the members-only download
+route; the CSP allows the object store's origin in `img-src` and `media-src`
+for its redirect.
 
 A dialog is rendered conditionally by its LiveView and names the event that
 closes it. Escape, the ESC button and a click outside the panel all push that

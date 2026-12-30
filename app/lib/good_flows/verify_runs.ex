@@ -463,15 +463,52 @@ defmodule GoodFlows.VerifyRuns do
     end)
   end
 
-  @doc "Presigns a download of an artifact's object."
-  @spec download(Artifact.t()) :: %{url: String.t(), expires_at: DateTime.t()}
-  def download(%Artifact{} = artifact) do
+  @doc """
+  Presigns a download of an artifact's object. With `:save_as`, a file
+  name, the store serves it as an attachment of that name, so a browser
+  saves it instead of showing it.
+  """
+  @spec download(Artifact.t(), save_as: String.t()) :: %{
+          url: String.t(),
+          expires_at: DateTime.t()
+        }
+  def download(%Artifact{} = artifact, opts \\ []) do
     ttl = Caches.setting(:cache_download_url_ttl_seconds)
 
+    query =
+      case opts[:save_as] do
+        nil -> []
+        name -> [{"response-content-disposition", attachment(name)}]
+      end
+
     %{
-      url: ObjectStore.presign_get(artifact.object_key, %{expires_in: ttl}),
+      url: ObjectStore.presign_get(artifact.object_key, %{expires_in: ttl, query: query}),
       expires_at: DateTime.add(DateTime.utc_now(), ttl, :second)
     }
+  end
+
+  # The path comes from the uploader, so its name is percent-encoded and
+  # cannot end the quoted string or add a parameter.
+  defp attachment(name) do
+    encoded = URI.encode(name, &URI.char_unreserved?/1)
+    ~s(attachment; filename="#{encoded}"; filename*=UTF-8''#{encoded})
+  end
+
+  @doc """
+  Reads at most the first `max_bytes` bytes of an artifact of the project's
+  `final` run `run_id`. An unknown run or artifact, a run that is not
+  `final` and an expired artifact are `{:error, :not_found}`.
+  """
+  @spec read_artifact(Project.t(), String.t(), String.t(), pos_integer()) ::
+          {:ok, binary()} | {:error, :not_found} | {:error, term()}
+  def read_artifact(%Project{} = project, run_id, artifact_id, max_bytes) do
+    with {:ok, %Run{status: "final"} = run} <- get(project, run_id),
+         %Artifact{expired: false} = artifact <-
+           Enum.find(run.artifacts, &(&1.artifact_id == artifact_id)) do
+      ObjectStore.read(artifact.object_key, max_bytes)
+    else
+      _not_readable -> {:error, :not_found}
+    end
   end
 
   @doc "Counts of `passed`, `failed` and `not_run` results."

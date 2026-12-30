@@ -35,6 +35,7 @@ defmodule GoodFlows.Caches.ObjectStore.Fake do
   @typedoc "A call `fail/3` can make fail."
   @type call ::
           :head
+          | :read
           | :delete
           | :create_multipart
           | :list_parts
@@ -108,6 +109,22 @@ defmodule GoodFlows.Caches.ObjectStore.Fake do
 
       object = state.objects[object_key] ->
         {:ok, Map.take(object, [:size, :checksum_sha256, :etag])}
+
+      true ->
+        {:error, :not_found}
+    end
+  end
+
+  @impl ObjectStore
+  def read(object_key, max_bytes) do
+    state = Agent.get(__MODULE__, & &1)
+
+    cond do
+      answer = injected(state, :read, object_key) ->
+        if is_function(answer, 1), do: answer.(object_key), else: answer
+
+      body = get_in(state, [:objects, object_key, :body]) ->
+        {:ok, binary_part(body, 0, min(byte_size(body), max_bytes))}
 
       true ->
         {:error, :not_found}
@@ -360,7 +377,9 @@ defmodule GoodFlows.Caches.ObjectStore.Fake do
 
   @doc """
   Makes `call` return `error` (default `{:error, :unavailable}`) for every
-  object key starting with `prefix`, until `heal/2`.
+  object key starting with `prefix`, until `heal/2`. For `:read`, `error`
+  may be a function of the object key, which runs in the reader and returns
+  its answer, so a test can hold a read.
   """
   @spec fail(call(), String.t(), term()) :: :ok
   def fail(call, prefix, error \\ {:error, :unavailable}),
