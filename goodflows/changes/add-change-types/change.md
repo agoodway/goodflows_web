@@ -3,7 +3,7 @@ format: goodflows-change/2
 id: add-change-types
 size: project
 door: one_way
-capabilities: [stored-changes, stored-changes-dashboard, change-requests, review-policy]
+capabilities: [stored-changes, stored-changes-dashboard, change-requests, review-policy, change-request-review]
 depends_on: []
 goals:
   - {id: G1, text: "Bug fixes and simpler changes go through goodflows with less ceremony than a feature"}
@@ -71,6 +71,12 @@ decisions:
     by: agent
     why: "Found while building: version numbers start again at 1, so a member could approve a replacement they never read, of another type than the dialog showed."
     rejected: [compare only the version number]
+  - id: D10
+    question: Should this change also correct the review packet's spec and API description, which say a missing or unapproved intent set always shows in the packet?
+    answer: Yes. The text says a chore's packet shows neither. The packet's code stays as it is.
+    by: user
+    why: "tbrewer answered \"1 yes, send me version 5 to approve\" to the question the build held. A chore gives no scenario_set_approval reason (D6), so the old text was false for it."
+    rejected: [correct the text in a later change]
 left_to_builder:
   - How the type looks on a card, a row, the detail page and the dialog, as long as it is readable as text and not told apart by color alone.
   - The prose headings in the draft for a fix or a chore, as long as a fix prompts for the symptom, the cause and the expected behavior.

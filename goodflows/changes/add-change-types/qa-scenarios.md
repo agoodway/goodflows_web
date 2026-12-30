@@ -35,6 +35,8 @@ scenarios:
     covers:
       - {capability: "change-requests", requirement: "An approved intent set is required", implied: true}
       - {capability: "review-policy", requirement: "Scenario settings are opt-in", implied: true}
+      - {capability: "change-request-review", requirement: "Pending and blocked reasons are context only", implied: true}
+      - {capability: "change-request-review", requirement: "The packet describes the current head", implied: true}
   - id: 6
     name: "A member creates a chore and turns it into a fix"
     priority: must
@@ -108,6 +110,8 @@ Run against the isolated server the verify skill launches, with its disposable p
    - Expect: The fix's verdict has a `scenario_set_approval` reason. The chore's has none, and still has `git_facts_missing`.
 2. Add a required workflow `ci` to the policy, then report Git facts and claims for the chore's head with no `ci` run.
    - Expect: The chore's verdict is `pending` with `required_workflow_missing`.
+3. Upload an intent set to the chore's change request and approve nothing. Read the review packet of both change requests.
+   - Expect: The chore's packet has no `scenario_set_approval` in `items` or `pending`. The fix's `pending` list has a `scenario_set_approval` entry with subject `[]`.
 
 ### 6. A member creates a chore and turns it into a fix (Must)
 

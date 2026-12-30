@@ -6,6 +6,7 @@ defmodule GoodFlowsWeb.Api.V1.ChangeRequestChangeTypeTest do
   import Ecto.Query, only: [where: 2]
   import GoodFlows.ChangeRequestFixtures
   import GoodFlows.GradingFixtures
+  import GoodFlows.ReviewFixtures, only: [packet: 3]
   import GoodFlows.SpryFixtures
 
   alias GoodFlows.ChangeRequests
@@ -133,6 +134,28 @@ defmodule GoodFlowsWeb.Api.V1.ChangeRequestChangeTypeTest do
 
     assert verdict(ctx, chore)["state"] == "pending"
     assert reasons(ctx, chore) == [{"required_workflow_missing", ["ci"]}]
+  end
+
+  test "scenario 5: a chore's review packet asks for no intent set approval", ctx do
+    chore = open!(ctx, "a-chore", "chore")
+    fix = open!(ctx, "a-fix", "fix")
+
+    ctx.sk_conn
+    |> post_json(
+      cr_path(ctx.project.slug, chore, "/scenario-sets"),
+      set_body(intent_fm("a-chore"))
+    )
+    |> json_response(201)
+
+    assert %{"approved" => false} = verdict(ctx, chore)["scenarios"]["intent"]
+
+    chore_packet = packet(ctx.sk_conn, ctx.project.slug, chore)
+    assert chore_packet["items"] == []
+    assert Enum.map(chore_packet["pending"], & &1["rule"]) == ["git_facts_missing"]
+
+    fix_packet = packet(ctx.sk_conn, ctx.project.slug, fix)
+    assert fix_packet["items"] == []
+    assert @approval in Enum.map(fix_packet["pending"], &{&1["rule"], &1["subject"]})
   end
 
   test "another project's approved chore with the same id changes nothing", ctx do
