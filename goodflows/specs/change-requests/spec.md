@@ -326,7 +326,7 @@ A `git-facts/1` document MUST have at most 1,000 `commits`, at most 10,000 `diff
 - **THEN** the API responds `201`
 
 ### Requirement: JSON upload bodies are strict
-JSON bodies on change request routes MUST follow the workflow-run upload rules: a body over a server-configured limit (default 16 MiB for Git facts, 1 MiB for scenario sets, 64 KiB otherwise) returns `413`, a non-JSON Content-Type or a Content-Encoding other than `identity` returns `415`, malformed JSON returns `400`, and duplicate keys, U+0000 in a string, non-integer numbers, and integers above 2^53-1 return `422`. Validation errors MUST NOT echo submitted values.
+JSON bodies on change request routes MUST follow the workflow-run upload rules: a body over a server-configured limit (default 16 MiB for Git facts, 1 MiB for scenario sets, 2 MiB for code reviews, 64 KiB otherwise) returns `413`, a non-JSON Content-Type or a Content-Encoding other than `identity` returns `415`, malformed JSON returns `400`, and duplicate keys, U+0000 in a string, non-integer numbers, and integers above 2^53-1 return `422`. Validation errors MUST NOT echo submitted values.
 
 #### Scenario: Duplicate key
 - **WHEN** a Git facts document contains the key `head` twice

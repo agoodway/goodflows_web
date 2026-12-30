@@ -239,6 +239,8 @@ defmodule GoodFlowsWeb.Router do
         :show
 
     get "/change-requests/:number/scenario-sets/:source/compare", ScenarioSetController, :compare
+    get "/change-requests/:number/code-reviews", CodeReviewController, :index
+    get "/change-requests/:number/code-reviews/:review_id", CodeReviewController, :show
     get "/verify-runs", VerifyRunController, :index
     # Not logged: `Parameters:` would hold a presigned URL sent as a filter.
     get "/verify-runs/:run_id", VerifyRunController, :show, log: false
@@ -354,6 +356,7 @@ defmodule GoodFlowsWeb.Router do
 
     get "/change-requests/:number/merge-approval", MergeApprovalController, :show
     post "/change-requests/:number/merge-approval", MergeApprovalController, :create
+    post "/change-requests/:number/code-reviews", CodeReviewController, :create
 
     post "/verify-runs", VerifyRunController, :create
     post "/verify-runs/:run_id/commit", VerifyRunController, :commit

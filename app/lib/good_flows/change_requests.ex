@@ -217,6 +217,24 @@ defmodule GoodFlows.ChangeRequests do
   end
 
   @doc """
+  `get/2` with the verdict preloaded. One statement reads both, so the
+  verdict is the one for the change request's head and target branch.
+  """
+  @spec get_with_verdict(Project.t(), pos_integer()) ::
+          {:ok, ChangeRequest.t()} | {:error, :not_found}
+  def get_with_verdict(%Project{id: project_id}, number) when is_integer(number) do
+    case Repo.one(
+           from c in ChangeRequest,
+             left_join: v in assoc(c, :verdict),
+             where: c.project_id == ^project_id and c.number == ^number,
+             preload: [verdict: v]
+         ) do
+      nil -> {:error, :not_found}
+      change_request -> {:ok, change_request}
+    end
+  end
+
+  @doc """
   One page of `project`'s change requests, `number` descending. Params:
   `"limit"` (1 to #{@max_page_size}, default #{@default_page_size}),
   `"cursor"`, and the exact filters `"state"` and `"source_branch"`.
@@ -327,12 +345,14 @@ defmodule GoodFlows.ChangeRequests do
   @doc """
   Loads what a show response needs: the opener, the description (the
   claims file for the current head, or nil), the verdict and the history
-  oldest first.
+  oldest first. A verdict that is preloaded is not read again.
   """
   @spec load(ChangeRequest.t()) :: loaded()
   def load(%ChangeRequest{} = change_request) do
     change_request =
-      Repo.preload(change_request, [:opened_by_account_user, :parent], force: true)
+      change_request
+      |> Repo.preload([:opened_by_account_user, :parent], force: true)
+      |> Repo.preload(:verdict)
 
     history =
       Repo.all(
@@ -345,7 +365,7 @@ defmodule GoodFlows.ChangeRequests do
     %{
       change_request: change_request,
       description: description(change_request),
-      verdict: Repo.get(Verdict, change_request.id),
+      verdict: change_request.verdict,
       history: history
     }
   end
@@ -1250,6 +1270,22 @@ defmodule GoodFlows.ChangeRequests do
       nil -> {:error, :not_found}
       claims -> {:ok, claims}
     end
+  end
+
+  @doc """
+  The commits of the current head's Git facts for the current target
+  branch, oldest first, or `[]` when none are stored.
+  """
+  @spec head_commits(ChangeRequest.t()) :: [map()]
+  def head_commits(%ChangeRequest{head: nil}), do: []
+
+  def head_commits(%ChangeRequest{id: id, head: head, target_branch: target_branch}) do
+    Repo.one(
+      from f in GitFacts,
+        where:
+          f.change_request_id == ^id and f.head == ^head and f.target_branch == ^target_branch,
+        select: fragment("?->'commits'", f.document)
+    ) || []
   end
 
   defp current_facts(%ChangeRequest{head: nil}), do: nil

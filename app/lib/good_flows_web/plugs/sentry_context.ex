@@ -20,6 +20,7 @@ defmodule GoodFlowsWeb.Plugs.SentryContext do
   """
   @behaviour Plug
 
+  alias GoodFlowsWeb.Plugs.BodyParsers
   alias Plug.Conn
   alias Plug.Conn.InvalidQueryError
 
@@ -34,7 +35,7 @@ defmodule GoodFlowsWeb.Plugs.SentryContext do
 
   # Decoded as the router does it, which serves `verify%2Druns` too.
   defp without_link_query(conn) do
-    case Enum.map(conn.path_info, &URI.decode/1) do
+    case BodyParsers.decoded_path(conn) do
       ["api", "v1", "projects", _project, "verify-runs", _run_id] -> without_query(conn)
       ["accounts", _account, "mcp"] -> without_query(conn)
       _other -> conn

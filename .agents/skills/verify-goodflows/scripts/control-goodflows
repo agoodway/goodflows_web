@@ -13,6 +13,9 @@
 #   control-goodflows login [--as teammate|member]
 #   control-goodflows browser [--as teammate|member] <agent-browser args...>
 #   control-goodflows api <name> <METHOD> <path> [json-body | @body-file]
+#   control-goodflows mcp-login [--as teammate|member] [--scope "mcp:read mcp:write"]
+#                                       # signs an MCP client in to Acme Corp through the consent page
+#   control-goodflows mcp <name> <method> [params-json]   # one MCP request as that client
 #   control-goodflows db <sql> [output-file]
 #   control-goodflows role <member|admin>   # the plain member's role in Acme Corp, in this run's database
 #   control-goodflows record <feature-id> <entry-point> <pass|fail> <artifact>...
@@ -31,6 +34,7 @@ member_email=member@example.com
 password=password1234password1234
 cli_key_name=verify-cli
 member_key_name=verify-member
+mcp_path=/accounts/acme-corp/mcp
 
 [[ -f "$HOME/.local/share/goodflows/env" ]] && source "$HOME/.local/share/goodflows/env"
 export PGUSER=${PGUSER:-postgres} PGPASSWORD=${PGPASSWORD:-postgres} PGHOST=${PGHOST:-localhost}
@@ -485,6 +489,97 @@ cmd_api() {
   jq -c . "$out.json" 2>/dev/null || cat "$out.json"
 }
 
+# Signs an MCP client in to Acme Corp as a person who is logged in ($C login),
+# through the server's own OAuth flow: authorize, the consent page, and the
+# code exchanged with PKCE. The access token goes to mcp-token (mode 600) for
+# `mcp`; nothing prints it. The client is the shared loopback client the dev
+# seeds provision, and like a native client it listens on a free loopback port
+# for the browser to bring the code back.
+cmd_mcp_login() {
+  load_run
+  local person=user scope=mcp:read
+  while [[ $# -gt 0 ]]; do
+    case $1 in
+      --as) person=${2:?--as needs a person} ;;
+      --scope) scope=${2:?--scope needs scopes} ;;
+      *) die "mcp-login takes --as <person> and --scope <scopes>, not '$1'" ;;
+    esac
+    shift 2
+  done
+  as_person "$person"
+
+  local client=11111111-1111-4111-8111-111111111111 redirect
+  local resource verifier challenge query listener code token
+  resource=$(curl -sS "$GF_URL/.well-known/oauth-protected-resource$mcp_path" | jq -r '.resource // empty')
+  [[ -n $resource ]] || die "$GF_URL has no OAuth metadata for $mcp_path"
+  mkdir -p "$run_dir/mcp"
+  # Prints its port, then the code of the one request it answers.
+  coproc callback { exec timeout 60 python3 -c '
+import http.server, urllib.parse
+class Callback(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"Signed in")
+        print(query.get("code", [""])[0], flush=True)
+    def log_message(self, *args): pass
+server = http.server.HTTPServer(("127.0.0.1", 0), Callback)
+print(server.server_port, flush=True)
+server.handle_request()'; }
+  # Bash closes its own descriptor when the listener exits, which can be before
+  # the code is read, so the code is read from a copy.
+  exec {listener}<&"${callback[0]}"
+  read -r -t 10 redirect <&"$listener" || die "the callback listener did not start"
+  redirect=http://127.0.0.1:$redirect/callback
+  verifier=$(openssl rand -hex 32)
+  challenge=$(printf %s "$verifier" | openssl dgst -sha256 -binary | base64 | tr '+/' '-_' | tr -d '=\n')
+  query=$(jq -rn --arg client "$client" --arg redirect "$redirect" --arg challenge "$challenge" \
+    --arg scope "$scope" --arg resource "$resource" \
+    '{response_type: "code", client_id: $client, redirect_uri: $redirect, code_challenge: $challenge,
+      code_challenge_method: "S256", scope: $scope, state: "verify", resource: $resource}
+     | to_entries | map("\(.key)=\(.value | @uri)") | join("&")')
+
+  ab open "$GF_URL/oauth/authorize?$query" >/dev/null
+  ab wait '#oauth-consent-allow' >/dev/null ||
+    die "no consent page for $login_email; run: login --as $person"
+  ab wait --fn "!!document.querySelector('.phx-connected')" >/dev/null
+  ab screenshot "$run_dir/mcp/consent.png" >/dev/null
+  ab click '#oauth-consent-allow' >/dev/null
+  read -r -t 20 code <&"$listener" || true
+  exec {listener}<&-
+  [[ -n ${code:-} ]] || die "allowing the client did not return a code"
+
+  token=$(curl -sS "$GF_URL/oauth/token" -d grant_type=authorization_code \
+    --data-urlencode "code=$code" --data-urlencode "redirect_uri=$redirect" -d "client_id=$client" \
+    -d "code_verifier=$verifier" --data-urlencode "resource=$resource" | jq -r '.access_token // empty')
+  [[ -n $token ]] || die "the token endpoint gave no access token; see $run_dir/server.log"
+  (umask 077 && printf '%s' "$token" >"$run_dir/mcp-token")
+  echo "MCP client signed in to Acme Corp as $login_email with: $scope"
+}
+
+cmd_mcp() {
+  load_run
+  [[ $# -ge 2 ]] || die "usage: mcp <name> <method> [params-json]"
+  [[ -f "$run_dir/mcp-token" ]] || die "no MCP client is signed in; run: login, then mcp-login"
+  local name=$1 method=$2 params=${3:-"{}"} version=2026-07-28 tool
+  local out="$run_dir/mcp/$name"
+  mkdir -p "$run_dir/mcp"
+  jq -n --arg method "$method" --arg version "$version" --argjson params "$params" \
+    '{jsonrpc: "2.0", id: 1, method: $method, params: ($params + {_meta: {
+      "io.modelcontextprotocol/protocolVersion": $version,
+      "io.modelcontextprotocol/clientCapabilities": {}}})}' >"$out.request"
+  local args=(-sS -X POST -H 'content-type: application/json' -H 'accept: application/json'
+    -H "mcp-protocol-version: $version" -H "mcp-method: $method")
+  tool=$(jq -r '.params.name // empty' "$out.request")
+  [[ -z $tool ]] || args+=(-H "mcp-name: $tool")
+  # The token goes through a file descriptor, so the process list has no copy.
+  curl "${args[@]}" -H @<(printf 'authorization: Bearer %s' "$(cat "$run_dir/mcp-token")") \
+    --data-binary "@$out.request" -o "$out.json" -w '%{http_code}' "$GF_URL$mcp_path" >"$out.status"
+  echo "HTTP $(cat "$out.status")  ($out.json)"
+  jq -c . "$out.json" 2>/dev/null || cat "$out.json"
+}
+
 cmd_db() {
   load_run
   [[ $# -ge 1 ]] || die "usage: db <sql> [output-file]"
@@ -661,6 +756,7 @@ cmd_cleanup() {
 command=${1:-}
 shift || true
 case $command in
-  launch | stop | doctor | login | browser | api | db | role | record | result | drift | finish | cleanup) "cmd_$command" "$@" ;;
-  *) sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  mcp-login) cmd_mcp_login "$@" ;;
+  launch | stop | doctor | login | browser | api | mcp | db | role | record | result | drift | finish | cleanup) "cmd_$command" "$@" ;;
+  *) sed -n '2,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

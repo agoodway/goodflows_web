@@ -95,8 +95,30 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   panel. The page offers no control for either. Their texts come from API
   keys: they render as plain text, and long ones scroll in their own box.
 
+  The code reviews panel lists every review (`GoodFlows.CodeReviews.list_at/2`)
+  in every state of the change request, newest first, with whether it
+  covers the current head. The outcome is colored only on a review that
+  does, so an older `Ship` does not look current. An open review's findings
+  and report are read and rendered by a LiveView of its own,
+  `GoodFlowsWeb.ChangeRequestLive.CodeReview`: this process never holds
+  them, so its crash reports cannot either, and it answers clicks while a
+  long report is formatted. `open_reviews` holds each review opened so far
+  and whether it is open now. The rows are a stream, in which the details
+  of a review are an item of their own, sent when it is first opened: a new
+  review then goes on top without moving the rows below it, which would drop
+  keyboard focus and scroll an open report back to its top.
+
   The page reloads 500 ms after a project event, keeping an open answer
-  or bulk dialog and the open scenario rows.
+  or bulk dialog, the open scenario rows and the open reviews. It first
+  checks that the user is still a member of the account and otherwise
+  sends them to `/dashboard`. It subscribes before its first read, so no
+  event after that read is lost.
+
+  One statement reads the change request with its verdict
+  (`GoodFlows.ChangeRequests.get_with_verdict/2`), and the coverage of the
+  reviews is worked out for that head, target branch and policy version, so
+  they always agree. What is stored while the page loads is also an event,
+  which reloads the page.
   """
   use GoodFlowsWeb, :live_view
 
@@ -109,6 +131,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   alias GoodFlows.Accounts
   alias GoodFlows.ChangeRequests
   alias GoodFlows.ChangeRequests.Rules
+  alias GoodFlows.CodeReviews
   alias GoodFlows.MergeLeases
   alias GoodFlows.OrchestratorDecisions
   alias GoodFlows.ProjectEvents
@@ -124,6 +147,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   alias GoodFlows.StoredChanges
   alias GoodFlows.VerifyRuns
   alias GoodFlows.WorkflowRuns
+  alias GoodFlowsWeb.ChangeRequestLive.CodeReview
   alias GoodFlowsWeb.ChangeRequestLive.EvidencePreview
   alias GoodFlowsWeb.ChangeRequestLive.ReasonText
   alias GoodFlowsWeb.ScenarioMarkdown
@@ -199,6 +223,8 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
     commit_not_counted: "Commit does not count at the head"
   }
 
+  @review_outcomes %{"ship" => "Ship", "fix_first" => "Fix first", "dont_ship" => "Don't ship"}
+
   @results %{"passed" => "Passed", "failed" => "Failed", "not_run" => "Not run"}
 
   # Refused while the project is archived (`GoodFlowsWeb.ArchivedProject`).
@@ -212,10 +238,8 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
 
     with {:project, {:ok, project}} <- {:project, Projects.get_project(account, slug)},
          {:ok, number} <- parse_number(number),
-         {:ok, change_request} <- ChangeRequests.get(project, number) do
-      if connected?(socket),
-        do: Phoenix.PubSub.subscribe(GoodFlows.PubSub, ProjectEvents.topic(project.id))
-
+         :ok <- subscribe(socket, project),
+         {:ok, change_request} <- ChangeRequests.get_with_verdict(project, number) do
       {:ok,
        socket
        |> assign(
@@ -241,10 +265,14 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
          reapply: nil,
          set_form: set_form(),
          open_scenarios: MapSet.new(),
+         open_reviews: %{},
          changed_files_open?: false,
-         lightbox: nil
+         lightbox: nil,
+         code_reviews: []
        )
        |> ArchivedProject.guard(@write_events)
+       |> stream_configure(:code_review_rows, dom_id: &review_row_id/1)
+       |> stream(:code_review_rows, [])
        |> load(change_request)}
     else
       {:project, {:error, :not_found}} ->
@@ -254,6 +282,12 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
         {:ok,
          socket |> put_flash(:error, "Change request not found") |> push_navigate(to: projects)}
     end
+  end
+
+  defp subscribe(socket, project) do
+    if connected?(socket),
+      do: Phoenix.PubSub.subscribe(GoodFlows.PubSub, ProjectEvents.topic(project.id)),
+      else: :ok
   end
 
   defp parse_number(number) do
@@ -279,8 +313,10 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
       end
 
     lease = if active?, do: MergeLeases.held(change_request)
+    policy_version = loaded.verdict && loaded.verdict.policy_version
 
-    assign(socket,
+    socket
+    |> assign(
       change_request: change_request,
       loaded: loaded,
       active?: active?,
@@ -300,7 +336,43 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
       evidence: evidence(socket.assigns.project, change_request, loaded.verdict, active?),
       changed_files: changed_files(socket.assigns[:changed_files_open?], change_request, packet)
     )
+    |> put_code_reviews(CodeReviews.list_at(change_request, policy_version))
   end
+
+  # Only new and changed reviews are sent to the page. The new ones are the
+  # newest, so they come first in `reviews` and go on top in that order.
+  defp put_code_reviews(socket, reviews) do
+    shown = Map.new(socket.assigns.code_reviews, &{&1.review_id, &1})
+    socket = assign(socket, code_reviews: reviews)
+
+    reviews
+    |> Enum.reject(&(shown[&1.review_id] == &1))
+    |> Enum.reduce(socket, &put_review_row(&2, &1, false))
+  end
+
+  # A review gets its details row when it is first opened, so that a long
+  # list stays small. The row is hidden and empty while the review is closed
+  # again: deleting it from the stream would leave the LiveView in it
+  # running, and it would not load when opened again.
+  defp put_review_row(socket, review, details?) do
+    %{open_reviews: open, code_reviews: reviews} = socket.assigns
+    row = %{review: review, open?: open[review.review_id] == true, details?: details?}
+
+    above = Enum.take_while(reviews, &(&1.review_id != review.review_id))
+    details_above = Enum.count(above, &is_map_key(open, &1.review_id))
+    at = length(above) + details_above + if(details?, do: 1, else: 0)
+
+    stream_insert(socket, :code_review_rows, row, at: at)
+  end
+
+  defp review_row_id(%{review: review, details?: true}),
+    do: "code-review-#{review.review_id}-details"
+
+  defp review_row_id(%{review: review}), do: "code-review-#{review.review_id}"
+
+  defp review_row_class(%{details?: true, open?: true}), do: "data-table-details"
+  defp review_row_class(%{details?: true}), do: "data-table-details hidden"
+  defp review_row_class(_row), do: nil
 
   # What decides whether the signed-in member may answer an item here:
   # the approver rule and, for the project's orchestrator, its limits.
@@ -946,7 +1018,13 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
         </.list>
       </.panel>
 
-      <.panel :if={@evidence} id="qa-panel" title="QA scenarios" icon="hero-clipboard-document-check">
+      <.panel
+        :if={@evidence}
+        id="qa-panel"
+        title="QA scenarios"
+        icon="hero-clipboard-document-check"
+        class="panel-wide-tables"
+      >
         <p :if={!@active?} id="qa-frozen" class="mb-4 text-sm text-muted">
           From the verdict last computed before the change request was {@change_request.state}. Nothing updates it now.
         </p>
@@ -1014,6 +1092,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
         id="workflow-runs-panel"
         title="Workflow runs at head"
         icon="hero-play-circle"
+        class="change-panel-flush"
       >
         <:actions>
           <span
@@ -1026,7 +1105,11 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
             )}
           </span>
         </:actions>
-        <p :if={!@active?} id="workflow-runs-frozen" class="mb-4 text-sm text-muted">
+        <p
+          :if={!@active?}
+          id="workflow-runs-frozen"
+          class="border-b border-[var(--line-soft)] px-4 py-3 text-sm text-muted"
+        >
           The runs the last computed verdict saw on its head. Nothing updates them now.
         </p>
         <.table
@@ -1100,6 +1183,101 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
               {if @loaded.verdict.head,
                 do: "No clean workflow run on this head.",
                 else: "No head yet."}
+            </p>
+          </:empty_state>
+        </.table>
+      </.panel>
+
+      <.panel
+        id="code-reviews-panel"
+        title="Code reviews"
+        icon="hero-magnifying-glass"
+        class="code-review-rows change-panel-flush"
+      >
+        <:actions>
+          <span
+            :if={@code_reviews != []}
+            id="code-reviews-count"
+            class="font-mono text-xs text-muted"
+          >
+            {plural_count(length(@code_reviews), "review", "reviews")}
+          </span>
+        </:actions>
+        <.table
+          id="code-reviews"
+          rows={@streams.code_review_rows}
+          row_item={fn {_id, row} -> row end}
+          row_class={&review_row_class/1}
+          span_from={&if(&1.details?, do: 0)}
+          empty={@code_reviews == []}
+        >
+          <:col :let={%{review: review, open?: open?}} label="Outcome">
+            <span class="inline-flex items-center gap-1 whitespace-nowrap">
+              <.review_toggle review={review} open?={open?} />
+              <span id={"code-review-#{review.review_id}-outcome"}>
+                <.status_badge kind={review_outcome_kind(review)}>
+                  {review_outcome(review)}
+                </.status_badge>
+              </span>
+            </span>
+          </:col>
+          <:col :let={%{review: review}} label="Reviewed code">
+            <span
+              id={"code-review-#{review.review_id}-covers"}
+              class="flex flex-col items-end gap-1 md:items-start"
+            >
+              <.tag>{short_sha(review.commit)}</.tag>
+              <span class={["text-xs", !review.covers_head && "text-muted"]}>
+                {review_coverage(review)}
+              </span>
+            </span>
+          </:col>
+          <:col :let={%{review: review}} label="Findings">
+            <span
+              id={"code-review-#{review.review_id}-counts"}
+              class="flex flex-col items-end font-mono text-xs md:items-start"
+            >
+              <span
+                :for={{count, one, many} <- review_counts(review)}
+                class={["whitespace-nowrap", count == 0 && "text-muted"]}
+              >
+                {plural_count(count, one, many)}
+              </span>
+            </span>
+          </:col>
+          <:col :let={%{review: review}} label="Reviewer">
+            <span
+              id={"code-review-#{review.review_id}-reviewer"}
+              class="flex min-w-0 flex-col items-end text-right text-xs wrap-anywhere md:items-start md:text-left"
+            >
+              <span class="text-sm">{review.reviewer_name}</span>
+              <span :if={review.reviewer_model} class="font-mono">{review.reviewer_model}</span>
+              <span class="text-muted">Self-reported</span>
+            </span>
+          </:col>
+          <:col :let={%{review: review}} label="Stored">
+            <span
+              id={"code-review-#{review.review_id}-stored"}
+              class="whitespace-nowrap font-mono text-xs"
+            >
+              {format_time(review.inserted_at)}
+            </span>
+          </:col>
+          <:span :let={%{review: review, open?: open?}}>
+            {open? &&
+              live_render(@socket, CodeReview,
+                id: "code-review-#{review.review_id}-content",
+                session: %{
+                  "account_slug" => @current_account.slug,
+                  "project_slug" => @project.slug,
+                  "number" => @number,
+                  "review_id" => review.review_id
+                }
+              )}
+          </:span>
+          <:empty_state>
+            <p id="no-code-reviews" class="p-4 text-sm text-muted">
+              No code review has been posted to this change request.
             </p>
           </:empty_state>
         </.table>
@@ -1550,6 +1728,22 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
     {:noreply, assign(socket, open_scenarios: open)}
   end
 
+  def handle_event("toggle_code_review", %{"id" => id}, socket) do
+    %{open_reviews: open, code_reviews: reviews} = socket.assigns
+
+    review = Enum.find(reviews, &(&1.review_id == id))
+
+    if review do
+      {:noreply,
+       socket
+       |> assign(open_reviews: Map.update(open, id, true, &(not &1)))
+       |> put_review_row(review, false)
+       |> put_review_row(review, true)}
+    else
+      {:noreply, socket}
+    end
+  end
+
   def handle_event(
         "open_evidence",
         %{"source" => source, "id" => id, "artifact" => artifact_id},
@@ -1865,10 +2059,26 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   def handle_info(:refresh, socket),
     do: {:noreply, socket |> assign(refresh_scheduled: false) |> reload()}
 
+  # Membership is checked on every reload: removing a member does not close
+  # the pages they have open.
   defp reload(socket) do
-    case ChangeRequests.get(socket.assigns.project, socket.assigns.number) do
-      {:ok, change_request} -> load(socket, change_request)
-      {:error, :not_found} -> socket
+    %{current_scope: scope, current_account: account} = socket.assigns
+
+    with {:member, %{}} <- {:member, Accounts.get_account_user(scope.user, account)},
+         {:ok, change_request} <-
+           ChangeRequests.get_with_verdict(socket.assigns.project, socket.assigns.number) do
+      load(socket, change_request)
+    else
+      {:member, nil} ->
+        socket
+        |> put_flash(
+          :error,
+          "You are no longer a member of #{account.name}. Pick an account you belong to."
+        )
+        |> redirect(to: ~p"/dashboard")
+
+      {:error, :not_found} ->
+        socket
     end
   end
 
@@ -2070,6 +2280,51 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   defp counted_runs(nil), do: []
   defp counted_runs(verdict), do: verdict.counted_runs || []
 
+  attr :review, :map, required: true
+  attr :open?, :boolean, required: true
+
+  defp review_toggle(assigns) do
+    assigns = assign(assigns, id: "code-review-#{assigns.review.review_id}")
+
+    ~H"""
+    <.button
+      id={"#{@id}-toggle"}
+      type="button"
+      variant="ghost"
+      size="sm"
+      icon={if @open?, do: "hero-chevron-down", else: "hero-chevron-right"}
+      phx-click="toggle_code_review"
+      phx-value-id={@review.review_id}
+      aria-expanded={to_string(@open?)}
+      aria-controls={@open? && "#{@id}-details"}
+    >
+      <span class="sr-only">
+        {if @open?, do: "Hide", else: "Show"} the {review_outcome(@review)} review by {@review.reviewer_name}, stored {format_time(
+          @review.inserted_at
+        )}
+      </span>
+    </.button>
+    """
+  end
+
+  defp review_outcome(review), do: Map.fetch!(@review_outcomes, review.outcome)
+
+  defp review_outcome_kind(%{covers_head: true, outcome: "ship"}), do: "primary"
+  defp review_outcome_kind(%{covers_head: true, outcome: "dont_ship"}), do: "error"
+  defp review_outcome_kind(_review), do: "neutral"
+
+  defp review_coverage(%{covers_head: true}), do: "Covers the current head"
+  defp review_coverage(%{dirty: true}), do: "Read uncommitted code"
+  defp review_coverage(_review), do: "Covers another commit only"
+
+  defp review_counts(review) do
+    [
+      {review.blocker_count, "blocker", "blockers"},
+      {review.should_fix_count, "should fix", "should fix"},
+      {review.note_count, "note", "notes"}
+    ]
+  end
+
   attr :set, :map, required: true
   attr :emails, :map, required: true
   attr :decide, :atom, default: nil, doc: "`:may`, `:may_not` or nil (no control)"
@@ -2159,7 +2414,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
         </span>
       </div>
 
-      <dl class="grid grid-cols-1 gap-4 border-y border-base-300 py-3 sm:grid-cols-2 lg:grid-cols-4">
+      <dl class="grid grid-cols-1 gap-4 border-t border-base-300 pt-3 sm:grid-cols-2 lg:grid-cols-4">
         <.fact label="Version" id={"qa-set-#{@source}-version"}>
           <span class="inline-flex flex-wrap items-center gap-1">
             <.tag>v{@data["version"]}</.tag>

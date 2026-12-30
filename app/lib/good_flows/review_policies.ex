@@ -69,6 +69,19 @@ defmodule GoodFlows.ReviewPolicies do
     compile(version.version, version.document)
   end
 
+  @doc """
+  Version `number` of the project compiled like `compiled/1`, or the
+  current version when `number` is nil.
+  """
+  @spec compiled(Ecto.UUID.t(), non_neg_integer() | nil) ::
+          GoodFlows.ChangeRequests.Rules.policy()
+  def compiled(project_id, nil), do: compiled(project_id)
+
+  def compiled(project_id, number) do
+    {:ok, version} = get_version(%Project{id: project_id}, number)
+    compile(version.version, version.document)
+  end
+
   @doc "Compiles policy `document` as version `number` (see `compiled/1`)."
   @spec compile(non_neg_integer(), map()) :: GoodFlows.ChangeRequests.Rules.policy()
   def compile(number, document) do

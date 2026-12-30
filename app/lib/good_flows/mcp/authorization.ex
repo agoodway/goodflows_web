@@ -14,6 +14,8 @@ defmodule GoodFlows.MCP.Authorization do
     "list_change_requests" => @read,
     "get_change_request" => @read,
     "get_review" => @read,
+    "list_code_reviews" => @read,
+    "get_code_review" => @read,
     "list_review_tasks" => @read,
     "list_workflow_runs" => @read,
     "get_workflow_run" => @read,

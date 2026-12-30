@@ -5,6 +5,7 @@ defmodule GoodFlowsWeb.FallbackController do
   """
   use GoodFlowsWeb, :controller
 
+  alias GoodFlows.CodeReviews
   alias GoodFlows.OrchestratorDecisions
   alias GoodFlows.ReviewPolicies.Orchestrator
   alias GoodFlows.StoredChanges.Change
@@ -397,6 +398,32 @@ defmodule GoodFlowsWeb.FallbackController do
     })
   end
 
+  def call(conn, {:error, :review_id_conflict}) do
+    conflict(conn, %{
+      error: "review_id_conflict",
+      detail:
+        "The change request already has a different review under this review_id, and a " <>
+          "stored review never changes; post this one with a new review_id"
+    })
+  end
+
+  def call(conn, {:error, {:change_request_not_active, state}}) do
+    conflict(conn, %{
+      error: "change_request_not_active",
+      detail: code_review_refused_detail(state)
+    })
+  end
+
+  def call(conn, {:error, :code_review_limit}) do
+    conflict(conn, %{
+      error: "code_review_limit",
+      detail:
+        "The change request already holds #{CodeReviews.max_reviews()} code reviews, the " <>
+          "most it may hold, and reviews are never removed; keep this one outside GoodFlows, " <>
+          "or open a new change request for the remaining work"
+    })
+  end
+
   def call(conn, {:error, {:uploads_missing, paths}}) do
     conn
     |> put_status(:conflict)
@@ -763,6 +790,14 @@ defmodule GoodFlowsWeb.FallbackController do
     do:
       "The change request is merged, which is final, so it takes no question, answer or " <>
         "merge approval; open a new change request for further work"
+
+  defp code_review_refused_detail("closed"),
+    do: "The change request is closed, so it takes no new code review; reopen it first"
+
+  defp code_review_refused_detail("merged"),
+    do:
+      "The change request is merged, which is final, so it takes no new code review; post " <>
+        "the review on the change request of the follow-up work"
 
   defp conflict_detail("not_open"), do: "The change request is not open"
   defp conflict_detail("stale_head"), do: "head is not the change request's current head"
