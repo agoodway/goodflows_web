@@ -9,7 +9,10 @@ defmodule GoodFlowsWeb.MCP.Tools do
 
   Write tools act as the signed-in member on the `mcp` channel
   (`GoodFlows.Review.mcp_actor/1`): answers, completed tasks and state
-  changes record that membership and no API key.
+  changes record that membership and no API key. They refuse an archived
+  project with a tool error before looking anything up under it;
+  `list_projects` lists only active projects, and the read tools answer
+  for archived ones too.
   """
 
   use Arbor.MCP.Server.Handler
@@ -17,10 +20,11 @@ defmodule GoodFlowsWeb.MCP.Tools do
 
   alias GoodFlows.{Accounts, ChangeRequests, Projects, Review, WorkflowRuns}
   alias GoodFlows.MCP.{Result, Scope}
+  alias GoodFlows.Projects.Project
   alias GoodFlowsWeb.Api.V1.{ChangeRequestJSON, ProjectJSON, ReviewJSON, WorkflowRunJSON}
   alias GoodFlowsWeb.ChangesetJSON
 
-  tool "list_projects", "List the account's projects" do
+  tool "list_projects", "List the account's active projects" do
     annotations(readOnlyHint: true)
 
     run(fn _args, state ->
@@ -191,7 +195,7 @@ defmodule GoodFlowsWeb.MCP.Tools do
 
     run(fn args, state ->
       result =
-        with_change_request(args, fn _account, _project, change_request ->
+        with_writable_change_request(args, fn _account, _project, change_request ->
           body =
             for {key, value} <- [answer: args[:answer], option: args[:option], note: args[:note]],
                 value != nil,
@@ -216,7 +220,7 @@ defmodule GoodFlowsWeb.MCP.Tools do
 
     run(fn args, state ->
       result =
-        with_change_request(args, fn _account, _project, change_request ->
+        with_writable_change_request(args, fn _account, _project, change_request ->
           with {:ok, actor} <- actor(),
                {:ok, task} <- Review.complete_task(change_request, actor, args[:task_id]) do
             {:ok, ReviewJSON.task(%{task: task, number: change_request.number})}
@@ -254,7 +258,7 @@ defmodule GoodFlowsWeb.MCP.Tools do
   end
 
   defp transition(args, action) do
-    with_change_request(args, fn account, project, change_request ->
+    with_writable_change_request(args, fn account, project, change_request ->
       with {:ok, actor} <- actor(),
            {:ok, change_request} <- ChangeRequests.transition(change_request, actor, action) do
         {:ok,
@@ -305,6 +309,21 @@ defmodule GoodFlowsWeb.MCP.Tools do
     end)
   end
 
+  # A write tool's change request: an archived project is refused first,
+  # from the project row already loaded.
+  defp with_writable_change_request(args, fun) do
+    with_project(args, fn account, project ->
+      with :ok <- refuse_archived(project),
+           {:ok, change_request} <- ChangeRequests.get(project, args[:number]) do
+        fun.(account, project, change_request)
+      end
+    end)
+  end
+
+  defp refuse_archived(%Project{} = project) do
+    if Project.archived?(project), do: {:error, {:project_archived, project.slug}}, else: :ok
+  end
+
   # The list functions take the API's string-keyed query params.
   defp page_params(args, filters) do
     for key <- ["limit", "cursor" | filters],
@@ -317,6 +336,14 @@ defmodule GoodFlowsWeb.MCP.Tools do
   defp error(:not_found, args) do
     Result.error(
       "Not found in project #{inspect(args[:project])}. Call list_projects for its slugs."
+    )
+  end
+
+  defp error({:project_archived, slug}, _args) do
+    Result.error(
+      "Project #{inspect(slug)} is archived, so it takes no writes. An owner or admin of " <>
+        "the account must unarchive it first, in the dashboard or with " <>
+        "POST /api/v1/projects/#{slug}/unarchive."
     )
   end
 

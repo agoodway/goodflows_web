@@ -4,6 +4,8 @@ defmodule GoodFlowsWeb.Layouts do
   """
   use GoodFlowsWeb, :html
 
+  alias GoodFlows.Projects.Project
+
   # Embed all files in layouts/* within this module.
   # The default root.html.heex file contains the HTML
   # skeleton of your application, namely HTML headers
@@ -121,6 +123,41 @@ defmodule GoodFlowsWeb.Layouts do
     </div>
     """
   end
+
+  @doc """
+  The banner of every dashboard page of an archived project. Renders
+  nothing for an active project or a page without one.
+  """
+  attr :project, :any, default: nil
+  attr :current_account, :any, default: nil
+
+  def project_archived_banner(assigns) do
+    ~H"""
+    <div
+      :if={archived_project?(@project) and @current_account}
+      id="project-archived-banner"
+      role="status"
+      class="mx-auto mb-4 max-w-5xl"
+    >
+      <.notice kind="warning">
+        <span class="font-medium">{@project.slug} is archived.</span>
+        It is read-only, and it is left out of project lists and public pages. An owner or admin
+        can unarchive it from the
+        <.link
+          navigate={~p"/dashboard/accounts/#{@current_account.slug}/projects?view=archived"}
+          class="underline"
+        >
+          Archived view
+        </.link>
+        of the Projects page.
+      </.notice>
+    </div>
+    """
+  end
+
+  defp archived_project?(%Project{} = project), do: Project.archived?(project)
+
+  defp archived_project?(_other), do: false
 
   # --- Sidebar ---
 

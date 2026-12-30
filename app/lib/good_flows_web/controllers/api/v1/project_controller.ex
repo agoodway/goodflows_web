@@ -1,8 +1,10 @@
 defmodule GoodFlowsWeb.Api.V1.ProjectController do
   @moduledoc """
-  Create, list, show, update, and delete the account's projects. Reads
-  accept any API key; writes require a private (`sk_`) key of an account
-  owner or admin. `PATCH` updates settings but never renames a project.
+  Create, list, show, update, archive, unarchive and delete the account's
+  projects. Reads accept any API key; writes require a private (`sk_`) key
+  of an account owner or admin. `PATCH` updates settings but never renames
+  a project, and an archived project refuses it with `409`
+  `project_archived` after the role check.
   """
   use GoodFlowsWeb, :controller
   use OpenApiSpex.ControllerSpecs
@@ -24,7 +26,8 @@ defmodule GoodFlowsWeb.Api.V1.ProjectController do
 
   action_fallback GoodFlowsWeb.FallbackController
 
-  plug :require_admin when action in [:create, :update, :delete]
+  plug :require_admin when action in [:create, :update, :delete, :archive, :unarchive]
+  plug GoodFlowsWeb.Plugs.RefuseArchivedProject when action in [:update]
 
   tags(["Projects"])
 
@@ -33,16 +36,39 @@ defmodule GoodFlowsWeb.Api.V1.ProjectController do
 
   operation(:index,
     summary: "List projects",
-    description: "The account's projects, ordered by `slug`.",
+    description:
+      "The account's active projects, ordered by `slug`. With `archived=true`, only its " <>
+        "archived projects.",
+    parameters: [
+      archived: [
+        in: :query,
+        schema: %OpenApiSpex.Schema{type: :string, enum: ["true", "false"], default: "false"},
+        description:
+          "`true` lists only archived projects; `false` (the default) only active ones. " <>
+            "Any other value is `422`.",
+        required: false
+      ]
+    ],
     responses: [
       ok: {"The account's projects", "application/json", ProjectListResponse},
-      unauthorized: {"Missing or invalid API key", "application/json", ErrorResponse}
+      unauthorized: {"Missing or invalid API key", "application/json", ErrorResponse},
+      unprocessable_entity:
+        {"`archived` is neither `true` nor `false`", "application/json", ValidationErrorResponse}
     ]
   )
 
-  @doc "Lists the account's projects ordered by slug."
-  def index(conn, _params) do
-    render(conn, :index, projects: Projects.list_projects(conn.assigns.current_account))
+  @doc "Lists the account's active or archived projects ordered by slug."
+  def index(conn, params) do
+    case Map.fetch(params, "archived") do
+      {:ok, value} when value in ["true", "false"] -> list(conn, value == "true")
+      :error -> list(conn, false)
+      {:ok, _other} -> unprocessable(conn, %{"archived" => ["must be true or false"]})
+    end
+  end
+
+  defp list(conn, archived?) do
+    projects = Projects.list_projects(conn.assigns.current_account, archived: archived?)
+    render(conn, :index, projects: projects)
   end
 
   operation(:create,
@@ -124,9 +150,63 @@ defmodule GoodFlowsWeb.Api.V1.ProjectController do
         end
 
       unknown ->
-        conn
-        |> put_status(:unprocessable_entity)
-        |> json(%{errors: Map.new(unknown, &{&1, ["is not allowed"]})})
+        unprocessable(conn, Map.new(unknown, &{&1, ["is not allowed"]}))
+    end
+  end
+
+  @archive_errors [
+    unauthorized: {"Missing or invalid API key", "application/json", ErrorResponse},
+    forbidden:
+      {"Public keys and plain members cannot archive or unarchive", "application/json",
+       ErrorResponse},
+    not_found: {"No such project in this account", "application/json", ErrorResponse},
+    unprocessable_entity: {"Invalid project slug", "application/json", ValidationErrorResponse}
+  ]
+
+  operation(:archive,
+    summary: "Archive a project",
+    description: """
+    An owner or admin with a private key archives the project: it sets
+    `archived_at` and `updated_at`. An archived project is left out of
+    project lists and refuses every write under it with `409`
+    `project_archived`, except unarchive, deleting the project, deleting a
+    cache key, deleting a webhook and rotating a webhook secret. Reads keep
+    working. Nothing the project holds changes, `visibility` included, and
+    no project event is recorded. Archiving an archived project changes
+    nothing.
+    """,
+    parameters: @project_param,
+    responses:
+      [ok: {"The archived project", "application/json", ProjectResponse}] ++ @archive_errors
+  )
+
+  @doc "Archives the project; an archived one is returned unchanged."
+  def archive(conn, _params) do
+    with {:ok, project} <-
+           Projects.archive_project(conn.assigns.current_account, conn.assigns.project) do
+      render(conn, :show, project: project)
+    end
+  end
+
+  operation(:unarchive,
+    summary: "Unarchive a project",
+    description: """
+    An owner or admin with a private key unarchives the project: it sets
+    `archived_at` to `null` and `updated_at`, and the project is listed and
+    takes writes again, exactly as it was. The verdicts of its `draft` and
+    `open` change requests are recomputed. Unarchiving an active project
+    changes nothing.
+    """,
+    parameters: @project_param,
+    responses:
+      [ok: {"The unarchived project", "application/json", ProjectResponse}] ++ @archive_errors
+  )
+
+  @doc "Unarchives the project; an active one is returned unchanged."
+  def unarchive(conn, _params) do
+    with {:ok, project} <-
+           Projects.unarchive_project(conn.assigns.current_account, conn.assigns.project) do
+      render(conn, :show, project: project)
     end
   end
 
@@ -154,12 +234,15 @@ defmodule GoodFlowsWeb.Api.V1.ProjectController do
     ]
   )
 
-  @doc "Deletes a project that has no recipes or test reports."
+  @doc "Deletes a project that has no blocking content, archived or not."
   def delete(conn, _params) do
     with :ok <- Projects.delete_project(conn.assigns.current_account, conn.assigns.project) do
       send_resp(conn, :no_content, "")
     end
   end
+
+  defp unprocessable(conn, errors),
+    do: conn |> put_status(:unprocessable_entity) |> json(%{errors: errors})
 
   # Creating or deleting a project reshapes the whole account, so plain
   # members, like in the dashboard, may only read.

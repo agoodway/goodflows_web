@@ -71,6 +71,7 @@ defmodule GoodFlows.MergeLeases do
   alias GoodFlows.MergeLeases.{Lease, Resolution}
   alias GoodFlows.MergeQueue
   alias GoodFlows.ProjectEvents
+  alias GoodFlows.Projects
   alias GoodFlows.Projects.Project
   alias GoodFlows.Repo
   alias GoodFlows.Review
@@ -644,8 +645,8 @@ defmodule GoodFlows.MergeLeases do
   Marks every active lease past its `expires_at` at `now` as `expired`,
   one transaction per lease: it locks the change request row, runs
   `UPDATE … WHERE state = 'active'`, and only when that changed the row
-  records `lease_expired` and recomputes the verdict. Returns how many
-  leases expired.
+  records `lease_expired` and recomputes the verdict, unless the project
+  is archived. Returns how many leases expired.
   """
   @spec expire_due(DateTime.t()) :: non_neg_integer()
   def expire_due(now \\ DateTime.utc_now()) do
@@ -674,18 +675,24 @@ defmodule GoodFlows.MergeLeases do
             update: [set: [state: "expired"]]
 
         case Repo.update_all(query, []) do
-          {1, [lease]} ->
-            MergeQueue.schedule(lease.project_id, lease.target_branch)
-            record(lease, "lease_expired", nil)
-            ChangeRequests.recompute(Map.fetch!(locked, change_request_id))
-            true
-
-          {0, _} ->
-            false
+          {1, [lease]} -> expired_lease(lease, locked, change_request_id)
+          {0, _} -> false
         end
       end)
 
     expired?
+  end
+
+  defp expired_lease(lease, locked, change_request_id) do
+    MergeQueue.schedule(lease.project_id, lease.target_branch)
+    record(lease, "lease_expired", nil)
+
+    # An archived project's verdicts stand still; unarchiving
+    # recomputes them.
+    unless Projects.archived_id?(lease.project_id),
+      do: ChangeRequests.recompute(Map.fetch!(locked, change_request_id))
+
+    true
   end
 
   defp end_lease(id, :released, reason, now) do

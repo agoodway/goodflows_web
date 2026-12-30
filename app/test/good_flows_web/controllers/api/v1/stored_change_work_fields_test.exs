@@ -795,7 +795,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeWorkFieldsTest do
     patch = doc["paths"][base <> "/{change_id}"]["patch"]
 
     assert Enum.sort(Map.keys(patch["responses"])) ==
-             ~w(200 400 401 403 404 406 408 413 415 422)
+             ~w(200 400 401 403 404 406 408 409 413 415 422)
 
     assert patch["requestBody"]["content"]["application/json"]["schema"]["$ref"] =~
              "StoredChangeUpdateRequest"

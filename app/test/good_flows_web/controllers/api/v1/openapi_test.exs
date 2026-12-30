@@ -53,6 +53,8 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
     {"/api/v1/projects/{project}", "get"},
     {"/api/v1/projects/{project}", "delete"},
     {"/api/v1/projects/{project}", "patch"},
+    {"/api/v1/projects/{project}/archive", "post"},
+    {"/api/v1/projects/{project}/unarchive", "post"},
     {"/api/v1/projects/{project}/cache-keys", "get"},
     {"/api/v1/projects/{project}/cache-keys", "post"},
     {"/api/v1/projects/{project}/cache-keys/{id}", "delete"},
@@ -175,7 +177,7 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
       {base <> "/{version}", "get", ~w(project version), ~w(200 401 403 404 406 422)},
       {base <> "/{version}", "delete", ~w(project version), ~w(204 401 403 404 406 409 422)},
       {base <> "/{version}/publish", "post", ~w(project version),
-       ~w(200 401 403 404 406 422 503)},
+       ~w(200 401 403 404 406 409 422 503)},
       {base <> "/{version}/files/{name}", "get", ~w(project version name),
        ~w(302 401 403 404 406 422)}
     ]
@@ -210,7 +212,7 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
       {base, "post", ~w(project), ~w(201 400 401 403 404 406 408 409 413 415 422)},
       {base <> "/{name}", "patch", ~w(project name),
        ~w(200 400 401 403 404 406 408 409 413 415 422)},
-      {base <> "/{name}", "delete", ~w(project name), ~w(204 401 403 404 406 422)}
+      {base <> "/{name}", "delete", ~w(project name), ~w(204 401 403 404 406 409 422)}
     ]
 
     for {path, verb, params, codes} <- expected do
@@ -321,7 +323,7 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
     put = doc["paths"][path]["put"]
 
     assert Enum.sort(Map.keys(put["responses"])) ==
-             ~w(200 201 400 401 403 404 406 408 413 415 422)
+             ~w(200 201 400 401 403 404 406 408 409 413 415 422)
 
     assert put["requestBody"]["content"]["application/json"]["schema"]["$ref"] =~
              "SpecsSnapshotRequest"
@@ -876,7 +878,7 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
 
       commit = paths["/api/v1/projects/{project}/caches/uploads/{upload_id}/commit"]["post"]
       assert "upload_id" in Enum.map(commit["parameters"], & &1["name"])
-      assert Enum.sort(Map.keys(commit["responses"])) == ~w(200 401 403 404 422 503)
+      assert Enum.sort(Map.keys(commit["responses"])) == ~w(200 401 403 404 409 422 503)
 
       purge = paths["/api/v1/projects/{project}/caches/entries/{key}"]["delete"]
       assert Enum.find(purge["parameters"], &(&1["name"] == "scope"))["required"]
@@ -928,9 +930,9 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
       {@vr, "get", ~w(200 401 403 404 406 422)},
       {@vr, "post", ~w(200 201 400 401 403 404 406 409 413 415 422 503)},
       {@vr <> "/{run_id}", "get", ~w(200 401 403 404 406 422)},
-      {@vr <> "/{run_id}/commit", "post", ~w(200 401 403 404 406 422 503)},
+      {@vr <> "/{run_id}/commit", "post", ~w(200 401 403 404 406 409 422 503)},
       {@fi, "get", ~w(200 401 403 404 406 422)},
-      {@fi, "post", ~w(200 201 400 401 403 404 406 413 415 422)},
+      {@fi, "post", ~w(200 201 400 401 403 404 406 409 413 415 422)},
       {@fi <> "/versions", "get", ~w(200 401 403 404 406 422)},
       {@fi <> "/versions/{version}", "get", ~w(200 401 403 404 406 422)},
       {"/api/v1/projects/{project}/events", "get", ~w(200 401 403 404 406 410 422)},
@@ -939,7 +941,7 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
        ~w(201 400 401 403 404 406 409 413 415 422)},
       {@cr <> "/{number}/review/reapply", "post", ~w(201 400 401 403 404 406 409 413 415 422)},
       {@cr <> "/{number}/tasks", "get", ~w(200 401 403 404 406 422)},
-      {@cr <> "/{number}/tasks/{task_id}/done", "post", ~w(200 401 403 404 406 422)},
+      {@cr <> "/{number}/tasks/{task_id}/done", "post", ~w(200 401 403 404 406 409 422)},
       {@cr <> "/{number}/parent", "put", ~w(200 400 401 403 404 406 409 413 415 422)},
       {@cr <> "/{number}/parent", "delete", ~w(200 401 403 404 406 409 422)},
       {@cr <> "/{number}/dependencies", "put", ~w(200 400 401 403 404 406 409 413 415 422)},
@@ -953,13 +955,13 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
        ~w(200 400 401 403 404 406 409 413 415 422)},
       {@cr <> "/{number}/merge-queue", "post", ~w(200 201 400 401 403 404 406 409 413 415 422)},
       {@cr <> "/{number}/merge-queue", "get", ~w(200 401 403 404 406 422)},
-      {@cr <> "/{number}/merge-queue", "delete", ~w(200 401 403 404 406 422)},
+      {@cr <> "/{number}/merge-queue", "delete", ~w(200 401 403 404 406 409 422)},
       {"/api/v1/projects/{project}/merge-queue", "get", ~w(200 401 403 404 406 422)},
-      {"/api/v1/projects/{project}/defects", "post", ~w(201 400 401 403 404 406 413 415 422)},
+      {"/api/v1/projects/{project}/defects", "post", ~w(201 400 401 403 404 406 409 413 415 422)},
       {"/api/v1/projects/{project}/defects", "get", ~w(200 401 403 404 406 422)},
       {"/api/v1/projects/{project}/calibration", "get", ~w(200 401 403 404 406 422)},
       {"/api/v1/projects/{project}/webhooks", "post",
-       ~w(200 201 400 401 403 404 406 413 415 422)},
+       ~w(200 201 400 401 403 404 406 409 413 415 422)},
       {"/api/v1/projects/{project}/webhooks", "get", ~w(200 401 403 404 406 422)},
       {"/api/v1/projects/{project}/webhooks/{id}", "delete", ~w(204 401 403 404 406 422)},
       {"/api/v1/projects/{project}/webhooks/{id}/rotate_secret", "post",

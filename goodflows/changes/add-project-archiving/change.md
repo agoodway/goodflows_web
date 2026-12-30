@@ -204,6 +204,24 @@ decisions:
     by: agent
     why: "No existing project is archived, so released CLIs get the same answers until someone archives one, and a 409 on an archived project is a state conflict like the ones clients already handle"
     rejected: [a major bump]
+  - id: D35
+    question: Does a refused delete of an archived project offer to archive it?
+    answer: "No. Only a refused delete of an active project offers Archive. Deleting an archived project from the Archived view shows the same error without the offer"
+    by: agent
+    why: "Found while building: the Archived view's Delete button reaches the same delete as the Projects page, and an archived project can't be archived again, so the offer would do nothing"
+    rejected: [offer Archive on an archived project]
+  - id: D36
+    question: How does an archived project's merge queue handle a turn's claim window and an archive or unarchive that races the sweep?
+    answer: "A ready entry whose claim window was open at the archive stays listed as ready with its old claim_by while archived, and unarchiving gives it a new five-minute window in the same transaction that clears archived_at, recording no new merge_queue_ready event. A ready entry whose window had already passed at the archive is removed as claim_expired once the project is unarchived. Archive and unarchive take a per-project lock that every queue advance holds while it runs, so an advance in progress at the archive finishes first and one after it changes nothing. Unarchiving advances the project's queues at once instead of waiting for the sweep"
+    by: agent
+    why: "Found while building: the queue hides a ready entry once claim_by passes and the sweep removes it, so without these rules an unarchive followed by a sweep before the new window was written would remove the entry the unarchive meant to keep, an advance that started just before the archive could still promote or remove, and a turn already missed before the archive would get a second turn"
+    rejected: [keep the rest of the old window on unarchive, record merge_queue_ready again on unarchive, renew every ready entry on unarchive]
+  - id: D37
+    question: Does Project settings show the copyable /p URL of an archived public project?
+    answer: "No. Settings shows the /p/:account/:project URL only while the project is public and not archived, and shows it again once the project is unarchived"
+    by: agent
+    why: "Found while building: an archived public project's /p URL answers 404 (D7), and D31 already makes public_url null while archived, so Settings would offer a link that leads nowhere"
+    rejected: [show the /p URL while archived]
 left_to_builder:
   - "Names, file layout and how the check is wired into each write path, as long as an API write route or MCP write tool makes no extra database round trip for it (D16)"
   - "How the dashboard hides write controls on an archived project's pages, and the banner's look and wording"

@@ -88,6 +88,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   """
   use GoodFlowsWeb, :live_view
 
+  alias GoodFlowsWeb.ArchivedProject
   alias GoodFlowsWeb.Breadcrumbs
 
   import GoodFlowsWeb.ChangeRequestComponents
@@ -184,6 +185,10 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
 
   @results %{"passed" => "Passed", "failed" => "Failed", "not_run" => "Not run"}
 
+  # Refused while the project is archived (`GoodFlowsWeb.ArchivedProject`).
+  @write_events ~w(approve unapprove open_answer submit_answer open_bulk submit_bulk
+                   open_reapply submit_reapply decide_set)
+
   @impl true
   def mount(%{"slug" => slug, "number" => number}, _session, socket) do
     account = socket.assigns.current_account
@@ -223,6 +228,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
          changed_files_open?: false,
          lightbox: nil
        )
+       |> ArchivedProject.guard(@write_events)
        |> load(change_request)}
     else
       {:project, {:error, :not_found}} ->
@@ -614,7 +620,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
             {cleared(@loaded.verdict)}
           </span>
           <.button
-            :if={@bulk_reapply != []}
+            :if={@bulk_reapply != [] and !@project_archived?}
             id="bulk-reapply"
             type="button"
             variant="outline"
@@ -653,7 +659,10 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
                   {group.cleared} of {length(group.items)} cleared
                 </span>
                 <.button
-                  :if={bulk_kind?(group.kind) && @membership && unanswered(group) != []}
+                  :if={
+                    !@project_archived? && bulk_kind?(group.kind) && @membership &&
+                      unanswered(group) != []
+                  }
                   id={"bulk-#{group.kind}"}
                   type="button"
                   variant="outline"
@@ -733,7 +742,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
                     emails={@emails}
                   />
                 </div>
-                <%= if may_answer?(item, @may_approve?, @membership) do %>
+                <%= if !@project_archived? and may_answer?(item, @may_approve?, @membership) do %>
                   <div class="-ml-2 flex flex-wrap items-center gap-1 sm:ml-0 sm:justify-end">
                     <.split_button
                       :if={approvable?(item)}
@@ -813,7 +822,11 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
                     </.button>
                   </div>
                 <% else %>
-                  <p id={"#{item_dom_id(item)}-who"} class="text-xs text-muted sm:text-right">
+                  <p
+                    :if={!@project_archived?}
+                    id={"#{item_dom_id(item)}-who"}
+                    class="text-xs text-muted sm:text-right"
+                  >
                     {who_may_answer(@approver)}
                   </p>
                 <% end %>
@@ -909,7 +922,10 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
             :for={set <- @evidence.sets}
             set={set}
             emails={@emails}
-            decide={if @active? and set.source == "intent", do: decide_state(@may_approve?, set)}
+            decide={
+              if @active? and !@project_archived? and set.source == "intent",
+                do: decide_state(@may_approve?, set)
+            }
             who={who_may_answer(@approver)}
             form={@set_form}
             open={@open_scenarios}

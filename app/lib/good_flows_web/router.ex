@@ -69,9 +69,16 @@ defmodule GoodFlowsWeb.Router do
     plug GoodFlowsWeb.Plugs.RequireParsedBody
   end
 
-  # Resolves the `:project` path segment; always the last plug of a scope.
+  # Resolves the `:project` path segment; the last plug of a scope, except
+  # `:refuse_archived` and `:cache_access`.
   pipeline :load_project do
     plug GoodFlowsWeb.Plugs.LoadProject
+  end
+
+  # After `:load_project` and every key, role and cache scope check of the
+  # scope: `409 project_archived` for a write to an archived project.
+  pipeline :refuse_archived do
+    plug GoodFlowsWeb.Plugs.RefuseArchivedProject
   end
 
   # Authenticates and loads the project for the deployment start route alone,
@@ -251,7 +258,8 @@ defmodule GoodFlowsWeb.Router do
   end
 
   # Cache lookup, reserve and commit: `sk_` and `ck_` keys. The per-scope
-  # check needs the request's `scope`, so it runs in the controller.
+  # check needs the request's `scope`, so it runs in the controller, and so
+  # does the archived project refusal of reserve and commit, after it.
   scope "/api/v1/projects/:project/caches", GoodFlowsWeb.Api.V1, as: :api_v1 do
     pipe_through [:api, :api_cache_authenticated, :load_project, :cache_access]
 
@@ -270,12 +278,27 @@ defmodule GoodFlowsWeb.Router do
     delete "/sprites-credential", SpritesCredentialController, :delete
   end
 
-  # Project-scoped writes: private (sk_) API keys only, then the URL's project.
+  # Project writes an archived project accepts, and those whose owner-or-admin
+  # check runs in the controller, which refuses an archived project after it.
   scope "/api/v1/projects/:project", GoodFlowsWeb.Api.V1, as: :api_v1 do
     pipe_through [:api, :api_authenticated, :api_write, :load_project]
 
+    post "/archive", ProjectController, :archive
+    post "/unarchive", ProjectController, :unarchive
     patch "/", ProjectController, :update
     delete "/", ProjectController, :delete
+    # Owner or admin only, checked before the body is read.
+    put "/review-policy", ReviewPolicyController, :update
+    delete "/webhooks/:id", WebhookController, :delete
+    post "/webhooks/:id/rotate_secret", WebhookController, :rotate_secret
+    delete "/cache-keys/:id", CacheKeyController, :delete
+  end
+
+  # Project-scoped writes: private (sk_) API keys only, then the URL's
+  # project, which must not be archived.
+  scope "/api/v1/projects/:project", GoodFlowsWeb.Api.V1, as: :api_v1 do
+    pipe_through [:api, :api_authenticated, :api_write, :load_project, :refuse_archived]
+
     post "/recipes", RecipeController, :create
     put "/recipes/:id", RecipeController, :update
     delete "/recipes/:id", RecipeController, :delete
@@ -283,8 +306,6 @@ defmodule GoodFlowsWeb.Router do
     post "/test-reports", TestReportController, :create
     # Private keys only. Auth and LoadProject run before WorkflowRunBody.
     post "/workflow-runs", WorkflowRunController, :create
-    # Owner or admin only, checked before the body is read.
-    put "/review-policy", ReviewPolicyController, :update
     # Any private key. The number and body are resolved in the controller.
     post "/change-requests", ChangeRequestController, :create
     post "/change-requests/:number/ready", ChangeRequestController, :ready
@@ -348,8 +369,6 @@ defmodule GoodFlowsWeb.Router do
     get "/merge-queue", MergeQueueController, :index
     post "/defects", DefectController, :create
     post "/webhooks", WebhookController, :create
-    delete "/webhooks/:id", WebhookController, :delete
-    post "/webhooks/:id/rotate_secret", WebhookController, :rotate_secret
   end
 
   # Starting a deployment: the same checks as the writes above, in one plug.
@@ -362,21 +381,27 @@ defmodule GoodFlowsWeb.Router do
   # Cache listing and purging: private (sk_) keys only, and `503` while no
   # cache bucket is configured.
   scope "/api/v1/projects/:project", GoodFlowsWeb.Api.V1, as: :api_v1 do
-    pipe_through [:api, :api_authenticated, :api_write, :load_project, :cache_access]
+    pipe_through [
+      :api,
+      :api_authenticated,
+      :api_write,
+      :load_project,
+      :cache_access,
+      :refuse_archived
+    ]
 
     get "/caches", CacheEntryController, :index
     delete "/caches/entries/:key", CacheEntryController, :delete
     delete "/caches/entries", CacheEntryController, :delete_matching
   end
 
-  # Cache-key minting, listing and revoking: private (sk_) keys only. They
-  # work without a cache bucket.
+  # Cache-key minting and listing: private (sk_) keys only. They work
+  # without a cache bucket. Revoking is with the accepted writes above.
   scope "/api/v1/projects/:project", GoodFlowsWeb.Api.V1, as: :api_v1 do
-    pipe_through [:api, :api_authenticated, :api_write, :load_project]
+    pipe_through [:api, :api_authenticated, :api_write, :load_project, :refuse_archived]
 
     get "/cache-keys", CacheKeyController, :index
     post "/cache-keys", CacheKeyController, :create
-    delete "/cache-keys/:id", CacheKeyController, :delete
   end
 
   # Enable LiveDashboard and Swoosh mailbox preview in development

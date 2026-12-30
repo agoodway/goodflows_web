@@ -36,6 +36,11 @@ defmodule GoodFlows.MergeQueue do
   transaction, because a release already holds change request rows and
   cannot take the slot lock after them.
 
+  While the project is archived the line stands still: an advance (and so
+  the sweep) and `recomputed/3` promote and remove nothing, and turns do
+  not expire. Unarchiving renews each turn that was open at the archive
+  (`renew_turns/2`) and advances the lines (`resume/1`).
+
   Eligibility (`GoodFlows.MergeLeases.eligible_state/1`) is the verdict an
   acquire would check: recomputed without the retained resolution and
   without a lease, then rolled back, so the resolution keeps applying
@@ -51,6 +56,7 @@ defmodule GoodFlows.MergeQueue do
   alias GoodFlows.MergeQueue.Entry
   alias GoodFlows.ProjectEvents
   alias GoodFlows.ProjectEvents.Listener
+  alias GoodFlows.Projects
   alias GoodFlows.Projects.Project
   alias GoodFlows.Repo
   alias GoodFlows.Review
@@ -253,12 +259,13 @@ defmodule GoodFlows.MergeQueue do
 
   @doc """
   The change request's current entry, or nil. A `ready` entry at or past
-  `claim_by` is nil even before the sweep removes it.
+  `claim_by` is nil even before the sweep removes it, unless its project
+  is archived and the turn was still open at the archive.
   """
   @spec status(ChangeRequest.t(), DateTime.t()) :: view() | nil
   def status(%ChangeRequest{id: id}, now \\ DateTime.utc_now()) do
-    case Repo.one(from e in Entry, where: e.change_request_id == ^id and e.state in @current) do
-      %Entry{} = entry -> if visible?(entry, now), do: view(entry, now)
+    case Repo.one(from e in visible(now), where: e.change_request_id == ^id) do
+      %Entry{} = entry -> view(entry, now)
       nil -> nil
     end
   end
@@ -266,7 +273,8 @@ defmodule GoodFlows.MergeQueue do
   @doc """
   The current entries of `project`, by target branch and in arrival order
   within each, with one-based positions. Entries whose turn expired are
-  left out.
+  left out; while the project is archived, a turn that was still open at
+  the archive is kept.
   """
   @spec list(Project.t(), DateTime.t()) :: [view()]
   def list(%Project{id: project_id}, now \\ DateTime.utc_now()) do
@@ -340,9 +348,10 @@ defmodule GoodFlows.MergeQueue do
   @spec recomputed(ChangeRequest.t(), String.t(), MergeLeases.Resolution.t() | nil) :: :ok
   def recomputed(%ChangeRequest{state: "open"} = change_request, state, resolution)
       when state != "mergeable" do
-    if current?(change_request) and (resolution == nil or not eligible?(change_request)),
-      do: remove_current(change_request, "ineligible", nil),
-      else: :ok
+    if current?(change_request) and not Projects.archived_id?(change_request.project_id) and
+         (resolution == nil or not eligible?(change_request)),
+       do: remove_current(change_request, "ineligible", nil),
+       else: :ok
   end
 
   def recomputed(%ChangeRequest{}, _state, _resolution), do: :ok
@@ -523,8 +532,18 @@ defmodule GoodFlows.MergeQueue do
     :ok
   end
 
+  # An archived project's line stands still (`lock_archive/1`): nothing is
+  # promoted or removed, and its advance row stays for `resume/1`.
   defp advance_locked(project_id, branch, check_all?) do
     MergeLeases.lock_slot(project_id, branch)
+    lock_archive_shared(project_id)
+
+    if Projects.archived_id?(project_id),
+      do: :ok,
+      else: advance_unarchived(project_id, branch, check_all?)
+  end
+
+  defp advance_unarchived(project_id, branch, check_all?) do
     now = DateTime.utc_now()
 
     ids =
@@ -687,6 +706,89 @@ defmodule GoodFlows.MergeQueue do
     end)
   end
 
+  @doc """
+  Inside the transaction that archives or unarchives `project_id`, before
+  it updates the project row: takes the project's archive lock, a
+  transaction-level advisory lock that every advance takes in shared mode
+  after the slot lock. So an advance that started before the archive
+  commits first, and one after it sees the project archived and changes
+  nothing; an advance waiting on an unarchive sees its renewed turns.
+  """
+  @spec lock_archive(Ecto.UUID.t()) :: :ok
+  def lock_archive(project_id) do
+    Repo.query!(
+      "SELECT pg_advisory_xact_lock(hashtextextended('merge_archive:' || $1, 0))",
+      [project_id],
+      log: false
+    )
+
+    :ok
+  end
+
+  defp lock_archive_shared(project_id) do
+    Repo.query!(
+      "SELECT pg_advisory_xact_lock_shared(hashtextextended('merge_archive:' || $1, 0))",
+      [project_id],
+      log: false
+    )
+
+    :ok
+  end
+
+  @doc """
+  Inside the unarchive's transaction, after `lock_archive/1` and before
+  the project row loses `archived_at`: gives every `ready` entry of
+  `project_id` whose turn was still open when the project was archived a
+  new turn ending `claim_seconds/0` after `now`. A turn that had already
+  expired at the archive is left for the next advance to remove as
+  `claim_expired`. Records no event. Returns how many turns it renewed.
+  """
+  @spec renew_turns(Ecto.UUID.t(), DateTime.t()) :: non_neg_integer()
+  def renew_turns(project_id, now) do
+    claim_by = DateTime.add(now, @claim_seconds, :second)
+
+    {count, _} =
+      Repo.update_all(
+        from(e in Entry,
+          join: p in Project,
+          on: p.id == e.project_id,
+          where: e.project_id == ^project_id and e.state == "ready" and e.claim_by > p.archived_at
+        ),
+        set: [claim_by: claim_by]
+      )
+
+    count
+  end
+
+  @doc """
+  After an unarchive commits: advances every line of `project_id` that has
+  an entry or an advance row, as the sweep would, so the queues move
+  again without waiting for it. A line whose advance fails is logged and
+  left for the sweep.
+  """
+  @spec resume(Ecto.UUID.t()) :: :ok
+  def resume(project_id) do
+    branches =
+      Repo.all(
+        from e in Entry,
+          where: e.project_id == ^project_id and e.state in @current,
+          distinct: true,
+          select: e.target_branch
+      ) ++
+        Repo.all(
+          from a in "merge_queue_advances",
+            where: a.project_id == type(^project_id, :binary_id),
+            distinct: true,
+            select: a.target_branch
+        )
+
+    branches
+    |> Enum.uniq()
+    |> Enum.each(&safe_advance(project_id, &1, check_all: true))
+
+    run_scheduled()
+  end
+
   defp lock(%ChangeRequest{id: id}) do
     MergeLeases.lock_change_requests([id]) |> Map.fetch!(id)
   end
@@ -699,9 +801,15 @@ defmodule GoodFlows.MergeQueue do
     )
   end
 
+  # A turn still open when its project was archived stays shown while the
+  # project is archived, since nothing removes it until `renew_turns/2`.
   defp visible(now) do
     from e in Entry,
-      where: e.state == "waiting" or (e.state == "ready" and e.claim_by > ^now)
+      join: p in Project,
+      on: p.id == e.project_id,
+      where:
+        e.state == "waiting" or
+          (e.state == "ready" and (e.claim_by > ^now or e.claim_by > p.archived_at))
   end
 
   defp visible?(%Entry{state: "waiting"}, _now), do: true

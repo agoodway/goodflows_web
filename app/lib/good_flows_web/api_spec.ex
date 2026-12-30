@@ -8,8 +8,21 @@ defmodule GoodFlowsWeb.ApiSpec do
 
   alias GoodFlows.TestReports.Validator
   alias GoodFlowsWeb.{ApiVersion, Endpoint, Router}
-  alias GoodFlowsWeb.Schemas.WebhookDelivery
-  alias OpenApiSpex.{Components, Info, OpenApi, Paths, SecurityScheme, Server}
+  alias GoodFlowsWeb.Plugs.RefuseArchivedProject
+  alias GoodFlowsWeb.Schemas.{ProjectArchivedResponse, WebhookDelivery}
+
+  alias OpenApiSpex.{
+    Components,
+    Example,
+    Info,
+    MediaType,
+    OpenApi,
+    Operation,
+    Paths,
+    Response,
+    SecurityScheme,
+    Server
+  }
 
   @impl OpenApi
   def spec do
@@ -489,7 +502,7 @@ defmodule GoodFlowsWeb.ApiSpec do
         default lifetime is 6 hours.
         """
       },
-      paths: Router |> Paths.from_router() |> glob_params(),
+      paths: Router |> Paths.from_router() |> glob_params() |> project_archived_conflicts(),
       components: %Components{
         schemas: %{"WebhookDelivery" => WebhookDelivery.schema()},
         securitySchemes: %{
@@ -504,6 +517,76 @@ defmodule GoodFlowsWeb.ApiSpec do
       },
       security: [%{"bearerAuth" => []}]
     })
+  end
+
+  # Every project write an archived project refuses also answers `409`
+  # `project_archived`. An operation with its own `409` keeps its schema and
+  # gains a `project_archived` example.
+  defp project_archived_conflicts(paths) do
+    accepted = RefuseArchivedProject.accepted_writes()
+
+    Map.new(paths, fn {path, item} ->
+      {path, add_archived_conflicts(item, path, accepted)}
+    end)
+  end
+
+  defp add_archived_conflicts(item, path, accepted) do
+    if String.starts_with?(path, "/api/v1/projects/{project}") do
+      Enum.reduce(
+        [:post, :put, :patch, :delete],
+        item,
+        &add_archived_conflict(&2, &1, path, accepted)
+      )
+    else
+      item
+    end
+  end
+
+  defp add_archived_conflict(item, method, path, accepted) do
+    operation = Map.fetch!(item, method)
+
+    if match?(%Operation{}, operation) and {method, path} not in accepted,
+      do: Map.put(item, method, add_project_archived(operation)),
+      else: item
+  end
+
+  defp add_project_archived(%Operation{responses: responses} = operation) do
+    response =
+      case Map.get(responses, 409) do
+        nil ->
+          %Response{
+            description: "The project is archived (`project_archived`)",
+            content: %{"application/json" => %MediaType{schema: ProjectArchivedResponse}}
+          }
+
+        %Response{content: %{"application/json" => %MediaType{} = media}} = existing ->
+          example = %Example{
+            summary: "The project is archived",
+            value: ProjectArchivedResponse.schema().example
+          }
+
+          %{
+            existing
+            | description:
+                existing.description <> ", or the project is archived (`project_archived`)",
+              content: %{
+                "application/json" => %{
+                  media
+                  | example: nil,
+                    examples:
+                      media.examples
+                      |> Kernel.||(
+                        if media.example,
+                          do: %{"default" => %Example{value: media.example}},
+                          else: %{}
+                      )
+                      |> Map.put("project_archived", example)
+                }
+              }
+          }
+      end
+
+    %{operation | responses: Map.put(responses, 409, response)}
   end
 
   # Phoenix glob segments (`*path`) become `{path}` path parameters.
