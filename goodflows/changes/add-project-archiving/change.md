@@ -236,10 +236,10 @@ decisions:
     rejected: [suppress the catch-up events]
   - id: D40
     question: On an archived project, does a request whose body does not parse get 409 or the parse error?
-    answer: "The parse error. A body that does not parse answers 400 and an unparsed content type answers 415 before the archived check; every other check of the body comes after it"
+    answer: "It depends on where the route reads its body. On routes the server parses before routing, a body that does not parse answers 400 and an unparsed content type answers 415 before the archived check. A route that reads its own body after loading the project answers the archived 409 first. Every other check of the body comes after the archived check"
     by: user
-    why: "Accepted recommendation: body parsing runs for every API request before routing, and a request that can't be read is malformed whatever the project's state"
-    rejected: [answer 409 before parsing the body]
+    why: "The person chose to narrow the requirement after learning that about 40 routes (tags, change requests, webhooks, deployments, test reports, workflow runs, the review policy and others) read their body late on purpose, so that large uploads are read only after the caller is let in. Either answer refuses the request and writes nothing"
+    rejected: [answer 409 before parsing the body, make every route read its body before the archived check]
   - id: D41
     question: Does the project overview link to an archived public project's public page?
     answer: "No. The overview shows the public page link only while the project is public and not archived"

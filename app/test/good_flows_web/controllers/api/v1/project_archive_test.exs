@@ -161,6 +161,25 @@ defmodule GoodFlowsWeb.Api.V1.ProjectArchiveTest do
       assert project_row(ctx.project).name == "Old"
     end
 
+    test "a route that reads its own body answers 409 before parsing it", ctx do
+      archived!(ctx)
+      before = counts(ctx.project)
+
+      for {method, path} <- [
+            {"POST", ppath("/tags")},
+            {"POST", ppath("/change-requests")},
+            {"PUT", ppath("/review-policy")}
+          ],
+          {type, body} <- [{"application/json", "{not json"}, {"text/plain", "name=New"}] do
+        ctx.sk_conn
+        |> put_req_header("content-type", type)
+        |> dispatch(@endpoint, method, path, body)
+        |> assert_archived_refusal()
+      end
+
+      assert counts(ctx.project) == before
+    end
+
     test "a public key still gets 403, not 409", ctx do
       archived!(ctx)
       before = counts(ctx.project)

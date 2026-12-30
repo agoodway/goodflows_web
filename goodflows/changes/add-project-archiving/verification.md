@@ -5,7 +5,7 @@ base: 7eca3ffec3b2024d5cc9de7a3ad12426c286eaac
 deltas:
   "merge-coordination": 7ba03a79057607c1457693a2a199ae594b645a194284aa05eb94a9cbfa1d2010
   "project-overview": 89ae9bc98d3e0e53e7ba131a40ab501fae26b7ec2d65df22723e8c72d4a23cae
-  "projects": 9dbc62012730dcc4b150a63bb6e2efa91eacb32d3b9797e9eb961b48ce2aaed2
+  "projects": 5f7eefae006a61cd28fca325aaa991ee484675a13c88d94f7e3d1a17c90ba48f
   "public-pages": d94058564550d3891a3e0a51a46234724da9918ae548edd3856827f6077a9b08
 files:
   "app/lib/good_flows/change_requests.ex": 4a62b4213e580df1c647d727fdf68002c8ca47bce0b294f85aee88cd05da5e6e
@@ -47,7 +47,7 @@ files:
   "app/test/good_flows/projects_archive_recompute_test.exs": ef8d5766d45c5d9900e9127f2c3207787f456efae49fe3a3feb86bffb3b87ecd
   "app/test/good_flows_web/controllers/api/v1/merge_queue_archive_test.exs": 1d040985f0c2673a67ef6e654d4d11bae059f56565a4def42e56c883b0a860a1
   "app/test/good_flows_web/controllers/api/v1/openapi_test.exs": 37911cd16073b1d02b6873ab8562c393f3f4b78d9845320d1b91c73ba559660c
-  "app/test/good_flows_web/controllers/api/v1/project_archive_test.exs": 287bd9e901be604af8fc96272d9737baad4b7eb403c330b45aadf3ac70854f4a
+  "app/test/good_flows_web/controllers/api/v1/project_archive_test.exs": eec660309f4492fc5933f2fb5f37c36bdc0c57538431d96e895bc6b69adf4d69
   "app/test/good_flows_web/controllers/api/v1/project_unarchive_enqueue_test.exs": 85b867584b78b6ef25b873daf5beea921dd31d1ef403b0ca5ab07c53ff269584
   "app/test/good_flows_web/controllers/api/v1/stored_change_validation_test.exs": ba96d94abcaa6acd39d459c200de9a4ff1801aa8023ff8ff92ea2f70b495a387
   "app/test/good_flows_web/controllers/api/v1/stored_change_work_fields_test.exs": 7b907a07465285fdf34535baae7810f9b33de76153bfb332603c27ee5cf9208a
@@ -55,13 +55,12 @@ files:
   "app/test/good_flows_web/controllers/public_controller_test.exs": f6b4ce0b01669fb3b8de965fcde1aa756f305c2612a2e1a27b1310e6e7153262
   "app/test/good_flows_web/live/project_archive_live_test.exs": 7b536edaa02efb2e1d848c0a96cb2e9f231c1955836509f49bec16054ace7ae5
 open:
-  - "An archived project refuses writes | question | .goodflows/build/add-project-archiving/build-4.md | About 40 routes (POST /tags, /change-requests, /webhooks, /deployments, /changes/validate, /workflow-runs, /test-reports, PUT /review-policy and others) read their own body after loading the project, so an archived project answers 409, not 400/415, to a malformed body or wrong content type there. Should those routes parse first, or should the requirement name only the routes parsed before routing? | Recommend: narrow the requirement to the routes the server parses before routing"
   - "scenario 26 | not_verified | .goodflows/build/add-project-archiving/build-4.md | the verify server can't make the job queue refuse work; covered by a test stubbing PgFlow.enqueue/2 | Recommend: none"
 ---
 
 # Verification of add-project-archiving
 
-Three verify rounds checked the build, and a credo-only fix followed them. A fourth round then checked the build of the re-approved change, and the full check gate passed after it.
+Three verify rounds checked the build, and a credo-only fix followed them. A fourth and a fifth round then checked the re-approved change, and the full check gate passed after each.
 
 ## Round 1 (whole branch)
 
@@ -95,7 +94,11 @@ fix-3 changed code only to clear the 7 `mix credo --strict` issues found by clos
 
 A person answered the six held questions. The change was re-approved as version 5, which added D38 to D41, a project-overview delta, and QA scenarios 25 (Must) and 26 (Should). fix-4 deleted the duplicate "projects start active" test. build-4 made unarchive answer 503 with retry-after and a message naming the project when its recompute can't be queued, and described that 503 in OpenAPI. It added tests for the catch-up events on unarchive (D39), for parse errors coming before the 409 on the routes parsed before routing (D40), and for the overview's public link (D41). Each new test failed first, either against the old code or against a mutation. verify-round4-4 checked the build from spec to code, from code to spec, against the bars and for production risk. It ran 96 tests with 0 failures and found no rows. verify-qa-4 drove Must scenarios 1, 3, 4 and 25 in run 20261230T095823Z-7f458d4, and all four passed. The full gate `goodflows run ci --env orb` then passed all 10 jobs again.
 
-The open list holds the two lines left in held.md. One is a new question about the roughly 40 routes that read their own body after loading the project, so an archived project answers 409 there before any parse error. The other records that scenario 26 was not verified in the app.
+## Round 5 (version 6)
+
+The person narrowed D40, and the change was re-approved as version 6. The body-parse clause of "An archived project refuses writes" now covers only the routes the server parses before routing, which answer 400 or 415 before the 409. A route that reads its own body after loading the project answers the archived 409 first. verify-round5-5 found that the code matches the narrowed text on both kinds of route. It found one test gap: no test sent a malformed or wrongly typed body to a route that reads its own body. fix-5 added that test for POST /tags, POST /change-requests and PUT /review-policy. The full gate `goodflows run ci --env orb` then passed all 10 jobs again.
+
+The open list holds the one line left in held.md, which records that scenario 26 was not verified in the app.
 
 ## Not verified
 
