@@ -144,10 +144,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
   @impl true
   def render(assigns) do
     ~H"""
-    <div class={[
-      "mx-auto space-y-4 lg:space-y-6",
-      if(@view == :board, do: "max-w-screen-2xl", else: "max-w-5xl")
-    ]}>
+    <div class="space-y-4 lg:space-y-6">
       <.header icon="hero-document-duplicate">
         Changes
         <:subtitle>
@@ -373,7 +370,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
         <section
           :for={state <- @column_states}
           id={"column-#{state}"}
-          class="board-column"
+          class={["board-column", rail?(@columns, state) && "board-column-rail"]}
           data-state={state}
           aria-labelledby={"column-#{state}-title"}
         >
@@ -487,6 +484,9 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
               if (!column) return null;
               const cards = [...column.querySelectorAll("[data-change-id]")]
                 .filter(c => c.dataset.changeId !== this.dragged);
+              const list = column.querySelector(".board-column-cards");
+              if (cards.length && getComputedStyle(list).gridTemplateColumns.includes(" "))
+                return pairSpot(e, column, cards);
               const below = cards.find(c => {
                 const box = c.getBoundingClientRect();
                 return e.clientY < box.top + box.height / 2;
@@ -495,13 +495,27 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
               const last = cards[cards.length - 1];
               return {column, card: last || column, side: last ? "after" : "into"};
             };
+            // A wide column shows its cards two across, read row by row.
+            const pairSpot = (e, column, cards) => {
+              const rowOf = card => cards.filter(c => c.offsetTop === card.offsetTop);
+              const inRow = cards.find(c =>
+                rowOf(c).some(r => e.clientY < r.getBoundingClientRect().bottom));
+              const row = rowOf(inRow || cards[cards.length - 1]);
+              const right = row.find(c => {
+                const box = c.getBoundingClientRect();
+                return e.clientX < box.left + box.width / 2;
+              });
+              return right
+                ? {column, card: right, side: "before", mark: "left"}
+                : {column, card: row[row.length - 1], side: "after", mark: "right"};
+            };
             this.el.addEventListener("dragover", e => {
               if (!this.dragged) return;
               const at = spot(e);
               if (!at) return;
               e.preventDefault();
               e.dataTransfer.dropEffect = "move";
-              marker(at.card, at.side);
+              marker(at.card, at.mark || at.side);
             });
             this.el.addEventListener("drop", e => {
               if (!this.dragged) return;
@@ -532,15 +546,20 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
     """
   end
 
-  # A column with cards takes the free width; an empty one is as wide as its
-  # name, so the six fit side by side for longer before the board scrolls.
+  # A column with cards takes the free width; an empty one is a rail.
   defp column_widths(columns) do
-    empty = if Enum.all?(columns, fn {_, c} -> c.ids == [] end), do: "1fr", else: "8.5rem"
-
     Enum.map_join(@columns, " ", fn state ->
-      if columns[state].ids == [], do: "minmax(7rem, #{empty})", else: "minmax(11rem, 1fr)"
+      cond do
+        rail?(columns, state) -> "2.75rem"
+        columns[state].ids == [] -> "minmax(7rem, 1fr)"
+        true -> "minmax(11rem, 1fr)"
+      end
     end)
   end
+
+  # An empty column folds to a rail with its name, unless the whole board is empty.
+  defp rail?(columns, state),
+    do: columns[state].ids == [] and Enum.any?(columns, fn {_, c} -> c.ids != [] end)
 
   attr :card, :map, required: true
   attr :state, :string, required: true

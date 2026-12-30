@@ -68,7 +68,7 @@ defmodule GoodFlowsWeb.ReleaseLive.Show do
   @impl true
   def render(assigns) do
     ~H"""
-    <div class="mx-auto max-w-5xl space-y-4 lg:space-y-6">
+    <div class="space-y-4 lg:space-y-6">
       <.header icon="hero-archive-box">
         <span id="release-version" class="font-mono">{@release.version}</span>
         <:subtitle>
@@ -96,7 +96,7 @@ defmodule GoodFlowsWeb.ReleaseLive.Show do
         <p :if={@release.notes == ""} id="release-notes-empty" class="text-sm text-muted">
           This release has no notes.
         </p>
-        <div :if={@release.notes != ""} id="release-notes" class="scenario-markdown">
+        <div :if={@release.notes != ""} id="release-notes" class="scenario-markdown max-w-5xl">
           {ScenarioMarkdown.to_html(@release.notes, only_scheme_links: true)}
         </div>
       </.panel>

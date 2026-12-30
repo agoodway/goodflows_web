@@ -721,6 +721,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 1rem;
+    max-width: 64rem; /* the value stays within sight of its label in a full-width panel */
     padding: 0.625rem 0;
   }
 
@@ -1219,6 +1220,25 @@
     .change-editor-status { flex-basis: auto; }
   }
 
+  /* ---- Project overview (ProjectLive.Show) ---- */
+
+  .project-overview { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+  .project-change-counts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }
+
+  @media (width >= 40rem) { .project-change-counts { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
+  @media (width >= 64rem) { .project-overview { gap: 1.5rem; } }
+
+  /* Six counts share a row once the longest badge fits its box. */
+  @media (84rem <= width < 98rem) or (width >= 148rem) {
+    .project-change-counts { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  }
+
+  @media (width >= 98rem) {
+    .project-overview { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+    .project-overview > :first-child { grid-column: 1 / -1; }
+  }
+
   /* ---- Changes board (StoredChangeLive.Index) ---- */
 
   .view-switch {
@@ -1331,9 +1351,15 @@
   }
 
   .board-column-cards { display: flex; flex-direction: column; gap: 0.5rem; }
-  .board-column-cards:not(:has(> li)) { display: none; }
 
   @media (min-width: 768px) {
+    /* Two cards across once both get 17.75rem. */
+    .board-column-cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(min(100%, max(17.75rem, 50% - 0.25rem)), 1fr));
+      align-items: start;
+    }
+
     .change-board {
       position: relative;
       grid-template-columns: var(--board-columns);
@@ -1353,7 +1379,27 @@
     }
 
     .board-column-header { position: sticky; top: 0; z-index: 1; }
+
+    /* An empty column beside ones with cards: its name, read downwards. */
+    .board-column-rail { display: block; }
+    .board-column-rail > .board-column-header {
+      align-items: center;
+      width: 100%;
+      padding: 0.625rem 0;
+      writing-mode: vertical-rl;
+    }
+    .board-column-rail h2 { white-space: nowrap; }
+    .board-column-rail .board-column-note {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
   }
+
+  .board-column-cards:not(:has(> li)) { display: none; }
 
   .board-column-more { display: flex; justify-content: center; }
 
@@ -1374,6 +1420,8 @@
   .board-card[data-dragging] { opacity: 0.5; }
   .board-card[data-drop="before"] { box-shadow: 0 -2px 0 var(--color-primary); }
   .board-card[data-drop="after"] { box-shadow: 0 2px 0 var(--color-primary); }
+  .board-card[data-drop="left"] { box-shadow: -2px 0 0 var(--color-primary); }
+  .board-card[data-drop="right"] { box-shadow: 2px 0 0 var(--color-primary); }
   .board-column[data-drop="into"] { border-color: var(--color-primary); }
   .board-card-pending { opacity: 0.7; }
 
@@ -1411,6 +1459,9 @@
   .changes-list-meta + .changes-list-meta { margin-top: 0.25rem; }
 
   .changes-list .changes-list-updated { font-family: var(--font-mono); font-size: 0.75rem; color: var(--text-muted); }
+
+  /* On a wide window the other columns share the width instead of packing to the right. */
+  @media (width >= 98rem) { .changes-list .data-table .changes-list-change { width: 55%; } }
 
   @media (min-width: 768px) {
     .changes-list .data-table tbody td { padding-block: 0.75rem; vertical-align: baseline; }

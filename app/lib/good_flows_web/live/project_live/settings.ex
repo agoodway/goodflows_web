@@ -49,7 +49,7 @@ defmodule GoodFlowsWeb.ProjectLive.Settings do
   @impl true
   def render(assigns) do
     ~H"""
-    <div class="mx-auto max-w-5xl space-y-4 lg:space-y-6">
+    <div class="space-y-4 lg:space-y-6">
       <.header icon="hero-cog-6-tooth">
         Project settings
         <:subtitle>
@@ -66,7 +66,7 @@ defmodule GoodFlowsWeb.ProjectLive.Settings do
           class="space-y-4 lg:space-y-6"
         >
           <.panel title="General" icon="hero-folder">
-            <div class="grid gap-4 sm:grid-cols-2">
+            <div class="grid max-w-5xl gap-4 sm:grid-cols-2">
               <.default_branch_input field={@form[:default_branch]} />
               <.input
                 field={@form[:visibility]}
@@ -79,42 +79,49 @@ defmodule GoodFlowsWeb.ProjectLive.Settings do
           </.panel>
 
           <.panel title="Public page" icon="hero-globe-alt">
-            <.public_link :if={@public_url} url={@public_url} />
-            <p class="mb-4 text-sm text-muted">
-              All fields are optional. Leave a field blank to clear it.
-            </p>
-            <.input field={@form[:name]} label="Name" placeholder={@project.slug} phx-debounce="300" />
-            <.input field={@form[:description]} label="Description" phx-debounce="300" />
-            <div class="mb-4 grid gap-4 sm:grid-cols-2">
+            <div class="max-w-5xl">
+              <.public_link :if={@public_url} url={@public_url} />
+              <p class="mb-4 text-sm text-muted">
+                All fields are optional. Leave a field blank to clear it.
+              </p>
               <.input
-                field={@form[:homepage_url]}
-                label="Homepage URL"
-                placeholder="https://example.com"
+                field={@form[:name]}
+                label="Name"
+                placeholder={@project.slug}
                 phx-debounce="300"
               />
+              <.input field={@form[:description]} label="Description" phx-debounce="300" />
+              <div class="mb-4 grid gap-4 sm:grid-cols-2">
+                <.input
+                  field={@form[:homepage_url]}
+                  label="Homepage URL"
+                  placeholder="https://example.com"
+                  phx-debounce="300"
+                />
+                <.input
+                  field={@form[:repository_url]}
+                  label="Repository URL"
+                  placeholder="https://github.com/org/project"
+                  phx-debounce="300"
+                />
+              </div>
               <.input
-                field={@form[:repository_url]}
-                label="Repository URL"
-                placeholder="https://github.com/org/project"
+                field={@form[:install_command]}
+                label="Install command"
+                spellcheck="false"
                 phx-debounce="300"
               />
+              <.form_actions>
+                <.button
+                  id="save-project-settings"
+                  type="submit"
+                  variant="primary"
+                  phx-disable-with="Saving…"
+                >
+                  Save changes
+                </.button>
+              </.form_actions>
             </div>
-            <.input
-              field={@form[:install_command]}
-              label="Install command"
-              spellcheck="false"
-              phx-debounce="300"
-            />
-            <.form_actions>
-              <.button
-                id="save-project-settings"
-                type="submit"
-                variant="primary"
-                phx-disable-with="Saving…"
-              >
-                Save changes
-              </.button>
-            </.form_actions>
           </.panel>
         </.form>
       <% else %>
@@ -149,7 +156,7 @@ defmodule GoodFlowsWeb.ProjectLive.Settings do
         title="Archive"
         icon="hero-archive-box"
       >
-        <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex max-w-5xl flex-wrap items-center justify-between gap-3">
           <p class="max-w-prose text-sm text-muted">
             Retire a project nobody works on. It keeps everything it holds and can be unarchived
             from the Archived view of the Projects page.

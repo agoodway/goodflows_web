@@ -116,7 +116,7 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
   @impl true
   def render(assigns) do
     ~H"""
-    <div class="mx-auto max-w-5xl space-y-4 lg:space-y-6">
+    <div class="project-overview">
       <.header icon="hero-folder">
         <span class="flex flex-wrap items-center gap-2">
           <span id="project-slug" class="break-all font-mono">{@project.slug}</span>
@@ -240,7 +240,7 @@ defmodule GoodFlowsWeb.ProjectLive.Show do
             new_change={!@project_archived?}
           />
         <% else %>
-          <dl id="change-counts" class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+          <dl id="change-counts" class="project-change-counts">
             <div
               :for={status <- columns()}
               id={"changes-count-#{status}"}
