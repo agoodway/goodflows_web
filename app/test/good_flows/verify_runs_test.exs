@@ -133,6 +133,21 @@ defmodule GoodFlows.VerifyRunsTest do
       %{shot: shot, transcript: transcript, document: document}
     end
 
+    test "read_artifact/4 reads a final run of its own project, up to the limit", ctx do
+      {:ok, %{run: run, uploads: uploads}} = ingest(ctx, ctx.document)
+      read = &VerifyRuns.read_artifact(&1, run.run_id, &2, 5)
+
+      for {upload, bytes} <- Enum.zip(uploads, [ctx.shot, ctx.transcript]),
+          do: :ok = Fake.put(upload.upload_url, upload.upload_headers, bytes)
+
+      assert read.(ctx.project, "transcript") == {:error, :not_found}
+
+      {:ok, _final} = VerifyRuns.commit(ctx.project, ctx.key, run.run_id)
+      assert read.(ctx.project, "transcript") == {:ok, "hello"}
+      assert read.(ctx.project, "nope") == {:error, :not_found}
+      assert read.(project_fixture(ctx.account), "transcript") == {:error, :not_found}
+    end
+
     test "uploading with signed headers; retry gives fresh URLs", ctx do
       assert {:ok, %{run: run, uploads: [u1, u2], duplicate: false}} = ingest(ctx, ctx.document)
       assert run.status == "uploading"

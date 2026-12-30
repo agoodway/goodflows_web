@@ -2,8 +2,9 @@ defmodule GoodFlowsWeb.Plugs.CSPNonce do
   @moduledoc """
   Augments the `content-security-policy` header set by
   `put_secure_browser_headers`: adds a per-request nonce to `script-src`,
-  and adds the object store's origin to `img-src`, so verify run screenshots
-  the evidence download route redirects to can show inline, and to
+  and adds the object store's origin to `img-src` and `media-src`, so verify
+  run screenshots and recordings the evidence download route redirects to
+  can show inline, and to
   `connect-src`, so the change editor can upload artifacts straight to the
   store through presigned URLs.
 
@@ -44,6 +45,7 @@ defmodule GoodFlowsWeb.Plugs.CSPNonce do
               do:
                 &1
                 |> String.replace("img-src 'self'", "img-src 'self' #{store_origin}")
+                |> String.replace("media-src 'self'", "media-src 'self' #{store_origin}")
                 |> String.replace("connect-src 'self'", "connect-src 'self' #{store_origin}"),
               else: &1
             )

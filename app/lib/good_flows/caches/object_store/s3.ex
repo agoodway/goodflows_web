@@ -2,7 +2,7 @@ defmodule GoodFlows.Caches.ObjectStore.S3 do
   @moduledoc """
   `GoodFlows.Caches.ObjectStore` on an S3-compatible bucket through
   `req_s3`: `ReqS3.presign_url/1` for both presigned URLs, and SigV4-signed
-  `Req` `HEAD` and `DELETE` requests.
+  `Req` `HEAD`, ranged `GET` and `DELETE` requests.
 
   Settings (`config :good_flows, GoodFlows.Caches.ObjectStore`): `:bucket`,
   `:endpoint` (path-style `<endpoint>/<bucket>/<key>`; without it, AWS S3
@@ -75,6 +75,24 @@ defmodule GoodFlows.Caches.ObjectStore.S3 do
 
       {:error, exception} ->
         {:error, {:transport, Exception.message(exception)}}
+    end
+  end
+
+  @impl ObjectStore
+  def read(object_key, max_bytes) do
+    case request(:get, object_key,
+           headers: [{"range", "bytes=0-#{max_bytes - 1}"}],
+           compressed: false
+         ) do
+      # A store that ignores the range answers 200 with the whole object.
+      {:ok, %Req.Response{status: status, body: body}} when status in [200, 206] ->
+        {:ok, binary_part(body, 0, min(byte_size(body), max_bytes))}
+
+      {:ok, %Req.Response{status: 404}} ->
+        {:error, :not_found}
+
+      other ->
+        failure(other)
     end
   end
 

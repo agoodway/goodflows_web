@@ -2234,6 +2234,26 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
       run
     end
 
+    defp nested_objects(depth),
+      do: String.duplicate(~s({"a":), depth) <> "1" <> String.duplicate("}", depth)
+
+    # The page with failed scenario S1's row open. `files` are the run's
+    # artifacts, `{id, path, content_type, bytes}`; `ids` is the evidence order.
+    defp evidence_row!(ctx, ids, files) do
+      cr = head_cr!(ctx)
+      fm = diff_fm(sha(1), [scenario("S1")])
+      digest = upload_set!(ctx, cr.number, set_body_with_cli_digests(fm))
+
+      artifacts =
+        for {id, path, type, bytes} <- files,
+            do: {%{artifact(id, bytes, type) | "path" => path}, bytes}
+
+      run = final_run!(ctx, digest, "diff", [result("S1", "failed", ids)], artifacts)
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+      toggle(view, "diff", "S1")
+      {view, run}
+    end
+
     defp toggle(view, source, id),
       do: view |> element("#scenario-#{source}-#{id}-toggle") |> render_click()
 
@@ -2403,7 +2423,7 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
 
       assert has_element?(
                view,
-               "#{shot_item} a#scenario-diff-retry-backoff-evidence-shot-3-download[href='#{href}'][aria-label='Download shots/shot-3.png']"
+               "#{shot_item} a#scenario-diff-retry-backoff-evidence-shot-3-download[href='#{href}?download=1'][aria-label='Download shots/shot-3.png']"
              )
 
       assert has_element?(
@@ -2417,6 +2437,7 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
 
       log_item = "#{dom}-evidence > li#{dom}-evidence-log-1"
       assert has_element?(view, log_item, "Expired")
+      refute has_element?(view, "#{log_item} button")
       refute has_element?(view, "#{log_item} a")
 
       assert has_element?(view, "#scenario-diff-D2-reason", "it broke")
@@ -2472,18 +2493,291 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
 
       view |> element("#{dom}-thumb-shot-2") |> render_click()
       assert has_element?(view, "#evidence-lightbox-image[src='#{path.("shot-2")}']")
-      assert has_element?(view, "#evidence-lightbox-position", "2 of 2")
+      assert has_element?(view, "#evidence-lightbox-position", "2 of 3")
+
+      view |> element("#evidence-lightbox-next") |> render_click()
+      render_async(view)
+      assert has_element?(view, "#evidence-lightbox-text", "log")
+      refute has_element?(view, "#evidence-lightbox-image")
 
       view |> element("#evidence-lightbox-next") |> render_click()
       assert has_element?(view, "#evidence-lightbox-image[src='#{path.("shot-1")}']")
 
-      render_keydown(view, "evidence_key", %{"key" => "ArrowLeft"})
+      view
+      |> element("#evidence-lightbox-stage")
+      |> render_hook("evidence_key", %{"key" => "ArrowLeft"})
+
+      view
+      |> element("#evidence-lightbox-stage")
+      |> render_hook("evidence_key", %{"key" => "ArrowLeft"})
+
       assert has_element?(view, "#evidence-lightbox-image[src='#{path.("shot-2")}']")
       assert has_element?(view, "#evidence-lightbox-original[href='#{path.("shot-2")}']")
 
       render_keydown(view, "close_evidence", %{"key" => "Escape"})
       refute has_element?(view, "#evidence-lightbox")
       refute render(view) =~ "X-Amz-Signature"
+    end
+
+    test "text and JSON files open as text; other files only download", ctx do
+      cr = head_cr!(ctx)
+      fm = diff_fm(sha(1), [scenario("S1")])
+      digest = upload_set!(ctx, cr.number, set_body_with_cli_digests(fm))
+
+      files = [
+        {"rows", "text/plain", "<script>alert(1)</script>\nrow é"},
+        {"api", "application/json", ~s({"b":[1,"<i>x</i>"],"a":null})},
+        {"page", "text/html", "<script>window.pwned = 1</script><b>hi</b>"},
+        {"notes", "text/markdown", "# Hi <b>there</b>"},
+        {"broken", "application/json", ~s({"b":)},
+        {"flat", "text/json", "[" <> String.duplicate("{},", 80_000) <> "1e999]"},
+        {"under", "application/json", nested_objects(690)},
+        {"over", "application/json", nested_objects(730)},
+        {"latin", "text/plain", <<"caf", 0xE9>>},
+        {"split", "text/plain", String.duplicate("a", 256 * 1024 - 1) <> "éTAIL"},
+        {"nested", "application/json",
+         String.duplicate("[", 50_000) <> String.duplicate("]", 50_000)},
+        {"long", "text/plain", String.duplicate("a", 256 * 1024) <> "TAIL"},
+        {"bytes", "text/plain", <<1, 0, 2>>},
+        {"clip", "video/webm", "webm"},
+        {"zip", "application/zip", "zip"}
+      ]
+
+      ids = Enum.map(files, &elem(&1, 0))
+
+      run =
+        final_run!(
+          ctx,
+          digest,
+          "diff",
+          [result("S1", "failed", ids)],
+          for({id, type, bytes} <- files, do: {artifact(id, bytes, type), bytes})
+        )
+
+      {:ok, view, _html} = live(ctx.conn, show_path(ctx, cr.number))
+      toggle(view, "diff", "S1")
+
+      open = fn id ->
+        view |> element("#scenario-diff-S1-view-#{id}") |> render_click()
+        render_async(view)
+      end
+
+      html = open.("rows")
+      assert html =~ "&lt;script&gt;alert(1)&lt;/script&gt;\nrow é</div>"
+      refute html =~ "<script>alert(1)"
+      refute html =~ "X-Amz-Signature"
+      refute has_element?(view, "#evidence-lightbox-truncated")
+
+      assert open.("api") =~
+               ~s({\n  &quot;b&quot;: [\n    1,\n    &quot;&lt;i&gt;x&lt;/i&gt;&quot;\n  ],\n  &quot;a&quot;: null\n}</div>)
+
+      # A patch would change the page's address.
+      assert_raise ArgumentError, fn -> assert_patch(view, 0) end
+
+      assert open.("page") =~
+               ">&lt;script&gt;window.pwned = 1&lt;/script&gt;&lt;b&gt;hi&lt;/b&gt;</div>"
+
+      assert open.("notes") =~ "># Hi &lt;b&gt;there&lt;/b&gt;</div>"
+      refute has_element?(view, "#evidence-lightbox-text *")
+
+      assert open.("flat") =~ ">[\n  {},\n  {},\n"
+
+      # The largest indented text a preview builds is 1 MiB.
+      assert 690 |> nested_objects() |> Jason.Formatter.pretty_print() |> byte_size() < 1_048_576
+      assert 730 |> nested_objects() |> Jason.Formatter.pretty_print() |> byte_size() > 1_048_576
+      assert open.("under") =~ ">{\n  &quot;a&quot;: {\n"
+      assert open.("over") =~ ">{&quot;a&quot;:{&quot;a&quot;:"
+
+      assert open.("latin") =~ ">caf\uFFFD</div>"
+      assert open.("split") =~ "aaa</div>"
+      assert has_element?(view, "#evidence-lightbox-truncated")
+
+      assert open.("broken") =~ ~s({&quot;b&quot;:</div>)
+
+      # Indented, this file would take about 5 GB.
+      assert open.("nested") =~ ">" <> String.duplicate("[", 50_000) <> "]"
+
+      refute open.("long") =~ "TAIL"
+      assert has_element?(view, "#evidence-lightbox-truncated", "256 KB")
+
+      open.("bytes")
+      assert has_element?(view, "#evidence-lightbox-stage", "This file isn't text")
+      assert has_element?(view, "#evidence-lightbox-status", "bytes.png, ")
+      assert has_element?(view, "#evidence-lightbox-status", "This file isn't text")
+      refute has_element?(view, "#evidence-lightbox-text")
+
+      open.("clip")
+      assert has_element?(view, "#evidence-lightbox video[src$='/#{run.run_id}/artifacts/clip']")
+
+      refute has_element?(view, "#scenario-diff-S1-view-zip")
+      assert has_element?(view, "#scenario-diff-S1-evidence-zip-download")
+
+      Fake.fail(:read, "verify-runs/#{ctx.project.id}/")
+      open.("rows")
+      assert has_element?(view, "#evidence-lightbox-stage", "be loaded")
+      refute has_element?(view, "#evidence-lightbox-text")
+
+      render_keydown(view, "close_evidence", %{"key" => "Escape"})
+      toggle(view, "diff", "S1")
+      toggle(view, "diff", "S1")
+      assert has_element?(view, "#scenario-diff-S1-evidence-rows")
+    end
+
+    test "the lightbox steps through images, then files, in evidence order", ctx do
+      octets = "application/octet-stream"
+
+      # Declared in another order than the result lists them.
+      {view, run} =
+        evidence_row!(ctx, ~w(rows api shot data clip zip core), [
+          {"zip", "trace.zip", "application/zip", "zip"},
+          {"core", "core.bin", octets, "core"},
+          {"clip", "clip.webm", "video/webm", "webm"},
+          {"data", "data.csv", octets, "id,name"},
+          {"shot", "shot.png", "image/png", "png"},
+          {"api", "logs/api.json", octets, ~s({"b":1,"a":2})},
+          {"rows", "rows.txt", "text/plain", "row one"}
+        ])
+
+      for {id, path} <- [
+            {"rows", "rows.txt"},
+            {"api", "logs/api.json"},
+            {"data", "data.csv"},
+            {"clip", "clip.webm"},
+            {"zip", "trace.zip"},
+            {"core", "core.bin"}
+          ] do
+        item = "#scenario-diff-S1-evidence-#{id}"
+
+        assert view |> element(item) |> render() |> LazyHTML.from_fragment() |> LazyHTML.text() =~
+                 path
+
+        assert has_element?(view, "#{item} a[href$='/#{run.run_id}/artifacts/#{id}?download=1']")
+      end
+
+      title = fn ->
+        render_async(view)
+
+        view
+        |> element("#evidence-lightbox h2")
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.text()
+        |> String.trim()
+      end
+
+      next = fn -> view |> element("#evidence-lightbox-next") |> render_click() end
+
+      view |> element("#scenario-diff-S1-thumb-shot") |> render_click()
+      assert title.() == "shot.png"
+      assert has_element?(view, "#evidence-lightbox-position", "1 of 5")
+
+      next.()
+      assert title.() == "rows.txt"
+
+      next.()
+      assert title.() == "logs/api.json"
+      assert render(view) =~ ~s({\n  &quot;b&quot;: 1,\n  &quot;a&quot;: 2\n}</div>)
+
+      next.()
+      assert title.() == "data.csv"
+      assert has_element?(view, "#evidence-lightbox-text", "id,name")
+
+      next.()
+      assert title.() == "clip.webm"
+      assert has_element?(view, "#evidence-lightbox video")
+
+      for key <- ~w(ArrowLeft ArrowRight) do
+        view
+        |> element("#evidence-lightbox-stage")
+        |> render_hook("evidence_key", %{"key" => key})
+
+        assert title.() == "clip.webm"
+      end
+
+      next.()
+      assert title.() == "shot.png"
+
+      view
+      |> element("#evidence-lightbox-stage")
+      |> render_hook("evidence_key", %{"key" => "ArrowRight"})
+
+      assert title.() == "rows.txt"
+
+      view |> element("#evidence-lightbox-prev") |> render_click()
+      view |> element("#evidence-lightbox-prev") |> render_click()
+      assert title.() == "clip.webm"
+
+      view
+      |> element("#evidence-lightbox[phx-window-keydown='close_evidence'][phx-key='Escape']")
+      |> render_keydown(%{"key" => "Escape"})
+
+      assert has_element?(view, "#scenario-diff-S1-details")
+
+      for id <- ["zip", "core"] do
+        refute has_element?(view, "#scenario-diff-S1-view-#{id}")
+        assert has_element?(view, "#scenario-diff-S1-evidence-#{id}-download")
+        args = %{"source" => "diff", "id" => "S1", "artifact" => id}
+        render_click(view, "open_evidence", args)
+        refute has_element?(view, "#evidence-lightbox")
+      end
+    end
+
+    test "text that arrives after the reader moved on does not show", ctx do
+      {view, _run} =
+        evidence_row!(ctx, ~w(slow next), [
+          {"slow", "slow.txt", "text/plain", "slow"},
+          {"next", "next.txt", "text/plain", "next"}
+        ])
+
+      test = self()
+
+      Fake.fail(:read, "verify-runs/#{ctx.project.id}/", fn key ->
+        send(test, {:reading, self()})
+
+        receive do
+          :answer -> {:ok, "text of " <> Fake.body(key)}
+        end
+      end)
+
+      view |> element("#scenario-diff-S1-view-slow") |> render_click()
+      assert has_element?(view, "#evidence-lightbox-loading", "slow.txt")
+      assert_receive {:reading, slow}
+
+      view |> element("#evidence-lightbox-next") |> render_click()
+      assert_receive {:reading, next}
+
+      ref = Process.monitor(slow)
+      send(slow, :answer)
+      assert_receive {:DOWN, ^ref, :process, ^slow, _reason}
+      refute render(view) =~ "text of slow"
+      assert has_element?(view, "#evidence-lightbox-loading", "next.txt")
+
+      send(next, :answer)
+      assert render_async(view) =~ "text of next"
+
+      view |> element("#evidence-lightbox-next") |> render_click()
+      assert_receive {:reading, slow}
+      render_keydown(view, "close_evidence", %{"key" => "Escape"})
+
+      ref = Process.monitor(slow)
+      send(slow, :answer)
+      assert_receive {:DOWN, ^ref, :process, ^slow, _reason}
+      refute has_element?(view, "#evidence-lightbox")
+      assert has_element?(view, "#scenario-diff-S1-details")
+    end
+
+    test "text of an artifact that expired after the page loaded is not read", ctx do
+      {view, run} = evidence_row!(ctx, ["rows"], [{"rows", "rows.txt", "text/plain", "row one"}])
+
+      Repo.update_all(
+        from(a in GoodFlows.VerifyRuns.Artifact, where: a.verify_run_id == ^run.id),
+        set: [expired: true]
+      )
+
+      view |> element("#scenario-diff-S1-view-rows") |> render_click()
+      html = render_async(view)
+      assert html =~ "no longer stored"
+      refute html =~ "row one"
     end
 
     test "a scenario with no image evidence has no thumbnails", ctx do

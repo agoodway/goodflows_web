@@ -78,6 +78,13 @@ defmodule GoodFlows.Caches.ObjectStoreS3Test do
     assert query(get_url)["X-Amz-SignedHeaders"] == "host"
   end
 
+  test "presign_get/2 carries an attachment name the store reads back unchanged" do
+    name = ~s(attachment; filename="a%22%3B.txt"; filename*=UTF-8''a%22%3B.txt)
+    opts = %{expires_in: 60, query: [{"response-content-disposition", name}]}
+
+    assert query(S3.presign_get("k", opts))["response-content-disposition"] == name
+  end
+
   test "a different checksum or size changes the signature" do
     {a, _} = S3.presign_put("k", %{size: 10, sha256: @sha256, expires_in: 900})
     {b, _} = S3.presign_put("k", %{size: 11, sha256: @sha256, expires_in: 900})
@@ -295,6 +302,35 @@ defmodule GoodFlows.Caches.ObjectStoreS3Test do
   defp respond("DELETE", "uploadId=gone"), do: {404, "<Error><Code>NoSuchUpload</Code></Error>"}
   defp respond("DELETE", _query), do: {204, ""}
   defp respond(_method, _query), do: {404, "<Error><Code>NoSuchUpload</Code></Error>"}
+
+  test "read/2 asks for the object's first bytes and never returns more" do
+    plug = fn conn, _opts ->
+      case {conn.request_path, Plug.Conn.get_req_header(conn, "range")} do
+        {"/caches/ranged", ["bytes=0-3"]} -> Plug.Conn.send_resp(conn, 206, "abcd")
+        {"/caches/whole", ["bytes=0-3"]} -> Plug.Conn.send_resp(conn, 200, "abcdefgh")
+        {"/caches/busy", _range} -> Plug.Conn.send_resp(conn, 503, "")
+        {_path, _range} -> Plug.Conn.send_resp(conn, 404, "")
+      end
+    end
+
+    pid =
+      start_supervised!({Bandit, plug: plug, ip: :loopback, port: 0, startup_log: false},
+        id: :store
+      )
+
+    {:ok, {_ip, port}} = ThousandIsland.listener_info(pid)
+    config = Application.get_env(:good_flows, ObjectStore)
+    endpoint = "http://127.0.0.1:#{port}"
+    Application.put_env(:good_flows, ObjectStore, Keyword.put(config, :endpoint, endpoint))
+
+    assert S3.read("ranged", 4) == {:ok, "abcd"}
+    assert S3.read("whole", 4) == {:ok, "abcd"}
+    assert S3.read("gone", 4) == {:error, :not_found}
+    assert S3.read("busy", 4) == {:error, {:status, 503}}
+
+    stop_supervised!(:store)
+    assert {:error, {:transport, _message}} = S3.read("ranged", 4)
+  end
 
   test "configured?/0 needs a bucket" do
     assert ObjectStore.configured?()

@@ -13,7 +13,7 @@ defmodule GoodFlowsWeb.Router do
     # GoodFlowsWeb.Plugs.CSPNonce appends a per-request nonce to script-src.
     plug :put_secure_browser_headers, %{
       "content-security-policy" =>
-        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'self'; base-uri 'self'; form-action 'self'"
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self'; font-src 'self' data:; connect-src 'self'; frame-ancestors 'self'; base-uri 'self'; form-action 'self'"
     }
 
     plug GoodFlowsWeb.Plugs.CSPNonce
