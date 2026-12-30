@@ -651,24 +651,24 @@ defmodule GoodFlowsWeb.ChangeRequestCodeReviewsLiveTest do
 
   describe "plain text" do
     # One code block, which the server formats well within its time limit.
-    @too_many_lines ["```", "<b>x</b>"] ++ Enum.map(1..100_001, &to_string/1) ++ ["```"]
+    defp too_many_lines, do: ["```", "<b>x</b>"] ++ Enum.map(1..100_001, &to_string/1) ++ ["```"]
 
     test "keeps every line of a report with too many lines to format, escaped", ctx do
       finding = finding("note", %{"description" => "Goes **wrong**."})
-      review = %{"report" => Enum.join(@too_many_lines, "\n"), "findings" => [finding]}
+      review = %{"report" => Enum.join(too_many_lines(), "\n"), "findings" => [finding]}
       id = post!(ctx, review)
       child = ctx |> open_page() |> open_review(id)
 
       assert has_element?(child, "#code-review-#{id}-plain")
       refute has_element?(child, "#code-review-#{id}-report b")
-      assert words(child, "#code-review-#{id}-report .text-as-sent") == @too_many_lines
+      assert words(child, "#code-review-#{id}-report .text-as-sent") == too_many_lines()
       assert has_element?(child, "#code-review-#{id}-finding-1 strong", "wrong")
     end
 
     # Chrome leaves the blocks it has not laid out out of the accessibility
     # tree, so the visible text is hidden from it and a copy holds all of it.
     test "gives screen readers every line, once", ctx do
-      id = post!(ctx, %{"report" => Enum.join(@too_many_lines, "\n")})
+      id = post!(ctx, %{"report" => Enum.join(too_many_lines(), "\n")})
       child = ctx |> open_page() |> open_review(id)
 
       report = "#code-review-#{id}-report"
@@ -678,7 +678,7 @@ defmodule GoodFlowsWeb.ChangeRequestCodeReviewsLiveTest do
 
       copies = spoken(child, report)
       assert length(copies) > 500
-      assert Enum.flat_map(copies, &String.split(&1, "\u2028")) == @too_many_lines
+      assert Enum.flat_map(copies, &String.split(&1, "\u2028")) == too_many_lines()
     end
 
     # What the copy for screen readers holds, one text for each of its blocks.
@@ -719,7 +719,7 @@ defmodule GoodFlowsWeb.ChangeRequestCodeReviewsLiveTest do
       long =
         finding("blocker", %{
           "title" => "Long",
-          "description" => Enum.join(@too_many_lines, "\n"),
+          "description" => Enum.join(too_many_lines(), "\n"),
           "suggested_fix" => "Fix **it**."
         })
 
@@ -730,11 +730,11 @@ defmodule GoodFlowsWeb.ChangeRequestCodeReviewsLiveTest do
       refute has_element?(child, "#code-review-#{id}-findings b")
 
       assert words(child, "#code-review-#{id}-finding-1 > .relative > .text-as-sent") ==
-               @too_many_lines
+               too_many_lines()
 
       assert child
              |> spoken("#code-review-#{id}-finding-1")
-             |> Enum.flat_map(&String.split(&1, "\u2028")) == @too_many_lines
+             |> Enum.flat_map(&String.split(&1, "\u2028")) == too_many_lines()
 
       assert spoken(child, "#code-review-#{id}-finding-1-fix") == ["Fix **it**."]
       assert text(child, "#code-review-#{id}-finding-1-fix") =~ "Fix **it**."
@@ -767,13 +767,13 @@ defmodule GoodFlowsWeb.ChangeRequestCodeReviewsLiveTest do
     end
 
     test "counts and cuts lines that end in a carriage return", ctx do
-      id = post!(ctx, %{"report" => Enum.join(@too_many_lines, "\r")})
+      id = post!(ctx, %{"report" => Enum.join(too_many_lines(), "\r")})
       child = ctx |> open_page() |> open_review(id)
 
       assert has_element?(child, "#code-review-#{id}-plain")
       refute has_element?(child, "#code-review-#{id}-report pre")
       assert has_element?(child, "#code-review-#{id}-report .text-as-sent > div:nth-child(2)")
-      assert words(child, "#code-review-#{id}-report .text-as-sent") == @too_many_lines
+      assert words(child, "#code-review-#{id}-report .text-as-sent") == too_many_lines()
     end
 
     test "stands in for text that cannot be formatted, and no log quotes it", ctx do
