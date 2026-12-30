@@ -84,8 +84,8 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
   # unless it is listed here. A draft restored while the project is
   # archived opens read-only, with no Save.
   @read_events ~w(cancel_dialog draft_edit toggle_new_tag editor_cancel discard_confirm
-                  discard_cancel select_file draft_change add_spec remove_file add_artifact
-                  remove_artifact save_confirm_cancel upload_progress conflict_discard
+                  discard_cancel select_file draft_change add_spec add_scenarios remove_file
+                  add_artifact remove_artifact save_confirm_cancel upload_progress conflict_discard
                   restore_draft)
   @max_page_size 200
   @git_diff_step "To see what changed, compare the two versions with git diff in the change's repository."
