@@ -55,9 +55,15 @@ decisions:
   - id: D7
     question: What happens to a policy write that is over the MCP server's own limits?
     answer: The server refuses it before the tool runs, as it refuses any call that large or that deep, and the refusal need not name an argument.
-    by: agent
-    why: "Found while building: the endpoint stops reading a request at 1,000,000 bytes and answers 413, and the MCP library refuses arguments nested deeper than 64 levels. Both limits are far above the API's, so the tool still names the argument for every call between the two."
+    by: user
+    why: "tbrewer answered \"1 yes\" when asked. Found while building: the endpoint stops reading a request at 1,000,000 bytes and answers 413, and the MCP library refuses arguments nested deeper than 64 levels. Both limits are far above the API's, so the tool still names the argument for every call between the two."
     rejected: [raise the server's limits for this tool]
+  - id: D8
+    question: Which scopes does the refusal of a call that lacks its tool's scope name?
+    answer: The missing scopes and the MCP scopes the token already has, but mcp:policy only when the request needs it. Its description names only the missing ones.
+    by: user
+    why: "tbrewer answered \"2 yes\" when asked. Found while building: some MCP clients replace their scopes with the ones a refusal names, so naming only mcp:policy would cost them read and write."
+    rejected: [name only the missing scope]
 left_to_builder:
   - The tools' descriptions and the consent screen's text for mcp:policy, as long as a member can tell it lets the client change the rules that decide whether change requests can merge.
   - The wording of refusals, with the bar that each names the input, role or version at fault and what to do next, and that a refused policy write never talks about answering review items.
