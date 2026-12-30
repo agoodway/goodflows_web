@@ -7,6 +7,7 @@ defmodule GoodFlowsWeb.FallbackController do
 
   alias GoodFlows.OrchestratorDecisions
   alias GoodFlows.ReviewPolicies.Orchestrator
+  alias GoodFlows.StoredChanges.Change
   alias GoodFlowsWeb.{ChangesetJSON, ErrorJSON}
   alias Plug.Conn.Status
 
@@ -193,22 +194,31 @@ defmodule GoodFlowsWeb.FallbackController do
   end
 
   def call(conn, {:error, {:version_conflict, latest}}) do
-    {number, files, artifacts} =
+    {number, content} =
       case latest do
-        nil -> {0, [], []}
-        n when is_integer(n) -> {n, nil, nil}
-        version -> {version.version, version_files(version), version_artifacts(version)}
+        nil ->
+          {0, %{files: [], artifacts: []}}
+
+        n when is_integer(n) ->
+          {n, %{}}
+
+        version ->
+          {version.version,
+           %{
+             type: Change.type(version),
+             files: version_files(version),
+             artifacts: version_artifacts(version)
+           }}
       end
 
-    errors =
-      %{
+    conflict(
+      conn,
+      Map.merge(content, %{
         error: "version_conflict",
         latest_version: number,
         detail: version_conflict_detail(latest, number)
-      }
-      |> then(&if files, do: Map.merge(&1, %{files: files, artifacts: artifacts}), else: &1)
-
-    conflict(conn, errors)
+      })
+    )
   end
 
   def call(conn, {:error, {:change_invalid, validation}}) do
@@ -902,8 +912,8 @@ defmodule GoodFlowsWeb.FallbackController do
 
   def version_conflict_detail(latest, number) when is_integer(latest),
     do:
-      "The latest version is #{number}, not the one named; review version #{number}, " <>
-        "then move the change again naming version #{number}"
+      "The version named or validated is not the latest or was replaced; review version " <>
+        "#{number}, then move the change again naming version #{number}"
 
   def version_conflict_detail(_latest, number),
     do:

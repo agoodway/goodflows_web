@@ -14,12 +14,13 @@ defmodule GoodFlows.StoredChanges do
   version (`change_archived`), the lock of `in_progress`, `in_review`,
   `done` and `abandoned` (`change_locked`) or, for an archive push, a
   state other than `in_progress` or `in_review` (`archive_not_allowed`),
-  a stale base (`version_conflict`), and an archive push's
-  `qa-scenarios.md`, which must only add scenarios to the approved
-  version's (`GoodFlows.ScenarioSets.OnlyAdds`). A push to a change in
+  a stale base (`version_conflict`), and an archive push's type, which
+  must be the approved version's, and `qa-scenarios.md`, which must only
+  add scenarios to the approved version's
+  (`GoodFlows.ScenarioSets.OnlyAdds`). A push to a change in
   `ready_for_agent` moves it to `ready_for_human` and clears the approval.
 
-  `move/4` moves a change among the states before `in_progress`; moving it
+  `move/5` moves a change among the states before `in_progress`; moving it
   into `ready_for_agent` approves the latest version under the project's
   `scenarios.approver` and, for its orchestrator,
   `orchestrator.approve_changes`. Every move other than a retry is recorded
@@ -171,8 +172,9 @@ defmodule GoodFlows.StoredChanges do
   #{@max_title_chars} characters after trimming, no control characters,
   stored trimmed), an optional `description` (at most
   #{@max_description_chars} characters after trimming, no U+0000, stored
-  trimmed with CRLF line breaks as LF; nil or blank stores nil) and no
-  other key. Records the creation as a move from nil to `backlog`
+  trimmed with CRLF line breaks as LF; nil or blank stores nil), an
+  optional `type` (one of `GoodFlows.StoredChanges.Change.types/0`, default
+  `feature`) and no other key. Records the creation as a move from nil to `backlog`
   and a `change_created` event. Errors: `{:invalid_body, errors}`,
   `{:change_exists, change}` for an id the project has, and `:not_found`
   (the project was deleted).
@@ -187,7 +189,7 @@ defmodule GoodFlows.StoredChanges do
     end
   end
 
-  defp create_locked(project, actor, %{id: id, title: title, description: description}) do
+  defp create_locked(project, actor, %{id: id, title: title} = params) do
     ChangeRequests.lock_change_id(project.id, id)
     lock_project(project)
 
@@ -202,7 +204,8 @@ defmodule GoodFlows.StoredChanges do
         project_id: project.id,
         change_id: id,
         title: title,
-        description: description,
+        description: params.description,
+        type: params.type,
         state: "backlog",
         rank: last_rank(project.id),
         listed_at: now,
@@ -229,7 +232,8 @@ defmodule GoodFlows.StoredChanges do
        %{
          "id" => {:fun, &id_shape/2, :change_id},
          "title" => {:fun, &title_shape/2, :title},
-         "description" => {:optional, {:nullable, {:fun, &description_shape/2, :description}}}
+         "description" => {:optional, {:nullable, {:fun, &description_shape/2, :description}}},
+         "type" => {:omit, {:fun, &type_shape/2, :type}}
        }}
 
     case Shape.check(body, spec, []) do
@@ -238,7 +242,8 @@ defmodule GoodFlows.StoredChanges do
          %{
            id: body["id"],
            title: String.trim(body["title"]),
-           description: normalize_description(body["description"])
+           description: normalize_description(body["description"]),
+           type: Map.get(body, "type", "feature")
          }}
 
       errors ->
@@ -250,6 +255,12 @@ defmodule GoodFlows.StoredChanges do
     if Push.change_id?(id),
       do: [],
       else: [{path, "must be 1 to 64 bytes matching [a-z0-9][a-z0-9-]*"}]
+  end
+
+  defp type_shape(type, path) do
+    if type in Change.types(),
+      do: [],
+      else: [{path, "must be #{Enum.join(Change.types(), ", ")}; leave it out for a feature"}]
   end
 
   defp title_shape(title, path) when is_binary(title) do
@@ -587,44 +598,86 @@ defmodule GoodFlows.StoredChanges do
         {:error, {:version_conflict, latest && preload(latest)}}
 
       push.archive ->
-        case only_adds(change, push.files["qa-scenarios.md"]) do
-          :ok ->
-            nil
-
-          {:error, reason} ->
-            {:error,
-             {:invalid_body,
-              %{
-                "files.qa-scenarios.md" => [
-                  "must only add scenarios to the approved version's qa-scenarios.md: " <>
-                    only_adds_refusal(reason)
-                ]
-              }}}
-        end
+        approved = approved_version(change)
+        errors = Map.merge(type_errors(approved, push), scenarios_errors(approved, push))
+        if errors != %{}, do: {:error, {:invalid_body, errors}}
 
       true ->
         nil
     end
   end
 
+  defp approved_version(%Change{approved_version: nil}), do: nil
+
+  defp approved_version(change),
+    do: Repo.get_by!(Version, stored_change_id: change.id, version: change.approved_version)
+
+  # An archive push keeps the type the approval was given for.
+  defp type_errors(nil, _push), do: %{}
+
+  defp type_errors(approved, push) do
+    type = Change.type(approved)
+
+    if push.type == type,
+      do: %{},
+      else: %{
+        "files.change.md" => [
+          "is a #{push.type}, but approved version #{approved.version} is a #{type}; " <>
+            "#{keep_type(type)} and push again. A change takes another type only " <>
+            "through a new approval"
+        ]
+      }
+  end
+
+  defp keep_type("feature"), do: "delete the type line or set `type: feature`"
+  defp keep_type(type), do: "set `type: #{type}`"
+
+  defp scenarios_errors(approved, push) do
+    case only_adds(approved, push.files["qa-scenarios.md"]) do
+      :ok ->
+        %{}
+
+      {:error, :approved_without_scenarios} ->
+        %{
+          "files.qa-scenarios.md" => [
+            "must not be given; approved version #{approved.version} is a chore, and a chore " <>
+              "has no scenarios; remove the file and push again"
+          ]
+        }
+
+      {:error, reason} ->
+        %{
+          "files.qa-scenarios.md" => [
+            "must only add scenarios to the approved version's qa-scenarios.md: " <>
+              only_adds_refusal(reason)
+          ]
+        }
+    end
+  end
+
   # An archive push's `qa-scenarios.md` is measured against the
   # `approved_version`'s, never an earlier archived version's, with the
   # same check as the change approval credit, whatever the project's
-  # `scenarios.approver`.
-  defp only_adds(%Change{approved_version: nil}, _text), do: {:error, :no_approved_version}
-  defp only_adds(_change, nil), do: {:error, :missing}
+  # `scenarios.approver`. An approved chore has none, so its archive takes
+  # none. Another type approved without one, before states existed, has
+  # nothing to measure against.
+  defp only_adds(nil, _text), do: {:error, :no_approved_version}
 
-  defp only_adds(change, text) do
-    files =
-      Repo.one!(
-        from v in Version,
-          where: v.stored_change_id == ^change.id and v.version == ^change.approved_version,
-          select: v.files
-      )
+  defp only_adds(%Version{files: files} = approved, text) do
+    case {Map.has_key?(files, "qa-scenarios.md"), text} do
+      {false, nil} ->
+        :ok
 
-    case OnlyAdds.check(text, files) do
-      {:ok, _added} -> :ok
-      error -> error
+      {false, _text} ->
+        if Change.type(approved) == "chore",
+          do: {:error, :approved_without_scenarios},
+          else: {:error, :reference_not_an_intent_set}
+
+      {true, nil} ->
+        {:error, :missing}
+
+      {true, text} ->
+        with {:ok, _added} <- OnlyAdds.check(text, files), do: :ok
     end
   end
 
@@ -724,6 +777,7 @@ defmodule GoodFlows.StoredChanges do
 
     listed = %{
       latest_version: number,
+      type: push.type,
       size: push.size,
       door: push.door,
       capabilities: push.capabilities,
@@ -753,6 +807,7 @@ defmodule GoodFlows.StoredChanges do
           stored_change_id: change.id,
           version: number,
           archived: push.archive,
+          type: push.type,
           size: push.size,
           door: push.door,
           capabilities: push.capabilities,
@@ -814,22 +869,30 @@ defmodule GoodFlows.StoredChanges do
   size and door of the latest version,
   `{:version_conflict, latest_number}` (0 for a change with no version),
   and `{:invalid_body, errors}` for an approving move of a version
-  without `qa-scenarios.md`.
+  without `qa-scenarios.md`, unless its type is `chore`.
+
+  The option `stored_change_id:`, which the API never sets, is the row id
+  of the change the caller means (the dashboard passes the one its member
+  saw). When the change was deleted and its id created again, the move is
+  `:change_replaced`, decided directly after `:not_found` under the locks.
   """
-  @spec move(Project.t(), ApiKey.t() | Review.actor(), String.t(), term()) ::
+  @spec move(Project.t(), ApiKey.t() | Review.actor(), String.t(), term(), keyword()) ::
           {:ok, Change.t()}
           | {:error,
              :not_found
+             | :change_replaced
              | :approver_forbidden
              | {:orchestrator_forbidden, Orchestrator.reason()}
              | {:invalid_body, DocumentErrors.errors()}
              | {:transition_not_allowed, String.t(), String.t()}
              | {:version_conflict, non_neg_integer()}}
-  def move(%Project{} = project, by, change_id, body) do
+  def move(%Project{} = project, by, change_id, body, opts \\ []) do
     actor = Review.actor(by)
 
     with {:ok, _change} <- fetch(project, change_id),
          {:ok, move} <- move_params(body) do
+      move = Map.put(move, :stored_change_id, opts[:stored_change_id])
+
       case peek_move(project, actor, change_id, move) do
         {:gate, latest} ->
           gate_move(project, actor, change_id, move, latest)
@@ -855,6 +918,7 @@ defmodule GoodFlows.StoredChanges do
   defp peek_move(project, actor, change_id, move) do
     with {:ok, %Change{latest_version: number} = change} when number != nil <-
            fetch(project, change_id),
+         false <- replaced?(change, move),
          latest = Repo.get_by!(Version, stored_change_id: change.id, version: number),
          :move <- decide_move(project, actor, change, latest, move),
          true <- gated?(change, move) do
@@ -873,7 +937,8 @@ defmodule GoodFlows.StoredChanges do
       change_id: change_id,
       files: latest.files,
       artifact_paths: Enum.map(latest.artifacts, & &1.path),
-      depends_on: latest.depends_on
+      depends_on: latest.depends_on,
+      untyped: latest.type == nil
     }
 
     case Validation.run(project, subject) do
@@ -881,7 +946,7 @@ defmodule GoodFlows.StoredChanges do
         {:error, :validation_unfinished}
 
       {:ok, result, snapshot} ->
-        checked = %{version: latest.version, result: result, snapshot: snapshot}
+        checked = %{version_id: latest.id, result: result, snapshot: snapshot}
         move_checked(project, actor, change_id, move, checked)
     end
   end
@@ -896,6 +961,7 @@ defmodule GoodFlows.StoredChanges do
   defp move_locked(project, actor, change_id, move, checked) do
     ChangeRequests.lock_change_id(project.id, change_id)
     {change, latest} = locked_change(project, change_id)
+    if replaced?(change, move), do: Repo.rollback(:change_replaced)
 
     case decide_move(project, actor, change, latest, move) do
       :stay -> change
@@ -903,6 +969,9 @@ defmodule GoodFlows.StoredChanges do
       {:error, reason} -> Repo.rollback(reason)
     end
   end
+
+  defp replaced?(_change, %{stored_change_id: nil}), do: false
+  defp replaced?(change, %{stored_change_id: id}), do: change.id != id
 
   # Moving from backlog to ready_for_human and the approving move are
   # gated; withdrawing an approval is not.
@@ -917,7 +986,8 @@ defmodule GoodFlows.StoredChanges do
       checked == nil ->
         {:gate, latest}
 
-      latest.version != checked.version ->
+      # Not the number: a change created again under its id starts at 1 too.
+      latest.id != checked.version_id ->
         Repo.rollback({:version_conflict, latest.version})
 
       true ->
@@ -1047,7 +1117,8 @@ defmodule GoodFlows.StoredChanges do
       version != nil and version != latest_number ->
         {:error, {:version_conflict, latest_number}}
 
-      approving? and not Map.has_key?(latest.files, "qa-scenarios.md") ->
+      approving? and Change.type(latest) != "chore" and
+          not Map.has_key?(latest.files, "qa-scenarios.md") ->
         {:error,
          {:invalid_body,
           %{
@@ -1784,6 +1855,25 @@ defmodule GoodFlows.StoredChanges do
         where: c.project_id == ^project_id and c.change_id == ^change_id,
         select: v.door
     )
+  end
+
+  @doc """
+  The type of the approved version of each of the project's changes in
+  `change_ids`, by change id, read in one query. A change the project does
+  not have, or with no approval standing, has no entry.
+  """
+  @spec approved_types(Ecto.UUID.t(), [String.t()]) :: %{String.t() => String.t()}
+  def approved_types(_project_id, []), do: %{}
+
+  def approved_types(project_id, change_ids) do
+    Repo.all(
+      from c in Change,
+        join: v in Version,
+        on: v.stored_change_id == c.id and v.version == c.approved_version,
+        where: c.project_id == ^project_id and c.change_id in ^change_ids,
+        select: {c.change_id, struct(v, [:id, :type])}
+    )
+    |> Map.new(fn {change_id, version} -> {change_id, Change.type(version)} end)
   end
 
   @doc """
@@ -2782,8 +2872,8 @@ defmodule GoodFlows.StoredChanges do
   save whose membership is gone, checked again under the commit's locks),
   `{:uploads_missing, paths}` (the push stays committable),
   a `t:push_conflict/0` (the push ends), `{:invalid_body, errors}` for an
-  archive push whose `qa-scenarios.md` does not only add scenarios to the
-  approved version's,
+  archive push whose type is not the approved version's or whose
+  `qa-scenarios.md` does not only add scenarios to the approved version's,
   `:object_store_unconfigured` and `:object_store_unavailable`.
   """
   @spec commit(Project.t(), ApiKey.t() | Review.actor(), String.t()) ::

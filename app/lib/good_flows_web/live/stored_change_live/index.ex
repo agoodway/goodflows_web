@@ -8,7 +8,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
   changes in the project's board order (`sort=rank`) with Load more; Done
   shows its 50 changes most recently moved into `done` (`done_at`) newest
   first, with Load more. A card shows the change's title, id, tags,
-  priority, validity, assignee and linked change requests, with an unset
+  type, priority, validity, assignee and linked change requests, with an unset
   field left to assistive technology, and a menu with
   Move to (only the moves the server would allow,
   `GoodFlowsWeb.StoredChangeLive.Actions.offered_moves/2`), Move up and
@@ -30,8 +30,8 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
   (a member's email, or `none` for unassigned changes). A tag, priority
   or assignee the project does not have is dropped, never an error. Each
   row shows the change's title, id and colored tags with the latest
-  version's listing fields, or that the change has no content yet, under
-  them, then its state with its change requests, its priority, its
+  version's listing fields, or its type and that it has no content yet,
+  under them, then its state with its change requests, its priority, its
   assignee and its updated time.
 
   Both have New change and a link to the project's tags page. Writes go
@@ -215,6 +215,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
           <.change_id copy_id={"change-copy-#{row.id}"} id={row.id} />
           <.change_tags id={"change-tags-#{row.id}"} tags={row.change.tags} class="mt-2" quiet />
           <div class="changes-list-meta">
+            <.change_type id={"change-type-#{row.id}"} of={row.change} />
             <span id={"change-version-#{row.id}"}>
               {if row.change.latest_version,
                 do: "Version #{row.change.latest_version}",
@@ -657,6 +658,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
     </div>
     <.change_tags id={"card-#{@id}-tags"} tags={@change.tags} quiet />
     <div class="board-card-meta">
+      <.change_type id={"card_type-#{@id}"} of={@change} />
       <.change_priority id={"card-#{@id}-priority"} priority={@change.priority} quiet />
       <span id={"card-#{@id}-validity"} class={!@change.latest_version && "sr-only"}>
         <.validity_badge valid={@change.valid} quiet />

@@ -7,6 +7,8 @@ defmodule GoodFlowsWeb.StoredChangeComponents do
   - `change_status_badge/1`: a change state in words.
     `ready_for_agent` is `primary`, `backlog` and `ready_for_human` are
     `neutral` with a dot, and the other states are `neutral`.
+  - `change_type/1`: a change's or a version's type (Feature, Fix or Chore)
+    as a tag, on cards, list rows, the detail page and the approve dialog.
   - `validity_badge/1`: whether a version is valid, invalid or not
     validated (list rows and the detail page).
   - `push_empty_state/1`: the empty state of a project with no stored
@@ -25,6 +27,8 @@ defmodule GoodFlowsWeb.StoredChangeComponents do
   use GoodFlowsWeb, :verified_routes
 
   import GoodFlowsWeb.CoreComponents
+
+  alias GoodFlows.StoredChanges.Change
 
   @statuses %{
     "backlog" => "Backlog",
@@ -49,6 +53,25 @@ defmodule GoodFlowsWeb.StoredChangeComponents do
     >
       {@label}
     </.status_badge>
+    """
+  end
+
+  @types %{"feature" => "Feature", "fix" => "Fix", "chore" => "Chore"}
+
+  @doc "A change type in words."
+  @spec type_label(String.t()) :: String.t()
+  def type_label(type), do: Map.fetch!(@types, type)
+
+  @doc "Renders the type of a stored change or of one of its versions."
+  attr :id, :string, required: true
+  attr :of, :any, required: true, doc: "the change or the version"
+
+  def change_type(assigns) do
+    ~H"""
+    <span id={@id} class="inline-flex">
+      <span class="sr-only">Type</span>
+      <.tag>{type_label(Change.type(@of))}</.tag>
+    </span>
     """
   end
 

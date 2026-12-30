@@ -89,6 +89,7 @@ defmodule GoodFlows.ChangeRequests do
   alias GoodFlows.Review
   alias GoodFlows.Review.Items
   alias GoodFlows.ReviewPolicies
+  alias GoodFlows.StoredChanges
   alias GoodFlows.StoredChanges.{Change, Follow}
   alias GoodFlows.WorkflowRuns.Validator, as: RunValidator
 
@@ -513,7 +514,7 @@ defmodule GoodFlows.ChangeRequests do
 
   defp recompute_children([child | _rest] = children) do
     policy = ReviewPolicies.compiled(child.project_id)
-    Enum.each(children, &recompute(&1, policy))
+    recompute_each(children, policy)
   end
 
   @doc """
@@ -1284,6 +1285,10 @@ defmodule GoodFlows.ChangeRequests do
   eligibility loses its entry here (`GoodFlows.MergeQueue.recomputed/3`),
   unless option `queue: false` is given, as the acquire's own eligibility
   check does.
+
+  Option `approved_types:` is what `approved_types/2` returned for change
+  requests recomputed together; without it, the linked change's is read
+  here.
   """
   @spec recompute(ChangeRequest.t(), Rules.policy() | nil, keyword()) :: :ok | :skipped
   def recompute(change_request, policy \\ nil, opts \\ [])
@@ -1297,6 +1302,9 @@ defmodule GoodFlows.ChangeRequests do
     claims = facts && current_claims(change_request)
     resolution = MergeLeases.applying_resolution(change_request)
 
+    approved_types =
+      Keyword.get_lazy(opts, :approved_types, fn -> approved_types([change_request], policy) end)
+
     verdict =
       Rules.evaluate(%{
         head: change_request.head,
@@ -1305,6 +1313,7 @@ defmodule GoodFlows.ChangeRequests do
         workflows: required_workflows(change_request, change_request.head, policy),
         policy: policy,
         grading: grading,
+        approved_type: approved_types[change_request.change_id],
         parent: parent_input(change_request),
         dependencies: dependencies_input(change_request),
         merge_result: merge_result_input(change_request, facts, policy, grading, resolution),
@@ -1362,7 +1371,30 @@ defmodule GoodFlows.ChangeRequests do
   # Recomputes each of `change_requests`, then sets the state of each
   # stored change they link once (`GoodFlows.StoredChanges.Follow.batch/1`).
   defp recompute_all(change_requests, policy),
-    do: Follow.batch(fn -> Enum.each(change_requests, &recompute(&1, policy)) end)
+    do: Follow.batch(fn -> recompute_each(change_requests, policy) end)
+
+  # Recomputes each of `change_requests`, all of one project, with the types
+  # of the changes they link read once.
+  defp recompute_each(change_requests, policy) do
+    approved_types = approved_types(change_requests, policy)
+    Enum.each(change_requests, &recompute(&1, policy, approved_types: approved_types))
+  end
+
+  # The type of the approved version of each change that `change_requests`,
+  # all of one project, link, by change id. Only the approved intent set
+  # rule reads it, so nothing is read while `policy` leaves that rule off.
+  # The caller holds the locks of the change rows (`Follow.lock/2`), so no
+  # approval changes before the transaction ends.
+  defp approved_types([], _policy), do: %{}
+
+  defp approved_types([%ChangeRequest{project_id: project_id} | _rest] = change_requests, policy) do
+    if policy.effective["scenarios"]["require_approved_intent"] do
+      ids = for %{change_id: id} <- change_requests, id != nil, uniq: true, do: id
+      StoredChanges.approved_types(project_id, ids)
+    else
+      %{}
+    end
+  end
 
   defp parent_input(%ChangeRequest{parent_id: nil}), do: nil
 

@@ -2,7 +2,8 @@ defmodule GoodFlows.StoredChanges.Version do
   @moduledoc """
   One immutable pushed version of a stored change: `files` (path to text)
   as sent, their `digest`, the fields read from `change.md` (`links`
-  null for versions stored before it was read), the push
+  null for versions stored before it was read; `type` too, so read it with
+  `GoodFlows.StoredChanges.Change.type/1`), the push
   `source` (`commit`, `branch`, `dirty`), its `artifacts` and the
   membership and key that pushed it. `archived` is true only for the
   version an archive push stored. `validation` is the version's latest
@@ -23,6 +24,7 @@ defmodule GoodFlows.StoredChanges.Version do
   schema "stored_change_versions" do
     field :version, :integer
     field :archived, :boolean, default: false
+    field :type, :string
     field :size, :string
     field :door, :string
     field :capabilities, {:array, :string}

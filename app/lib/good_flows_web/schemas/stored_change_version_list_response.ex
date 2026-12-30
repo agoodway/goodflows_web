@@ -11,7 +11,7 @@ defmodule GoodFlowsWeb.Schemas.StoredChangeVersionListResponse do
       "Versions newest first, without files; `latest` is true only for the latest. " <>
         "Public keys see only `version`, `valid`, `archived`, `approved`, `pushed_at`, `source`, " <>
         "`latest` and " <>
-        "`pushed_by` null; `change_id`, `size`, `door`, `capabilities` and `depends_on` " <>
+        "`pushed_by` null; `change_id`, `type`, `size`, `door`, `capabilities` and `depends_on` " <>
         "are for private keys.",
     type: :object,
     required: [:data, :next_cursor],
