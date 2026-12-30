@@ -30,6 +30,8 @@ defmodule GoodFlows.Migrations.CreateProjectsMigrationTest do
   # versions reference `projects` too (and the last index is on
   # `workflow_runs`), so they come first.
   @cache_migrations [
+    {20_261_230_210_000, GoodFlows.Repo.Migrations.AddTypeToStoredChanges,
+     "add_type_to_stored_changes"},
     {20_261_230_104_810, GoodFlows.Repo.Migrations.CreateCodeReviews, "create_code_reviews"},
     {20_261_229_230_000, GoodFlows.Repo.Migrations.CreateOrchestratorDecisions,
      "create_orchestrator_decisions"},

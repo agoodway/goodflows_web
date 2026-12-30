@@ -22,7 +22,8 @@ defmodule GoodFlowsWeb.Schemas.StoredChangeValidation do
   OpenApiSpex.schema(%{
     title: "StoredChangeValidation",
     description:
-      "goodflows 0.15.0's `goodflows change validate` rules applied on the server against the " <>
+      "goodflows 0.15.0's `goodflows change validate` rules, with the rules of the change's " <>
+        "`type`, applied on the server against the " <>
         "project's specs snapshot. `errors` and `warnings` hold at most 200 each, in 0.15.0's " <>
         "order; `errors_total` and `warnings_total` count them all. `specs_commit` is the " <>
         "snapshot used, null when the project had none.",

@@ -47,13 +47,15 @@ defmodule GoodFlows.StoredChanges.Validation do
 
   @typedoc """
   What `run/3` validates: the change id, its files and declared artifact
-  paths, and optionally `depends_on` as already read from `change.md`.
+  paths, and optionally `depends_on` as already read from `change.md`, and
+  `untyped` true for a version stored without its type being read.
   """
   @type change :: %{
           required(:change_id) => String.t(),
           required(:files) => %{String.t() => String.t()},
           required(:artifact_paths) => [String.t()],
-          optional(:depends_on) => [String.t()] | nil
+          optional(:depends_on) => [String.t()] | nil,
+          optional(:untyped) => boolean()
         }
 
   @doc """
@@ -71,6 +73,7 @@ defmodule GoodFlows.StoredChanges.Validation do
       id: change.change_id,
       files: change.files,
       artifacts: change.artifact_paths,
+      untyped: Map.get(change, :untyped, false),
       specs: snapshot && snapshot.files,
       dependencies: dependencies(project.id, change, snapshot),
       active: active(project.id, change, snapshot)
