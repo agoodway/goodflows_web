@@ -31,22 +31,115 @@ defmodule GoodFlows.RuntimeConfigTest do
     end
   end
 
-  describe "storage and download limits" do
-    defp read_runtime(env) do
-      original = Map.new(Map.keys(env), &{&1, System.get_env(&1)})
+  # Reads the config with the variables `env`, unsetting those that are nil.
+  defp read_runtime(env, config_env \\ :dev) do
+    original = Map.new(Map.keys(env), &{&1, System.get_env(&1)})
 
-      try do
-        Enum.each(env, fn {key, value} -> System.put_env(key, value) end)
-        {config, _imports} = Config.Reader.read_imports!("config/runtime.exs", env: :dev)
-        config
-      after
-        Enum.each(original, fn
-          {key, nil} -> System.delete_env(key)
-          {key, value} -> System.put_env(key, value)
-        end)
+    try do
+      System.put_env(env)
+      {config, _imports} = Config.Reader.read_imports!("config/runtime.exs", env: config_env)
+      config
+    after
+      System.put_env(original)
+    end
+  end
+
+  describe "the database connections of a production node" do
+    defp boot(env) do
+      %{
+        "DATABASE_URL" => "ecto://user@localhost/none",
+        "SECRET_KEY_BASE" => String.duplicate("s", 64),
+        "CLOAK_KEY" => Base.encode64(String.duplicate("k", 32)),
+        "POSTMARK_API_KEY" => "key",
+        "MAILER_FROM_EMAIL" => "from@example.com",
+        "POOL_SIZE" => nil,
+        "TEST_REPORT_MAX_CONCURRENT_UPLOADS" => nil
+      }
+      |> Map.merge(env)
+      |> read_runtime(:prod)
+      |> get_in([:good_flows, GoodFlows.Repo, :pool_size])
+    end
+
+    test "are enough by default and with one to spare" do
+      assert boot(%{}) == 10
+      assert boot(%{"POOL_SIZE" => "8"}) == 8
+      assert boot(%{"POOL_SIZE" => "10", "TEST_REPORT_MAX_CONCURRENT_UPLOADS" => "4"}) == 10
+    end
+
+    test "may not all be held by uploads and reads" do
+      for {pool, uploads} <- [{"7", "2"}, {"10", "5"}, {"10", "6"}, {"5", "1"}] do
+        error =
+          assert_raise RuntimeError, fn ->
+            boot(%{"POOL_SIZE" => pool, "TEST_REPORT_MAX_CONCURRENT_UPLOADS" => uploads})
+          end
+
+        assert error.message =~ "POOL_SIZE (#{pool})"
+        assert error.message =~ "#{uploads} test report uploads"
+        assert error.message =~ "3 reads of a run's tests"
+        assert error.message =~ "2 reads of CI health"
+        assert error.message =~ "lower TEST_REPORT_MAX_CONCURRENT_UPLOADS"
       end
     end
 
+    test "are at least twice the uploads" do
+      assert_raise RuntimeError, ~r/at most half of/, fn ->
+        boot(%{"POOL_SIZE" => "20", "TEST_REPORT_MAX_CONCURRENT_UPLOADS" => "11"})
+      end
+    end
+
+    test "are counted by the pool_size in DATABASE_URL, which Ecto prefers to POOL_SIZE" do
+      url = "ecto://user:hunter2@localhost/none?ssl=true&pool_size="
+
+      assert boot(%{"DATABASE_URL" => url <> "8"}) == 8
+      assert boot(%{"DATABASE_URL" => url <> "8", "POOL_SIZE" => "7"}) == 8
+      assert boot(%{"DATABASE_URL" => url <> "7&pool_size=8"}) == 8
+
+      assert boot(%{"DATABASE_URL" => url <> "22", "TEST_REPORT_MAX_CONCURRENT_UPLOADS" => "11"}) ==
+               22
+
+      for pool <- [nil, "20"] do
+        error =
+          assert_raise RuntimeError, fn ->
+            boot(%{"DATABASE_URL" => url <> "7", "POOL_SIZE" => pool})
+          end
+
+        assert error.message =~ "pool_size in DATABASE_URL (7) must be more than 7"
+        assert error.message =~ "Raise pool_size in DATABASE_URL, or lower"
+        refute error.message =~ "POOL_SIZE"
+        refute error.message =~ "hunter2"
+      end
+
+      error =
+        assert_raise RuntimeError, ~r/at most half of/, fn ->
+          boot(%{"DATABASE_URL" => url <> "21", "TEST_REPORT_MAX_CONCURRENT_UPLOADS" => "11"})
+        end
+
+      assert error.message =~ "pool_size in DATABASE_URL (21)"
+      refute error.message =~ "hunter2"
+    end
+
+    # Ecto's own error for such a URL holds the password, so it is left to the
+    # Repo to raise when it starts.
+    test "are counted by POOL_SIZE when DATABASE_URL cannot be parsed" do
+      for rest <- [
+            "/none?pool_size=many",
+            "/none?pool_size=",
+            "/none?timeout=x&pool_size=20",
+            "?pool_size=20"
+          ] do
+        url = "ecto://user:hunter2@localhost" <> rest
+        assert boot(%{"DATABASE_URL" => url}) == 10
+
+        error =
+          assert_raise RuntimeError, fn -> boot(%{"DATABASE_URL" => url, "POOL_SIZE" => "7"}) end
+
+        assert error.message =~ "POOL_SIZE (7)"
+        refute error.message =~ "hunter2"
+      end
+    end
+  end
+
+  describe "storage and download limits" do
     test "both public download limits must be positive integers at boot" do
       max = "PUBLIC_DOWNLOAD_RATE_LIMIT_MAX"
       window = "PUBLIC_DOWNLOAD_RATE_LIMIT_WINDOW_SECONDS"

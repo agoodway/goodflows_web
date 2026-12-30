@@ -630,6 +630,45 @@ defmodule GoodFlowsWeb.FallbackController do
     })
   end
 
+  def call(conn, {:error, :ci_health_busy}) do
+    conn
+    |> put_status(:service_unavailable)
+    |> put_resp_header("retry-after", "1")
+    |> json(%{
+      errors: %{
+        detail:
+          "Another read of CI health is running: one read runs at a time for an account, and " <>
+            "two on a server. Send the request again once it is done"
+      }
+    })
+  end
+
+  def call(conn, {:error, :ci_health_unavailable}) do
+    conn
+    |> put_status(:service_unavailable)
+    |> put_resp_header("retry-after", "1")
+    |> json(%{
+      errors: %{
+        detail:
+          "The database did not answer the read of CI health in time; send the request again, " <>
+            "and ask for fewer days, one environment or one branch if it keeps failing"
+      }
+    })
+  end
+
+  def call(conn, {:error, :ci_health_too_large}) do
+    conn
+    |> put_status(:unprocessable_entity)
+    |> json(%{
+      errors: %{
+        limit: [
+          "gives an answer of more than 4 MiB; send a lower limit, name one environment or ask " <>
+            "for fewer days"
+        ]
+      }
+    })
+  end
+
   def call(conn, {:error, {:invalid_workflow_run, errors}}) when is_map(errors) do
     conn
     |> put_status(:unprocessable_entity)

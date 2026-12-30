@@ -303,6 +303,16 @@ defmodule GoodFlowsWeb.ApiSpec do
         over either cap is `503` with `Retry-After` at once, and so is one that
         takes over 15 seconds.
 
+        `GET /api/v1/projects/{project}/ci-health?workflow=` compares the
+        recent `full` runs of one workflow with those of the window before,
+        for a private key; a public key is `403`. For each environment it has
+        `slow_tests` and `flaky_tests` (at most `limit` each) and the median
+        duration of every job. `days` (default 7) sets the length of both
+        windows, and in each the 100 newest runs count. At most 2 such reads
+        run at once on a server node, and 1 for one account, with the same
+        `503` and the same 15 seconds. An answer of more than 4 MiB is `422`
+        on `limit`; send a lower one or name one `environment`.
+
         ## Change requests
 
         `/api/v1/projects/{project}/change-requests` replaces pull requests.

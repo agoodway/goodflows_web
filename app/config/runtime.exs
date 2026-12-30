@@ -123,7 +123,8 @@ end
 
 # Test report uploads (POST /api/v1/projects/:project/test-reports), read at
 # call time. Each admitted upload holds at most one Repo connection at a
-# time, so the node cap must stay well below POOL_SIZE (checked in prod).
+# time, so the node cap must stay well below the pool size (checked in prod,
+# together with the caps of the reads that hold a connection as long).
 # Test keeps the values from config/test.exs.
 if config_env() != :test do
   env_int = fn name, default -> String.to_integer(System.get_env(name, default)) end
@@ -335,13 +336,44 @@ if config_env() == :prod do
   maybe_ipv6 = if System.get_env("ECTO_IPV6") in ~w(true 1), do: [:inet6], else: []
   db_ssl? = System.get_env("ECTO_SSL", "true") in ~w(true 1)
 
-  pool_size = String.to_integer(System.get_env("POOL_SIZE") || "10")
+  # Ecto prefers the options of the URL to the config below. A URL it cannot
+  # parse is left for the Repo to refuse when it starts: the error holds the
+  # URL, password included.
+  url_pool_size =
+    try do
+      Ecto.Repo.Supervisor.parse_url(database_url)[:pool_size]
+    rescue
+      _ -> nil
+    end
+
+  {pool_size, pool_setting} =
+    if url_pool_size,
+      do: {url_pool_size, "pool_size in DATABASE_URL"},
+      else: {String.to_integer(System.get_env("POOL_SIZE") || "10"), "POOL_SIZE"}
+
   upload_cap = String.to_integer(System.get_env("TEST_REPORT_MAX_CONCURRENT_UPLOADS", "2"))
+
+  run_tests_cap = GoodFlows.TestReports.RunTests.max_concurrent_reads()
+  ci_health_cap = GoodFlows.CiHealth.max_concurrent_reads()
+  held_connections = upload_cap + run_tests_cap + ci_health_cap
+
+  if held_connections >= pool_size do
+    raise """
+    #{pool_setting} (#{pool_size}) must be more than #{held_connections}, or no Repo connection is
+    left for other requests while these run at once, each holding one:
+
+      * #{upload_cap} test report uploads (TEST_REPORT_MAX_CONCURRENT_UPLOADS)
+      * #{run_tests_cap} reads of a run's tests (fixed)
+      * #{ci_health_cap} reads of CI health (fixed)
+
+    Raise #{pool_setting}, or lower TEST_REPORT_MAX_CONCURRENT_UPLOADS.
+    """
+  end
 
   if upload_cap * 2 > pool_size do
     raise """
     TEST_REPORT_MAX_CONCURRENT_UPLOADS (#{upload_cap}) must be at most half of
-    POOL_SIZE (#{pool_size}): each test report upload can hold a Repo connection.
+    #{pool_setting} (#{pool_size}): each test report upload can hold a Repo connection.
     """
   end
 

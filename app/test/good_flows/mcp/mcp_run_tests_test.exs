@@ -4,6 +4,7 @@ defmodule GoodFlows.MCPRunTestsTest do
   use GoodFlows.MCPCase, async: false
 
   import ExUnit.CaptureLog
+  import GoodFlows.BoundedReadHelpers
   import GoodFlows.SpryFixtures, only: [project_fixture: 1]
   import GoodFlows.TestReportFixtures
   import GoodFlows.WorkflowRunFixtures, only: [stored_run: 3]
@@ -37,54 +38,6 @@ defmodule GoodFlows.MCPRunTestsTest do
     stored_report_fixture(ctx.account, ctx.project, document)
   end
 
-  defp put_config(key, value) do
-    previous = Application.fetch_env(:good_flows, key)
-    Application.put_env(:good_flows, key, value)
-
-    on_exit(fn ->
-      case previous do
-        {:ok, previous} -> Application.put_env(:good_flows, key, previous)
-        :error -> Application.delete_env(:good_flows, key)
-      end
-    end)
-  end
-
-  # Holds a read slot of `account_id` from another process, which is returned.
-  defp hold_slot(account_id) do
-    test = self()
-
-    holder =
-      spawn(fn ->
-        caps = [node: 1_000, account: 1_000]
-        {:ok, _slot} = Admission.acquire(RunTests, account_id, caps)
-        send(test, :holding)
-        Process.sleep(:infinity)
-      end)
-
-    on_exit(fn -> Process.exit(holder, :kill) end)
-    assert_receive :holding
-    holder
-  end
-
-  defp free_slot(holder, left) do
-    Process.exit(holder, :kill)
-    assert eventually_in_use(left)
-  end
-
-  defp eventually_in_use(expected, attempts \\ 100) do
-    cond do
-      Admission.in_use(RunTests) == expected ->
-        true
-
-      attempts == 0 ->
-        false
-
-      true ->
-        Process.sleep(10)
-        eventually_in_use(expected, attempts - 1)
-    end
-  end
-
   defp assert_refused(ctx) do
     {microseconds, response} = :timer.tc(fn -> get(ctx.api, ctx.path) end)
     assert json_response(response, 503)["errors"]["detail"] =~ "again"
@@ -101,24 +54,6 @@ defmodule GoodFlows.MCPRunTestsTest do
     assert ctx.api |> get(ctx.path) |> json_response(200)
     assert {:ok, _page} = call_tool(ctx.mcp, "list_run_tests", ctx.args)
   end
-
-  # Runs `fun` while every read waits for a lock on `test_reports`.
-  defp while_locked(fun) do
-    {:ok, locker} =
-      Repo.config()
-      |> Keyword.take([:username, :password, :hostname, :port, :database])
-      |> Postgrex.start_link()
-
-    Postgrex.transaction(locker, fn conn ->
-      Postgrex.query!(conn, "LOCK TABLE test_reports IN ACCESS EXCLUSIVE MODE", [])
-      fun.()
-    end)
-  end
-
-  # Makes the read fail with an error that is not transient, until the test
-  # ends and its transaction is rolled back.
-  defp break_reads,
-    do: Repo.query!("ALTER TABLE test_reports RENAME COLUMN payload TO broken")
 
   test "list_run_tests returns what the route returns", %{mcp: mcp} = ctx do
     store(ctx, ctx.run_id, [
@@ -243,50 +178,32 @@ defmodule GoodFlows.MCPRunTestsTest do
 
   test "the limit is 15 seconds, whatever uploads may take", ctx do
     put_config(:test_report_db_timeout_ms, 60_000)
-    assert statement_timeouts(ctx) == ["15000"]
+    assert read_timeouts(ctx) == ["15000"]
 
     put_config(:run_tests_timeout_ms, 60_000)
-    assert statement_timeouts(ctx) == ["15000"]
+    assert read_timeouts(ctx) == ["15000"]
   end
 
-  # The `statement_timeout`s a read sets.
-  defp statement_timeouts(ctx) do
-    test = self()
-    handler = make_ref()
-
-    :telemetry.attach(
-      handler,
-      [:good_flows, :repo, :query],
-      fn _event, _measurements, metadata, _config ->
-        if metadata.query =~ "statement_timeout", do: send(test, {handler, metadata.params})
-      end,
-      nil
-    )
-
-    assert ctx.api |> get(ctx.path) |> json_response(200)
-    :telemetry.detach(handler)
-    assert_received {^handler, params}
-    refute_received {^handler, _params}
-    params
-  end
+  defp read_timeouts(ctx),
+    do: statement_timeouts(fn -> assert ctx.api |> get(ctx.path) |> json_response(200) end)
 
   test "a third read of one account is refused at once", ctx do
-    holder = hold_slot(ctx.account.id)
+    holder = hold_slot(RunTests, ctx.account.id)
     assert_admitted(ctx)
 
-    hold_slot(ctx.account.id)
+    hold_slot(RunTests, ctx.account.id)
     assert_refused(ctx)
 
-    free_slot(holder, 1)
+    free_slot(RunTests, holder, 1)
     assert_admitted(ctx)
   end
 
   test "a fourth read of the node is refused at once", ctx do
-    holder = hold_slot(Ecto.UUID.generate())
-    hold_slot(Ecto.UUID.generate())
+    holder = hold_slot(RunTests, Ecto.UUID.generate())
+    hold_slot(RunTests, Ecto.UUID.generate())
     assert_admitted(ctx)
 
-    hold_slot(Ecto.UUID.generate())
+    hold_slot(RunTests, Ecto.UUID.generate())
     assert_refused(ctx)
 
     # Uploads have slots of their own, and a wrong input still says so.
@@ -294,7 +211,7 @@ defmodule GoodFlows.MCPRunTestsTest do
     assert Admission.in_use(GoodFlowsWeb.TestReportAdmission) == 0
     assert ctx.api |> get(ctx.path, %{"limit" => "0"}) |> json_response(422)
 
-    free_slot(holder, 2)
+    free_slot(RunTests, holder, 2)
     assert_admitted(ctx)
   end
 
@@ -302,10 +219,10 @@ defmodule GoodFlows.MCPRunTestsTest do
     while_locked(fn ->
       caller = spawn(fn -> RunTests.list(ctx.account, ctx.project, ctx.run_id, %{}) end)
       Sandbox.allow(Repo, self(), caller)
-      assert eventually_in_use(1)
+      assert eventually_in_use(RunTests, 1)
 
       Process.exit(caller, :kill)
-      assert eventually_in_use(0)
+      assert eventually_in_use(RunTests, 0)
     end)
   end
 
@@ -350,21 +267,8 @@ defmodule GoodFlows.MCPRunTestsTest do
   end
 
   test "a database that cannot be reached is 503", ctx do
-    options = [
-      name: nil,
-      pool: DBConnection.ConnectionPool,
-      pool_size: 1,
-      hostname: "127.0.0.1",
-      port: 1,
-      queue_target: 10,
-      queue_interval: 50
-    ]
-
     capture_log(fn ->
-      pool = start_supervised!({Repo, options})
-      default = Repo.put_dynamic_repo(pool)
-      response = get(ctx.api, ctx.path)
-      Repo.put_dynamic_repo(default)
+      response = without_database(fn -> get(ctx.api, ctx.path) end)
 
       assert json_response(response, 503)["errors"]["detail"] =~ "again"
       assert [_seconds] = get_resp_header(response, "retry-after")

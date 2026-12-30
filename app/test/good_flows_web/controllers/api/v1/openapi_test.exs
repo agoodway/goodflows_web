@@ -75,6 +75,7 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
     {"/api/v1/projects/{project}/workflow-runs", "post"},
     {"/api/v1/projects/{project}/workflow-runs/{run_id}", "get"},
     {"/api/v1/projects/{project}/workflow-runs/{run_id}/tests", "get"},
+    {"/api/v1/projects/{project}/ci-health", "get"},
     {"/api/v1/projects/{project}/review-policy", "get"},
     {"/api/v1/projects/{project}/review-policy", "put"},
     {"/api/v1/projects/{project}/review-policy/versions", "get"},

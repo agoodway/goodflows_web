@@ -49,6 +49,7 @@ defmodule GoodFlows.Application do
           {DNSCluster, query: Application.get_env(:good_flows, :dns_cluster_query) || :ignore},
           {GoodFlows.Admission, name: GoodFlowsWeb.TestReportAdmission},
           {GoodFlows.Admission, name: GoodFlows.TestReports.RunTests},
+          {GoodFlows.Admission, name: GoodFlows.CiHealth},
           GoodFlowsWeb.PublicDownloadLimiter,
           GoodFlowsWeb.Endpoint
         ]

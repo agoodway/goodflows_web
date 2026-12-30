@@ -15,12 +15,20 @@ defmodule GoodFlowsWeb.MCP.Tools do
   use Arbor.MCP.Server.Handler
   use Arbor.MCP.Server.DSL
 
-  alias GoodFlows.{Accounts, ChangeRequests, Projects, Review, WorkflowRuns}
+  alias GoodFlows.{Accounts, ChangeRequests, CiHealth, Projects, Review, WorkflowRuns}
   alias GoodFlows.MCP.{Result, Scope}
   alias GoodFlows.ReviewPolicies.Orchestrator
   alias GoodFlows.StorageErrors
   alias GoodFlows.TestReports.RunTests
-  alias GoodFlowsWeb.Api.V1.{ChangeRequestJSON, ProjectJSON, ReviewJSON, WorkflowRunJSON}
+
+  alias GoodFlowsWeb.Api.V1.{
+    ChangeRequestJSON,
+    CiHealthJSON,
+    ProjectJSON,
+    ReviewJSON,
+    WorkflowRunJSON
+  }
+
   alias GoodFlowsWeb.ChangesetJSON
 
   tool "list_projects", "List the account's projects" do
@@ -182,7 +190,44 @@ defmodule GoodFlowsWeb.MCP.Tools do
       description: "next_cursor from the previous page, with the same run and sort"
     )
 
-    run(fn args, state -> {:ok, args |> run_tests() |> fit_page(), state} end)
+    run(fn args, state ->
+      result = args |> run_tests() |> fit_message(:run_tests_too_large)
+      {:ok, result, state}
+    end)
+  end
+
+  tool "get_ci_health",
+       "Find a workflow's slow tests, flaky tests and job trends across its recent full runs, split by environment. Each median is beside the one of the window before, so you can see what got slower; nothing is labelled a regression. Durations of tests (_us) are in microseconds and those of jobs (_ms) in milliseconds. Check runs and runs_with_test_reports first: a window with few runs is weak evidence, and capped means only the newest 100 runs count. Read a flaky test's last_run_id with list_run_tests next" do
+    annotations(readOnlyHint: true)
+    param(:project, :string, required: true, description: "Project slug from list_projects")
+
+    param(:workflow, :string,
+      required: true,
+      description: "Exact workflow name, as in list_workflow_runs"
+    )
+
+    param(:environment, :string,
+      description: "Only runs in this environment; every environment when left out"
+    )
+
+    param(:branch, :string, description: "Only runs of this branch; every branch when left out")
+
+    # No minimum or maximum: the schema check would refuse a value without
+    # naming the range, which the errors of `CiHealth` do.
+    param(:days, :integer,
+      description:
+        "Length of the current window and of the one before it, from 1 to 30 days, default 7"
+    )
+
+    param(:limit, :integer,
+      description:
+        "Most slow tests and most flaky tests per environment, from 1 to 100, default 20"
+    )
+
+    run(fn args, state ->
+      result = args |> ci_health() |> fit_message(:ci_health_too_large)
+      {:ok, result, state}
+    end)
   end
 
   tool "list_review_tasks",
@@ -291,7 +336,7 @@ defmodule GoodFlowsWeb.MCP.Tools do
   end
 
   defp run_tests(args) do
-    with_project(args, fn account, project ->
+    with_retryable(args, :run_tests_unavailable, fn account, project ->
       params = page_params(args, ~w(outcome job search sort))
 
       case RunTests.list(account, project, args[:run_id], params) do
@@ -300,22 +345,30 @@ defmodule GoodFlowsWeb.MCP.Tools do
         {:error, _reason} = error -> error
       end
     end)
+  end
+
+  defp ci_health(args) do
+    with_retryable(args, :ci_health_unavailable, fn account, project ->
+      params = page_params(args, ~w(workflow environment branch days))
+
+      with {:ok, health} <- CiHealth.read(account, project, params),
+           do: {:ok, CiHealthJSON.show(%{health: health})}
+    end)
+  end
+
+  # `with_project/2`, where a transient database failure is the tool error
+  # `unavailable`, also while the project is looked up.
+  defp with_retryable(args, unavailable, fun) do
+    with_project(args, fun)
   rescue
     error in [DBConnection.ConnectionError, Postgrex.Error] ->
       if StorageErrors.transient_error?(error),
-        do: error(:run_tests_unavailable, args),
+        do: error(unavailable, args),
         else: reraise(error, __STACKTRACE__)
   end
 
-  defp fit_page(result) do
-    if Result.fits_message?(result),
-      do: result,
-      else:
-        Result.error(
-          "This page is too large for one MCP message. Call again with a lower limit " <>
-            "(it is 50 when left out)."
-        )
-  end
+  defp fit_message(result, too_large),
+    do: if(Result.fits_message?(result), do: result, else: error(too_large, %{}))
 
   defp transition(args, action) do
     with_change_request(args, fn account, project, change_request ->
@@ -395,6 +448,34 @@ defmodule GoodFlowsWeb.MCP.Tools do
     Result.error(
       "Too many reads of tests are running, or the database did not answer in time. Try " <>
         "again, and name a job to read fewer reports if it keeps failing."
+    )
+  end
+
+  defp error(:run_tests_too_large, _args) do
+    Result.error(
+      "This page is too large for one MCP message. Call again with a lower limit " <>
+        "(it is 50 when left out)."
+    )
+  end
+
+  defp error(:ci_health_too_large, _args) do
+    Result.error(
+      "This result is too large for one MCP message. Call again with a lower limit " <>
+        "(it is 20 when left out), name one environment or ask for fewer days."
+    )
+  end
+
+  defp error(:ci_health_busy, _args) do
+    Result.error(
+      "Another read of CI health is running: one read runs at a time for an account, and two " <>
+        "on a server. Try again once it is done."
+    )
+  end
+
+  defp error(:ci_health_unavailable, _args) do
+    Result.error(
+      "The database did not answer the read of CI health in time. Try again, and ask for " <>
+        "fewer days, one environment or one branch if it keeps failing."
     )
   end
 

@@ -106,6 +106,30 @@ decisions:
     by: agent
     why: Their durations are real, and a workflow that is only ever called would otherwise have no health
     rejected: [count only runs that no workflow called]
+  - id: D16
+    question: How large may an answer be?
+    answer: "4 MiB of JSON for the rows of all lists together. A larger answer is 422 on limit, and over MCP the tool error for a result that is too large. Both say to lower limit or name one environment"
+    by: agent
+    why: "Found while building: limit applies to each environment and a test's path can hold 128 KB, so one read of 100 environments returned 205 MB and used over 500 MB of the server's memory. 100 slow tests and 10 flaky ones with names of ordinary length take 37 KB"
+    rejected: [no limit, cut the lists without saying so, one limit across all environments]
+  - id: D17
+    question: What do a bad key and a malformed project slug get?
+    answer: 401 for a missing, expired or revoked key, and 422 on project for a slug that breaks the slug rule
+    by: agent
+    why: "Found while building: every other project route answers this way, and the requirement did not say so"
+    rejected: []
+  - id: D18
+    question: What do the 15 seconds cover?
+    answer: Reading CI health, not the key, token and project lookups before it. When the database cannot answer the MCP endpoint's token check, the request fails as it does for every tool
+    by: agent
+    why: "Found while building: the lookups run before the read starts and keep their own timeouts, as they do for a run's tests"
+    rejected: [one deadline for the whole request]
+  - id: D19
+    question: What happens when these reads and other work could hold every database connection of a node?
+    answer: "A production node refuses to boot unless its connection pool is larger than its caps on test report uploads, reads of a run's tests and CI health reads added together. The pool's size is the pool_size in DATABASE_URL, or POOL_SIZE when the URL has none"
+    by: agent
+    why: "Found while building: with a pool of 7 and the default caps, 2 uploads, 3 reads of a run's tests and 2 CI health reads leave no connection for any other request. Ecto uses the pool_size in the URL over POOL_SIZE"
+    rejected: [boot and log a warning, check POOL_SIZE only]
 left_to_builder:
   - How the numbers are computed, as long as whole reports are not loaded into the application and test names and file paths are not logged
   - The wording of errors, as long as each names the input or state at fault and what to do next. When a read ran out of time, that includes asking for fewer days, one environment or one branch

@@ -84,7 +84,14 @@ defmodule GoodFlowsWeb.Router do
   # run's tests, which answers a transient database failure there with a
   # retryable `503`.
   pipeline :run_tests_read do
-    plug GoodFlowsWeb.Plugs.RunTestsRead
+    plug GoodFlowsWeb.Plugs.PrivateRead, reads: "tests", unavailable: :run_tests_unavailable
+  end
+
+  # The same checks for the read of CI health.
+  pipeline :ci_health_read do
+    plug GoodFlowsWeb.Plugs.PrivateRead,
+      reads: "CI health",
+      unavailable: :ci_health_unavailable
   end
 
   pipeline :load_account do
@@ -374,6 +381,13 @@ defmodule GoodFlowsWeb.Router do
     pipe_through [:api, :run_tests_read]
 
     get "/workflow-runs/:run_id/tests", WorkflowRunController, :tests
+  end
+
+  # A workflow's CI health: private keys only, checked in the same plug.
+  scope "/api/v1/projects/:project", GoodFlowsWeb.Api.V1, as: :api_v1 do
+    pipe_through [:api, :ci_health_read]
+
+    get "/ci-health", CiHealthController, :show
   end
 
   # Starting a deployment: the same checks as the writes above, in one plug.

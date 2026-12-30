@@ -18,6 +18,7 @@ defmodule GoodFlows.MCP.Authorization do
     "list_workflow_runs" => @read,
     "get_workflow_run" => @read,
     "list_run_tests" => @read,
+    "get_ci_health" => @read,
     "answer_review_item" => @write,
     "complete_review_task" => @write,
     "ready_change_request" => @write,

@@ -34,9 +34,10 @@ defmodule GoodFlows.TestReports do
   a run's failed tests, and `get_report/4` and `report_tests/2` read one
   report's summary records, groups and a page of its tests.
   `GoodFlows.TestReports.RunTests` reads the tests of all reports of a run
-  for the API and MCP. There is no update, delete or retention API,
-  no aggregation across partitions and no link to Spry runs. Insert and comparison queries run
-  with `log: false` so the document never reaches Ecto logs, and with the
+  for the API and MCP, and `GoodFlows.CiHealth` compares the tests of many
+  runs. There is no update, delete or retention API and no link to Spry runs.
+  Insert and comparison queries run with `log: false` so the document never
+  reaches Ecto logs, and with the
   timeout `config :good_flows, :test_report_db_timeout_ms` (default 15,000).
   """
   import Ecto.Query

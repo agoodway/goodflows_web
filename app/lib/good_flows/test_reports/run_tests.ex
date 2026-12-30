@@ -10,24 +10,21 @@ defmodule GoodFlows.TestReports.RunTests do
 
   One SQL statement computes the page, the totals and the report summaries
   from one snapshot, so report records never reach the application. It runs
-  with `log: false`, and Postgres itself cancels it after `timeout_ms/0`,
-  also while it waits for a lock.
+  through `GoodFlows.BoundedRead`, which cancels it after `timeout_ms/0`.
 
   A read can hold a `GoodFlows.Repo` connection for all that time, so at most
   3 run at once on a node, and 2 for one account
   (`config :good_flows, :run_tests_max_concurrent_reads` and
   `:run_tests_max_concurrent_reads_per_account`, read on every call). A read
-  over a cap is refused without waiting. `GoodFlows.Admission` keeps the slots
-  under this module's name.
+  over a cap is refused without waiting.
   """
 
   alias GoodFlows.Accounts.Account
-  alias GoodFlows.Admission
+  alias GoodFlows.BoundedRead
   alias GoodFlows.KeysetCursor
   alias GoodFlows.Projects.Project
   alias GoodFlows.Repo
-  alias GoodFlows.StorageErrors
-  alias GoodFlows.TestReports.{Document, Report, StorageError}
+  alias GoodFlows.TestReports.{Document, Report}
   alias GoodFlows.TestReports.Validator, as: ReportValidator
   alias GoodFlows.WorkflowRuns.Validator
 
@@ -38,13 +35,8 @@ defmodule GoodFlows.TestReports.RunTests do
   @max_search_bytes 1_024
   @max_report_id_bytes 128
 
-  @timeout_ms 15_000
   @max_reads 3
   @max_account_reads 2
-
-  # How much longer than the statement the connection may be held, for a
-  # database that does not even answer the cancellation.
-  @connection_grace_ms 1_000
 
   @types %{
     outcome: :string,
@@ -82,8 +74,12 @@ defmodule GoodFlows.TestReports.RunTests do
   `config :good_flows, :run_tests_timeout_ms` can shorten it, never raise it.
   """
   @spec timeout_ms() :: pos_integer()
-  def timeout_ms,
-    do: min(Application.get_env(:good_flows, :run_tests_timeout_ms, @timeout_ms), @timeout_ms)
+  def timeout_ms, do: BoundedRead.timeout_ms(:run_tests_timeout_ms)
+
+  @doc "The most reads that run at once on a node, each on one `GoodFlows.Repo` connection."
+  @spec max_concurrent_reads() :: pos_integer()
+  def max_concurrent_reads,
+    do: Application.get_env(:good_flows, :run_tests_max_concurrent_reads, @max_reads)
 
   @doc """
   One page of the tests of the run `run_id` in `project`.
@@ -102,7 +98,7 @@ defmodule GoodFlows.TestReports.RunTests do
     with true <- Validator.canonical_uuid?(run_id) || {:error, :not_found},
          scope = {project.id, run_id},
          {:ok, filters} <- cast(params, scope),
-         {:ok, [true, reports, counts, tests]} <- admit(project, run_id, filters) do
+         {:ok, [true, reports, counts, tests]} <- query(project, run_id, filters) do
       {page, rest} = Enum.split(tests, filters.limit)
 
       {:ok,
@@ -120,23 +116,9 @@ defmodule GoodFlows.TestReports.RunTests do
 
   def list(%Account{}, %Project{}, _run_id, _params), do: {:error, :not_found}
 
-  defp admit(project, run_id, filters) do
-    case Admission.acquire(__MODULE__, project.account_id, caps()) do
-      {:ok, slot} ->
-        try do
-          query(project, run_id, filters)
-        after
-          Admission.release(__MODULE__, slot)
-        end
-
-      :full ->
-        {:error, :run_tests_unavailable}
-    end
-  end
-
   defp caps do
     [
-      node: Application.get_env(:good_flows, :run_tests_max_concurrent_reads, @max_reads),
+      node: max_concurrent_reads(),
       account:
         Application.get_env(
           :good_flows,
@@ -337,27 +319,13 @@ defmodule GoodFlows.TestReports.RunTests do
       filters.limit + 1
     ]
 
-    StorageErrors.persist(fn -> run_query(params, timeout_ms()) end,
-      unavailable: :run_tests_unavailable,
-      project_fkey: "test_reports_project_id_fkey",
-      storage_error: StorageError,
-      label: "Reading a run's tests failed"
-    )
-  end
-
-  defp run_query(params, limit_ms) do
-    timeout = limit_ms + @connection_grace_ms
-
-    Repo.transaction(
-      fn ->
-        Repo.query!("SELECT set_config('statement_timeout', $1, true)", ["#{limit_ms}"],
-          log: false
-        )
-
-        %{rows: [row]} = Repo.query!(@sql, params, log: false, timeout: timeout)
-        row
-      end,
-      timeout: timeout
-    )
+    case BoundedRead.one_row(__MODULE__, project.account_id, &Repo.query!(@sql, params, &1),
+           caps: caps(),
+           timeout_ms: timeout_ms(),
+           label: "Reading a run's tests failed"
+         ) do
+      {:error, reason} when reason in [:full, :unavailable] -> {:error, :run_tests_unavailable}
+      {:ok, _row} = read -> read
+    end
   end
 end
