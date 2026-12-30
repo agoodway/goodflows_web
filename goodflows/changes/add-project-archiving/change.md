@@ -3,7 +3,7 @@ format: goodflows-change/2
 id: add-project-archiving
 size: project
 door: one_way
-capabilities: [projects, public-pages, merge-coordination]
+capabilities: [projects, public-pages, merge-coordination, project-overview]
 depends_on: []
 goals:
   - {id: G1, text: "An owner or admin archives a project that can't be deleted, which hides it from every project list and makes it read-only"}
@@ -222,6 +222,30 @@ decisions:
     by: agent
     why: "Found while building: an archived public project's /p URL answers 404 (D7), and D31 already makes public_url null while archived, so Settings would offer a link that leads nowhere"
     rejected: [show the /p URL while archived]
+  - id: D38
+    question: What does unarchive answer when its catch-up recompute job can't be queued?
+    answer: "It changes nothing, so the project stays archived, and it responds 503 with a retry-after header and a message naming the project, saying it is still archived and to retry. The OpenAPI document describes that answer"
+    by: user
+    why: "Accepted recommendation: a committed unarchive whose catch-up was lost would leave stale verdicts with no way to retry, while a refused unarchive is safe to repeat"
+    rejected: [commit the unarchive and leave the recompute to a retried job]
+  - id: D39
+    question: Does D11's no-event rule cover the catch-up work that runs on unarchive?
+    answer: "No. D11 rules out a dedicated archive or unarchive event only. The verdict recompute and the merge queue advance that run on unarchive record their usual events, such as verdict_changed and merge_queue_ready, and webhooks receive them"
+    by: user
+    why: "Accepted recommendation: those events describe real changes to verdicts and queues, which subscribers need to see"
+    rejected: [suppress the catch-up events]
+  - id: D40
+    question: On an archived project, does a request whose body does not parse get 409 or the parse error?
+    answer: "The parse error. A body that does not parse answers 400 and an unparsed content type answers 415 before the archived check; every other check of the body comes after it"
+    by: user
+    why: "Accepted recommendation: body parsing runs for every API request before routing, and a request that can't be read is malformed whatever the project's state"
+    rejected: [answer 409 before parsing the body]
+  - id: D41
+    question: Does the project overview link to an archived public project's public page?
+    answer: "No. The overview shows the public page link only while the project is public and not archived"
+    by: user
+    why: "Accepted recommendation: the public page answers 404 while the project is archived (D7), so the link would lead nowhere"
+    rejected: [keep the link while archived]
 left_to_builder:
   - "Names, file layout and how the check is wired into each write path, as long as an API write route or MCP write tool makes no extra database round trip for it (D16)"
   - "How the dashboard hides write controls on an archived project's pages, and the banner's look and wording"

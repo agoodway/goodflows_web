@@ -194,6 +194,20 @@ scenarios:
       - capability: "projects"
         requirement: "An archived project refuses writes"
         implied: true
+  - id: 25
+    name: "The overview hides the public link of an archived project"
+    priority: must
+    covers:
+      - capability: "project-overview"
+        requirement: "The overview links to project settings and the public page"
+        implied: true
+  - id: 26
+    name: "An unarchive whose recompute can't be queued changes nothing"
+    priority: should
+    covers:
+      - capability: "projects"
+        requirement: "Owners and admins archive and unarchive a project"
+        implied: true
 ---
 
 # QA: add-project-archiving
@@ -409,3 +423,22 @@ A person must set this up: the verify run seeds no plain member of Acme Corp. It
    - Expect: both succeed, the webhook list no longer holds the webhook, and the deleted `ck_` key gets `401` on its next cache lookup.
 4. Show `old-app`.
    - Expect: `archived_at` is still set.
+
+
+### 25. The overview hides the public link of an archived project (Must)
+
+1. As the owner, open the overview of public project `old-app` while it is active.
+   - Expect: the overview shows the Public indicator and a link to `/p/acme-corp/old-app`.
+2. Archive `old-app` and open its overview again.
+   - Expect: the overview shows no link to `/p/acme-corp/old-app`.
+3. Unarchive `old-app` and open its overview again.
+   - Expect: the link to `/p/acme-corp/old-app` is back.
+
+### 26. An unarchive whose recompute can't be queued changes nothing (Should)
+
+A person or a test harness must make the job queue refuse work: the verify skill has no way to make queueing fail on its isolated server.
+
+1. Archive `old-app`, make the background job queue refuse new jobs, and unarchive `old-app`.
+   - Expect: `503` with a `retry-after` header and a message naming `old-app`, and showing it still answers a non-null `archived_at`.
+2. Let the queue accept jobs again and unarchive `old-app`.
+   - Expect: `200` with `archived_at` `null`.

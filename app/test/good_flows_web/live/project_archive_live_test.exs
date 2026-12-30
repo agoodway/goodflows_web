@@ -254,15 +254,27 @@ defmodule GoodFlowsWeb.ProjectArchiveLiveTest do
       refute has_element?(settings, "#project-settings-form button[type=submit]")
     end
 
-    test "the overview of an archived public project links no public page", ctx do
+    test "the overview links the public page while active, not while archived, and again after",
+         ctx do
       public = project_fixture(ctx.account, %{slug: "shown", visibility: "public"})
-      {:ok, view, _html} = live(ctx.conn, project_path(ctx, "shown"))
-      assert has_element?(view, "#public-project-link")
+      public_link = ~s(a[href="/p/#{ctx.account.slug}/shown"])
+      header_link = ~s(a#public-project-link[href="/p/#{ctx.account.slug}/shown"])
 
-      archive!(ctx, public)
       {:ok, view, _html} = live(ctx.conn, project_path(ctx, "shown"))
+      assert has_element?(view, "span:has(> #project-slug)", "Public")
+      assert has_element?(view, header_link)
+
+      archived = archive!(ctx, public)
+      {:ok, view, html} = live(ctx.conn, project_path(ctx, "shown"))
       assert has_element?(view, "#project-archived-banner")
       refute has_element?(view, "#public-project-link")
+      refute has_element?(view, public_link)
+      refute html =~ "/p/#{ctx.account.slug}/shown"
+
+      {:ok, _} = Projects.unarchive_project(ctx.account, archived)
+      {:ok, view, _html} = live(ctx.conn, project_path(ctx, "shown"))
+      refute has_element?(view, "#project-archived-banner")
+      assert has_element?(view, header_link)
     end
 
     test "a write from a page opened before the archive is refused with a flash", ctx do

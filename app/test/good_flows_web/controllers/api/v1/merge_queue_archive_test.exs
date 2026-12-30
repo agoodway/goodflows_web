@@ -168,6 +168,45 @@ defmodule GoodFlowsWeb.Api.V1.MergeQueueArchiveTest do
     end
   end
 
+  describe "the catch-up on unarchive (D39)" do
+    test "records the usual verdict and queue events for webhooks, and no archive event",
+         ctx do
+      ctx.sk_conn
+      |> post_json("/api/v1/projects/#{ctx.slug}/webhooks", %{"url" => "http://127.0.0.1:9/hook"})
+      |> json_response(201)
+
+      lease = acquire!(ctx.sk_conn, ctx.slug, ctx.a, sha(1), sha(0))
+      %{"entry_id" => b_entry, "state" => "waiting"} = join!(ctx, ctx.b, sha(2))
+      archive!(ctx)
+      expire_lease!(lease["id"])
+      assert MergeLeases.expire_due() == 1
+      store_policy_unrecomputed!(ctx)
+      since = DateTime.utc_now()
+
+      unarchive!(ctx)
+
+      new_events =
+        Repo.all(
+          from e in GoodFlows.ProjectEvents.Event,
+            where: e.project_id == ^ctx.project.id and e.inserted_at > ^since
+        )
+
+      # The policy needs a workflow B lacks, so the recompute changes its
+      # verdict and the queue advance removes it as ineligible.
+      assert Enum.any?(new_events, &(&1.type == "verdict_changed"))
+
+      assert Enum.any?(
+               new_events,
+               &(&1.type == "merge_queue_removed" and &1.data["entry_id"] == b_entry)
+             )
+
+      assert Enum.all?(new_events, &(&1.type in ["verdict_changed" | @queue_types]))
+
+      %{rows: outbox} = Repo.query!("SELECT event_id FROM project_webhook_outbox")
+      assert Enum.map(new_events, & &1.id) -- List.flatten(outbox) == []
+    end
+  end
+
   describe "a ready entry across an archive (scenario 23)" do
     test "keeps its turn past the claim window and gets a fresh window on unarchive", ctx do
       lease = acquire!(ctx.sk_conn, ctx.slug, ctx.a, sha(1), sha(0))

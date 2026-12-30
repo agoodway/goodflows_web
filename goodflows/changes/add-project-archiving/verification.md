@@ -4,7 +4,8 @@ change: add-project-archiving
 base: 7eca3ffec3b2024d5cc9de7a3ad12426c286eaac
 deltas:
   "merge-coordination": 7ba03a79057607c1457693a2a199ae594b645a194284aa05eb94a9cbfa1d2010
-  "projects": 32a92bf39f547fa340b7ba39ac916bab8e6297453739f3907c397435890841cc
+  "project-overview": 89ae9bc98d3e0e53e7ba131a40ab501fae26b7ec2d65df22723e8c72d4a23cae
+  "projects": 9dbc62012730dcc4b150a63bb6e2efa91eacb32d3b9797e9eb961b48ce2aaed2
   "public-pages": d94058564550d3891a3e0a51a46234724da9918ae548edd3856827f6077a9b08
 files:
   "app/lib/good_flows/change_requests.ex": 4a62b4213e580df1c647d727fdf68002c8ca47bce0b294f85aee88cd05da5e6e
@@ -21,7 +22,7 @@ files:
   "app/lib/good_flows_web/components/layouts/dashboard.html.heex": 670d3940b884925d2da396425f1ccec7e7f7909d709a4796dee09a4a38570cc8
   "app/lib/good_flows_web/controllers/api/v1/cache_entry_controller.ex": 7e44997193fdb324d72e1ee6f0d405e37e8bb548561b4cf77d210981beb78ba7
   "app/lib/good_flows_web/controllers/api/v1/cache_upload_controller.ex": aab1599aa82be4f80c2f9262aaddc4f4412808845085d950599a4f2d09e247e6
-  "app/lib/good_flows_web/controllers/api/v1/project_controller.ex": a73c42cc13b812cd87a1a827d1c29199d0656991836796cb43c9079c3bfd4e21
+  "app/lib/good_flows_web/controllers/api/v1/project_controller.ex": 331be633096a21e4daf8678de485f774edb9d877ccf0c8f4dd25d77629ed306f
   "app/lib/good_flows_web/controllers/api/v1/project_json.ex": 2313f77c93b9d56f0a3d46df771beeffb4b840d0eb47b141f59138617e0d3779
   "app/lib/good_flows_web/controllers/api/v1/review_policy_controller.ex": c024fa9f7c1924a6f9b62abe858f8e0811d3a3f04acb7c4ee1d5f141c4714e28
   "app/lib/good_flows_web/controllers/fallback_controller.ex": 74fc008670e5861644df9fc4b31d534b595b8f922c0cd121fe0d20a3bed256cf
@@ -44,26 +45,23 @@ files:
   "app/test/good_flows/mcp/mcp_archived_project_test.exs": 82738946deb3415e7cc7ad500bccc29e9a912f84fa4d5afff67c093dd8c2f618
   "app/test/good_flows/merge_queue_concurrency_test.exs": c24e73921eb223b4e06bbb431496e651692b49bcbc09c928369cac9a3c2465a9
   "app/test/good_flows/projects_archive_recompute_test.exs": ef8d5766d45c5d9900e9127f2c3207787f456efae49fe3a3feb86bffb3b87ecd
-  "app/test/good_flows_web/controllers/api/v1/merge_queue_archive_test.exs": ea2ed2fe5932434317e8770782f62066328269b228021085888081cfe3be5b97
+  "app/test/good_flows_web/controllers/api/v1/merge_queue_archive_test.exs": 1d040985f0c2673a67ef6e654d4d11bae059f56565a4def42e56c883b0a860a1
   "app/test/good_flows_web/controllers/api/v1/openapi_test.exs": 37911cd16073b1d02b6873ab8562c393f3f4b78d9845320d1b91c73ba559660c
-  "app/test/good_flows_web/controllers/api/v1/project_archive_test.exs": e14a9f9fb1686ce27dd061e4ff5637e0743c224069e5eb77e547618b0b98a989
+  "app/test/good_flows_web/controllers/api/v1/project_archive_test.exs": 287bd9e901be604af8fc96272d9737baad4b7eb403c330b45aadf3ac70854f4a
+  "app/test/good_flows_web/controllers/api/v1/project_unarchive_enqueue_test.exs": 85b867584b78b6ef25b873daf5beea921dd31d1ef403b0ca5ab07c53ff269584
   "app/test/good_flows_web/controllers/api/v1/stored_change_validation_test.exs": ba96d94abcaa6acd39d459c200de9a4ff1801aa8023ff8ff92ea2f70b495a387
   "app/test/good_flows_web/controllers/api/v1/stored_change_work_fields_test.exs": 7b907a07465285fdf34535baae7810f9b33de76153bfb332603c27ee5cf9208a
   "app/test/good_flows_web/controllers/api/v1/version_controller_test.exs": fdb4bfdbf29f03331f8199838a3fd293ec253e3333dab9d1e12eac701efca983
   "app/test/good_flows_web/controllers/public_controller_test.exs": f6b4ce0b01669fb3b8de965fcde1aa756f305c2612a2e1a27b1310e6e7153262
-  "app/test/good_flows_web/live/project_archive_live_test.exs": 1da2b68f89a3e9b27864993b215e7256a8bbc2018e3e998d0bb006c449d8417a
+  "app/test/good_flows_web/live/project_archive_live_test.exs": 7b536edaa02efb2e1d848c0a96cb2e9f231c1955836509f49bec16054ace7ae5
 open:
-  - "An archived project's merge queue stands still | question | .goodflows/build/add-project-archiving/build-3.md | On unarchive, a ready entry gets a new claim window and no new merge_queue_ready event is recorded (D36). Should unarchiving record a merge_queue_ready event for the renewed turn instead? | Recommend: keep it as built, with no new event"
-  - "Owners and admins archive and unarchive a project | question | .goodflows/build/add-project-archiving/verify-spec-1.md | The requirement says unarchiving adds no feed event (D11). The catch-up verdict recompute (D30) and the queue advance on unarchive can still record verdict_changed and merge_queue_ready/removed events, which reach webhooks. Does the no-event rule cover only an archive/unarchive event of its own, so those catch-up events are allowed? | Recommend: yes; reword the requirement to say the catch-up recompute and queue advance record their usual events"
-  - "An archived project refuses writes | question | .goodflows/build/add-project-archiving/verify-drift-1.md | The 409 is to come before any check of the request body, but body parsing runs first, so a malformed body on an archived project gets 400 and an unparsed content type 415. Accept that order and say so in the requirement? | Recommend: yes, reword to '...and any check of the request body other than parsing it (400 for a body that does not parse, 415 for an unparsed content type)'"
-  - "test app/test/good_flows_web/controllers/api/v1/project_archive_test.exs::projects start active | question | .goodflows/build/add-project-archiving/verify-review-1.md | The review would delete this test as a duplicate: another test already asserts archived_at is nil on a fresh project. Delete it? | Recommend: yes, delete it"
-  - "unarchive enqueue failure | question | .goodflows/build/add-project-archiving/verify-drift-2.md | When unarchive's catch-up recompute job can't be queued, the unarchive now rolls back, the project stays archived, and the API answers 503 (the dashboard flashes that it is still archived). No requirement states this. Allow it? | Recommend: yes; add to \"Owners and admins archive and unarchive a project\": when the recompute can't be queued, unarchiving changes nothing and responds 503 with retry-after and a message naming the project, described in OpenAPI"
-  - "The overview links to project settings and the public page | question | .goodflows/build/add-project-archiving/verify-drift-2.md | The overview now hides \"View public page\" for an archived public project, but the durable project-overview requirement says the link shows whenever the project is public. Add project-overview to the change and modify that requirement? | Recommend: yes; the link shows only while the project is public and not archived"
+  - "An archived project refuses writes | question | .goodflows/build/add-project-archiving/build-4.md | About 40 routes (POST /tags, /change-requests, /webhooks, /deployments, /changes/validate, /workflow-runs, /test-reports, PUT /review-policy and others) read their own body after loading the project, so an archived project answers 409, not 400/415, to a malformed body or wrong content type there. Should those routes parse first, or should the requirement name only the routes parsed before routing? | Recommend: narrow the requirement to the routes the server parses before routing"
+  - "scenario 26 | not_verified | .goodflows/build/add-project-archiving/build-4.md | the verify server can't make the job queue refuse work; covered by a test stubbing PgFlow.enqueue/2 | Recommend: none"
 ---
 
 # Verification of add-project-archiving
 
-Three verify rounds checked the build, a credo-only fix followed them, and the full check gate then passed.
+Three verify rounds checked the build, and a credo-only fix followed them. A fourth round then checked the build of the re-approved change, and the full check gate passed after it.
 
 ## Round 1 (whole branch)
 
@@ -93,13 +91,18 @@ verify-round3-3 checked fix-2 from spec to code, from code to spec, against the 
 
 fix-3 changed code only to clear the 7 `mix credo --strict` issues found by close-1. It moved nested code into helpers, sorted an alias list and added two aliases, and it changed no behavior. No verify round reran after fix-3. The full gate `goodflows run ci --env orb` then passed all 10 jobs: compile, deps, format, credo, doctor, sobelow, dialyzer, api-version, minimum-cli and test.
 
-The open list holds the six questions in held.md that need a person's answer.
+## Round 4 (re-approval and build-4)
+
+A person answered the six held questions. The change was re-approved as version 5, which added D38 to D41, a project-overview delta, and QA scenarios 25 (Must) and 26 (Should). fix-4 deleted the duplicate "projects start active" test. build-4 made unarchive answer 503 with retry-after and a message naming the project when its recompute can't be queued, and described that 503 in OpenAPI. It added tests for the catch-up events on unarchive (D39), for parse errors coming before the 409 on the routes parsed before routing (D40), and for the overview's public link (D41). Each new test failed first, either against the old code or against a mutation. verify-round4-4 checked the build from spec to code, from code to spec, against the bars and for production risk. It ran 96 tests with 0 failures and found no rows. verify-qa-4 drove Must scenarios 1, 3, 4 and 25 in run 20261230T095823Z-7f458d4, and all four passed. The full gate `goodflows run ci --env orb` then passed all 10 jobs again.
+
+The open list holds the two lines left in held.md. One is a new question about the roughly 40 routes that read their own body after loading the project, so an archived project answers 409 there before any parse error. The other records that scenario 26 was not verified in the app.
 
 ## Not verified
 
 - Should scenarios 14 and 21 did not run. They need a plain member of Acme Corp, and the verify skill does not seed one.
 - Should scenario 20 did not run, because every QA check covered Must scenarios only.
 - Should scenario 23 was not driven in the app. Only the automated tests merge_queue_archive_test.exs and merge_queue_concurrency_test.exs cover it.
+- Should scenario 26 was not driven in the app, because the verify server can't make the job queue refuse work. Only the automated test project_unarchive_enqueue_test.exs covers it, by stubbing PgFlow.enqueue/2.
 - The second opinion in both gs-review rounds came from a same-vendor subagent (Claude), not from a model of another vendor. Grok CLI is not installed.
 - verify-review-2 ran no tests. Its findings come from reading the code.
 - Keyboard focus after the archive-offer dialog closes was checked in a browser only. The LiveView test checks only the data-return-focus attribute.

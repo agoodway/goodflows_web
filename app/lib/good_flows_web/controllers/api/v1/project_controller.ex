@@ -194,19 +194,56 @@ defmodule GoodFlowsWeb.Api.V1.ProjectController do
     An owner or admin with a private key unarchives the project: it sets
     `archived_at` to `null` and `updated_at`, and the project is listed and
     takes writes again, exactly as it was. The verdicts of its `draft` and
-    `open` change requests are recomputed. Unarchiving an active project
-    changes nothing.
+    `open` change requests are recomputed. When that recompute can't be
+    queued, nothing changes, the project stays archived, and the answer is
+    `503` with `retry-after`. Unarchiving an active project changes nothing.
     """,
     parameters: @project_param,
     responses:
-      [ok: {"The unarchived project", "application/json", ProjectResponse}] ++ @archive_errors
+      [ok: {"The unarchived project", "application/json", ProjectResponse}] ++
+        @archive_errors ++
+        [
+          service_unavailable: %OpenApiSpex.Response{
+            description:
+              "The verdict recompute could not be queued; the project is still archived " <>
+                "and nothing changed. Retry the unarchive",
+            headers: %{
+              "retry-after" => %OpenApiSpex.Header{
+                description: "Seconds to wait before retrying the unarchive",
+                schema: %OpenApiSpex.Schema{type: :string}
+              }
+            },
+            content: %{"application/json" => %OpenApiSpex.MediaType{schema: ErrorResponse}}
+          }
+        ]
   )
 
-  @doc "Unarchives the project; an active one is returned unchanged."
+  @doc """
+  Unarchives the project; an active one is returned unchanged. When the
+  verdict recompute can't be queued it answers `503` and the project stays
+  archived.
+  """
   def unarchive(conn, _params) do
-    with {:ok, project} <-
-           Projects.unarchive_project(conn.assigns.current_account, conn.assigns.project) do
-      render(conn, :show, project: project)
+    project = conn.assigns.project
+
+    case Projects.unarchive_project(conn.assigns.current_account, project) do
+      {:ok, project} ->
+        render(conn, :show, project: project)
+
+      {:error, {:enqueue_failed, _reason}} ->
+        conn
+        |> put_status(:service_unavailable)
+        |> put_resp_header("retry-after", "1")
+        |> json(%{
+          errors: %{
+            detail:
+              "#{project.slug} is still archived: the recompute of its change request " <>
+                "verdicts could not be queued, so nothing changed. Retry the unarchive."
+          }
+        })
+
+      error ->
+        error
     end
   end
 

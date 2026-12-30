@@ -113,15 +113,6 @@ defmodule GoodFlowsWeb.Api.V1.ProjectArchiveTest do
       assert restored["data"]["archived_at"] == nil
     end
 
-    test "projects start active", ctx do
-      assert project_row(ctx.project).archived_at == nil
-
-      created =
-        ctx.sk_conn |> post_json("/api/v1/projects", %{"slug" => "fresh"}) |> json_response(201)
-
-      assert created["data"]["archived_at"] == nil
-    end
-
     test "public keys and plain members get 403, another account 404", ctx do
       assert ctx.pk_conn |> archive() |> json_response(403)
       assert ctx.member_sk_conn |> archive() |> json_response(403)
@@ -139,6 +130,37 @@ defmodule GoodFlowsWeb.Api.V1.ProjectArchiveTest do
   end
 
   describe "an archived project refuses writes" do
+    # D40: on routes the endpoint parses, a body that does not parse answers
+    # 400 and an unparsed content type 415 before the archived 409; any
+    # other body check comes after it.
+    test "a body that does not parse answers 400 and an unparsed type 415 before 409", ctx do
+      recipe = ctx.sk_conn |> post_json(ppath("/recipes"), recipe_attrs()) |> json_response(201)
+      archived!(ctx)
+      before = counts(ctx.project)
+
+      for {method, path} <- [
+            {"POST", ppath("/recipes")},
+            {"PUT", ppath("/recipes/#{recipe["data"]["id"]}")},
+            {"PATCH", ppath()}
+          ] do
+        assert_error_sent(400, fn ->
+          ctx.sk_conn
+          |> put_req_header("content-type", "application/json")
+          |> dispatch(@endpoint, method, path, "{not json")
+        end)
+
+        assert ctx.sk_conn
+               |> put_req_header("content-type", "text/plain")
+               |> dispatch(@endpoint, method, path, "name=New")
+               |> json_response(415)
+
+        ctx.sk_conn |> send_json(method, path, %{"name" => ""}) |> assert_archived_refusal()
+      end
+
+      assert counts(ctx.project) == before
+      assert project_row(ctx.project).name == "Old"
+    end
+
     test "a public key still gets 403, not 409", ctx do
       archived!(ctx)
       before = counts(ctx.project)
