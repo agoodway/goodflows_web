@@ -29,7 +29,8 @@ defmodule GoodFlows.StoredChanges.Push do
       front matter check with `source` `intent` and `change` equal to the
       id
 
-  Nothing else of the change is checked. `size`, `door`, `capabilities`
+  Nothing else of the change is checked. `type` is read from `change.md`,
+  and is `feature` when it is missing or no type. `size`, `door`, `capabilities`
   and `depends_on` are read from `change.md` when well formed and are nil
   otherwise. `links` is read when it passes every rule a workflow run's
   `links` passes (`GoodFlows.WorkflowRuns.Validator.links_spec/0` and
@@ -42,7 +43,7 @@ defmodule GoodFlows.StoredChanges.Push do
   alias GoodFlows.FrontMatter
   alias GoodFlows.JsonDocument
   alias GoodFlows.ScenarioSets.Document
-  alias GoodFlows.StoredChanges.Artifacts
+  alias GoodFlows.StoredChanges.{Artifacts, Change}
   alias GoodFlows.TestReports.Shape
   alias GoodFlows.WorkflowRuns.Validator, as: RunValidator
 
@@ -66,6 +67,7 @@ defmodule GoodFlows.StoredChanges.Push do
           change_id: String.t(),
           base_version: non_neg_integer(),
           archive: boolean(),
+          type: String.t(),
           size: String.t() | nil,
           door: String.t() | nil,
           capabilities: [String.t()] | nil,
@@ -288,6 +290,7 @@ defmodule GoodFlows.StoredChanges.Push do
   defp fields(front_matter) do
     %{
       change_id: front_matter["id"],
+      type: if(front_matter["type"] in Change.types(), do: front_matter["type"], else: "feature"),
       size: if(front_matter["size"] in @sizes, do: front_matter["size"]),
       door: if(front_matter["door"] in @doors, do: front_matter["door"]),
       capabilities: list_of(front_matter["capabilities"], &capability?/1),

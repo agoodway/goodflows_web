@@ -610,11 +610,27 @@ defmodule GoodFlows.StoredChanges.ValidatorTest do
              nil,
              "11 requirements is more than 8 for a small change"
            )
+
+    chore = edit(big, "change.md", "size: small", "type: chore\nsize: small")
+
+    assert [{nil, "11 requirements is more than 8 for a small change" <> _}] =
+             Validator.check(chore).warnings
+  end
+
+  test "an unknown type is named in its error, shortened and escaped" do
+    for {type, found} <- [
+          {"docs", ~s(not "docs";)},
+          {String.duplicate("x", 40), ~s(not "#{String.duplicate("x", 32)}…";)},
+          {~S("a\nb"), ~S(not "a\nb";)}
+        ] do
+      typed = edit(input(), "change.md", "size: small", "type: #{type}\nsize: small")
+      assert has?(errors(typed), "change.md", found), type
+    end
   end
 
   test "qa-scenarios.md is required and checked as an intent set" do
     assert {"qa-scenarios.md",
-            "missing; every change needs an intent scenario set; add qa-scenarios.md with " <>
+            "missing; a feature needs an intent scenario set; add qa-scenarios.md with " <>
               "format qa-scenarios/2 and source intent"} in errors(%{
              input()
              | files: Map.delete(input().files, "qa-scenarios.md")

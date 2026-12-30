@@ -444,6 +444,34 @@ defmodule GoodFlowsWeb.ProjectArchiveLiveTest do
       assert has_element?(view, "#change-editor[data-dirty=true]")
     end
 
+    test "a draft opened before the archive still takes new files, and its save stores nothing",
+         ctx do
+      {:ok, _change} =
+        StoredChanges.create(ctx.alpha, ctx.sk_key, %{
+          "id" => "tidy",
+          "title" => "Tidy",
+          "type" => "chore"
+        })
+
+      {:ok, view, _html} = live(ctx.conn, project_path(ctx, "alpha", "/changes/tidy"))
+      view |> element("#write-change") |> render_click()
+      refute has_element?(view, ~s(#editor-files [data-remove="qa-scenarios.md"]))
+      archive!(ctx, ctx.alpha)
+
+      view |> form("#spec-delta-form", %{"spec" => %{"capability" => "auth"}}) |> render_submit()
+      view |> element("#add-scenarios") |> render_click()
+      render_async(view, 5_000)
+
+      refute has_element?(view, "#flash-error")
+
+      for path <- ~w(specs/auth/spec.md qa-scenarios.md),
+          do: assert(has_element?(view, ~s(#editor-files [data-remove="#{path}"])), path)
+
+      assert view |> element("#editor-save") |> render_click() =~ "alpha is archived"
+      render_async(view, 5_000)
+      assert change_versions(ctx, "tidy") == 0
+    end
+
     test "an upload that finishes after the archive stores nothing and unfreezes the editor",
          ctx do
       {:ok, view, _html} = live(ctx.conn, project_path(ctx, "alpha", "/changes/first"))

@@ -61,10 +61,11 @@ defmodule GoodFlowsWeb.Api.V1.ReviewController do
     The items at the change request's current head that need a person: one
     per `needs_review` reason of the stored verdict (`open_items` split into
     `question` and `open_item` items), plus a `scenario_set_approval` item
-    while the current intent digest is unapproved. `pending` and `blocked`
-    reasons are listed as context and are not answerable. Each item has
-    its `data`, the `answers` it allows and its current `answer` at the
-    head. Artifact URLs are presigned on each read for 15 minutes. Hunks
+    while the verdict has that reason for an uploaded intent set. A linked
+    change approved as a `chore` gives no such reason. Every other `pending`
+    and `blocked` reason is listed as context and is not answerable. Each
+    item has its `data`, the `answers` it allows and its current `answer` at
+    the head. Artifact URLs are presigned on each read for 15 minutes. Hunks
     come only from the claims' `decisions`.
     """,
     parameters: ApiParams.project() ++ @number_param,

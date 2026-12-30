@@ -8,6 +8,11 @@ defmodule GoodFlows.StoredChanges.Change do
   reads one row per change. `valid` is the latest version's `validation`
   `valid` (nil when not validated), and `approval_snapshot_id` the specs
   snapshot the standing approval's approving move validated against.
+  `type` is the latest version's, or the one the change was created with
+  while it has no version; read it with `type/1`. A database trigger copies
+  it from each new version, so a version the previous release stores during
+  a deploy clears it, and another refuses an archived version whose type is
+  not the approved version's.
 
   The work fields: the `description` (plain text saying what the change is
   for, nil when none), the `assignee` (a membership of the account, nil when
@@ -41,6 +46,19 @@ defmodule GoodFlows.StoredChanges.Change do
   @spec priorities() :: [String.t()]
   def priorities, do: Enum.map(@priorities, fn {name, _order} -> Atom.to_string(name) end)
 
+  @types ~w(feature fix chore)
+
+  @doc "Every change type; a change that names none is a `feature`."
+  @spec types() :: [String.t()]
+  def types, do: @types
+
+  @doc """
+  The type of a stored change or of one of its versions. A stored nil,
+  left by a server that did not read types, is `feature`.
+  """
+  @spec type(t() | Version.t()) :: String.t()
+  def type(%{type: type}), do: type || "feature"
+
   @primary_key {:id, :binary_id, autogenerate: true}
   @foreign_key_type :binary_id
 
@@ -48,6 +66,7 @@ defmodule GoodFlows.StoredChanges.Change do
     field :change_id, :string
     field :state, :string
     field :title, :string
+    field :type, :string
     field :description, :string
     field :approved_version, :integer
     field :latest_version, :integer

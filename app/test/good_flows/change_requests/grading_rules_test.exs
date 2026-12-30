@@ -96,7 +96,8 @@ defmodule GoodFlows.ChangeRequests.GradingRulesTest do
       claims: Keyword.get(opts, :claims, %{front_matter: front_matter(@head), digest: <<2>>}),
       workflows: %{},
       policy: Keyword.get(opts, :policy, strict()),
-      grading: Keyword.get(opts, :grading, grading([]))
+      grading: Keyword.get(opts, :grading, grading([])),
+      approved_type: Keyword.get(opts, :approved_type)
     })
   end
 
@@ -174,6 +175,34 @@ defmodule GoodFlows.ChangeRequests.GradingRulesTest do
                reasons(evaluate(policy: loose, grading: graded)),
                &(elem(&1, 0) == "scenario_set_approval")
              )
+    end
+
+    test "an approved chore changes no rule but scenario_set_approval" do
+      unapproved = set(approved: false, graded: false, digest: "d2")
+      failing = run(%{@passing | "S1" => "failed", "S2" => "failed"})
+      diff = set(revision: @head, approved: false, accepted: false, baseline: nil, weakened: [])
+
+      cases = [
+        [grading: grading(intent: nil, runs: [])],
+        [grading: grading(intent: unapproved)],
+        [grading: grading(runs: [failing])],
+        [grading: grading(runs: []), files: [file("other.ex")]],
+        [grading: grading(intent: nil, diff: diff, runs: []), policy: diff_only("needs_review")],
+        [grading: grading(linked?: false, intent: nil, runs: [])],
+        [grading: grading(intent: nil), git_facts: nil, claims: nil],
+        [grading: grading(intent: nil), claims: nil]
+      ]
+
+      for opts <- cases do
+        approval = &(elem(&1, 0) == "scenario_set_approval")
+        without_type = reasons(evaluate(opts))
+
+        assert reasons(evaluate([approved_type: "chore"] ++ opts)) ==
+                 Enum.reject(without_type, approval)
+
+        for type <- ["feature", "fix"],
+            do: assert(reasons(evaluate([approved_type: type] ++ opts)) == without_type)
+      end
     end
 
     test "scenario_set_missing and diff_only_set" do

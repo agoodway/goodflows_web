@@ -22,6 +22,10 @@ defmodule GoodFlows.ChangeRequests.Rules do
   (`[head]`) and the required-workflow rules fire. With facts but no
   claims, `claims_missing` replaces the claims rules.
 
+  `inputs.approved_type` is the type of the linked change's approved
+  version, or nil when it has none. Only `scenario_set_approval` reads it:
+  a `chore` has no scenarios to approve, so the rule adds nothing for one.
+
   Grading (`add-change-request-grading`) reads `inputs.grading`
   (`GoodFlows.ChangeRequests.Grading`). `scenario_set_approval` and
   `scenario_set_missing` read no Git facts and always run; every other
@@ -121,6 +125,7 @@ defmodule GoodFlows.ChangeRequests.Rules do
           required(:workflows) => %{String.t() => workflow_result()},
           required(:policy) => policy(),
           optional(:grading) => Grading.t(),
+          optional(:approved_type) => String.t() | nil,
           optional(:parent) => %{number: pos_integer(), state: String.t()} | nil,
           optional(:merge_result) => %{base: String.t(), runs: [Grading.run()]} | nil,
           optional(:resolution) => resolution() | nil,
@@ -391,6 +396,8 @@ defmodule GoodFlows.ChangeRequests.Rules do
   end
 
   defp require?(policy), do: policy.effective["scenarios"]["require_approved_intent"]
+
+  defp set_presence_reasons(%{grading: %{linked?: true}, approved_type: "chore"}), do: []
 
   defp set_presence_reasons(%{grading: grading, policy: policy}) do
     cond do
