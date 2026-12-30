@@ -276,6 +276,33 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetAdditionsTest do
       assert [_one] = Repo.all(from v in GoodFlows.StoredChanges.Version, select: v.id)
     end
 
+    test "an archive push that edits an approved scenario with a stale base_version is version_conflict",
+         ctx do
+      for base <- [0, 2] do
+        conflict = ctx |> archive("add-x", f_edited("add-x"), base) |> json_response(409)
+        assert %{"error" => "version_conflict", "latest_version" => 1} = conflict["errors"]
+        refute Map.has_key?(conflict["errors"], "files.qa-scenarios.md")
+      end
+
+      assert change(ctx, "add-x")["data"]["version"] == 1
+    end
+
+    test "an archive push that edits an approved scenario to a done, archived change is change_archived",
+         ctx do
+      ctx |> archive("add-x", f3("add-x"), 1) |> json_response(201)
+
+      Repo.update_all(
+        from(c in GoodFlows.StoredChanges.Change, where: c.change_id == "add-x"),
+        set: [state: "done"]
+      )
+
+      refused = ctx |> archive("add-x", f_edited("add-x"), 2) |> json_response(409)
+      assert %{"error" => "change_archived"} = refused["errors"]
+      refute Map.has_key?(refused["errors"], "files.qa-scenarios.md")
+      assert %{"version" => 2, "archived" => true} = change(ctx, "add-x")["data"]
+      assert [_one, _two] = Repo.all(from v in GoodFlows.StoredChanges.Version, select: v.id)
+    end
+
     test "scenario 11: a second archive push is measured against the approved version", ctx do
       ctx |> archive("add-x", f3("add-x"), 1) |> json_response(201)
       second = ctx |> archive("add-x", f34("add-x"), 2) |> json_response(201)

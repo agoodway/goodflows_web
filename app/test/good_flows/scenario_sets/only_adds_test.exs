@@ -26,7 +26,6 @@ defmodule GoodFlows.ScenarioSets.OnlyAddsTest do
   @s1 "### 1. Export writes an audit entry (Must)\n\n1. Export a list.\n   - Expect: an audit entry.\n\n"
   @s2 "### 2. Export of an empty list (Should)\n\n1. Export an empty list.\n   - Expect: no error.\n"
   @s3 "### 3. Export of a deleted user (Must)\n\n1. Export a deleted user's list.\n   - Expect: an audit entry.\n"
-  @s4 "### 4. Export of a renamed user (Could)\n\n1. Export a renamed user's list.\n   - Expect: an audit entry.\n"
 
   @audited [{"exports", "Export is audited", nil}]
 
@@ -55,7 +54,6 @@ defmodule GoodFlows.ScenarioSets.OnlyAddsTest do
 
   defp e2, do: entry(2, "Export of an empty list", "should")
   defp e3(covers \\ @audited), do: entry(3, "Export of a deleted user", "must", covers)
-  defp e4, do: entry(4, "Export of a renamed user", "could", @audited)
 
   defp file(entries, body, specs \\ "uncommitted") do
     "---\nformat: qa-scenarios/2\nsource: intent\nchange: \"add-x\"\nspecs: #{specs}\n" <>
