@@ -284,7 +284,8 @@ defmodule GoodFlowsWeb.Oauth.ConsentLive do
   defp scope_title(scope), do: scope
 
   defp scope_description("mcp:read"),
-    do: "Read this account's projects, change requests, reviews and workflow runs."
+    do:
+      "Read this account's projects, change requests, reviews and workflow runs, and its verify runs with their evidence files."
 
   defp scope_description("mcp:write"),
     do:

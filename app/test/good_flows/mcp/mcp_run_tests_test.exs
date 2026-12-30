@@ -155,7 +155,7 @@ defmodule GoodFlows.MCPRunTestsTest do
     assert message =~ "run_id"
     refute message =~ "orphan-test"
 
-    assert {:error, "Not found" <> _} =
+    assert {:error, "The account has no project" <> _} =
              call_tool(ctx.mcp, "list_run_tests", %{ctx.args | "project" => "nope"})
   end
 

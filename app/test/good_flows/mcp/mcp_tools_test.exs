@@ -39,9 +39,9 @@ defmodule GoodFlows.MCPToolsTest do
 
     assert tools |> Enum.map(& &1["name"]) |> Enum.sort() ==
              ~w(answer_review_item close_change_request complete_review_task
-                get_change_request get_review get_workflow_run list_change_requests
-                list_projects list_review_tasks list_run_tests list_workflow_runs ready_change_request
-                reopen_change_request)
+                get_change_request get_review get_verify_run get_workflow_run
+                list_change_requests list_projects list_review_tasks list_run_tests
+                list_workflow_runs ready_change_request reopen_change_request)
   end
 
   describe "write tools" do
@@ -305,7 +305,7 @@ defmodule GoodFlows.MCPToolsTest do
   end
 
   test "unknown projects, numbers and bad filters are tool errors", %{mcp: mcp, project: project} do
-    assert {:error, "Not found" <> _} =
+    assert {:error, "The account has no project" <> _} =
              call_tool(mcp, "list_change_requests", %{"project" => "no-such-project"})
 
     assert {:error, "Not found" <> _} =

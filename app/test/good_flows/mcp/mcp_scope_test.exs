@@ -138,7 +138,14 @@ defmodule GoodFlows.MCPScopeTest do
           :legacy -> &send_legacy/6
         end
 
-      for type <- ["", "text/plain", "text/json", "json", "application/x-www-form-urlencoded"],
+      for type <- [
+            "",
+            "text/plain",
+            "text/json",
+            "json",
+            "application/x-json",
+            "application/x-www-form-urlencoded"
+          ],
           scope <- ~w(mcp:read mcp:write) do
         headers = [{"content-type", type}]
         conn = send.(ctx, scope, "close_change_request", ctx.close, headers, &Jason.encode!/1)
@@ -147,6 +154,13 @@ defmodule GoodFlows.MCPScopeTest do
         assert state(ctx) == "draft", inspect(type)
       end
     end
+  end
+
+  test "a POST without a content type is refused", ctx do
+    # ConnTest adds a type to a binary body, so the request has none.
+    mcp = %{account: ctx.account, token: ctx.tokens["mcp:write"]}
+    conn = mcp_post_body(mcp, nil, modern_headers("tools/call"))
+    assert json_response(conn, 415)["error"] == "unsupported_media_type"
   end
 
   test "a JSON type with a suffix or a charset is still accepted", ctx do

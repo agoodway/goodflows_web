@@ -11,6 +11,10 @@ defmodule GoodFlowsWeb.Plugs.SentryContext do
   `GoodFlows.TestReports.RunTests`), and must not reach a third party. The
   request itself goes on unchanged.
 
+  For `/api/v1/projects/:project/verify-runs/:run_id` and an account's MCP
+  endpoint the copy has no query at all: a client may send a presigned URL that
+  they returned as `scenario`, `result` or any other parameter.
+
   No query string makes this plug raise. When a query cannot be decoded, the
   Sentry context has no query; the plugs that need the query answer `400`.
   """
@@ -24,8 +28,23 @@ defmodule GoodFlowsWeb.Plugs.SentryContext do
 
   @impl Plug
   def call(conn, opts) do
-    conn |> without_search() |> Sentry.PlugContext.call(opts)
+    conn |> without_link_query() |> without_search() |> Sentry.PlugContext.call(opts)
     conn
+  end
+
+  # Decoded as the router does it, which serves `verify%2Druns` too.
+  defp without_link_query(conn) do
+    case Enum.map(conn.path_info, &URI.decode/1) do
+      ["api", "v1", "projects", _project, "verify-runs", _run_id] -> without_query(conn)
+      ["accounts", _account, "mcp"] -> without_query(conn)
+      _other -> conn
+    end
+  end
+
+  # The parsed body stays: it names the MCP tool that failed.
+  defp without_query(conn) do
+    body = if is_struct(conn.body_params), do: %{}, else: conn.body_params
+    %{conn | query_string: "", query_params: %{}, params: body}
   end
 
   defp without_search(conn) do

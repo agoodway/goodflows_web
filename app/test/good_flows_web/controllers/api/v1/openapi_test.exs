@@ -984,6 +984,17 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
       end
     end
 
+    test "showing a verify run takes scenario and result", %{paths: paths} do
+      operation = get_in(paths, [@vr <> "/{run_id}", "get"])
+      query = for %{"in" => "query"} = p <- operation["parameters"], into: %{}, do: {p["name"], p}
+
+      assert %{"scenario" => scenario, "result" => result} = query
+      assert map_size(query) == 2
+      refute scenario["required"] or result["required"]
+      assert result["schema"]["enum"] == ~w(passed failed not_run)
+      assert operation["responses"]["422"]["description"] =~ "`result`"
+    end
+
     test "request bodies: JSON documents and Markdown claims", %{paths: paths} do
       for {path, verb, schema} <- [
             {@cr, "post", "ChangeRequestCreateRequest"},

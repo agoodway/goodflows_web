@@ -43,6 +43,23 @@ defmodule GoodFlowsWeb.Plugs.BodyParsersTest do
     assert conn.query_params == %{"limit" => "2", "workflow" => "ci", "color" => "blue"}
   end
 
+  test "a form body is parsed on every route but an account's MCP endpoint", %{opts: opts} do
+    for {path, params} <- [
+          {"/oauth/token", %{"a" => "1"}},
+          {"/accounts/acme/other", %{"a" => "1"}},
+          {"/other/acme/mcp", %{"a" => "1"}},
+          {"/accounts/acme/mcp", %{}}
+        ] do
+      conn =
+        :post
+        |> Phoenix.ConnTest.build_conn(path, "a=1")
+        |> Plug.Conn.put_req_header("content-type", "application/x-www-form-urlencoded")
+        |> BodyParsers.call(opts)
+
+      assert conn.params == params, path
+    end
+  end
+
   test "test-report uploads stay raw on the path, and other routes are parsed", %{opts: opts} do
     assert BodyParsers.raw_body_route?(~w(api v1 projects demo test-reports))
     assert BodyParsers.test_report_upload?(~w(api v1 projects demo test-reports))

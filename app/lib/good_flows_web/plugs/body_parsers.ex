@@ -12,18 +12,34 @@ defmodule GoodFlowsWeb.Plugs.BodyParsers do
   limits. `GET` on the workflow-run path is parsed normally, because list
   filters and cursors live in the query string.
   `GoodFlowsWeb.Plugs.RequireParsedBody` and
-  `GoodFlowsWeb.SentryScrubber` use the same predicate. Every other request
-  is parsed with the options given here, unchanged.
+  `GoodFlowsWeb.SentryScrubber` use the same predicate.
+
+  On an account's MCP endpoint only JSON is parsed. `GoodFlowsWeb.MCP.AuthPlug`
+  refuses any other body, which may hold a presigned URL and so must not become
+  request params, because those reach the debug log and Sentry. Every other
+  request is parsed with the options given here, unchanged.
   """
   @behaviour Plug
 
   @impl Plug
-  def init(opts), do: Plug.Parsers.init(opts)
+  def init(opts) do
+    {Plug.Parsers.init(opts), Plug.Parsers.init(Keyword.put(opts, :parsers, [:json]))}
+  end
 
   @impl Plug
-  def call(conn, opts) do
-    if raw_body_route?(conn), do: conn, else: Plug.Parsers.call(conn, opts)
+  def call(conn, {opts, json_only}) do
+    cond do
+      raw_body_route?(conn) -> conn
+      mcp_route?(conn) -> Plug.Parsers.call(conn, json_only)
+      true -> Plug.Parsers.call(conn, opts)
+    end
   end
+
+  # Decoded as the router does it, which serves `%6Dcp` too.
+  defp mcp_route?(%Plug.Conn{path_info: [first, _account, last]}),
+    do: URI.decode(first) == "accounts" and URI.decode(last) == "mcp"
+
+  defp mcp_route?(%Plug.Conn{}), do: false
 
   @doc """
   Whether `conn` (or a path) addresses a route that reads its own raw body.

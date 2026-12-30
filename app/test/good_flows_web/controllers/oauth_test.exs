@@ -1,6 +1,8 @@
 defmodule GoodFlowsWeb.OauthTest do
   use GoodFlows.MCPCase, async: false
 
+  import Phoenix.LiveViewTest, only: [has_element?: 3, live: 2]
+
   alias GoodFlows.Oauth
   alias GoodFlowsWeb.ConnCase
 
@@ -81,6 +83,18 @@ defmodule GoodFlowsWeb.OauthTest do
       assert %URI{host: "127.0.0.1", path: "/callback", query: query} = client_redirect(conn)
       assert %{"code" => code, "state" => "xyz"} = URI.decode_query(query)
       assert code != ""
+    end
+
+    test "the consent screen says mcp:read covers verify runs and their evidence files", %{
+      user: user,
+      account: account
+    } do
+      conn = authorize(user, authorize_params(account, %{"scope" => "mcp:read"}))
+      {:ok, view, _html} = conn |> recycle() |> live("/oauth/consent")
+      permission = "#oauth-consent-permission-mcp-read"
+
+      assert has_element?(view, permission, "verify runs")
+      assert has_element?(view, permission, "evidence files")
     end
 
     test "does not ask again once this client was allowed for this account", %{

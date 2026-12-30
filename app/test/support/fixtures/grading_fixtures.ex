@@ -4,6 +4,11 @@ defmodule GoodFlows.GradingFixtures do
   `verify-run/1` documents and feature index syncs.
   """
 
+  import GoodFlows.ChangeRequestFixtures, only: [post_json: 3]
+  import Phoenix.ConnTest, only: [json_response: 2]
+
+  alias GoodFlows.Caches.ObjectStore.Fake
+
   @doc "A scenario entry."
   def scenario(id, priority \\ "must", extra \\ %{}),
     do: Map.merge(%{"id" => id, "name" => "Scenario #{id}", "priority" => priority}, extra)
@@ -119,6 +124,23 @@ defmodule GoodFlows.GradingFixtures do
       "size" => byte_size(bytes),
       "sha256" => :sha256 |> :crypto.hash(bytes) |> Base.encode16(case: :lower)
     }
+
+  @doc """
+  Uploads run `document` to project `slug` over the API as `conn`, PUTs
+  `files` (artifact ID to bytes), commits it and returns its `data`.
+  """
+  def final_run(conn, slug, document, files) do
+    path = "/api/v1/projects/#{slug}/verify-runs"
+    created = conn |> post_json(path, document) |> json_response(201)
+
+    for upload <- created["data"]["uploads"] do
+      bytes = Map.fetch!(files, upload["artifact_id"])
+      :ok = Fake.put(upload["upload_url"], upload["upload_headers"], bytes)
+    end
+
+    committed = conn |> post_json("#{path}/#{document["run_id"]}/commit", %{})
+    json_response(committed, 200)["data"]
+  end
 
   @doc "A feature entry for a sync."
   def feature(id, paths), do: %{"id" => id, "title" => "Feature #{id}", "paths" => paths}

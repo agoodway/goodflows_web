@@ -40,6 +40,7 @@ defmodule GoodFlows.VerifyRuns do
 
   @default_page_size 50
   @max_page_size 200
+  @outcomes Document.outcomes()
 
   @typedoc "A presigned artifact upload."
   @type upload :: %{
@@ -389,6 +390,67 @@ defmodule GoodFlows.VerifyRuns do
       _other -> {:error, :not_found}
     end
   end
+
+  @doc """
+  The run `run_id` as `get/2` returns it, narrowed by the optional params
+  `"scenario"`, a scenario ID in string form, and `"result"`, one of
+  #{Enum.map_join(@outcomes, ", ", &"`#{&1}`")}. With either, the document's
+  `results` holds only the results that meet both, and its `artifacts` and
+  the run's `artifacts` only those that such a result names in `evidence`.
+  The rest of the run, `digest` included, stays as stored.
+
+  Errors: `{:invalid_body, errors}` on `result`, whether or not the run
+  exists, `:not_found`, and `:scenario_not_in_run`. Results that exist but
+  do not match are no error: the lists are empty.
+  """
+  @spec show(Project.t(), String.t(), map()) ::
+          {:ok, Run.t()}
+          | {:error, :not_found | :scenario_not_in_run | {:invalid_body, DocumentErrors.errors()}}
+  def show(%Project{} = project, run_id, params) do
+    filters = Map.take(params, ~w(scenario result))
+
+    with :ok <- check_result(filters),
+         {:ok, run} <- get(project, run_id),
+         :ok <- check_scenario(run, filters) do
+      {:ok, narrow(run, filters)}
+    end
+  end
+
+  defp check_result(%{"result" => result}) when result not in @outcomes,
+    do: invalid(%{"result" => ["must be one of: " <> Enum.join(@outcomes, ", ")]})
+
+  defp check_result(_filters), do: :ok
+
+  defp check_scenario(run, %{"scenario" => _id} = filters) do
+    if Enum.any?(run.document["results"], &scenario?(&1, filters)),
+      do: :ok,
+      else: {:error, :scenario_not_in_run}
+  end
+
+  defp check_scenario(_run, _filters), do: :ok
+
+  defp narrow(run, filters) when filters == %{}, do: run
+
+  defp narrow(run, filters) do
+    results =
+      Enum.filter(run.document["results"], &(scenario?(&1, filters) and result?(&1, filters)))
+
+    named = results |> Enum.flat_map(& &1["evidence"]) |> MapSet.new()
+
+    document = %{
+      run.document
+      | "results" => results,
+        "artifacts" => Enum.filter(run.document["artifacts"], &(&1["id"] in named))
+    }
+
+    %{run | document: document, artifacts: Enum.filter(run.artifacts, &(&1.artifact_id in named))}
+  end
+
+  defp scenario?(result, %{"scenario" => id}), do: SetDocument.id_string(result["id"]) == id
+  defp scenario?(_result, _filters), do: true
+
+  defp result?(result, %{"result" => outcome}), do: result["result"] == outcome
+  defp result?(_result, _filters), do: true
 
   @typedoc "An evidence artifact of a result, for the change request page."
   @type evidence :: %{

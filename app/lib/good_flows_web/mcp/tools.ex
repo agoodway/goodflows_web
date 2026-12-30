@@ -18,13 +18,21 @@ defmodule GoodFlowsWeb.MCP.Tools do
   use Arbor.MCP.Server.Handler
   use Arbor.MCP.Server.DSL
 
-  alias GoodFlows.{Accounts, ChangeRequests, Projects, Review, WorkflowRuns}
+  alias GoodFlows.{Accounts, ChangeRequests, Projects, Review, VerifyRuns, WorkflowRuns}
   alias GoodFlows.MCP.{Result, Scope}
   alias GoodFlows.Projects.Project
   alias GoodFlows.ReviewPolicies.Orchestrator
   alias GoodFlows.StorageErrors
   alias GoodFlows.TestReports.RunTests
-  alias GoodFlowsWeb.Api.V1.{ChangeRequestJSON, ProjectJSON, ReviewJSON, WorkflowRunJSON}
+
+  alias GoodFlowsWeb.Api.V1.{
+    ChangeRequestJSON,
+    ProjectJSON,
+    ReviewJSON,
+    VerifyRunJSON,
+    WorkflowRunJSON
+  }
+
   alias GoodFlowsWeb.ChangesetJSON
 
   tool "list_projects", "List the account's active projects" do
@@ -186,7 +194,43 @@ defmodule GoodFlowsWeb.MCP.Tools do
       description: "next_cursor from the previous page, with the same run and sort"
     )
 
-    run(fn args, state -> {:ok, args |> run_tests() |> fit_page(), state} end)
+    run(fn args, state ->
+      too_large =
+        "This page is too large for one MCP message. Call again with a lower limit " <>
+          "(it is 50 when left out)."
+
+      {:ok, args |> run_tests() |> fit_message(too_large), state}
+    end)
+  end
+
+  tool "get_verify_run",
+       "Show a verify run: the result of each scenario an agent checked, and a download link for each evidence file, such as a screenshot, of passed and failed scenarios alike. get_change_request gives the run_id behind each scenario's result, under verdict.scenarios; the scenarios of one change request can come from several runs. Pass scenario or result to get only the matching results and the files they name as evidence; files that no matching result names are left out, and a file that no result names at all is returned only without filters. A link needs no sign-in: anyone who has it can open the file until its download_url_expires_at, so share it only with people who may see the file, and call again for a new link. A file with expired true was deleted and has no link. Read runs one at a time, send each call on its own and not in a JSON-RPC batch, and repeat a call the server could not answer, such as one that ends in an internal error" do
+    annotations(readOnlyHint: true)
+    param(:project, :string, required: true, description: "Project slug from list_projects")
+
+    param(:run_id, :string,
+      required: true,
+      description:
+        "Lowercase verify run UUID, from verdict.scenarios in get_change_request. Not a workflow run's id"
+    )
+
+    param(:scenario, :string,
+      schema: %{anyOf: [%{type: "string"}, %{type: "integer", minimum: 1}]},
+      description: "Only this scenario id; 1 and \"1\" are the same scenario"
+    )
+
+    param(:result, :string,
+      description: "Only scenarios with this result: passed, failed or not_run"
+    )
+
+    run(fn args, state ->
+      too_large =
+        "This run is too large for one MCP message. Call again with scenario, result or both " <>
+          "to get part of it, or read all of it from the API with a private key: GET " <>
+          "/api/v1/projects/:project/verify-runs/:run_id"
+
+      {:ok, args |> verify_run() |> fit_message(too_large), state}
+    end)
   end
 
   tool "list_review_tasks",
@@ -311,15 +355,38 @@ defmodule GoodFlowsWeb.MCP.Tools do
         else: reraise(error, __STACKTRACE__)
   end
 
-  defp fit_page(result) do
-    if Result.fits_message?(result),
-      do: result,
-      else:
-        Result.error(
-          "This page is too large for one MCP message. Call again with a lower limit " <>
-            "(it is 50 when left out)."
-        )
+  # A caller may pass a download link, a credential, as any argument. No error
+  # of get_verify_run repeats a value it was given.
+  defp verify_run(args) do
+    params = args |> whole_scenario() |> page_params(~w(scenario result))
+
+    with_project(args, fn _account, project ->
+      case VerifyRuns.show(project, args[:run_id], params) do
+        {:ok, run} -> {:ok, VerifyRunJSON.show(%{run: run, redact?: false})}
+        {:error, :not_found} -> {:error, :verify_run_not_stored}
+        {:error, _reason} = error -> error
+      end
+    end)
   end
+
+  # Looks up only a well-formed slug, because the SQL log holds the value.
+  defp get_project(account, slug) do
+    with true <- Project.valid_slug?(slug),
+         {:ok, project} <- Projects.get_project(account, slug) do
+      {:ok, project}
+    else
+      _unknown -> {:error, :unknown_project}
+    end
+  end
+
+  # The integer schema also accepts 1.0, which is the JSON number 1.
+  defp whole_scenario(%{scenario: id} = args) when is_float(id),
+    do: %{args | scenario: trunc(id)}
+
+  defp whole_scenario(args), do: args
+
+  defp fit_message(result, too_large),
+    do: if(Result.fits_message?(result), do: result, else: Result.error(too_large))
 
   defp transition(args, action) do
     with_writable_change_request(args, fn account, project, change_request ->
@@ -356,7 +423,7 @@ defmodule GoodFlowsWeb.MCP.Tools do
 
   defp with_project(args, fun) do
     with %Scope{account: account} <- Scope.current(),
-         {:ok, project} <- Projects.get_project(account, args[:project]),
+         {:ok, project} <- get_project(account, args[:project]),
          {:ok, rendered} <- fun.(account, project) do
       Result.ok(rendered)
     else
@@ -388,7 +455,7 @@ defmodule GoodFlowsWeb.MCP.Tools do
     if Project.archived?(project), do: {:error, {:project_archived, project.slug}}, else: :ok
   end
 
-  # The list functions take the API's string-keyed query params.
+  # The context functions take the API's string-keyed query params.
   defp page_params(args, filters) do
     for key <- ["limit", "cursor" | filters],
         value = args[String.to_existing_atom(key)],
@@ -407,6 +474,26 @@ defmodule GoodFlowsWeb.MCP.Tools do
     Result.error(
       "Project #{inspect(args[:project])} stores no workflow run with this run_id. Call " <>
         "list_workflow_runs for its run ids."
+    )
+  end
+
+  defp error(:unknown_project, _args) do
+    Result.error(
+      "The account has no project with the given project slug. Call list_projects for its slugs."
+    )
+  end
+
+  defp error(:verify_run_not_stored, _args) do
+    Result.error(
+      "The project stores no verify run with this run_id. Call " <>
+        "get_change_request for the run_id of each scenario's result, under verdict.scenarios."
+    )
+  end
+
+  defp error(:scenario_not_in_run, _args) do
+    Result.error(
+      "The run has no result for the given scenario. Leave scenario out to read the run's " <>
+        "scenario ids in document.results."
     )
   end
 

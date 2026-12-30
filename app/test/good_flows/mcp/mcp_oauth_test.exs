@@ -133,7 +133,7 @@ defmodule GoodFlows.MCPOAuthTest do
       assert slug == project.slug
       assert {:ok, %{"data" => []}} = call_tool(other_mcp, "list_projects")
 
-      assert {:error, "Not found" <> _} =
+      assert {:error, "The account has no project" <> _} =
                call_tool(other_mcp, "list_change_requests", %{"project" => project.slug})
     end
   end

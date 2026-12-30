@@ -376,6 +376,8 @@ defmodule GoodFlowsWeb.ApiSpec do
         `…/verify-runs/{run_id}/commit`. Only final, clean runs count, on the
         head or on an earlier commit followed only by changes to files that
         match `evidence.ignore_paths` or the policy's `builtin_ignore_paths`.
+        `GET …/verify-runs/{run_id}` takes `scenario` and `result` to return
+        only the matching results and the artifacts they name as evidence.
 
         `/api/v1/projects/{project}/feature-index` holds the synced features
         and their path globs; the verdict maps changed files to features and
