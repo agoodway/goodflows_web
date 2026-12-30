@@ -1,9 +1,12 @@
 defmodule GoodFlows.MCPToolsTest do
   use GoodFlows.MCPCase, async: false
 
+  import ExUnit.CaptureLog
+
   import GoodFlows.ChangeRequestFixtures,
     only: [create_cr: 2, create_cr: 3, cr_path: 2, cr_path: 3, crs_path: 1, sha: 1]
 
+  import GoodFlows.CodeReviewFixtures, only: [code_review: 2, code_review!: 4, finding: 2]
   import GoodFlows.MergeFixtures, only: [retarget: 4]
 
   import GoodFlows.ReviewFixtures,
@@ -39,10 +42,97 @@ defmodule GoodFlows.MCPToolsTest do
 
     assert tools |> Enum.map(& &1["name"]) |> Enum.sort() ==
              ~w(answer_question answer_review_item approve_merge close_change_request
-                complete_review_task get_change get_change_request get_review get_workflow_run
-                list_change_requests list_changes list_projects list_questions list_review_tasks
-                list_run_tests list_workflow_runs move_change ready_change_request
-                reopen_change_request)
+                complete_review_task get_change get_change_request get_code_review get_review
+                get_workflow_run list_change_requests list_changes list_code_reviews list_projects
+                list_questions list_review_tasks list_run_tests list_workflow_runs move_change
+                ready_change_request reopen_change_request)
+  end
+
+  describe "code reviews" do
+    setup %{user: user, account: account, project: project, api: api} do
+      %{"number" => number} = create_cr(api, project.slug)
+
+      review =
+        code_review(sha(1), %{
+          "reviewer" => %{"name" => "gs-review", "model" => "m"},
+          "findings" => [finding("blocker", %{"path" => "lib/a.ex", "line" => 2})]
+        })
+
+      code_review!(api, project.slug, number, review)
+
+      %{
+        reader: %{account: account, token: access_token(user, account, scope: "mcp:read")},
+        cr: %{"project" => project.slug, "number" => number},
+        review_id: review["review_id"]
+      }
+    end
+
+    test "a read-only client reads what the private key reads", %{api: api, reader: mcp} = ctx do
+      path = cr_path(ctx.project.slug, ctx.cr["number"], "/code-reviews")
+      assert call_tool(mcp, "list_code_reviews", ctx.cr) == {:ok, api_data(api, path)}
+
+      args = Map.put(ctx.cr, "review_id", ctx.review_id)
+
+      assert call_tool(mcp, "get_code_review", args) ==
+               {:ok, api_data(api, path <> "/" <> ctx.review_id)}
+    end
+
+    # Quotes are the worst case: each is escaped twice in the tool's text.
+    test "a review of the largest size is read whole", %{api: api, reader: mcp} = ctx do
+      report = String.duplicate(~s("), 1_048_000)
+      review = code_review(sha(2), %{"report" => report})
+      code_review!(api, ctx.project.slug, ctx.cr["number"], review)
+      args = Map.put(ctx.cr, "review_id", review["review_id"])
+      assert {:ok, %{"data" => read}} = call_tool(mcp, "get_code_review", args)
+      assert read["report"] == report
+    end
+
+    test "reading a review at :debug logs none of its content", %{api: api, reader: mcp} = ctx do
+      review = code_review(sha(2), %{"report" => "MARKERreport"})
+      code_review!(api, ctx.project.slug, ctx.cr["number"], review)
+      args = Map.put(ctx.cr, "review_id", review["review_id"])
+      previous = Logger.level()
+      Logger.configure(level: :debug)
+      on_exit(fn -> Logger.configure(level: previous) end)
+
+      log =
+        capture_log([level: :debug], fn ->
+          assert {:ok, %{"data" => %{"report" => "MARKERreport"}}} =
+                   call_tool(mcp, "get_code_review", args)
+        end)
+
+      assert log =~ "code_reviews"
+      refute log =~ "MARKER"
+    end
+
+    test "both tools are marked read-only", %{reader: mcp} do
+      tools = json_response(mcp_post(mcp, "tools/list", %{}), 200)["result"]["tools"]
+
+      for name <- ~w(list_code_reviews get_code_review) do
+        tool = Enum.find(tools, &(&1["name"] == name))
+        assert tool["annotations"]["readOnlyHint"] == true
+      end
+    end
+
+    test "a write-only token is refused", %{user: user, account: account} = ctx do
+      mcp = %{account: account, token: access_token(user, account, scope: "mcp:write")}
+      args = %{"name" => "list_code_reviews", "arguments" => ctx.cr}
+      headers = [{"mcp-name", "list_code_reviews"}]
+      assert json_response(mcp_post(mcp, "tools/call", args, headers), 403)
+    end
+
+    test "an unknown review or another account's change request is not found", ctx do
+      args = Map.put(ctx.cr, "review_id", Ecto.UUID.generate())
+      assert {:error, message} = call_tool(ctx.reader, "get_code_review", args)
+      assert message =~ "list_code_reviews"
+      refute message =~ args["review_id"]
+
+      stranger = user_fixture()
+      other = account_fixture()
+      account_user_fixture(other, stranger, :owner)
+      mcp = %{account: other, token: access_token(stranger, other)}
+      assert {:error, _message} = call_tool(mcp, "list_code_reviews", ctx.cr)
+    end
   end
 
   describe "write tools" do

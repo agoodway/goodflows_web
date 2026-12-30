@@ -46,6 +46,23 @@ defmodule GoodFlowsWeb.Design.VisualSystemTest do
     assert offences([@css], @hex) == []
   end
 
+  # Chrome leaves what content-visibility skips out of the accessibility tree.
+  test "the stylesheet skips only text that a copy gives to screen readers" do
+    assert [skipped] = offences([@css], ~r/content-visibility:/)
+    assert skipped =~ ": .text-as-sent > div"
+
+    assert [copy] = offences([@css], ~r/\.text-as-sent-spoken > p::before/)
+
+    # Without these, lines run together and right-to-left ones change places.
+    for rule <- [
+          "content: attr(data-text);",
+          "white-space: pre;",
+          "unicode-bidi: bidi-override;",
+          "direction: ltr;"
+        ],
+        do: assert(copy =~ rule)
+  end
+
   for {pattern, advice} <- @hand_written do
     test "templates do not hand-write #{inspect(Regex.source(pattern))}: #{advice}" do
       assert offences(@templates, unquote(Macro.escape(pattern))) == []

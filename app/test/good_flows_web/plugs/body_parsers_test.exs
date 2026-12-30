@@ -29,6 +29,21 @@ defmodule GoodFlowsWeb.Plugs.BodyParsersTest do
     assert {:ok, ^body, _conn} = Plug.Conn.read_body(conn)
   end
 
+  test "a percent-encoded path is raw like the plain one, and an invalid encoding is kept" do
+    raw? = fn method, path ->
+      method |> Phoenix.ConnTest.build_conn(path) |> BodyParsers.raw_body_route?()
+    end
+
+    for path <- ~w(workflow%2Druns test%2dreports change%2Drequests change-requests/1/git%2Dfacts
+                   change-requests/%zz/code%2Dreviews) do
+      assert raw?.(:post, "/api/v1/projects/demo/" <> path)
+    end
+
+    refute raw?.(:get, "/api/v1/projects/demo/workflow%2Druns")
+    refute raw?.(:post, "/api/v1/projects/demo/change-requests%2F1%2Fcode-reviews")
+    refute raw?.(:post, "/api/v1/projects/demo/change-requests/1/code%2Dreviews%zz")
+  end
+
   test "GET workflow-runs still parses query params", %{opts: opts} do
     conn =
       :get

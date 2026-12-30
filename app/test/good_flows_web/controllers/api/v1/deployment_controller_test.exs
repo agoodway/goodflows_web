@@ -330,7 +330,13 @@ defmodule GoodFlowsWeb.Api.V1.DeploymentControllerTest do
       too_deep = String.duplicate("[", 9) <> String.duplicate("]", 9)
 
       assert ctx |> start(too_deep) |> json_response(422) ==
-               %{"errors" => %{"body" => ["is nested too deeply"]}}
+               %{
+                 "errors" => %{
+                   "body" => [
+                     "is nested deeper than the limit of 8 levels of objects and arrays; send a flatter document"
+                   ]
+                 }
+               }
     end
 
     test "an omitted url equals null", ctx do

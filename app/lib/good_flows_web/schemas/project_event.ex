@@ -66,6 +66,11 @@ defmodule GoodFlowsWeb.Schemas.ProjectEvent do
       `open` change request whose head is the run's commit)
     - `verify_run_stored`: `run_id`, `commit`, `source`, `digest` (one per `draft` or `open`
       change request with a set version on the run's digest, when the run becomes `final`)
+    - `code_review_posted`: `review_id`, `commit`, `dirty`, `outcome`, `finding_counts` (a code
+      review was stored; `finding_counts` has the number of `blocker`, `should_fix` and `note`
+      findings, and `dirty` says whether the review read uncommitted code). It carries no
+      reviewer, finding or report; a private key reads them from the change request's
+      `code-reviews` routes
     - `change_created`: `change_id`, `title` (a stored change was created; `number` is null)
     - `change_pushed`: `change_id`, `version`, `archived`, `valid` (a push that stored a new
       version of a stored change, `archived` true for an archive push, `valid` the stored
@@ -125,6 +130,7 @@ defmodule GoodFlowsWeb.Schemas.ProjectEvent do
           task_created task_completed policy_version_created lease_acquired lease_renewed
           lease_expired lease_released merge_queue_ready merge_queue_removed merge_resolution_reported
           question_asked question_answered merge_approved defect_recorded workflow_run_stored verify_run_stored
+          code_review_posted
           change_created change_pushed change_state_changed change_updated change_deleted release_published
           deployment_status_changed specs_uploaded tag_created tag_updated tag_deleted)
       },

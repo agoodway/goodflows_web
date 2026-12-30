@@ -13,7 +13,7 @@ defmodule GoodFlowsWeb.ApiVersion do
   rise. It cannot tell an addition from a breaking change; a reviewer does.
   """
 
-  @version "1.10.0"
+  @version "1.11.0"
 
   @doc "The server version, `MAJOR.MINOR.PATCH`."
   @spec current() :: String.t()

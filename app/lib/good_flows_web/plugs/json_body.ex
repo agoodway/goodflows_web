@@ -31,6 +31,7 @@ defmodule GoodFlowsWeb.Plugs.JsonBody do
   alias GoodFlowsWeb.{RawBody, RawBodyHeaders}
 
   @max_depth 8
+  @max_integer JsonDocument.max_integer()
   @default_read_timeout_ms 30_000
 
   @impl Plug
@@ -40,7 +41,7 @@ defmodule GoodFlowsWeb.Plugs.JsonBody do
   def call(conn, opts) do
     case read(conn, opts) do
       {:ok, conn} -> conn
-      {:error, conn, reason} -> reject(conn, reason, opts[:errors])
+      {:error, conn, reason} -> reject(conn, reason, opts)
     end
   end
 
@@ -50,7 +51,7 @@ defmodule GoodFlowsWeb.Plugs.JsonBody do
   """
   @spec read(Plug.Conn.t(), keyword()) :: {:ok, Plug.Conn.t()} | {:error, Plug.Conn.t(), term()}
   def read(conn, opts) do
-    limit = Application.get_env(:good_flows, opts[:limit], opts[:default])
+    limit = limit(opts)
     deadline = System.monotonic_time(:millisecond) + read_timeout_ms()
 
     with :ok <- RawBodyHeaders.check_json_content_type(conn),
@@ -63,6 +64,8 @@ defmodule GoodFlowsWeb.Plugs.JsonBody do
       {:error, conn, reason} -> {:error, conn, reason}
     end
   end
+
+  defp limit(opts), do: Application.get_env(:good_flows, opts[:limit], opts[:default])
 
   @doc "The overall body read deadline in milliseconds."
   @spec read_timeout_ms() :: pos_integer()
@@ -79,24 +82,46 @@ defmodule GoodFlowsWeb.Plugs.JsonBody do
        |> put_private(:json_body, document)
        |> put_private(:json_body_sha256, :crypto.hash(:sha256, body))}
     else
+      {:error, errors} when is_list(errors) -> {:error, conn, Enum.map(errors, &name_range/1)}
       {:error, reason} -> {:error, conn, reason}
     end
   end
 
-  defp reject(conn, :too_deep, _render),
-    do: send_json(conn, 422, %{errors: %{"body" => ["is nested too deeply"]}})
-
-  defp reject(conn, errors, {module, function}) when is_list(errors),
-    do: send_json(conn, 422, %{errors: apply(module, function, [errors])})
-
-  defp reject(conn, errors, nil) when is_list(errors) do
-    messages = errors |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
-    send_json(conn, 422, %{errors: %{"body" => messages}})
+  # Test reports keep the bare message, which their spec quotes.
+  defp name_range({path, "is out of range"}) do
+    {path,
+     "has an integer that is out of range; send integers from -#{@max_integer} to #{@max_integer}"}
   end
 
-  defp reject(conn, reason, _render) do
+  defp name_range(error), do: error
+
+  defp reject(conn, reason, opts) when is_list(reason),
+    do: reject_errors(conn, reason, opts[:errors])
+
+  defp reject(conn, :too_deep, _opts) do
+    message =
+      "is nested deeper than the limit of #{@max_depth} levels of objects and arrays; " <>
+        "send a flatter document"
+
+    send_json(conn, 422, %{errors: %{"body" => [message]}})
+  end
+
+  defp reject(conn, :too_large, opts) do
+    detail = "Body exceeds the limit of #{limit(opts)} bytes; shorten it and send it again"
+    send_json(conn, 413, %{errors: %{detail: detail}})
+  end
+
+  defp reject(conn, reason, _opts) do
     {status, detail} = error(reason)
     send_json(conn, status, %{errors: %{detail: detail}})
+  end
+
+  defp reject_errors(conn, errors, {module, function}),
+    do: send_json(conn, 422, %{errors: apply(module, function, [errors])})
+
+  defp reject_errors(conn, errors, nil) do
+    messages = errors |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
+    send_json(conn, 422, %{errors: %{"body" => messages}})
   end
 
   defp send_json(conn, status, body) do
@@ -110,7 +135,6 @@ defmodule GoodFlowsWeb.Plugs.JsonBody do
     do: {415, "Content-Type must be application/json (charset utf-8)"}
 
   defp error(:unsupported_encoding), do: {415, "Content-Encoding must be absent or identity"}
-  defp error(:too_large), do: {413, "Body exceeds the size limit"}
   defp error(:timeout), do: {408, "Body was not received in time"}
   defp error(:unreadable), do: {400, "Body could not be read"}
   defp error(:malformed_json), do: {400, "Body is not valid JSON"}

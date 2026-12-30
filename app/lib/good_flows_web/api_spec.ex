@@ -410,6 +410,17 @@ defmodule GoodFlowsWeb.ApiSpec do
         `orchestrator_forbidden`); an approval changes no verdict, and no
         merge needs one. These routes take private keys only.
 
+        `…/change-requests/{number}/code-reviews` keeps the code reviews that
+        ran on a change request, as `code-review/1` documents. A review names
+        the full commit it read, its outcome (`ship`, `fix_first` or
+        `dont_ship`), its findings and its whole Markdown report, and
+        `covers_head` says whether it still covers the current head. A review
+        is never changed or removed: sending it again is `200`, another
+        document under its `review_id` is `409`. It changes no verdict. A
+        change request holds at most 100, and a merged or closed one takes no
+        new one. Public keys see the outline: no reviewer, poster, findings or
+        report.
+
         `/api/v1/projects/{project}/events` is the append-only feed of
         change request activity, oldest first, with an `after` cursor and
         an optional `wait` of up to 30 seconds (long-poll). Events are kept
