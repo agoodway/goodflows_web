@@ -30,7 +30,7 @@ Each event SHALL have `id` (its cursor), `type`, `number` (the change request nu
 
 #### Scenario: Event types
 - **WHEN** a client reads the feed
-- **THEN** each event's `type` is one of `cr_state_changed`, `cr_retargeted`, `cr_parent_changed`, `cr_dependencies_changed`, `verdict_changed`, `scenario_set_uploaded`, `scenario_set_approved`, `scenario_set_rejected`, `answer_recorded`, `answer_withdrawn`, `task_created`, `task_completed`, `policy_version_created`, `lease_acquired`, `lease_renewed`, `lease_expired`, `lease_released`, `merge_queue_ready`, `merge_queue_removed`, `merge_resolution_reported`, `question_asked`, `question_answered`, `merge_approved`, `defect_recorded`, `workflow_run_stored`, `verify_run_stored`, `change_created`, `change_pushed`, `change_state_changed`, `change_updated`, `change_deleted`, `release_published`, `deployment_status_changed`, `tag_created`, `tag_updated`, `tag_deleted` and `specs_uploaded`
+- **THEN** each event's `type` is one of `cr_state_changed`, `cr_retargeted`, `cr_parent_changed`, `cr_dependencies_changed`, `verdict_changed`, `scenario_set_uploaded`, `scenario_set_approved`, `scenario_set_rejected`, `answer_recorded`, `answer_withdrawn`, `task_created`, `task_completed`, `policy_version_created`, `lease_acquired`, `lease_renewed`, `lease_expired`, `lease_released`, `merge_queue_ready`, `merge_queue_removed`, `merge_resolution_reported`, `question_asked`, `question_answered`, `merge_approved`, `defect_recorded`, `workflow_run_stored`, `verify_run_stored`, `code_review_posted`, `change_created`, `change_pushed`, `change_state_changed`, `change_updated`, `change_deleted`, `release_published`, `deployment_status_changed`, `tag_created`, `tag_updated`, `tag_deleted` and `specs_uploaded`
 
 #### Scenario: Event without a change request
 - **WHEN** a client reads a `policy_version_created` event, a `change_created`, `change_pushed`, `change_state_changed`, `change_updated`, `change_deleted`, `release_published`, `deployment_status_changed`, `tag_created`, `tag_updated`, `tag_deleted` or `specs_uploaded` event, or the `defect_recorded` event of an unattributed defect
@@ -416,3 +416,6 @@ The feed SHALL record `release_published` once when a release becomes `published
 
 ### Requirement: Questions, answers and merge approvals are recorded in the project feed
 The feed SHALL record `question_asked` with `data` `question_id` and `risk`, `question_answered` with `question_id` and `by_orchestrator`, and `merge_approved` with `change_id` (null when the change request links none). Each SHALL be recorded once per stored record. No event SHALL carry the text of a question, recommendation, answer or note.
+
+### Requirement: Posted code reviews are recorded in the project feed
+The feed SHALL record `code_review_posted` once for each stored code review, in the transaction that stores it, with the change request's `number`, the posting key and its membership as `actor`, and `data` with exactly `review_id`, `commit`, `dirty`, `outcome` and `finding_counts`. The OpenAPI document SHALL list the type with its payload fields.
