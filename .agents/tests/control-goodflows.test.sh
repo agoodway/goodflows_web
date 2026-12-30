@@ -20,12 +20,17 @@ stub() { printf '#!/usr/bin/env bash\necho "%s $*" >>"$STUB_LOG"\n%s\n' "$1" "${
 stub agent-browser
 stub pg_isready
 stub dropdb
+# Answers an update of the plain member's role with the new role.
+stub psql 'sed -n "s/.*update account_users au set role = .\([a-z]*\).,.*member@example.com.*/\1/p" <<<"$*"'
 stub goodflows 'exit "${VALIDATE_STATUS:-0}"'
 # ecto.setup succeeds unless ECTO_STATUS says otherwise. phx.server leaves a
 # child in its process group and exits, like a server that crashes at boot.
 stub mix 'case $1 in
   ecto.setup) exit "${ECTO_STATUS:-0}" ;;
-  run) [[ -n ${MINT_FAILS:-} ]] || echo "TOKEN=sk_test" ;;
+  run) case "$*" in
+      *member@example.com*) [[ -n ${MEMBER_MINT_FAILS:-} ]] || echo "TOKEN=${MEMBER_TOKEN:-sk_member}" ;;
+      *) [[ -n ${MINT_FAILS:-} ]] || echo "TOKEN=sk_test" ;;
+    esac ;;
   phx.server) sleep 300 & echo $! >"$CHILD_PID"; exit 1 ;;
 esac'
 
@@ -66,6 +71,20 @@ check "mint failure: no run folder or cli.env is left" test "$(runs)" -eq 0
 check "mint failure: drops the run database" grep -q '^dropdb --if-exists --force good_flows_verify_' "$STUB_LOG"
 check "mint failure: never starts the server" bash -c "! grep -q '^mix phx.server' '$STUB_LOG'"
 
+# So does one whose plain member's key cannot be minted. A database without that
+# member, as an older commit's seeds make, still launches.
+: >"$STUB_LOG"
+status=0
+MEMBER_MINT_FAILS=1 "$C" launch >"$work/launch4.out" 2>&1 || status=$?
+check "member mint failure: launch exits non-zero" test "$status" -ne 0
+check "member mint failure: no run folder or member.env is left" test "$(runs)" -eq 0
+check "member mint failure: never starts the server" bash -c "! grep -q '^mix phx.server' '$STUB_LOG'"
+: >"$STUB_LOG"
+MEMBER_TOKEN=no_member VERIFY_OBJECT_STORE=none "$C" launch >"$work/launch5.out" 2>&1 || true
+check "no plain member: says so and still starts the server" \
+  bash -c "grep -q 'there is no member.env' '$work/launch5.out' && grep -q '^mix phx.server' '$STUB_LOG'"
+check "launch: prints no key" bash -c "! grep -q 'sk_' '$work'/launch*.out"
+
 # finish validates a run that graded a set, and says a set-less run is local only.
 make_run() {
   local dir=$scratch/.verify/goodflows/$1
@@ -101,5 +120,27 @@ check "set finish: exits 0 when it validates" test "$status" -eq 0
 status=0
 VALIDATE_STATUS=1 RUN_ID=with-set "$C" finish pass >"$work/finish3.out" 2>&1 || status=$?
 check "set finish: exits non-zero when validation fails" test "$status" -ne 0
+
+# role changes only the plain member's role, and only in a run database.
+: >"$STUB_LOG"
+RUN_ID=no-set "$C" role admin >"$work/role1.out" 2>&1 || true
+check "role: updates the member in the run database" \
+  grep -q "^psql .*-d good_flows_verify_test_dev .*set role = 'admin'.*member@example.com.*Acme Corp" "$STUB_LOG"
+check "role: says the new role" grep -q 'member@example.com is now admin' "$work/role1.out"
+: >"$STUB_LOG"
+status=0
+RUN_ID=no-set "$C" role owner >"$work/role2.out" 2>&1 || status=$?
+check "role: refuses any other role" bash -c "[[ $status -ne 0 ]] && ! grep -q '^psql' '$STUB_LOG'"
+stub psql ':'
+status=0
+RUN_ID=no-set "$C" role admin >"$work/role4.out" 2>&1 || status=$?
+check "role: without the plain member, says to launch a new run" \
+  bash -c "[[ $status -ne 0 ]] && grep -q 'has no member@example.com.*launch a new run' '$work/role4.out'"
+sed -i 's/^GF_DB=.*/GF_DB=good_flows_dev/' "$scratch/.verify/goodflows/no-set/instance.env"
+: >"$STUB_LOG"
+status=0
+RUN_ID=no-set "$C" role admin >"$work/role3.out" 2>&1 || status=$?
+check "role: refuses a database no run made" bash -c "[[ $status -ne 0 ]] && ! grep -q '^psql' '$STUB_LOG'"
+check "role: then says to launch a new run" grep -q 'not a run database; launch a new run' "$work/role3.out"
 
 exit $((failures > 0))

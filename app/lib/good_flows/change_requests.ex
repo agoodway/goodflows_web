@@ -82,6 +82,7 @@ defmodule GoodFlows.ChangeRequests do
   alias GoodFlows.KeysetCursor
   alias GoodFlows.MergeLeases
   alias GoodFlows.MergeLeases.{Lease, Resolution}
+  alias GoodFlows.MergeQueue
   alias GoodFlows.ProjectEvents
   alias GoodFlows.Projects.Project
   alias GoodFlows.Repo
@@ -419,6 +420,14 @@ defmodule GoodFlows.ChangeRequests do
           Repo.rollback(:invalid_transition)
       end
     end)
+    |> advance_queues()
+  end
+
+  # After a transaction that may have ended a lease or removed a merge
+  # queue entry has committed: advances the lines it scheduled.
+  defp advance_queues(result) do
+    MergeQueue.run_scheduled()
+    result
   end
 
   defp move(change_request, actor, to) do
@@ -431,6 +440,8 @@ defmodule GoodFlows.ChangeRequests do
         else: []
 
     if to == "closed", do: MergeLeases.drop_resolution(change_request)
+    if to == "closed", do: MergeQueue.remove_current(change_request, "closed", actor)
+    if to == "draft", do: MergeQueue.remove_current(change_request, "ineligible", actor)
 
     updated = change_request |> ChangeRequest.state_changeset(to) |> Repo.update!()
     record_event(change_request.state, to, change_request, actor)
@@ -529,6 +540,7 @@ defmodule GoodFlows.ChangeRequests do
         lock_change_id(change_request.project_id, change_request.change_id)
         merge_locked(lock(change_request), api_key, attrs)
       end)
+      |> advance_queues()
     end
   end
 
@@ -544,11 +556,14 @@ defmodule GoodFlows.ChangeRequests do
     children = lock_children(change_request)
     Follow.lock(change_request.project_id, [change_request | children])
     # The recorded state is the verdict as of the report, while any held
-    # lease and its resolution still apply, never a cached one.
-    recompute(change_request)
+    # lease and its resolution still apply, never a cached one. Its queue
+    # entry is removed below as `merged`, not here as `ineligible`.
+    recompute(change_request, nil, queue: false)
     now = DateTime.utc_now()
     resolution = MergeLeases.applying_resolution(change_request)
     ended = MergeLeases.release_held(change_request, "merged", now)
+    actor = Review.cli_actor(api_key)
+    MergeQueue.remove_current(change_request, "merged", actor)
 
     leased? =
       attrs.lease_id != nil and
@@ -584,7 +599,6 @@ defmodule GoodFlows.ChangeRequests do
     updated = change_request |> ChangeRequest.merge_changeset(merge) |> Repo.update!()
     Follow.touched(updated, :action)
     close_open_spans(change_request, "merged", now)
-    actor = Review.cli_actor(api_key)
     record_event(state, "merged", change_request, actor)
     record_state_changed(change_request, "merged", actor)
     MergeLeases.record_ended(ended, actor)
@@ -652,6 +666,7 @@ defmodule GoodFlows.ChangeRequests do
         Repo.one!(from c in ChangeRequest, where: c.id == ^parent.id, lock: "FOR SHARE")
         relink(change_request, parent.id, api_key)
       end)
+      |> advance_queues()
     end
   end
 
@@ -664,6 +679,7 @@ defmodule GoodFlows.ChangeRequests do
   def clear_parent(%ChangeRequest{} = change_request, %ApiKey{} = api_key) do
     with :ok <- require_editable(change_request) do
       Repo.transaction(fn -> relink(change_request, nil, api_key) end)
+      |> advance_queues()
     end
   end
 
@@ -738,6 +754,7 @@ defmodule GoodFlows.ChangeRequests do
         Follow.lock(change_request.project_id, [change_request])
         replace_dependencies(change_request, change_ids, api_key)
       end)
+      |> advance_queues()
     end
   end
 
@@ -842,6 +859,7 @@ defmodule GoodFlows.ChangeRequests do
         length(change_requests)
       end)
 
+    MergeQueue.run_scheduled()
     count
   end
 
@@ -862,7 +880,9 @@ defmodule GoodFlows.ChangeRequests do
   def retarget(%ChangeRequest{} = change_request, %ApiKey{} = api_key, body) do
     with :ok <- require_editable(change_request),
          {:ok, target} <- Params.retarget(body) do
-      retarget_attempt(change_request, target, api_key, @retarget_attempts)
+      change_request
+      |> retarget_attempt(target, api_key, @retarget_attempts)
+      |> advance_queues()
     end
   end
 
@@ -908,13 +928,15 @@ defmodule GoodFlows.ChangeRequests do
 
         if change_request.target_branch != target do
           MergeLeases.drop_resolution(change_request)
+          actor = Review.cli_actor(api_key)
+          MergeQueue.remove_current(change_request, "retargeted", actor)
 
           ProjectEvents.record(
             change_request.project_id,
             change_request.number,
             "cr_retargeted",
             %{"from" => change_request.target_branch, "to" => target},
-            Review.cli_actor(api_key)
+            actor
           )
         end
 
@@ -956,6 +978,7 @@ defmodule GoodFlows.ChangeRequests do
     with :ok <- require_active(change_request),
          {:ok, document} <- GitFactsValidator.validate(body, change_request.target_branch) do
       Repo.transaction(fn -> report_git_facts_locked(change_request, api_key, document) end)
+      |> advance_queues()
       |> unwrap_status()
     end
   end
@@ -965,7 +988,7 @@ defmodule GoodFlows.ChangeRequests do
     change_request = lock_active(change_request)
     head_kind = head_kind(change_request, document)
     status = store_git_facts(change_request, api_key, document, head_kind)
-    updated = put_head(change_request, document["head"])
+    updated = put_head(change_request, document["head"], Review.cli_actor(api_key))
     recompute(updated, nil, head_kind: if(status == :created, do: head_kind))
     {status, updated}
   end
@@ -1094,11 +1117,12 @@ defmodule GoodFlows.ChangeRequests do
     [document["diff"]["patch_id"] | Enum.map(files, & &1["blob"])]
   end
 
-  defp put_head(%ChangeRequest{head: head} = change_request, head), do: change_request
+  defp put_head(%ChangeRequest{head: head} = change_request, head, _actor), do: change_request
 
-  defp put_head(change_request, head) do
+  defp put_head(change_request, head, actor) do
     Review.stale_open_tasks(change_request)
     MergeLeases.drop_resolution(change_request)
+    MergeQueue.remove_current(change_request, "head_changed", actor)
     change_request |> ChangeRequest.head_changeset(head) |> Repo.update!()
   end
 
@@ -1116,6 +1140,7 @@ defmodule GoodFlows.ChangeRequests do
     with :ok <- require_active(change_request),
          {:ok, front_matter} <- ClaimsDocument.parse(raw) do
       Repo.transaction(fn -> upload_claims_locked(change_request, api_key, raw, front_matter) end)
+      |> advance_queues()
       |> unwrap_status()
     end
   end
@@ -1251,6 +1276,11 @@ defmodule GoodFlows.ChangeRequests do
   Option `head_kind:` is the kind of the Git facts row the caller just
   stored for a new head; it is recorded on a transition and on spans
   closed with cause `head`.
+
+  An `open` change request whose merge queue entry lost acquisition
+  eligibility loses its entry here (`GoodFlows.MergeQueue.recomputed/3`),
+  unless option `queue: false` is given, as the acquire's own eligibility
+  check does.
   """
   @spec recompute(ChangeRequest.t(), Rules.policy() | nil, keyword()) :: :ok | :skipped
   def recompute(change_request, policy \\ nil, opts \\ [])
@@ -1317,6 +1347,10 @@ defmodule GoodFlows.ChangeRequests do
     record_transition(change_request, previous, stored, head_kind)
     record_spans(change_request, previous, stored, head_kind)
     Follow.touched(change_request, :recompute)
+
+    if Keyword.get(opts, :queue, true),
+      do: MergeQueue.recomputed(change_request, stored.state, resolution)
+
     :ok
   end
 
@@ -1734,6 +1768,7 @@ defmodule GoodFlows.ChangeRequests do
         length(change_requests)
       end)
 
+    MergeQueue.run_scheduled()
     count
   end
 
@@ -1789,6 +1824,7 @@ defmodule GoodFlows.ChangeRequests do
         change_request != nil and recompute(change_request) == :ok
       end)
 
+    MergeQueue.run_scheduled()
     {:ok, recomputed?}
   rescue
     exception -> {:error, Exception.format(:error, exception, __STACKTRACE__)}

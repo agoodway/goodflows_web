@@ -7,7 +7,9 @@ defmodule GoodFlowsWeb.Schemas.ReviewPolicyVersion do
 
   OpenApiSpex.schema(%{
     title: "ReviewPolicyVersion",
-    description: "Public keys see `note` and `written_by` as null.",
+    description:
+      "Public keys see `note` and `written_by` as null, and `policy` and `effective` " <>
+        "without `orchestrator.user_id`.",
     type: :object,
     required: [
       :version,

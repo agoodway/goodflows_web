@@ -6,12 +6,14 @@ defmodule GoodFlowsWeb.Schemas.ReviewPolicyDocument do
 
   @outcome %Schema{type: :string, enum: ~w(needs_review blocked ignore)}
   @review %Schema{type: :string, enum: ~w(needs_review ignore)}
+  @answers ~w(none ordinary any)
 
   OpenApiSpex.schema(%{
     title: "ReviewPolicyDocument",
     description:
       "Every section and key except `format` may be omitted and takes its version 0 " <>
-        "value. Unknown keys and nulls are `422`.",
+        "value; `orchestrator.user_id` has none and stays left out. Unknown keys and " <>
+        "nulls are `422`.",
     type: :object,
     additionalProperties: false,
     required: [:format],
@@ -145,6 +147,52 @@ an item's `approve` or `choose` answer from the previous head when both heads ha
 did not change since that answer: the same content, and equal file `blob`s or no later \
 commit on the first-parent chain touching its paths. Switching back to `identical_diff` \
 removes no answer already carried"
+          }
+        }
+      },
+      orchestrator: %Schema{
+        type: :object,
+        additionalProperties: false,
+        description:
+          "The one member who decides for builders, and what the server refuses from it, " <>
+            "on top of `scenarios.approver`. The limits bind no other member, and do " <>
+            "nothing without a `user_id`. A refused decision is `403` with " <>
+            "`orchestrator_forbidden`",
+        properties: %{
+          user_id: %Schema{
+            type: :string,
+            format: :uuid,
+            description:
+              "The orchestrator's user id. It must be a plain member of the account: anyone " <>
+                "else is `422`, and an orchestrator who becomes an owner or admin later is " <>
+                "refused every decision these limits cover. Left out when the policy names " <>
+                "none, and for public keys"
+          },
+          approve_changes: %Schema{
+            type: :string,
+            enum: ~w(none small_two_way two_way any),
+            description:
+              "Which changes it may approve, by the `size` and `door` of the version. " <>
+                "`two_way` (the default) allows any size"
+          },
+          merge: %Schema{
+            type: :string,
+            enum: ~w(none two_way any),
+            description:
+              "Which merges it may approve, by the `door` of the linked change's approved " <>
+                "version; `two_way` is the default"
+          },
+          answer_questions: %Schema{
+            type: :string,
+            enum: @answers,
+            description: "Which builders' questions it may answer; `ordinary` is the default"
+          },
+          answer_reviews: %Schema{
+            type: :string,
+            enum: @answers,
+            description:
+              "Which review items and scenario sets it may decide. `ordinary` (the default) " <>
+                "leaves out items about sensitive paths, one-way changes and claims questions"
           }
         }
       }

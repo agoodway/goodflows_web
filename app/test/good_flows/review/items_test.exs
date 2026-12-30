@@ -47,6 +47,20 @@ defmodule GoodFlows.Review.ItemsTest do
              ~w(merge_conflict_resolved merge_result_workflow_failed)
   end
 
+  test "risk is risky for the sensitive kinds and a resolution under a policy glob" do
+    risky = ~w(sensitive_path one_way_door question)
+
+    for kind <- Items.kinds() -- ["merge_conflict_resolved"] do
+      expected = if kind in risky, do: :risky, else: :ordinary
+      assert {kind, Items.risk(%{kind: kind, subject: ["x"]})} == {kind, expected}
+    end
+
+    for {scope, risk} <- [{"db/**", :risky}, {"feature:checkout", :ordinary}] do
+      item = %{kind: "merge_conflict_resolved", subject: [scope, "p", "db/a"]}
+      assert Items.risk(item) == risk
+    end
+  end
+
   test "diff_set_weakened is one item per weakened Must, answered approve or reject" do
     reasons = [
       reason("diff_set_weakened", "needs_review", ["diff", "S3"]),

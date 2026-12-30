@@ -243,6 +243,131 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
     end
   end
 
+  describe "merge queue (scenario 1)" do
+    defp join_queue!(ctx, number, head, target \\ "main") do
+      ctx.sk_conn
+      |> post_json(cr_path(ctx.slug, number, "/merge-queue"), %{
+        "head" => head,
+        "target_branch" => target
+      })
+      |> json_response(201)
+    end
+
+    # Broadcasts a queue change as the Listener does after a join commits,
+    # then waits for the debounced refresh.
+    defp queue_changed(view, ctx) do
+      :erlang.trace(view.pid, true, [:receive])
+
+      Phoenix.PubSub.broadcast(
+        GoodFlows.PubSub,
+        GoodFlows.MergeQueue.topic(ctx.project.id),
+        {:merge_queue_changed, ctx.project.id}
+      )
+
+      assert_receive {:trace, _pid, :receive, :refresh}, 2_000
+      :erlang.trace(view.pid, false, [:receive])
+      render(view)
+    end
+
+    defp line(branch), do: ~s(#merge-queue [data-target-branch="#{branch}"])
+
+    defp queue_rows(view, branch) do
+      view
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query(line(branch) <> " tbody tr")
+      |> Enum.map(fn row ->
+        row
+        |> LazyHTML.query("td")
+        |> Enum.map(&(&1 |> LazyHTML.text() |> String.split() |> Enum.join(" ")))
+      end)
+    end
+
+    test "with no lease and no line the page shows no queue", ctx do
+      _ = mergeable!(ctx.sk_conn, ctx.slug, sha(1))
+      {:ok, view, _html} = live(ctx.conn, list_path(ctx))
+      refute has_element?(view, "#merge-queue")
+    end
+
+    test "a join shows the holder, the next CR and positions by target without a reload",
+         ctx do
+      a = mergeable!(ctx.sk_conn, ctx.slug, sha(1))
+      b = mergeable!(ctx.sk_conn, ctx.slug, sha(2))
+      c = mergeable!(ctx.sk_conn, ctx.slug, sha(3))
+
+      d =
+        mergeable!(ctx.sk_conn, ctx.slug, sha(4),
+          attrs: %{"target_branch" => "release/2"},
+          target: "release/2"
+        )
+
+      lease = acquire!(ctx.sk_conn, ctx.slug, a, sha(1), sha(0))
+      {:ok, view, _html} = live(ctx.conn, list_path(ctx))
+      assert has_element?(view, line("main") <> " #merge-queue-holder-#{a}")
+      refute has_element?(view, "#merge-queue-entry-#{b}")
+
+      join_queue!(ctx, b, sha(2))
+      join_queue!(ctx, c, sha(3))
+      join_queue!(ctx, d, sha(4), "release/2")
+      _ = queue_changed(view, ctx)
+
+      assert has_element?(view, line("main") <> " #merge-queue-holder-#{a}", "Merging")
+      assert has_element?(view, line("main") <> " #merge-queue-entry-#{b}", "Next")
+      assert has_element?(view, line("main") <> " #merge-queue-entry-#{c}")
+      refute has_element?(view, line("main") <> " #merge-queue-entry-#{d}")
+      assert has_element?(view, line("release/2") <> " #merge-queue-entry-#{d}", "Next")
+
+      expires =
+        Calendar.strftime(
+          lease["expires_at"] |> DateTime.from_iso8601() |> elem(1),
+          "%Y-%m-%d %H:%M UTC"
+        )
+
+      assert [
+               ["Merging", "#" <> holder, "Lease until " <> ^expires],
+               ["1 Next", "#" <> next, "Waiting"],
+               ["2", "#" <> second, "Waiting"]
+             ] = queue_rows(view, "main")
+
+      assert String.starts_with?(holder, "#{a} ")
+      assert String.starts_with?(next, "#{b} ")
+      assert String.starts_with?(second, "#{c} ")
+
+      assert [["1 Next", "#" <> only, _turn]] = queue_rows(view, "release/2")
+      assert String.starts_with?(only, "#{d} ")
+
+      refute has_element?(view, "#merge-queue button")
+      refute has_element?(view, "#merge-queue form")
+      refute has_element?(view, "#merge-queue [phx-click]")
+    end
+
+    test "leave, promotion and a new lease refresh the queue on project events", ctx do
+      a = mergeable!(ctx.sk_conn, ctx.slug, sha(1))
+      b = mergeable!(ctx.sk_conn, ctx.slug, sha(2))
+      c = mergeable!(ctx.sk_conn, ctx.slug, sha(3))
+      lease = acquire!(ctx.sk_conn, ctx.slug, a, sha(1), sha(0))
+      join_queue!(ctx, b, sha(2))
+      join_queue!(ctx, c, sha(3))
+      {:ok, view, _html} = live(ctx.conn, list_path(ctx))
+
+      _ = ctx.sk_conn |> delete(cr_path(ctx.slug, b, "/merge-queue")) |> json_response(200)
+      _ = project_event(view, ctx)
+      refute has_element?(view, "#merge-queue-entry-#{b}")
+      assert [["Merging" | _], ["1 Next", _, "Waiting"]] = queue_rows(view, "main")
+      assert has_element?(view, "#merge-queue-entry-#{c}", "Next")
+
+      assert ctx.sk_conn |> release(ctx.slug, lease["id"]) |> response(204)
+      _ = project_event(view, ctx)
+      refute has_element?(view, "#merge-queue-holder-#{a}")
+      assert [["1 Next", "#" <> _, "Turn ready until " <> _]] = queue_rows(view, "main")
+
+      _ = acquire!(ctx.sk_conn, ctx.slug, c, sha(3), sha(0))
+      _ = project_event(view, ctx)
+      assert [["Merging", "#" <> holder, "Lease until " <> _]] = queue_rows(view, "main")
+      assert String.starts_with?(holder, "#{c} ")
+    end
+  end
+
   describe "detail" do
     test "the change id links to its stored change only when one is stored", ctx do
       stored = create!(ctx, %{"change_id" => "add-login"})

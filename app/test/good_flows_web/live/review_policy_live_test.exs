@@ -185,6 +185,28 @@ defmodule GoodFlowsWeb.ReviewPolicyLiveTest do
     refute has_element?(view, "#setting-review-carry", "default")
   end
 
+  test "QA 1: the orchestrator section shows the written member and the default limits", ctx do
+    {:ok, view, _html} = live(ctx.conn, policy_path(ctx))
+    assert has_element?(view, "#setting-orchestrator-user_id", "none")
+
+    write!(ctx, 0, %{"orchestrator" => %{"user_id" => ctx.user.id}}, "Name the bot")
+    {:ok, view, _html} = live(ctx.conn, policy_path(ctx))
+
+    assert has_element?(view, "#setting-orchestrator-user_id", ctx.user.id)
+    assert has_element?(view, "#setting-orchestrator-user_id", ctx.user.email)
+    refute has_element?(view, "#setting-orchestrator-user_id", "default")
+
+    for {setting, value} <- [
+          {"approve_changes", "two_way"},
+          {"merge", "two_way"},
+          {"answer_questions", "ordinary"},
+          {"answer_reviews", "ordinary"}
+        ] do
+      assert has_element?(view, "#setting-orchestrator-#{setting} .tag-badge", value)
+      assert has_element?(view, "#setting-orchestrator-#{setting}", "default")
+    end
+  end
+
   test "required jobs are listed per workflow, with no notice where strict evidence works",
        ctx do
     write!(

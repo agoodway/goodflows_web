@@ -9,7 +9,9 @@ defmodule GoodFlows.ChangeRequests.Params do
   one 1 to 64 byte slug matching `[a-z0-9][a-z0-9-]*`, and `links` is the
   workflow-run `links` shape. Merge accepts only `merged_commit` (40 or 64
   lowercase hex characters), `target_branch` and an optional string
-  `lease_id`. A lease acquire accepts only `head` and `base` (SHAs), a
+  `lease_id`. A lease acquire accepts only `head` and `base` (SHAs) and
+  an optional `queue_entry`, a merge queue join only `head` and
+  `target_branch`, a
   merge resolution report only `commit`, `paths` and `patch_id`, a
   parent link only `number` (a positive integer), a dependencies update
   only `change_ids` (at most 50 distinct `change_id` slugs) and a
@@ -90,13 +92,41 @@ defmodule GoodFlows.ChangeRequests.Params do
     end
   end
 
-  @doc "Validates a merge lease acquire body."
+  @doc """
+  Validates a merge lease acquire body: `head` and `base` (SHAs) and an
+  optional nonempty string `queue_entry`, present in the result only when
+  sent.
+  """
   @spec acquire(term()) ::
-          {:ok, %{head: String.t(), base: String.t()}}
+          {:ok,
+           %{
+             required(:head) => String.t(),
+             required(:base) => String.t(),
+             optional(:queue_entry) => String.t()
+           }}
           | {:error, {:invalid_body, DocumentErrors.errors()}}
   def acquire(body) do
-    with :ok <- check(body, {:object, %{"head" => sha_spec(), "base" => sha_spec()}}),
-         do: {:ok, %{head: body["head"], base: body["base"]}}
+    spec =
+      {:object,
+       %{
+         "head" => sha_spec(),
+         "base" => sha_spec(),
+         "queue_entry" => {:omit, {:string, min: 1}}
+       }}
+
+    with :ok <- check(body, spec) do
+      attrs = %{head: body["head"], base: body["base"]}
+      {:ok, put_present(attrs, :queue_entry, Map.get(body, "queue_entry"))}
+    end
+  end
+
+  @doc "Validates a merge queue join body: exactly `head` (a SHA) and `target_branch`."
+  @spec join(term()) ::
+          {:ok, %{head: String.t(), target_branch: String.t()}}
+          | {:error, {:invalid_body, DocumentErrors.errors()}}
+  def join(body) do
+    with :ok <- check(body, {:object, %{"head" => sha_spec(), "target_branch" => text()}}),
+         do: {:ok, %{head: body["head"], target_branch: body["target_branch"]}}
   end
 
   @doc """

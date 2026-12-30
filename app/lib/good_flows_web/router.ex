@@ -315,6 +315,16 @@ defmodule GoodFlowsWeb.Router do
     get "/change-requests/:number/tasks", ReviewController, :tasks
     post "/change-requests/:number/tasks/:task_id/done", ReviewController, :done
 
+    get "/change-requests/:number/questions", QuestionController, :index
+    post "/change-requests/:number/questions", QuestionController, :create
+
+    post "/change-requests/:number/questions/:question_id/answer",
+         QuestionController,
+         :answer
+
+    get "/change-requests/:number/merge-approval", MergeApprovalController, :show
+    post "/change-requests/:number/merge-approval", MergeApprovalController, :create
+
     post "/verify-runs", VerifyRunController, :create
     post "/verify-runs/:run_id/commit", VerifyRunController, :commit
     post "/feature-index", FeatureIndexController, :create
@@ -342,6 +352,10 @@ defmodule GoodFlowsWeb.Router do
     post "/merge-leases/:lease_id/heartbeat", MergeLeaseController, :heartbeat
     delete "/merge-leases/:lease_id", MergeLeaseController, :release
     put "/merge-leases/:lease_id/resolution", MergeLeaseController, :resolution
+    post "/change-requests/:number/merge-queue", MergeQueueController, :join
+    get "/change-requests/:number/merge-queue", MergeQueueController, :show
+    delete "/change-requests/:number/merge-queue", MergeQueueController, :leave
+    get "/merge-queue", MergeQueueController, :index
     post "/defects", DefectController, :create
     post "/webhooks", WebhookController, :create
     delete "/webhooks/:id", WebhookController, :delete

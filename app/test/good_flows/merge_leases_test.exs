@@ -367,7 +367,7 @@ defmodule GoodFlows.MergeLeasesTest do
         repo: Repo
       }
 
-      assert ExpiryJob.perform(%{}, pgflow_ctx) == %{"expired" => 1}
+      assert ExpiryJob.perform(%{}, pgflow_ctx) == %{"expired" => 1, "lines" => 0}
     end
   end
 

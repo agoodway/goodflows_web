@@ -21,7 +21,8 @@ Setup temporarily starts the database for migrations; `.agents/resume`
 restores it under Amp's supervisor after activation or wake, without installs.
 The setup's seeded development account is `user@example.com` with password
 `password1234password1234`, and `teammate@example.com` (same password) is a
-second member, an admin of Acme Corp (see `app/priv/repo/seeds.exs`).
+second member, an admin of Acme Corp, and `member@example.com` (same password)
+is a plain member of it (see `app/priv/repo/seeds.exs`).
 
 From the repository root, run `amp orb services ensure` to start the declared
 PostgreSQL and Phoenix services and obtain the current orb's portal URL.

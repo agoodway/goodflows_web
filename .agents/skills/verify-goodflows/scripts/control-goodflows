@@ -3,16 +3,18 @@
 # instance for verification. See ../SKILL.md. Every command except `launch`
 # needs RUN_ID, which `launch` prints. Launch also writes $GF_RUN_DIR/cli.env,
 # which exports GOODFLOWS_URL and GOODFLOWS_API_KEY (a disposable key) for
-# this instance: source it in a subshell before running goodflows.
+# this instance: source it in a subshell before running goodflows. member.env
+# exports the same for the plain member's key.
 #
 #   eval "$(control-goodflows launch [--scenarios <set-file>] [--at <ref>] [--on-db <run-id>])"
 #                                       # exports RUN_ID, GF_URL, GF_RUN_DIR
 #   control-goodflows stop              # stops the server and store, keeps the database for launch --on-db
 #   control-goodflows doctor
-#   control-goodflows login [--as teammate]
-#   control-goodflows browser [--as teammate] <agent-browser args...>
+#   control-goodflows login [--as teammate|member]
+#   control-goodflows browser [--as teammate|member] <agent-browser args...>
 #   control-goodflows api <name> <METHOD> <path> [json-body | @body-file]
 #   control-goodflows db <sql> [output-file]
+#   control-goodflows role <member|admin>   # the plain member's role in Acme Corp, in this run's database
 #   control-goodflows record <feature-id> <entry-point> <pass|fail> <artifact>...
 #   control-goodflows result <scenario-id> <passed|failed|not_run> [--step N] [--reason TEXT] [evidence...]
 #   control-goodflows drift <text>
@@ -25,8 +27,10 @@ app="$repo/app"
 evidence_root="$repo/.verify/goodflows"
 email=user@example.com
 teammate_email=teammate@example.com
+member_email=member@example.com
 password=password1234password1234
 cli_key_name=verify-cli
+member_key_name=verify-member
 
 [[ -f "$HOME/.local/share/goodflows/env" ]] && source "$HOME/.local/share/goodflows/env"
 export PGUSER=${PGUSER:-postgres} PGPASSWORD=${PGPASSWORD:-postgres} PGHOST=${PGHOST:-localhost}
@@ -40,6 +44,9 @@ load_run() {
   # shellcheck source=/dev/null
   source "$run_dir/instance.env"
 }
+
+# The private key an env file such as cli.env holds, or nothing.
+env_token() { sed -n 's/.*GOODFLOWS_API_KEY=\(sk_[A-Za-z0-9_-]*\).*/\1/p' "$1" 2>/dev/null || true; }
 
 port_free() { ! ss -ltn "sport = :$1" | grep -q LISTEN; }
 
@@ -96,7 +103,7 @@ cmd_launch() {
     shift 2
   done
 
-  local from_dir="" from_db="" from_token=""
+  local from_dir="" from_db="" from_token="" from_member_token=""
   if [[ -n $from_run ]]; then
     from_dir="$evidence_root/$from_run"
     [[ -f "$from_dir/instance.env" ]] || die "no run $from_run to take a database from ($from_dir/instance.env missing)"
@@ -107,8 +114,9 @@ cmd_launch() {
       echo "$GF_BRANCH_DB")
     psql -d "good_flows_${from_db}_dev" -tAc 'select 1' >/dev/null 2>&1 ||
       die "the database good_flows_${from_db}_dev of run $from_run is gone"
-    from_token=$(sed -n 's/.*GOODFLOWS_API_KEY=\(sk_[A-Za-z0-9_-]*\).*/\1/p' "$from_dir/cli.env" 2>/dev/null)
+    from_token=$(env_token "$from_dir/cli.env")
     [[ $from_token == sk_* ]] || die "run $from_run has no $cli_key_name key in $from_dir/cli.env"
+    from_member_token=$(env_token "$from_dir/member.env")
   fi
 
   local sha
@@ -240,27 +248,25 @@ ENV
       >>"$run_dir/ecto-setup.log" 2>&1 || { tail -30 "$run_dir/ecto-setup.log" >&2; die "mix ecto.setup failed"; }
   fi
 
-  # The run's disposable private key, so the goodflows CLI can drive this
-  # instance without the shared production key. It lives only in the run
-  # database and in cli.env (mode 600); the token is never printed. A run on
-  # a kept database keeps the key the earlier run used.
+  # The run's disposable private keys: the teammate's, so the goodflows CLI can
+  # drive this instance without the shared production key, and the plain
+  # member's. They live only in the run database and in cli.env and member.env
+  # (mode 600); no token is ever printed. A run on a kept database keeps the
+  # keys the earlier run used.
   local token=$from_token
-  if [[ -z $token ]]; then
-    token=$(cd "$run_app" && env -u PHX_HOST BRANCH_DB="$branch_db" MIX_ENV=dev mix run -e '
-      alias GoodFlows.{Accounts, Repo}
-      user = Accounts.get_user_by_email("'"$teammate_email"'")
-      account = Repo.get_by!(Accounts.Account, name: "Acme Corp")
-      {:ok, {_key, token}} =
-        Accounts.create_api_key(Accounts.get_account_user(user, account), %{
-          "name" => "'"$cli_key_name"'",
-          "type" => "private"
-        })
-      IO.puts("TOKEN=" <> token)
-    ' 2>>"$run_dir/ecto-setup.log" | sed -n 's/^TOKEN=//p') || true
-  fi
+  [[ -n $token ]] || token=$(mint_key "$teammate_email" "$cli_key_name")
   [[ $token == sk_* ]] || die "could not mint the disposable $cli_key_name key; see $run_dir/ecto-setup.log"
-  (umask 077 && printf 'export GOODFLOWS_URL=%q GOODFLOWS_API_KEY=%q\n' \
-    "http://127.0.0.1:$port" "$token" >"$run_dir/cli.env")
+  write_key_env "$run_dir/cli.env" "$token"
+
+  token=$from_member_token
+  [[ -n $token ]] || token=$(mint_key "$member_email" "$member_key_name")
+  if [[ $token == no_member ]]; then
+    # --at a commit whose seeds have no plain member, or a database it set up.
+    echo "control-goodflows: this run's database has no $member_email, so there is no member.env" >&2
+  else
+    [[ $token == sk_* ]] || die "could not mint the disposable $member_key_name key; see $run_dir/ecto-setup.log"
+    write_key_env "$run_dir/member.env" "$token"
+  fi
 
   local store_env=()
   if [[ $store == local ]]; then
@@ -311,6 +317,34 @@ ENV
   die "server not ready after 180s; see $run_dir/server.log"
 }
 
+# Mints a disposable private key named $2 for $1 in Acme Corp and prints its
+# token for the caller to capture, or no_member when $1 is no member of it.
+# Uses cmd_launch's run_app, branch_db and run_dir.
+mint_key() {
+  (cd "$run_app" && env -u PHX_HOST BRANCH_DB="$branch_db" MIX_ENV=dev mix run -e '
+    alias GoodFlows.{Accounts, Repo}
+    account = Repo.get_by!(Accounts.Account, name: "Acme Corp")
+    user = Accounts.get_user_by_email("'"$1"'")
+
+    case user && Accounts.get_account_user(user, account) do
+      nil ->
+        IO.puts("TOKEN=no_member")
+
+      account_user ->
+        {:ok, {_key, token}} =
+          Accounts.create_api_key(account_user, %{"name" => "'"$2"'", "type" => "private"})
+
+        IO.puts("TOKEN=" <> token)
+    end
+  ' 2>>"$run_dir/ecto-setup.log" | sed -n 's/^TOKEN=//p') || true
+}
+
+# Writes the env file $1 (mode 600) with this instance's URL and the key $2.
+write_key_env() {
+  (umask 077 && printf 'export GOODFLOWS_URL=%q GOODFLOWS_API_KEY=%q\n' \
+    "http://127.0.0.1:$port" "$2" >"$1")
+}
+
 launch_failed() {
   if [[ -f "$run_dir/instance.env" ]]; then
     # shellcheck source=/dev/null
@@ -321,11 +355,11 @@ launch_failed() {
   echo "control-goodflows: launch failed; stopped what it started and removed $run_dir" >&2
 }
 
-# Stops the run's browser sessions (both people's) and server process group.
+# Stops the run's browser sessions (each person's) and server process group.
 # Safe to repeat, and safe before the server exists.
 stop_server() {
   local s
-  for s in "$GF_BROWSER_SESSION" "$GF_BROWSER_SESSION-teammate"; do
+  for s in "$GF_BROWSER_SESSION" "$GF_BROWSER_SESSION-teammate" "$GF_BROWSER_SESSION-member"; do
     agent-browser --session "$s" close >/dev/null 2>&1 || true
   done
   if [[ -n ${GF_PID:-} ]]; then
@@ -378,22 +412,32 @@ cmd_doctor() {
     bash -c "[[ \$(psql -d $GF_DB -tAc \"select count(*) from accounts a join account_users au on au.account_id = a.id join users u on u.id = au.user_id where u.email = '$teammate_email' and a.name = 'Acme Corp' and au.role = 'admin'\") == 1 ]]"
   # The key's status is reported, not checked: a scenario may revoke it.
   local key_status prefix
-  prefix=$(sed -n 's/.*GOODFLOWS_API_KEY=\(sk_[A-Za-z0-9_-]*\).*/\1/p' "$run_dir/cli.env" 2>/dev/null | cut -c1-12)
+  prefix=$(env_token "$run_dir/cli.env" | cut -c1-12)
   key_status=$(psql -d "$GF_DB" -tAc "select k.status from api_keys k join account_users au on au.id = k.account_user_id join users u on u.id = au.user_id where u.email = '$teammate_email' and k.name = '$cli_key_name' and k.token_prefix = '$prefix'" 2>/dev/null || true)
   check "$run_dir/cli.env (mode 600) holds $teammate_email's disposable $cli_key_name key (${key_status:-missing})" \
     bash -c "[[ \$(stat -c %a $run_dir/cli.env) == 600 && -n '$key_status' ]]"
+  # The member's role is reported, not checked: `role` changes it.
+  if [[ -f "$run_dir/member.env" ]]; then
+    local role
+    prefix=$(env_token "$run_dir/member.env" | cut -c1-12)
+    key_status=$(psql -d "$GF_DB" -tAc "select k.status from api_keys k join account_users au on au.id = k.account_user_id join users u on u.id = au.user_id where u.email = '$member_email' and k.name = '$member_key_name' and k.token_prefix = '$prefix'" 2>/dev/null || true)
+    role=$(psql -d "$GF_DB" -tAc "select au.role from accounts a join account_users au on au.account_id = a.id join users u on u.id = au.user_id where u.email = '$member_email' and a.name = 'Acme Corp'" 2>/dev/null || true)
+    check "$run_dir/member.env (mode 600) holds $member_email's disposable $member_key_name key (${key_status:-missing}; role in Acme Corp: ${role:-none})" \
+      bash -c "[[ \$(stat -c %a $run_dir/member.env) == 600 && -n '$key_status' && -n '$role' ]]"
+  fi
   check "checkout ${GF_CHECKOUT:-$repo} is still at the launched commit ${GF_SHA:0:7}" \
     bash -c "[[ \$(git -C ${GF_CHECKOUT:-$repo} rev-parse HEAD) == $GF_SHA ]]"
   return $ok
 }
 
-# `--as teammate` drives the second person's own browser session, so both
-# people can stay signed in at once.
+# `--as teammate` and `--as member` drive that person's own browser session, so
+# everyone can stay signed in at once.
 as_person() {
   case $1 in
     user) session=$GF_BROWSER_SESSION login_email=$email ;;
     teammate) session=$GF_BROWSER_SESSION-teammate login_email=$teammate_email ;;
-    *) die "--as takes user or teammate, not '$1'" ;;
+    member) session=$GF_BROWSER_SESSION-member login_email=$member_email ;;
+    *) die "--as takes user, teammate or member, not '$1'" ;;
   esac
 }
 ab() { agent-browser --session "$session" "$@"; }
@@ -452,6 +496,19 @@ cmd_db() {
     printf '%s\n%s\n' "-- $1" "$out" >"$run_dir/$2"
   fi
   printf '%s\n' "$out"
+}
+
+# Changes the plain member's role in Acme Corp in this run's own database, for
+# scenarios about a member who becomes an admin; the app has no page or route
+# that does. Nobody else's role can change, so the seeded owner and admin stay.
+cmd_role() {
+  load_run
+  [[ $# -eq 1 && $1 =~ ^(member|admin)$ ]] || die "usage: role <member|admin> (changes $member_email in Acme Corp)"
+  [[ $GF_DB == good_flows_verify_* ]] || die "$GF_DB is not a run database; launch a new run and use its RUN_ID"
+  local role
+  role=$(psql -X -q -v ON_ERROR_STOP=1 -d "$GF_DB" -tA -c "update account_users au set role = '$1', updated_at = now() from users u, accounts a where u.id = au.user_id and a.id = au.account_id and u.email = '$member_email' and a.name = 'Acme Corp' returning au.role")
+  [[ $role == "$1" ]] || die "$GF_DB has no $member_email in Acme Corp; launch a new run without --on-db and use its RUN_ID"
+  echo "$member_email is now $role in Acme Corp"
 }
 
 cmd_record() {
@@ -595,7 +652,7 @@ cmd_stop() {
 cmd_cleanup() {
   load_run
   teardown
-  local db="$GF_DB dropped with its verify-cli key"
+  local db="$GF_DB dropped with its keys"
   [[ -n ${GF_DB_TAKEN_BY:-} ]] && db="$GF_DB left to run $GF_DB_TAKEN_BY"
   echo "- Cleaned up: $(date -u +%Y-%m-%dT%H:%M:%SZ) (server stopped, $db, browser sessions closed${GF_WORKTREE:+, worktree removed})" >>"$run_dir/run.md"
   echo "control-goodflows: cleaned up; evidence kept in $run_dir" >&2
@@ -604,6 +661,6 @@ cmd_cleanup() {
 command=${1:-}
 shift || true
 case $command in
-  launch | stop | doctor | login | browser | api | db | record | result | drift | finish | cleanup) "cmd_$command" "$@" ;;
-  *) sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  launch | stop | doctor | login | browser | api | db | role | record | result | drift | finish | cleanup) "cmd_$command" "$@" ;;
+  *) sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

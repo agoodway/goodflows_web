@@ -9,6 +9,7 @@ defmodule GoodFlowsWeb.Api.V1.MergeResolutionTest do
   use GoodFlowsWeb.ConnCase, async: true
 
   import Ecto.Query
+  import GoodFlows.AccountsFixtures
   import GoodFlows.ChangeRequestFixtures
   import GoodFlows.GradingFixtures
   import GoodFlows.MergeFixtures
@@ -481,6 +482,52 @@ defmodule GoodFlowsWeb.Api.V1.MergeResolutionTest do
       assert [%{"outcome" => "needs_review", "subject" => subject}] = resolved(v(ctx, number))
       assert subject == ["feature:checkout", "commit:" <> @m, "app/lib/checkout/a.ex"]
     end
+  end
+
+  test "the orchestrator answers a resolution in a driven feature, not one under a policy glob",
+       ctx do
+    number = driven_checkout!(ctx)
+    bot = account_user_fixture(ctx.account, user_fixture(), :member)
+    {_key, token} = api_key_fixture(bot, %{type: :private})
+
+    limit! = fn value, previous ->
+      settings = %{
+        "coverage" => %{"unmapped_areas" => "ignore", "undriven_features" => "ignore"},
+        "paths" => [%{"glob" => "app/lib/checkout/secret/**", "outcome" => "needs_review"}],
+        "orchestrator" => %{"user_id" => bot.user_id, "answer_reviews" => value}
+      }
+
+      policy!(ctx.sk_conn, ctx.slug, settings, previous)
+    end
+
+    limit!.("ordinary", 2)
+    lease = acquire!(ctx.sk_conn, ctx.slug, number, sha(1), sha(200))
+
+    # The secret file raises both items, and goodflows.toml is a built-in glob.
+    report!(ctx, lease["id"], ["app/lib/checkout/secret/a.ex", "goodflows.toml"])
+    items = items(packet(ctx.sk_conn, ctx.slug, number), "merge_conflict_resolved")
+
+    assert %{
+             "feature:checkout" => feature,
+             "app/lib/checkout/secret/**" => glob,
+             "goodflows.toml" => builtin
+           } = Map.new(items, &{hd(&1["subject"]), &1})
+
+    approve = fn item ->
+      body = %{"head" => sha(1), "answer" => "approve"}
+      answer(api_conn(token), ctx.slug, number, item["id"], body)
+    end
+
+    for item <- [glob, builtin] do
+      assert %{"errors" => %{"error" => "orchestrator_forbidden"}} =
+               item |> approve.() |> json_response(403)
+    end
+
+    assert feature |> approve.() |> json_response(201)
+    assert v(ctx, number)["review"]["cleared"] == 1
+
+    limit!.("any", 3)
+    for item <- [glob, builtin], do: assert(item |> approve.() |> json_response(201))
   end
 
   describe "a merge_conflict_resolved packet item" do

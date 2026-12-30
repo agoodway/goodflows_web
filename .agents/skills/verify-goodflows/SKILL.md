@@ -40,13 +40,13 @@ Launch does this:
 1. It picks the first free port in 4400–4499, or uses `VERIFY_PORT`. A taken `VERIFY_PORT` makes it refuse to start.
 2. It creates `.verify/goodflows/$RUN_ID/` and `run.md`, and adds `/.verify/` to `.gitignore` when it is missing. With a scenario set, it copies the set byte for byte to `scenarios.md` in the run folder; never edit that copy.
 3. It runs `mix ecto.setup` with `BRANCH_DB=verify_<timestamp>`, which creates, migrates, and seeds a new `good_flows_verify_<timestamp>_dev` database. The default `good_flows_dev` database and the portal service on Amp's port are never touched.
-4. It mints a disposable private key, `verify-cli`, in that database and writes it to `$GF_RUN_DIR/cli.env` (mode 600) without printing it.
+4. It mints two disposable private keys in that database without printing them: `verify-cli`, the teammate's, in `$GF_RUN_DIR/cli.env`, and `verify-member`, the plain member's, in `$GF_RUN_DIR/member.env` (both mode 600).
 5. It starts the run's object store, `scripts/object-store`, under `setsid` on the first free port in 4500–4599 (or `VERIFY_STORE_PORT`), logging to `$GF_RUN_DIR/object-store.log`. It keeps objects in `.verify/goodflows/objects/<BRANCH_DB>/`, beside the database they belong to. When the shell already sets `CACHE_S3_BUCKET` (with the other `CACHE_S3_*` settings of a store you started), launch starts no store and the server uses yours. `VERIFY_OBJECT_STORE=none` launches with no store, so artifact pushes answer `503`. `run.md` records which store the run used.
 6. It starts `mix phx.server` under `setsid` with `CACHE_S3_BUCKET=verify` and `CACHE_S3_ENDPOINT` set to that store, logging to `$GF_RUN_DIR/server.log`. Pushes that declare artifacts get presigned upload URLs on the store (`202`), and the cache routes are enabled.
 
-With `--at <ref>`, step 3 and the server run from a detached git worktree of that commit at `$GF_RUN_DIR/checkout`, which starts with copies of `app/deps` and `app/_build/dev`, so only what differs recompiles. `run.md` records that commit, and doctor checks the worktree's `HEAD` instead. With `--on-db <run-id>`, step 3 runs only `mix ecto.migrate` on the database that run kept, and step 4 reuses that run's `verify-cli` key; see [Upgrade a database](#upgrade-a-database).
+With `--at <ref>`, step 3 and the server run from a detached git worktree of that commit at `$GF_RUN_DIR/checkout`, which starts with copies of `app/deps` and `app/_build/dev`, so only what differs recompiles. `run.md` records that commit, and doctor checks the worktree's `HEAD` instead. With `--on-db <run-id>`, step 3 runs only `mix ecto.migrate` on the database that run kept, and step 4 reuses that run's keys; see [Upgrade a database](#upgrade-a-database).
 
-It is ready when `server.log` contains a `Running GoodFlowsWeb.Endpoint` line without `failed`, `GET /users/log-in` returns 200, **and** its server process is still running. A `server.log` saying the port is already in use (Bandit's `Running GoodFlowsWeb.Endpoint ... failed, port N already in use`) fails the launch, because the server answering on that port is another run's. A cold compile can take a few minutes; launch waits up to 180 s. A launch that fails at any step, minting the `verify-cli` key included, stops its server, closes both browser sessions, drops its database, and removes its run folder (and `cli.env` with it), after printing the tail of the failing log.
+It is ready when `server.log` contains a `Running GoodFlowsWeb.Endpoint` line without `failed`, `GET /users/log-in` returns 200, **and** its server process is still running. A `server.log` saying the port is already in use (Bandit's `Running GoodFlowsWeb.Endpoint ... failed, port N already in use`) fails the launch, because the server answering on that port is another run's. A cold compile can take a few minutes; launch waits up to 180 s. A launch that fails at any step, minting the keys included, stops its server, closes its browser sessions, drops its database, and removes its run folder (and the key files with it), after printing the tail of the failing log.
 
 ## Upgrade a database
 
@@ -61,17 +61,18 @@ eval "$($C launch --on-db "$OLD" --scenarios <set-file>)"        # migrates it, 
 ```
 
 - `stop` stops the server and the object store and closes the browser sessions, but keeps the database and its objects, and marks the run stopped. Only a stopped run's database can be taken, and only once.
-- `launch --on-db` runs `mix ecto.migrate` (no create, no seed) on that database, so the migration meets the earlier commit's rows. A failing migration fails the launch, and `ecto-setup.log` holds its output. The new run reuses the earlier run's `verify-cli` key, so the seeded people and the key are the same in both runs. Combine it with `--at` to launch a commit other than this checkout's.
+- `launch --on-db` runs `mix ecto.migrate` (no create, no seed) on that database, so the migration meets the earlier commit's rows. A failing migration fails the launch, and `ecto-setup.log` holds its output. The new run reuses the earlier run's keys, so the seeded people and the keys are the same in both runs. No seeds run, so a database that a commit from before `member@example.com` set up has no plain member: launch says so, and the run has no `member.env`. Combine it with `--at` to launch a commit other than this checkout's.
 - Once the new server is ready, the database belongs to the new run: its `cleanup` drops it, and the earlier run's `cleanup` leaves it alone (its `run.md` says which run took it). If the `--on-db` launch fails, the database stays with the earlier run, which can still hand it over again.
 - Clean up both runs. `cleanup` also removes the run's `--at` worktree.
 - Both runs use the same object store folder, because the objects belong to the database. An upload made in the earlier run is still there in the later one, and so is a pending artifact push's upload. The folder is removed when the database is dropped.
 
 ## People and keys
 
-Every run database is seeded with two people, both with the password `password1234password1234`:
+Every run database is seeded with three people, all with the password `password1234password1234`:
 
 - `user@example.com`, an owner of `Acme Corp` and a member of `Globex Industries`. `$C login` and `$C browser` act as this person.
 - `teammate@example.com`, an admin of `Acme Corp`: a second member of the same account. `$C login --as teammate` and `$C browser --as teammate …` act as them in a browser session of their own, so both people stay signed in at once.
+- `member@example.com`, a plain member of `Acme Corp`: neither owner nor admin, so this person can be a project's orchestrator and gets the refusals only plain members get. `--as member` drives their browser session.
 
 Launch also gives the run a disposable private key, `verify-cli`, that belongs to the teammate in Acme Corp and exists only in the run database. `$GF_RUN_DIR/cli.env` exports `GOODFLOWS_URL` (this instance) and `GOODFLOWS_API_KEY` (that key). Source it in a subshell so the shell's own `GOODFLOWS_*` values, which point at production, stay as they were and the token never reaches the transcript:
 
@@ -80,7 +81,23 @@ Launch also gives the run a disposable private key, `verify-cli`, that belongs t
 export GF_API_KEY="$(. "$GF_RUN_DIR/cli.env"; echo "$GOODFLOWS_API_KEY")"   # for $C api
 ```
 
-A scenario may revoke or replace this key through the teammate's API keys page; cleanup drops it with the database. Never point a scenario at production `GOODFLOWS_URL`/`GOODFLOWS_API_KEY`, and never revoke or rotate the production key: other orbs share it. `$C doctor` reports the key's status as `active` or `revoked` without failing on either.
+The plain member has a key of the same kind, `verify-member`, in `$GF_RUN_DIR/member.env`, with the same two variables. Use it wherever a scenario needs a plain member's key:
+
+```bash
+export GF_API_KEY="$(. "$GF_RUN_DIR/member.env"; echo "$GOODFLOWS_API_KEY")"
+```
+
+The owner has no key. When a scenario needs a key of a third member, such as a builder beside an admin and an orchestrator, create one as `user@example.com` on the API keys page.
+
+To make the plain member an admin, or a plain member again, use `role`. It writes this run's own database, because no page or route of the app changes a role, and it changes nobody else, so the seeded owner and admin keep theirs. The key stays valid, and the next request with it acts in the new role:
+
+```bash
+$C role admin      # member@example.com is now an admin of Acme Corp
+$C role member     # and a plain member again
+$C db "select u.id, u.email, au.role from account_users au join users u on u.id = au.user_id join accounts a on a.id = au.account_id where a.name = 'Acme Corp'"   # user ids and roles
+```
+
+A scenario may revoke or replace the `verify-cli` key through the teammate's API keys page; cleanup drops it with the database. Never point a scenario at production `GOODFLOWS_URL`/`GOODFLOWS_API_KEY`, and never revoke or rotate the production key: other orbs share it. `$C doctor` reports the key's status as `active` or `revoked` without failing on either.
 
 Which key to use:
 
@@ -97,7 +114,7 @@ Run it first, and again whenever anything looks off:
 $C doctor
 ```
 
-It is read-only and prints `ok` or `FAIL` for each check: the server pid is alive, the port is held by a process in this run's server session, `/users/log-in` returns 200, the run database has the seeded user in both accounts and the teammate as an admin of Acme Corp, `cli.env` is mode 600 and holds the teammate's `verify-cli` key (its status in parentheses), and `HEAD` still matches the commit launch recorded. Any `FAIL` means this instance is not worth driving. Clean up and launch again; do not fix it in place.
+It is read-only and prints `ok` or `FAIL` for each check: the server pid is alive, the port is held by a process in this run's server session, `/users/log-in` returns 200, the run database has the seeded user in both accounts and the teammate as an admin of Acme Corp, `cli.env` is mode 600 and holds the teammate's `verify-cli` key (its status in parentheses), `member.env`, when the run has one, likewise holds the plain member's `verify-member` key (its status and the member's current role in parentheses), and `HEAD` still matches the commit launch recorded. Any `FAIL` means this instance is not worth driving. Clean up and launch again; do not fix it in place.
 
 ## Drive
 
@@ -106,6 +123,7 @@ Browser commands pass straight to `agent-browser` in this run's session:
 ```bash
 $C login                                   # password login; prints http://127.0.0.1:<port>/
 $C login --as teammate                     # the same, as teammate@example.com in their own session
+$C login --as member                       # and as member@example.com in theirs
 $C browser open "$GF_URL/dashboard"        # redirects to /dashboard/accounts/<account-slug>
 $C browser wait --url '**/dashboard/accounts/*'
 $C browser snapshot -i                     # refs and accessible names
@@ -172,12 +190,12 @@ Keep screenshots, ARIA snapshots (`$C browser snapshot -s '<selector>' > file.ar
 
 Proof standards:
 
-- Drive the real user path: dashboard clicks, API calls, and goodflows CLI commands. Do not call context functions with `mix run`, insert rows, or mint keys yourself. The seeded people and the `verify-cli` key are setup, not proof; a proof of the API keys feature creates its keys in the UI.
+- Drive the real user path: dashboard clicks, API calls, and goodflows CLI commands. Do not call context functions with `mix run`, insert rows, or mint keys yourself. The seeded people, the `verify-cli` and `verify-member` keys and `$C role` are setup, not proof; a proof of the API keys feature creates its keys in the UI.
 - Capture the action and the resulting state: the form before submit, the modal or flash after, and a second view (a reloaded table, an API call, or a `db` row).
 - Check side effects next to what is visible: a key that shows `Revoked` must also return 401 from the API.
 - A refusal needs a second view too: after a rejected sign-in, open a protected page and see it redirect to `/users/log-in`. An error flash and no `Log out` link look the same for any signed-out visitor.
 - The dev server sends mail to the in-memory Swoosh mailbox at `$GF_URL/dev/mailbox`. That is the production mail boundary, so magic-link and registration mail is read there, never faked. Mailed links say `localhost`; open them with `127.0.0.1` so they use the browser session's cookies.
-- Never paste full `sk_` tokens into `run.md` or the reply. The run database is dropped at cleanup, so any captured token, `verify-cli` included, is dead afterwards. `cli.env` stays in the evidence folder under `.verify/`, which is never committed or uploaded.
+- Never paste full `sk_` tokens into `run.md` or the reply. The run database is dropped at cleanup, so any captured token, `verify-cli` and `verify-member` included, is dead afterwards. `cli.env` and `member.env` stay in the evidence folder under `.verify/`, which is never committed or uploaded.
 
 ## Cleanup
 
@@ -185,7 +203,7 @@ Proof standards:
 $C cleanup
 ```
 
-It closes this run's browser sessions (both people's), sends TERM and then KILL to the server's and the object store's process groups (the ones launch started under `setsid`, never anything matched by name), drops the run database and its object store folder unless a later `launch --on-db` took them, and removes the run's `--at` worktree. It then appends a `Cleaned up` line to `run.md`. It never removes `.verify/`. Run it after failed attempts too. If the shell lost `RUN_ID`, pick it from `ls .verify/goodflows/` and `export RUN_ID=<id>` before cleaning up. `cleanup` refuses a folder with no `instance.env`, such as one left by a launch that was killed mid-way; it started no server, so delete that folder by hand.
+It closes this run's browser sessions (each person's), sends TERM and then KILL to the server's and the object store's process groups (the ones launch started under `setsid`, never anything matched by name), drops the run database and its object store folder unless a later `launch --on-db` took them, and removes the run's `--at` worktree. It then appends a `Cleaned up` line to `run.md`. It never removes `.verify/`. Run it after failed attempts too. If the shell lost `RUN_ID`, pick it from `ls .verify/goodflows/` and `export RUN_ID=<id>` before cleaning up. `cleanup` refuses a folder with no `instance.env`, such as one left by a launch that was killed mid-way; it started no server, so delete that folder by hand.
 
 ## Helpers
 

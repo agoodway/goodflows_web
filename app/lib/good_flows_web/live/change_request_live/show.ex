@@ -53,10 +53,13 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   the head's changed files on request (`changed_files_open?`); its paths
   are read from the Git facts only while the list is open, and it stays
   open across refreshes. Actions a member may not take,
-  under the policy's `scenarios.approver`, are hidden, and the domain
-  refuses them anyway. On the QA panel, a member the approver rule allows
-  approves or rejects the intent set version shown from a popover, bound
-  to its digest
+  under the policy's `scenarios.approver` or, for the project's
+  orchestrator, `orchestrator.answer_reviews`, are hidden with the reason
+  in their place, and the domain refuses them anyway. The orchestrator's
+  limit does not cover withdrawing, so Unapprove and Withdraw choice stay
+  beside that reason. On the QA panel, a
+  member those rules allow approves or rejects the intent set version
+  shown from a popover, bound to its digest
   (`GoodFlows.ScenarioSets.decide/5` with no key, channel `dashboard`).
 
   Each scenario row has a toggle that opens a details row: the scenario's
@@ -83,6 +86,12 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   page showed. A re-applied answer says whose answer it re-applied, from
   which short head.
 
+  Builders' questions (`GoodFlows.OrchestratorDecisions`) show below the
+  review items in every state of the change request, open ones first, each
+  with its risk and its answer, and the merge approval shows in the merge
+  panel. The page offers no control for either. Their texts come from API
+  keys: they render as plain text, and long ones scroll in their own box.
+
   The page reloads 500 ms after a project event, keeping an open answer
   or bulk dialog and the open scenario rows.
   """
@@ -97,12 +106,14 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   alias GoodFlows.ChangeRequests
   alias GoodFlows.ChangeRequests.Rules
   alias GoodFlows.MergeLeases
+  alias GoodFlows.OrchestratorDecisions
   alias GoodFlows.ProjectEvents
   alias GoodFlows.Projects
   alias GoodFlows.Repo
   alias GoodFlows.Review
-  alias GoodFlows.Review.Packet
+  alias GoodFlows.Review.{Items, Packet}
   alias GoodFlows.ReviewPolicies
+  alias GoodFlows.ReviewPolicies.Orchestrator
   alias GoodFlows.ScenarioSets
   alias GoodFlows.ScenarioSets.Decision
   alias GoodFlows.ScenarioSets.Sections
@@ -247,7 +258,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
     loaded = ChangeRequests.load(change_request)
     change_request = loaded.change_request
     active? = ChangeRequests.require_active(change_request) == :ok
-    membership = Accounts.get_account_user(scope.user, account)
+    rights = rights(change_request, Accounts.get_account_user(scope.user, account))
 
     {packet, tasks} =
       if active? and loaded.verdict do
@@ -263,12 +274,11 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
       change_request: change_request,
       loaded: loaded,
       active?: active?,
-      membership: membership,
-      approver:
-        ReviewPolicies.compiled(change_request.project_id).effective["scenarios"]["approver"],
-      may_approve?: membership && ScenarioSets.check_approver(change_request, membership) == :ok,
+      rights: rights,
       packet: packet,
       tasks: tasks,
+      questions: OrchestratorDecisions.questions(change_request),
+      merge_approval: OrchestratorDecisions.merge_approval(change_request),
       lease: lease && Repo.preload(lease, :api_key),
       resolution_commit: resolution_commit(change_request),
       claims: Packet.claims(change_request),
@@ -280,6 +290,18 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
       evidence: evidence(socket.assigns.project, change_request, loaded.verdict, active?),
       changed_files: changed_files(socket.assigns[:changed_files_open?], change_request, packet)
     )
+  end
+
+  # What decides whether the signed-in member may answer an item here:
+  # the approver rule and, for the project's orchestrator, its limits.
+  defp rights(change_request, membership) do
+    %{
+      membership: membership,
+      approver:
+        ReviewPolicies.compiled(change_request.project_id).effective["scenarios"]["approver"],
+      may_approve?: membership && ScenarioSets.check_approver(change_request, membership) == :ok,
+      orchestrator: membership && Orchestrator.for_member(change_request.project_id, membership)
+    }
   end
 
   # The diff files of the head the packet shows, read only while the
@@ -398,7 +420,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
         shown: shown_verdict(assigns.change_request, assigns.loaded.verdict),
         subject_context: subject_context(assigns),
         item_groups: item_groups(assigns.packet),
-        bulk_reapply: bulk_reapply_items(assigns.packet, assigns.may_approve?, assigns.membership)
+        bulk_reapply: bulk_reapply_items(assigns.packet, assigns.rights)
       )
 
     assigns =
@@ -654,7 +676,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
                   {group.cleared} of {length(group.items)} cleared
                 </span>
                 <.button
-                  :if={bulk_kind?(group.kind) && @membership && unanswered(group) != []}
+                  :if={bulk_items(group, @rights) != []}
                   id={"bulk-#{group.kind}"}
                   type="button"
                   variant="outline"
@@ -662,7 +684,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
                   phx-click="open_bulk"
                   phx-value-kind={group.kind}
                 >
-                  Approve all {length(unanswered(group))}…
+                  Approve all {length(bulk_items(group, @rights))}…
                 </.button>
               </span>
             </div>
@@ -734,7 +756,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
                     emails={@emails}
                   />
                 </div>
-                <%= if may_answer?(item, @may_approve?, @membership) do %>
+                <%= if may_answer?(item, @rights) do %>
                   <div class="-ml-2 flex flex-wrap items-center gap-1 sm:ml-0 sm:justify-end">
                     <.split_button
                       :if={approvable?(item)}
@@ -782,23 +804,11 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
                     >
                       {reapply_label(item)}…
                     </.button>
-                    <.button
-                      :if={withdrawable?(item)}
-                      id={"#{item_dom_id(item)}-unapprove"}
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      class="ui-button-muted"
-                      phx-click="unapprove"
-                      phx-value-item={item.id}
-                      phx-value-head={@packet.head}
-                      phx-disable-with={
-                        if confirm_kind?(item.kind), do: "Withdrawing…", else: "Unapproving…"
-                      }
-                      aria-label={"#{unapprove_label(item)}: #{kind_label(item.kind)}"}
-                    >
-                      {unapprove_label(item)}
-                    </.button>
+                    <.unapprove_button
+                      :if={may_withdraw?(item, @rights)}
+                      item={item}
+                      head={@packet.head}
+                    />
                     <.button
                       :for={answer <- other_answers(item) -- ["approve"]}
                       id={"#{item_dom_id(item)}-#{answer}"}
@@ -814,9 +824,17 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
                     </.button>
                   </div>
                 <% else %>
-                  <p id={"#{item_dom_id(item)}-who"} class="text-xs text-muted sm:text-right">
-                    {who_may_answer(@approver)}
-                  </p>
+                  <div class="space-y-2 sm:max-w-56 sm:text-right">
+                    <.unapprove_button
+                      :if={may_withdraw?(item, @rights)}
+                      item={item}
+                      head={@packet.head}
+                    />
+                    <p id={"#{item_dom_id(item)}-who"} class="break-words text-xs text-muted">
+                      {who_may_answer(item, @rights)}
+                      <span :if={may_withdraw?(item, @rights)}>You can still withdraw this answer.</span>
+                    </p>
+                  </div>
                 <% end %>
               </li>
             </ul>
@@ -834,6 +852,26 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
             </li>
           </ul>
         </div>
+      </.panel>
+
+      <.panel
+        :if={@questions != []}
+        id="questions-panel"
+        title="Builder questions"
+        icon="hero-chat-bubble-left-right"
+      >
+        <:actions>
+          <span id="questions-answered" class="font-mono text-xs text-muted">
+            {Enum.count(@questions, & &1.answered_at)} of {length(@questions)} answered
+          </span>
+        </:actions>
+        <ul class="divide-y divide-base-300">
+          <.builder_question
+            :for={question <- Enum.sort_by(@questions, &(&1.answered_at != nil))}
+            question={question}
+            emails={@emails}
+          />
+        </ul>
       </.panel>
 
       <.panel
@@ -910,8 +948,8 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
             :for={set <- @evidence.sets}
             set={set}
             emails={@emails}
-            decide={if @active? and set.source == "intent", do: decide_state(@may_approve?, set)}
-            who={who_may_answer(@approver)}
+            decide={if @active? and set.source == "intent", do: decide_state(@rights, set)}
+            who={who_may_answer(set_item(), @rights)}
             form={@set_form}
             open={@open_scenarios}
             artifact_path={&artifact_path(@current_account, @project, &1, &2)}
@@ -1134,6 +1172,24 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
           <% true -> %>
             <p class="text-sm text-muted">Closed without a merge.</p>
         <% end %>
+        <div
+          :if={@merge_approval}
+          id="merge-approval"
+          class="mt-4 space-y-2 border-t border-base-300 pt-4"
+        >
+          <p class="break-words text-sm">
+            Merge approved by the orchestrator, {email(@emails, @merge_approval.account_user_id)}
+            <span class="whitespace-nowrap font-mono text-xs text-muted">
+              · {format_time(@merge_approval.approved_at)}
+            </span>
+          </p>
+          <.submitted_text
+            :if={@merge_approval.note}
+            id="merge-approval-note"
+            label="Note"
+            text={@merge_approval.note}
+          />
+        </div>
       </.panel>
 
       <.panel id="history-panel" title="History" icon="hero-clock">
@@ -1292,13 +1348,14 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
 
   @impl true
   def handle_event("open_bulk", %{"kind" => kind}, socket) do
-    %{packet: packet, membership: membership} = socket.assigns
+    %{packet: packet, rights: rights} = socket.assigns
     group = Enum.find(item_groups(packet), &(&1.kind == kind))
+    items = if group, do: bulk_items(group, rights), else: []
 
-    if group && bulk_kind?(kind) && membership && unanswered(group) != [] do
+    if items != [] do
       {:noreply,
        assign(socket,
-         bulk: %{kind: kind, head: packet.head, items: unanswered(group)},
+         bulk: %{kind: kind, head: packet.head, items: items},
          bulk_form: to_form(%{"note" => ""}, as: :bulk)
        )}
     else
@@ -1309,17 +1366,17 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   def handle_event("cancel_bulk", _params, socket), do: {:noreply, close_bulk(socket)}
 
   def handle_event("open_reapply", params, socket) do
-    %{packet: packet, may_approve?: may_approve?, membership: membership} = socket.assigns
+    %{packet: packet, rights: rights} = socket.assigns
 
     items =
       case params do
         %{"item" => item_id} ->
           packet
-          |> reapplicable_items(may_approve?, membership)
+          |> reapplicable_items(rights)
           |> Enum.filter(&(&1.id == item_id))
 
         _bulk ->
-          bulk_reapply_items(packet, may_approve?, membership)
+          bulk_reapply_items(packet, rights)
       end
 
     if items == [],
@@ -1380,7 +1437,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
     set = evidence && Enum.find(evidence.sets, &(&1.source == "intent"))
     note = get_in(params, ["set_decision", "note"]) || ""
 
-    with true <- set != nil and decide_state(socket.assigns.may_approve?, set) == :may,
+    with true <- set != nil and decide_state(socket.assigns.rights, set) == :may,
          membership when membership != nil <- Accounts.get_account_user(scope.user, account) do
       body =
         if answer == "reject",
@@ -1396,10 +1453,10 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   end
 
   def handle_event("open_answer", %{"item" => item_id, "answer" => answer}, socket) do
-    %{packet: packet, may_approve?: may_approve?, membership: membership} = socket.assigns
+    %{packet: packet, rights: rights} = socket.assigns
     item = packet && Enum.find(packet.items, &(&1.id == item_id))
 
-    if item && answer in item.answers && may_answer?(item, may_approve?, membership) do
+    if item && answer in item.answers && may_answer?(item, rights) do
       options = (answer == "choose" && (item.data[:options] || [])) || []
       params = %{"note" => "", "option" => List.first(options)}
 
@@ -1415,18 +1472,27 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
 
   def handle_event(event, %{"item" => item_id} = params, socket)
       when event in ~w(approve unapprove) do
-    %{packet: packet, may_approve?: may_approve?} = socket.assigns
+    %{packet: packet, rights: rights} = socket.assigns
     %{current_scope: scope, current_account: account} = socket.assigns
     item = packet && Enum.find(packet.items, &(&1.id == item_id))
     membership = Accounts.get_account_user(scope.user, account)
+    rights = %{rights | membership: membership}
+
+    refusal =
+      item &&
+        if(event == "approve",
+          do: answer_refusal(item, rights),
+          else: withdraw_refusal(item, rights)
+        )
+
     head = params["head"]
 
     cond do
       item == nil ->
         {:noreply, socket |> put_flash(:error, error_message(:not_found)) |> reload()}
 
-      not may_answer?(item, may_approve?, membership) ->
-        {:noreply, put_flash(socket, :error, "You can't answer this item")}
+      refusal != nil ->
+        {:noreply, put_flash(socket, :error, error_message(refusal))}
 
       event == "approve" ->
         socket.assigns.change_request
@@ -1594,11 +1660,11 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   defp hide_set_popover(socket),
     do: push_event(socket, "gf:popover", %{id: "qa-set-intent-decide", action: "hide"})
 
-  defp decide_state(may_approve?, %{set: data}) do
+  defp decide_state(rights, %{set: data}) do
     cond do
       not Map.has_key?(data, "approved") -> nil
       data["approved"] -> nil
-      may_approve? -> :may
+      may_answer?(set_item(), rights) -> :may
       true -> :may_not
     end
   end
@@ -1629,6 +1695,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   defp error_message(:not_approved),
     do: "This item's answer changed meanwhile. Nothing was withdrawn; review it again."
 
+  defp error_message({:orchestrator_forbidden, reason}), do: Orchestrator.refusal(reason) <> "."
   defp error_message(:forbidden), do: "You can't answer this item"
   defp error_message(:not_active), do: "This change request is no longer open"
   defp error_message(:stale_digest), do: "The scenario set changed. Review the items again."
@@ -1799,16 +1866,50 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
 
   defp answered_at(answer), do: answer.inserted_at
 
-  defp may_answer?(_item, _may_approve?, nil), do: false
+  defp may_answer?(item, rights), do: answer_refusal(item, rights) == nil
 
-  defp may_answer?(%{kind: kind}, may_approve?, _membership) when kind in @approval_kinds,
-    do: may_approve?
+  # Why the member may not answer the item, or nil. The approver rule comes
+  # before the orchestrator's limit, as in the domain.
+  defp answer_refusal(_item, %{membership: nil}), do: :forbidden
 
-  defp may_answer?(_item, _may_approve?, _membership), do: true
+  defp answer_refusal(%{kind: kind}, %{may_approve?: false}) when kind in @approval_kinds,
+    do: :forbidden
 
-  defp who_may_answer("other_member"), do: "Another member must approve this set"
-  defp who_may_answer("admin"), do: "An owner or admin must approve this set"
-  defp who_may_answer(_approver), do: "Only account members can answer this item"
+  defp answer_refusal(item, %{orchestrator: orchestrator}) do
+    case Orchestrator.allow(orchestrator, {:answer_reviews, Items.risk(item)}) do
+      :ok -> nil
+      {:error, refusal} -> refusal
+    end
+  end
+
+  defp may_withdraw?(item, rights),
+    do: withdrawable?(item) and withdraw_refusal(item, rights) == nil
+
+  # A withdrawal stores no answer, so the orchestrator's limit does not
+  # apply to it, here or in `Review.withdraw/4`.
+  defp withdraw_refusal(item, rights), do: answer_refusal(item, %{rights | orchestrator: nil})
+
+  # A decision on the intent set follows the rules of its review item.
+  defp set_item, do: %{kind: "scenario_set_approval", subject: []}
+
+  defp who_may_answer(item, rights) do
+    case {answer_refusal(item, rights), rights} do
+      {{:orchestrator_forbidden, :admin}, _rights} ->
+        "The project's orchestrator limit refuses this: orchestrator.user_id names you, and an owner or admin cannot act as the orchestrator. Another member can decide."
+
+      {{:orchestrator_forbidden, {setting, value}}, _rights} ->
+        "The project's orchestrator limit refuses this: orchestrator.#{setting} is #{value}. Another member can decide."
+
+      {_forbidden, %{approver: "other_member"}} ->
+        "Another member must approve this set"
+
+      {_forbidden, %{approver: "admin"}} ->
+        "An owner or admin must approve this set"
+
+      _not_a_member ->
+        "Only account members can answer this item"
+    end
+  end
 
   defp cleared(%{review: %{"items" => items, "cleared" => cleared}}),
     do: "#{cleared} of #{items} cleared"
@@ -2547,7 +2648,12 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
 
   @bulk_kinds ~w(unmapped_area undriven_feature)
 
-  defp bulk_kind?(kind), do: kind in @bulk_kinds
+  # The items "Approve all" covers: the group's unanswered ones the member
+  # may answer, in the kinds that offer it.
+  defp bulk_items(%{kind: kind} = group, rights) when kind in @bulk_kinds,
+    do: Enum.filter(group.items, &(&1.answer == nil and may_answer?(&1, rights)))
+
+  defp bulk_items(_group, _rights), do: []
 
   # Whether the item offers the Approve split button, Unapprove or neither.
   # Set approvals record a set decision on approve, which a withdrawal
@@ -2566,20 +2672,20 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   defp reapplicable?(_item), do: false
 
   # The items the member may re-apply an earlier answer to, in page order.
-  defp reapplicable_items(nil, _may_approve?, _membership), do: []
+  defp reapplicable_items(nil, _rights), do: []
 
-  defp reapplicable_items(packet, may_approve?, membership) do
+  defp reapplicable_items(packet, rights) do
     for group <- item_groups(packet),
         item <- group.items,
-        reapplicable?(item) and may_answer?(item, may_approve?, membership),
+        reapplicable?(item) and may_answer?(item, rights),
         do: item
   end
 
   # The items the bulk re-apply covers: re-applicable ones whose paths are
   # known unchanged and whose content did not change (never true or nil).
-  defp bulk_reapply_items(packet, may_approve?, membership) do
+  defp bulk_reapply_items(packet, rights) do
     packet
-    |> reapplicable_items(may_approve?, membership)
+    |> reapplicable_items(rights)
     |> Enum.filter(
       &match?(
         %{changed_since: %{item_paths_changed: false}, content_changed: false},
@@ -2663,6 +2769,127 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
     """
   end
 
+  attr :item, :map, required: true
+  attr :head, :string, required: true
+
+  defp unapprove_button(assigns) do
+    ~H"""
+    <.button
+      id={"#{item_dom_id(@item)}-unapprove"}
+      type="button"
+      variant="outline"
+      size="sm"
+      class="ui-button-muted"
+      phx-click="unapprove"
+      phx-value-item={@item.id}
+      phx-value-head={@head}
+      phx-disable-with={if confirm_kind?(@item.kind), do: "Withdrawing…", else: "Unapproving…"}
+      aria-label={"#{unapprove_label(@item)}: #{kind_label(@item.kind)}"}
+    >
+      {unapprove_label(@item)}
+    </.button>
+    """
+  end
+
+  attr :question, :map, required: true
+  attr :emails, :map, required: true
+
+  defp builder_question(assigns) do
+    assigns =
+      assign(assigns,
+        id: "question-#{assigns.question.id}",
+        answered?: assigns.question.answered_at != nil
+      )
+
+    ~H"""
+    <li
+      id={@id}
+      data-state={if @answered?, do: "answered", else: "open"}
+      class="grid gap-x-4 gap-y-2 py-4 first:pt-0 last:pb-0 sm:grid-cols-[9.5rem_minmax(0,1fr)]"
+    >
+      <div id={"#{@id}-state"} class="flex flex-wrap items-center gap-2 sm:flex-col sm:items-start">
+        <.status_badge kind={if @answered?, do: "primary", else: "neutral"} dot>
+          {if @answered?, do: "Answered", else: "Open"}
+        </.status_badge>
+        <.status_badge
+          :if={@question.risk == "risky"}
+          kind={if @answered?, do: "neutral", else: "error"}
+        >
+          Risky
+        </.status_badge>
+      </div>
+      <div class="min-w-0 space-y-3">
+        <div class="space-y-1">
+          <.submitted_text
+            id={"#{@id}-text"}
+            label="Question"
+            text={@question.question}
+            class="font-medium"
+          />
+          <p class="break-words text-xs text-muted">
+            Asked by {email(@emails, @question.asked_by_account_user_id)}
+            <span class="whitespace-nowrap font-mono">· {format_time(@question.inserted_at)}</span>
+          </p>
+        </div>
+        <div :if={@question.recommendation} class="space-y-1">
+          <p class="text-xs text-muted">Recommendation</p>
+          <.submitted_text
+            id={"#{@id}-recommendation"}
+            label="Recommendation"
+            text={@question.recommendation}
+          />
+        </div>
+        <div
+          :if={@answered?}
+          id={"#{@id}-answer"}
+          class="space-y-1 border-l-2 border-base-300 pl-3"
+        >
+          <p class="break-words text-xs text-muted">
+            Answered by {if @question.by_orchestrator, do: "the orchestrator, "}{email(
+              @emails,
+              @question.answered_by_account_user_id
+            )} <span class="whitespace-nowrap font-mono">· {format_time(@question.answered_at)}</span>
+          </p>
+          <.submitted_text id={"#{@id}-answer-text"} label="Answer" text={@question.answer} />
+          <div :if={@question.note} class="space-y-1 pt-2">
+            <p class="text-xs text-muted">Note</p>
+            <.submitted_text id={"#{@id}-note"} label="Note" text={@question.note} />
+          </div>
+        </div>
+      </div>
+    </li>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :label, :string, required: true, doc: "names the box when the text scrolls"
+  attr :text, :string, required: true
+  attr :class, :any, default: nil
+
+  # A text an API key sent, as plain text with its own line breaks. A long
+  # one scrolls in a box of its own, which takes keyboard focus.
+  defp submitted_text(assigns) do
+    assigns = assign(assigns, long?: long_text?(assigns.text))
+
+    ~H"""
+    <div
+      id={@id}
+      class={[
+        "whitespace-pre-wrap text-sm wrap-anywhere",
+        @long? && "max-h-64 overflow-y-auto rounded border border-base-300 p-2",
+        @class
+      ]}
+      role={@long? && "region"}
+      tabindex={@long? && "0"}
+      aria-label={@long? && @label}
+      phx-no-format
+    >{@text}</div>
+    """
+  end
+
+  defp long_text?(text),
+    do: String.length(text) > 1_200 or length(String.split(text, "\n")) > 12
+
   defp other_answers(%{answer: nil} = item), do: item.answers
   defp other_answers(item), do: Enum.reject(item.answers, &(&1 == item.answer.answer))
 
@@ -2727,8 +2954,6 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
       }
     end
   end
-
-  defp unanswered(group), do: Enum.filter(group.items, &(&1.answer == nil))
 
   defp summary_label(group), do: ReasonText.count_label(group.kind, length(group.items))
 

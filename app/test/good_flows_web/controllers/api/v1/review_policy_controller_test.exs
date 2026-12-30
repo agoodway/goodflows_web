@@ -505,4 +505,133 @@ defmodule GoodFlowsWeb.Api.V1.ReviewPolicyControllerTest do
       assert review["additionalProperties"] == false
     end
   end
+
+  describe "orchestrator" do
+    @limits %{
+      "approve_changes" => "two_way",
+      "merge" => "two_way",
+      "answer_questions" => "ordinary",
+      "answer_reviews" => "ordinary"
+    }
+    @settings ~w(orchestrator.user_id orchestrator.approve_changes orchestrator.merge
+                 orchestrator.answer_questions orchestrator.answer_reviews)
+
+    setup ctx do
+      bot = account_user_fixture(ctx.account, user_fixture(), :member)
+      {conn, admin} = admin_conn(ctx)
+      %{bot: bot, admin: admin, admin_conn: conn}
+    end
+
+    defp put_orchestrator(ctx, section, previous \\ 0) do
+      put_json(
+        ctx.admin_conn,
+        rp_path(ctx.project.slug),
+        body(previous, %{"orchestrator" => section})
+      )
+    end
+
+    test "QA 1: version 0 has the default limits and no user_id", ctx do
+      data = ctx.sk_conn |> get(rp_path(ctx.project.slug)) |> json_response(200)
+      assert_schema(data, "ReviewPolicyResponse", ApiSpec.spec())
+      assert data["data"]["version"] == 0
+      assert data["data"]["effective"]["orchestrator"] == @limits
+    end
+
+    test "QA 1: an admin names a plain member; the limits take their defaults", ctx do
+      section = %{"user_id" => ctx.bot.user_id}
+      created = ctx |> put_orchestrator(section) |> json_response(201)
+      assert_schema(created, "ReviewPolicyResponse", ApiSpec.spec())
+      assert created["data"]["policy"]["orchestrator"] == section
+      assert created["data"]["effective"]["orchestrator"] == Map.merge(@limits, section)
+      assert @settings -- created["data"]["active_settings"] == []
+
+      assert %{"errors" => %{"policy.orchestrator.merge" => [_]} = errors} =
+               ctx |> put_orchestrator(%{"merge" => "ordinary"}, 1) |> json_response(422)
+
+      assert map_size(errors) == 1
+
+      assert %{"errors" => %{"policy.orchestrator" => ["has an unknown field"]}} =
+               ctx |> put_orchestrator(%{"approve" => "any"}, 1) |> json_response(422)
+
+      assert ReviewPolicies.current(ctx.project).version == 1
+    end
+
+    test "QA 1: a public key reads the limits and never the user_id", ctx do
+      section = %{"user_id" => ctx.bot.user_id, "merge" => "any"}
+      assert ctx |> put_orchestrator(section) |> json_response(201)
+
+      for suffix <- ["", "/versions", "/versions/1"] do
+        response = get(ctx.pk_conn, rp_path(ctx.project.slug, suffix))
+        refute response(response, 200) =~ ctx.bot.user_id
+
+        version = response |> json_response(200) |> Map.fetch!("data") |> List.wrap() |> hd()
+        assert version["policy"]["orchestrator"] == %{"merge" => "any"}
+        assert version["effective"]["orchestrator"] == %{@limits | "merge" => "any"}
+
+        private = get(ctx.member_sk_conn, rp_path(ctx.project.slug, suffix))
+        assert response(private, 200) =~ ctx.bot.user_id
+      end
+    end
+
+    test "QA 2: an owner, an admin or anyone outside the account is refused", ctx do
+      owner = GoodFlows.Repo.preload(ctx.sk_key, :account_user).account_user
+      outsider = account_user_fixture(ctx.other_account, user_fixture(), :member)
+
+      for bad <- [
+            owner.user_id,
+            ctx.admin.user_id,
+            outsider.user_id,
+            Ecto.UUID.generate(),
+            "bot@example.com",
+            "sixteen-bytes-id",
+            "",
+            nil,
+            7
+          ] do
+        assert %{"errors" => errors} =
+                 ctx |> put_orchestrator(%{"user_id" => bad}) |> json_response(422)
+
+        assert [{"policy.orchestrator.user_id", [message]}] = Map.to_list(errors)
+        if is_binary(bad) and bad != "", do: refute(message =~ bad)
+      end
+
+      # The member is checked before the version it replaces.
+      assert %{"errors" => %{"policy.orchestrator.user_id" => [_]}} =
+               ctx |> put_orchestrator(%{"user_id" => owner.user_id}, 5) |> json_response(422)
+
+      assert ReviewPolicies.current(ctx.project).version == 0
+    end
+
+    test "an exact retry still returns the version after its member became an admin", ctx do
+      section = %{"user_id" => ctx.bot.user_id}
+      assert ctx |> put_orchestrator(section) |> json_response(201)
+      {:ok, _promoted} = GoodFlows.Accounts.update_account_user_role(ctx.bot, :admin)
+
+      assert %{"data" => %{"version" => 1}} =
+               ctx |> put_orchestrator(section) |> json_response(200)
+
+      assert %{"errors" => %{"policy.orchestrator.user_id" => [_]}} =
+               ctx |> put_orchestrator(section, 1) |> json_response(422)
+
+      assert ReviewPolicies.current(ctx.project).version == 1
+    end
+
+    test "the OpenAPI document describes the section", ctx do
+      schemas = ctx.sk_conn |> get("/api/v1/openapi") |> json_response(200)
+
+      section =
+        schemas["components"]["schemas"]["ReviewPolicyDocument"]["properties"]["orchestrator"]
+
+      assert section["additionalProperties"] == false
+      properties = section["properties"]
+
+      assert Enum.sort(Map.keys(properties)) ==
+               ~w(answer_questions answer_reviews approve_changes merge user_id)
+
+      assert properties["approve_changes"]["enum"] == ~w(none small_two_way two_way any)
+      assert properties["merge"]["enum"] == ~w(none two_way any)
+      assert properties["answer_questions"]["enum"] == ~w(none ordinary any)
+      assert properties["answer_reviews"]["enum"] == ~w(none ordinary any)
+    end
+  end
 end

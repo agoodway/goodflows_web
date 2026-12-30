@@ -316,7 +316,10 @@ defmodule GoodFlowsWeb.ApiSpec do
         the strict evidence rule. Every policy response carries
         `strict_authorization`: `unavailable` means this server cannot
         verify who produced a run, so strict floors are advisory and never
-        qualify. A verdict's `inputs.workflow_evidence` (and
+        qualify. `orchestrator` names the one plain member who decides for
+        builders and limits what the server accepts from it; public keys
+        read the limits without its `user_id`. A verdict's
+        `inputs.workflow_evidence` (and
         `inputs.resolution_workflow_evidence` while a merge resolution
         applies) holds each required workflow's `state`, judged `run_id`,
         `detail` and `strict` flag.
@@ -336,8 +339,9 @@ defmodule GoodFlowsWeb.ApiSpec do
         scenario. Every version is kept; the set digest is the SHA-256 of
         `content`, so any edit needs a new approval. `…/intent/approvals` and
         `…/intent/rejections` record decisions on the current intent digest
-        under the policy's `scenarios.approver`; `…/compare` lists changes
-        by scenario ID, weakening changes first.
+        under the policy's `scenarios.approver`, and for the project's
+        orchestrator its `orchestrator.answer_reviews`; `…/compare` lists
+        changes by scenario ID, weakening changes first.
 
         `/api/v1/projects/{project}/verify-runs` stores `verify-run/1`
         documents: one agent grading one commit against one stored set.
@@ -369,6 +373,15 @@ defmodule GoodFlowsWeb.ApiSpec do
         open tasks `stale`. `request_change` and `reject` create tasks the
         author agent lists at `…/tasks` and closes with
         `…/tasks/{task_id}/done`. These routes take private keys only.
+
+        `…/change-requests/{number}/questions` holds the questions a builder
+        needs decided, and `POST …/questions/{question_id}/answer` gives each
+        its one answer. `…/change-requests/{number}/merge-approval` records
+        the yes to merging of the project's orchestrator, the member the
+        review policy's `orchestrator` section names. The policy limits which
+        of these the orchestrator may decide (`403`
+        `orchestrator_forbidden`); an approval changes no verdict, and no
+        merge needs one. These routes take private keys only.
 
         `/api/v1/projects/{project}/events` is the append-only feed of
         change request activity, oldest first, with an `after` cursor and

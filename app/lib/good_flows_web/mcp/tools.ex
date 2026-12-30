@@ -17,6 +17,7 @@ defmodule GoodFlowsWeb.MCP.Tools do
 
   alias GoodFlows.{Accounts, ChangeRequests, Projects, Review, WorkflowRuns}
   alias GoodFlows.MCP.{Result, Scope}
+  alias GoodFlows.ReviewPolicies.Orchestrator
   alias GoodFlowsWeb.Api.V1.{ChangeRequestJSON, ProjectJSON, ReviewJSON, WorkflowRunJSON}
   alias GoodFlowsWeb.ChangesetJSON
 
@@ -353,6 +354,9 @@ defmodule GoodFlowsWeb.MCP.Tools do
       "Your membership may not answer this item: the project's scenarios.approver decides who can."
     )
   end
+
+  defp error({:orchestrator_forbidden, reason}, _args),
+    do: Result.error("orchestrator_forbidden: " <> Orchestrator.refusal(reason))
 
   defp error({:invalid_body, errors}, _args),
     do: Result.error("Invalid arguments: " <> Jason.encode!(%{errors: errors}))

@@ -5,6 +5,8 @@ defmodule GoodFlowsWeb.FallbackController do
   """
   use GoodFlowsWeb, :controller
 
+  alias GoodFlows.OrchestratorDecisions
+  alias GoodFlows.ReviewPolicies.Orchestrator
   alias GoodFlowsWeb.{ChangesetJSON, ErrorJSON}
   alias Plug.Conn.Status
 
@@ -331,6 +333,51 @@ defmodule GoodFlowsWeb.FallbackController do
     })
   end
 
+  def call(conn, {:error, {:orchestrator_forbidden, reason}}) do
+    conn
+    |> put_status(:forbidden)
+    |> json(%{errors: %{error: "orchestrator_forbidden", detail: Orchestrator.refusal(reason)}})
+  end
+
+  def call(conn, {:error, :not_orchestrator}) do
+    conn
+    |> put_status(:forbidden)
+    |> json(%{
+      errors: %{
+        error: "not_orchestrator",
+        detail:
+          "Only the member the review policy names in orchestrator.user_id may approve a " <>
+            "merge here, and this key's member is not that member; ask the orchestrator to " <>
+            "approve it, or an owner or admin to name this member in the policy"
+      }
+    })
+  end
+
+  def call(conn, {:error, {:decisions_closed, state}}) do
+    conn
+    |> put_status(:conflict)
+    |> json(%{errors: %{detail: decisions_closed_detail(state)}})
+  end
+
+  def call(conn, {:error, :already_answered}) do
+    conflict(conn, %{
+      error: "already_answered",
+      detail:
+        "The question already has another answer, and the first answer stands; read it with " <>
+          "GET /api/v1/projects/:project/change-requests/:number/questions"
+    })
+  end
+
+  def call(conn, {:error, :too_many_questions}) do
+    conflict(conn, %{
+      error: "too_many_questions",
+      detail:
+        "The change request already holds #{OrchestratorDecisions.max_questions()} questions, " <>
+          "the most it may hold, and questions are never removed; ask the rest where a " <>
+          "person reads them, such as the builder's thread"
+    })
+  end
+
   def call(conn, {:error, {:uploads_missing, paths}}) do
     conn
     |> put_status(:conflict)
@@ -445,10 +492,28 @@ defmodule GoodFlowsWeb.FallbackController do
 
   def call(conn, {:error, {:coded_conflict, error, extra}}) when is_map(extra) do
     detail =
-      if conn.private[:phoenix_controller] == GoodFlowsWeb.Api.V1.MergeLeaseController and
-           action_name(conn) == :resolution,
-         do: resolution_conflict_detail(error),
-         else: conflict_detail(error)
+      cond do
+        conn.private[:phoenix_controller] == GoodFlowsWeb.Api.V1.MergeLeaseController and
+            action_name(conn) == :resolution ->
+          resolution_conflict_detail(error)
+
+        conn.private[:phoenix_controller] == GoodFlowsWeb.Api.V1.MergeQueueController and
+            action_name(conn) == :join ->
+          join_conflict_detail(error)
+
+        is_map_key(extra, :next_change_request) ->
+          line_conflict_detail(extra)
+
+        # Only an acquire that kept losing races with a changing slot
+        # answers slot_taken with neither a holder nor a line.
+        error == "slot_taken" and extra == %{} ->
+          "The merge slot changed while the lease was being acquired; acquire again, " <>
+            "or join the merge line with POST " <>
+            "/api/v1/projects/:project/change-requests/:number/merge-queue"
+
+        true ->
+          conflict_detail(error)
+      end
 
     conn
     |> put_status(:conflict)
@@ -657,19 +722,77 @@ defmodule GoodFlowsWeb.FallbackController do
     |> json(ErrorJSON.render("#{Status.code(status)}.json", %{}))
   end
 
+  defp decisions_closed_detail("closed"),
+    do:
+      "The change request is closed, so it takes no question, answer or merge approval; " <>
+        "reopen it first"
+
+  defp decisions_closed_detail("merged"),
+    do:
+      "The change request is merged, which is final, so it takes no question, answer or " <>
+        "merge approval; open a new change request for further work"
+
   defp conflict_detail("not_open"), do: "The change request is not open"
   defp conflict_detail("stale_head"), do: "head is not the change request's current head"
   defp conflict_detail("not_mergeable"), do: "The change request's verdict is not mergeable"
-  defp conflict_detail("slot_taken"), do: "Another lease holds the merge slot"
+
+  defp conflict_detail("slot_taken"),
+    do:
+      "Another lease holds the merge slot; join the merge line with POST " <>
+        "/api/v1/projects/:project/change-requests/:number/merge-queue and acquire once " <>
+        "merge_queue_ready names your entry"
+
   defp conflict_detail("lease_not_active"), do: "The lease is unknown, released or expired"
   defp conflict_detail("not_editable"), do: "Only draft and open change requests can change"
   defp conflict_detail("parent_not_merged"), do: "The parent change request is not merged"
   defp conflict_detail("lease_held"), do: "The change request holds a merge lease"
 
+  defp conflict_detail("stale_queue_entry"),
+    do:
+      "queue_entry names no current turn of this change request, so no lease was granted; " <>
+        "read its merge queue entry and acquire with the current entry_id once it is ready"
+
+  defp conflict_detail("target_changed"),
+    do:
+      "target_branch is not the change request's target branch; join with its current " <>
+        "target branch"
+
+  defp conflict_detail("already_leased"),
+    do: "The change request holds the merge lease; merge, or release the lease, instead"
+
   defp conflict_detail("needs_review"),
     do:
       "The change request's verdict needs review, so the lease was released. " <>
         "Get its review items answered, then acquire the lease again"
+
+  defp join_conflict_detail("not_open"),
+    do: "The change request is not open; reopen it or mark it ready, then join"
+
+  defp join_conflict_detail("stale_head"),
+    do:
+      "head is not the change request's current head; report the current head, " <>
+        "then join with it"
+
+  defp join_conflict_detail("not_mergeable"),
+    do:
+      "The change request's verdict is not mergeable; fix the reasons its verdict lists, " <>
+        "then join"
+
+  defp join_conflict_detail(error), do: conflict_detail(error)
+
+  # A caller in line has joined already and waits for its turn; one not
+  # in line joins first.
+  defp line_conflict_detail(%{next_change_request: next, position: position}),
+    do:
+      "Change request #{next} has the next turn in the merge line; your entry is at " <>
+        "position #{position}, so wait for merge_queue_ready naming your entry and " <>
+        "acquire then"
+
+  defp line_conflict_detail(%{next_change_request: next}),
+    do:
+      "Change request #{next} has the next turn in the merge line; join the line with " <>
+        "POST /api/v1/projects/:project/change-requests/:number/merge-queue and acquire " <>
+        "once your entry is ready"
 
   defp resolution_conflict_detail("stale_head"),
     do:

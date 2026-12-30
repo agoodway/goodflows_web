@@ -22,6 +22,7 @@ defmodule GoodFlows.FeatureIndex do
   alias GoodFlows.FeatureIndex.Version
   alias GoodFlows.JsonDocument
   alias GoodFlows.KeysetCursor
+  alias GoodFlows.MergeQueue
   alias GoodFlows.Projects.Project
   alias GoodFlows.Repo
   alias GoodFlows.ReviewPolicies.Glob
@@ -47,6 +48,7 @@ defmodule GoodFlows.FeatureIndex do
   def sync(%Project{} = project, %ApiKey{} = api_key, body) do
     with {:ok, features} <- validate(body) do
       Repo.transaction(fn -> sync_locked(project, api_key, features) end)
+      |> tap(fn _ -> MergeQueue.run_scheduled() end)
       |> case do
         {:ok, {status, version}} -> {:ok, status, version}
         {:error, reason} -> {:error, reason}

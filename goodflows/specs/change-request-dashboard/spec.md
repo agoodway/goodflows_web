@@ -212,7 +212,7 @@ A confirmed answer SHALL be stored for the head the page showed, by the signed-i
 - **THEN** the item shows as approved by M, the cleared count rises by one, and the stored answer has M's membership and the head the page showed
 
 ### Requirement: Dashboard answers follow the API's rules
-The dashboard MUST apply the API's rules on who may answer: any member may answer an item, except that `scenario_set_approval` and `diff_set_weakened` follow the policy's `scenarios.approver`. When the signed-in member may not answer an item, the item MUST show no answer actions and SHALL say who may answer it (`Another member must approve this set` or `An owner or admin must approve this set`).
+The dashboard MUST apply the API's rules on who may answer: any member may answer an item, except that `scenario_set_approval` and `diff_set_weakened` follow the policy's `scenarios.approver`. When the signed-in member may not answer an item, the item MUST show no answer actions and SHALL say who may answer it (`Another member must approve this set` or `An owner or admin must approve this set`). When the member is the project's orchestrator, the limits of `orchestrator.answer_reviews` SHALL apply too, and an item they refuse MUST show no answer actions and SHALL say that the project's orchestrator limit refuses it. Withdrawing an answer stores none, so it is not an answer action here and the orchestrator's limits SHALL NOT apply to it: an item they refuse SHALL still offer the orchestrator Unapprove or Withdraw choice wherever it would offer them to another member.
 
 #### Scenario: Author under other_member
 - **WHEN** `scenarios.approver` is `other_member` and the member who opened change request 46 views its `scenario_set_approval` item
@@ -453,3 +453,9 @@ On the detail page of a change request in state `draft` or `open`, each item who
 
 ### Requirement: Dashboard re-apply has the API's effects
 Each re-apply action SHALL open a confirm dialog listing the items it covers with their earlier answers; the list MUST NOT change while the dialog is open. Confirming SHALL store the answers as the reapply route does, for the head the page showed. It MUST store nothing and say why when the change request is no longer `draft` or `open`, the head moved, or a listed item is no longer re-applicable at the head.
+
+### Requirement: Project members see the queue by target
+The project change request list SHALL distinguish the active holder, the next CR and the remaining CRs with their one-based positions grouped by target branch. Notify the open page on join as well as promotion, removal and lease changes, without a reload by the member. Offer no controls to change the queue.
+
+### Requirement: The detail page shows builders' questions and the orchestrator's decisions
+The change request detail page SHALL show each question with its recommendation, whether it is risky, and its answer with who gave it, when and any note, and the merge approval with who gave it, when and any note. It SHALL show submitted text as plain text, never as markup, and SHALL show a new question, answer or merge approval without a reload.

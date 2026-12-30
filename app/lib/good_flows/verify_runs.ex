@@ -29,6 +29,7 @@ defmodule GoodFlows.VerifyRuns do
   alias GoodFlows.ChangeRequests
   alias GoodFlows.DocumentErrors
   alias GoodFlows.JsonDocument
+  alias GoodFlows.MergeQueue
   alias GoodFlows.Projects.Project
   alias GoodFlows.Repo
   alias GoodFlows.ScenarioSets
@@ -69,6 +70,7 @@ defmodule GoodFlows.VerifyRuns do
          :ok <- check_storage(document),
          :ok <- check_set(project, document) do
       Repo.transaction(fn -> ingest_locked(project, api_key, document, columns) end)
+      |> tap(fn _ -> MergeQueue.run_scheduled() end)
     end
   end
 
@@ -276,6 +278,7 @@ defmodule GoodFlows.VerifyRuns do
         already_final(run)
       end
     end)
+    |> tap(fn _ -> MergeQueue.run_scheduled() end)
   end
 
   defp recompute_and_record_stored(project, run, api_key) do

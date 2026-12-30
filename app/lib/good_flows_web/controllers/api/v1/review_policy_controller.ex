@@ -4,10 +4,10 @@ defmodule GoodFlowsWeb.Api.V1.ReviewPolicyController do
   `/api/v1/projects/:project/review-policy`.
 
   Reads are on the project read pipeline: any `sk_` or `pk_` key of the
-  account (public keys see `note` and `written_by` as null). The write is
-  on the project write pipeline, and an `sk_` key whose membership is not
-  owner or admin is `403` before `GoodFlowsWeb.Plugs.JsonBody` reads the
-  body (like `GoodFlowsWeb.Api.V1.SpritesCredentialController`).
+  account (public keys see `note` and `written_by` as null, and no
+  `orchestrator.user_id`). The write is on the project write pipeline, and
+  an `sk_` key whose membership is not owner or admin is `403` before
+  `GoodFlowsWeb.Plugs.JsonBody` reads the body (like `GoodFlowsWeb.Api.V1.SpritesCredentialController`).
   """
   use GoodFlowsWeb, :controller
   use OpenApiSpex.ControllerSpecs
@@ -130,7 +130,9 @@ defmodule GoodFlowsWeb.Api.V1.ReviewPolicyController do
     Stores version `previous_version + 1` when `previous_version` is the
     current version (`201`). A retry with the previous version and the
     current version's `policy` and `note` is `200` with the current
-    version; any other `previous_version` is `409`. Requires a private key
+    version; any other `previous_version` is `409`. An
+    `orchestrator.user_id` that is not a plain member of the account is
+    `422`, except in such a retry. Requires a private key
     of an account owner or admin; others get `403` before the body is
     read. Every `draft` and `open` change request of the project is
     recomputed with the new version. The body is strict JSON of at most

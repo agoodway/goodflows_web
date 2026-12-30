@@ -44,6 +44,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Actions do
   alias GoodFlows.Accounts
   alias GoodFlows.ChangeTags
   alias GoodFlows.Review
+  alias GoodFlows.ReviewPolicies.Orchestrator
   alias GoodFlows.StoredChanges
   alias GoodFlows.StoredChanges.Change
 
@@ -387,6 +388,9 @@ defmodule GoodFlowsWeb.StoredChangeLive.Actions do
     do:
       "The project's approver policy (scenarios.approver) does not let you approve this " <>
         "version; ask a member it allows to approve it."
+
+  def move_error(_id, _to, {:orchestrator_forbidden, reason}),
+    do: Orchestrator.refusal(reason) <> "."
 
   def move_error(id, _to, {:version_conflict, 0}),
     do: "#{id} has no content yet; push its files before approving it."

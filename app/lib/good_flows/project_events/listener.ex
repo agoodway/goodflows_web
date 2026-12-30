@@ -4,8 +4,10 @@ defmodule GoodFlows.ProjectEvents.Listener do
   broadcasts on each project's topic (`GoodFlows.ProjectEvents.topic/1`),
   and the `workflow_runs` notifications (`<project id>:<run id>`, sent on
   a run's first insert) into `{:workflow_run_stored, project_id, run_id}`
-  on `GoodFlows.WorkflowRuns.topic/1`. Both channels share one
-  connection.
+  on `GoodFlows.WorkflowRuns.topic/1`, and the `merge_queue` notifications
+  (`<project id>`, sent by a join that records no event) into
+  `{:merge_queue_changed, project_id}` on `GoodFlows.MergeQueue.topic/1`.
+  The channels share one connection.
 
   `GoodFlows.ProjectEvents.record/5` sends `pg_notify('project_events',
   <project id>)` in the transaction that inserts an event. Postgres
@@ -16,12 +18,14 @@ defmodule GoodFlows.ProjectEvents.Listener do
   """
   use GenServer
 
+  alias GoodFlows.MergeQueue
   alias GoodFlows.ProjectEvents
   alias GoodFlows.Repo
   alias GoodFlows.WorkflowRuns
 
   @channel "project_events"
   @runs_channel "workflow_runs"
+  @queue_channel "merge_queue"
   @connection_keys ~w(hostname port endpoints username password database socket_dir socket ssl
                       parameters socket_options connect_timeout handshake_timeout
                       target_server_type)a
@@ -41,6 +45,14 @@ defmodule GoodFlows.ProjectEvents.Listener do
   """
   @spec runs_channel() :: String.t()
   def runs_channel, do: @runs_channel
+
+  @doc """
+  The channel `GoodFlows.MergeQueue` notifies when a join commits. A join
+  records no project event, and a separate channel keeps it from waking
+  the event feed's waiting readers.
+  """
+  @spec queue_channel() :: String.t()
+  def queue_channel, do: @queue_channel
 
   @doc """
   The `Postgrex.Notifications` options for a Repo config: the keys that
@@ -67,7 +79,7 @@ defmodule GoodFlows.ProjectEvents.Listener do
     {:ok, pid} =
       Postgrex.Notifications.start_link(connection_options(Repo.config(), listen_url))
 
-    for channel <- [@channel, @runs_channel] do
+    for channel <- [@channel, @runs_channel, @queue_channel] do
       {status, _ref} = Postgrex.Notifications.listen(pid, channel)
       true = status in [:ok, :eventually]
     end
@@ -81,6 +93,16 @@ defmodule GoodFlows.ProjectEvents.Listener do
       GoodFlows.PubSub,
       ProjectEvents.topic(project_id),
       {:project_event, project_id}
+    )
+
+    {:noreply, state}
+  end
+
+  def handle_info({:notification, _pid, _ref, @queue_channel, project_id}, state) do
+    Phoenix.PubSub.local_broadcast(
+      GoodFlows.PubSub,
+      MergeQueue.topic(project_id),
+      {:merge_queue_changed, project_id}
     )
 
     {:noreply, state}

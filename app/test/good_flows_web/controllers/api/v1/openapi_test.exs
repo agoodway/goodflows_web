@@ -115,6 +115,12 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
     {"/api/v1/projects/{project}/change-requests/{number}/review/reapply", "post"},
     {"/api/v1/projects/{project}/change-requests/{number}/tasks", "get"},
     {"/api/v1/projects/{project}/change-requests/{number}/tasks/{task_id}/done", "post"},
+    {"/api/v1/projects/{project}/change-requests/{number}/questions", "get"},
+    {"/api/v1/projects/{project}/change-requests/{number}/questions", "post"},
+    {"/api/v1/projects/{project}/change-requests/{number}/questions/{question_id}/answer",
+     "post"},
+    {"/api/v1/projects/{project}/change-requests/{number}/merge-approval", "get"},
+    {"/api/v1/projects/{project}/change-requests/{number}/merge-approval", "post"},
     {"/api/v1/projects/{project}/change-requests/{number}/parent", "put"},
     {"/api/v1/projects/{project}/change-requests/{number}/parent", "delete"},
     {"/api/v1/projects/{project}/change-requests/{number}/dependencies", "put"},
@@ -123,6 +129,10 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
     {"/api/v1/projects/{project}/merge-leases/{lease_id}/heartbeat", "post"},
     {"/api/v1/projects/{project}/merge-leases/{lease_id}", "delete"},
     {"/api/v1/projects/{project}/merge-leases/{lease_id}/resolution", "put"},
+    {"/api/v1/projects/{project}/change-requests/{number}/merge-queue", "post"},
+    {"/api/v1/projects/{project}/change-requests/{number}/merge-queue", "get"},
+    {"/api/v1/projects/{project}/change-requests/{number}/merge-queue", "delete"},
+    {"/api/v1/projects/{project}/merge-queue", "get"},
     {"/api/v1/projects/{project}/defects", "get"},
     {"/api/v1/projects/{project}/defects", "post"},
     {"/api/v1/projects/{project}/calibration", "get"},
@@ -947,6 +957,10 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
        ~w(204 401 403 404 406 409 422)},
       {"/api/v1/projects/{project}/merge-leases/{lease_id}/resolution", "put",
        ~w(200 400 401 403 404 406 409 413 415 422)},
+      {@cr <> "/{number}/merge-queue", "post", ~w(200 201 400 401 403 404 406 409 413 415 422)},
+      {@cr <> "/{number}/merge-queue", "get", ~w(200 401 403 404 406 422)},
+      {@cr <> "/{number}/merge-queue", "delete", ~w(200 401 403 404 406 422)},
+      {"/api/v1/projects/{project}/merge-queue", "get", ~w(200 401 403 404 406 422)},
       {"/api/v1/projects/{project}/defects", "post", ~w(201 400 401 403 404 406 413 415 422)},
       {"/api/v1/projects/{project}/defects", "get", ~w(200 401 403 404 406 422)},
       {"/api/v1/projects/{project}/calibration", "get", ~w(200 401 403 404 406 422)},
@@ -985,6 +999,7 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
             {@cr <> "/{number}/merge-lease", "post", "MergeLeaseRequest"},
             {"/api/v1/projects/{project}/merge-leases/{lease_id}/resolution", "put",
              "MergeResolutionRequest"},
+            {@cr <> "/{number}/merge-queue", "post", "MergeQueueJoinRequest"},
             {"/api/v1/projects/{project}/defects", "post", "DefectRequest"}
           ] do
         assert get_in(paths, [
@@ -1052,6 +1067,15 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
 
       assert schemas["ProjectEvent"]["description"] =~
                ~r/`lease_released`: .*`release_reason`\s+\([^)]*`needs_review`/s
+
+      for type <- ~w(merge_queue_ready merge_queue_removed),
+          do: assert(type in schemas["ProjectEvent"]["properties"]["type"]["enum"])
+
+      assert schemas["ProjectEvent"]["description"] =~
+               ~r/`merge_queue_ready`: `entry_id`, `head`, `target_branch`, `claim_by`/
+
+      assert schemas["ProjectEvent"]["description"] =~
+               ~r/`merge_queue_removed`: `entry_id`, `head`, `target_branch`, `reason`.*`left`, `closed`, `merged`, `head_changed`, `retargeted`,\s+`ineligible`.*`claim_expired`/s
     end
 
     test "the webhook routes, the WEBHOOK object and the delivery body", %{conn: conn} do
@@ -1273,7 +1297,19 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
 
       assert Enum.sort(errors["properties"]["error"]["enum"]) ==
                Enum.sort(~w(not_open stale_head not_mergeable slot_taken lease_not_active
-                 needs_review not_editable parent_not_merged lease_held))
+                 needs_review not_editable parent_not_merged lease_held stale_queue_entry
+                 target_changed already_leased))
+
+      assert errors["properties"]["next_change_request"]["type"] == "integer"
+      assert errors["properties"]["position"]["minimum"] == 1
+
+      assert schemas["MergeLeaseRequest"]["properties"]["queue_entry"]["minLength"] == 1
+      refute "queue_entry" in schemas["MergeLeaseRequest"]["required"]
+
+      assert Enum.sort(schemas["MergeQueueEntry"]["required"]) ==
+               ~w(change_request claim_by entry_id head position state target_branch)
+
+      assert schemas["MergeQueueEntry"]["properties"]["state"]["enum"] == ~w(waiting ready)
 
       assert Map.keys(errors["properties"]["holder"]["properties"]) ==
                ["change_request", "expires_at"]

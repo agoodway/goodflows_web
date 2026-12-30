@@ -13,7 +13,8 @@ defmodule GoodFlowsWeb.ReviewPolicyLive.Show do
   paths lists the policy's `paths`, then each built-in entry
   (`Document.builtin_paths/0`) the policy does not replace, marked built
   in, and marks a policy entry that replaces one; the Document
-  panel shows the policy as written. `evidence.required_jobs` lists each
+  panel shows the policy as written. The `orchestrator.user_id` row adds
+  the member's email. `evidence.required_jobs` lists each
   workflow's job floor; while this server cannot verify producers
   (`GoodFlows.WorkflowRuns.Producer.strict_available?/0` is false), a
   notice says those floors are advisory and cannot authorize a merge.
@@ -32,7 +33,7 @@ defmodule GoodFlowsWeb.ReviewPolicyLive.Show do
   alias GoodFlows.ProjectEvents
   alias GoodFlows.Projects
   alias GoodFlows.ReviewPolicies
-  alias GoodFlows.ReviewPolicies.{Document, Version}
+  alias GoodFlows.ReviewPolicies.{Document, Orchestrator, Version}
   alias GoodFlows.WorkflowRuns.Producer
 
   @refresh_ms 500
@@ -80,6 +81,14 @@ defmodule GoodFlowsWeb.ReviewPolicyLive.Show do
        {"carry",
         "How answers carry to a new head: identical_diff only for an identical diff or " <>
           "docs-only commits; unchanged_items also when the item and its files did not change"}
+     ]},
+    {"orchestrator", "Orchestrator",
+     [
+       {"user_id", "The member who decides for builders; without one the limits do nothing"},
+       {"approve_changes", "Changes the orchestrator may approve"},
+       {"merge", "Merges the orchestrator may approve"},
+       {"answer_questions", "Builders' questions the orchestrator may answer"},
+       {"answer_reviews", "Review items and scenario sets the orchestrator may decide"}
      ]}
   ]
 
@@ -133,6 +142,7 @@ defmodule GoodFlowsWeb.ReviewPolicyLive.Show do
           current: current,
           version: version,
           effective: Document.effective(version.document),
+          user_emails: Accounts.member_emails_by_user(socket.assigns.current_account),
           history: history
         )
 
@@ -260,14 +270,30 @@ defmodule GoodFlowsWeb.ReviewPolicyLive.Show do
               <li
                 :for={{setting, help} <- settings}
                 id={"setting-#{key}-#{setting}"}
-                class="run-row grid-cols-[1fr_auto] items-center"
+                class={[
+                  "run-row items-center",
+                  if(setting == "user_id",
+                    do: "sm:grid-cols-[minmax(14rem,1fr)_auto]",
+                    else: "sm:grid-cols-[1fr_auto]"
+                  )
+                ]}
               >
                 <span class="min-w-0">
                   <span class="font-mono text-sm">{key}.{setting}</span>
                   <span class="block text-xs text-muted">{help}</span>
                 </span>
-                <span class="flex flex-wrap items-center justify-end gap-2">
+                <span class="flex min-w-0 flex-wrap items-center gap-2 sm:justify-end">
                   <.setting_value value={@effective[key][setting]} />
+                  <span
+                    :if={setting == "user_id" and set?(@version, key, setting)}
+                    class="min-w-0 text-sm text-muted wrap-anywhere"
+                  >
+                    {Map.get(
+                      @user_emails,
+                      Orchestrator.user_id(@effective[key]),
+                      "a former member"
+                    )}
+                  </span>
                   <span
                     :if={!set?(@version, key, setting)}
                     class="font-mono text-xs text-muted"
@@ -276,7 +302,7 @@ defmodule GoodFlowsWeb.ReviewPolicyLive.Show do
                   </span>
                   <span
                     :if={builtin(key, setting) != []}
-                    class="flex w-full flex-wrap items-center justify-end gap-2"
+                    class="flex w-full flex-wrap items-center gap-2 sm:justify-end"
                   >
                     <span
                       :for={{glob, index} <- Enum.with_index(builtin(key, setting))}
@@ -399,11 +425,11 @@ defmodule GoodFlowsWeb.ReviewPolicyLive.Show do
     assigns = assign(assigns, :floors, Enum.sort(value))
 
     ~H"""
-    <span class="flex w-full flex-col items-end gap-1">
+    <span class="flex w-full flex-col gap-1 sm:items-end">
       <span
         :for={{workflow, jobs} <- @floors}
         id={"required-jobs-#{workflow}"}
-        class="inline-flex flex-wrap items-center justify-end gap-1"
+        class="inline-flex flex-wrap items-center gap-1 sm:justify-end"
       >
         <span class="font-mono text-xs text-muted">{workflow}:</span>
         <.tag :for={job <- jobs}>{job}</.tag>

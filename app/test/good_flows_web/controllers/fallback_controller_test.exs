@@ -23,4 +23,24 @@ defmodule GoodFlowsWeb.FallbackControllerTest do
              "errors" => %{"name" => ["should be at least 3 character(s)"]}
            }
   end
+
+  test "a slot_taken with no holder and no line says the slot changed", %{conn: conn} do
+    conn = FallbackController.call(conn, {:error, {:coded_conflict, "slot_taken", %{}}})
+
+    assert %{"errors" => %{"error" => "slot_taken", "detail" => detail} = errors} =
+             json_response(conn, 409)
+
+    assert Map.keys(errors) == ["detail", "error"]
+    refute detail =~ "Another lease holds"
+    assert detail =~ "changed while" and detail =~ "acquire again"
+  end
+
+  test "a refused orchestrator gets orchestrator_forbidden naming the setting", %{conn: conn} do
+    reason = {:orchestrator_forbidden, {:merge, "two_way"}}
+
+    assert %{"errors" => %{"error" => "orchestrator_forbidden", "detail" => detail}} =
+             conn |> FallbackController.call({:error, reason}) |> json_response(403)
+
+    assert detail =~ "orchestrator.merge"
+  end
 end
