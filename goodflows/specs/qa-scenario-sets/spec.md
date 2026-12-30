@@ -329,7 +329,7 @@ Each decision SHALL store `decision` (`approve` or `reject`), the membership, th
 - **THEN** that decision has `note` null and `decided_by.user_id` null
 
 ### Requirement: The approver setting decides who may decide
-The approval and rejection routes SHALL apply `scenarios.approver` from the project's current review policy when the decision is made: `any` allows any `sk_` key of the account, `other_member` allows a membership other than the one that opened the change request, and `admin` allows an owner or admin membership. A refused key MUST get `403` and record nothing.
+The approval and rejection routes SHALL apply `scenarios.approver` from the project's current review policy when the decision is made: `any` allows any `sk_` key of the account, `other_member` allows a membership other than the one that opened the change request, and `admin` allows an owner or admin membership. When the key's member is the project's orchestrator, the routes SHALL also refuse it with `403` and `errors.error` `orchestrator_forbidden` while `orchestrator.answer_reviews` is `none`, right after the `scenarios.approver` check. An approval recorded because an intent upload asked for the change's approval SHALL NOT apply the orchestrator's limits again, since `orchestrator.approve_changes` was applied when the change was approved. A refused key MUST get `403` and record nothing.
 
 #### Scenario: Author approves under other_member
 - **WHEN** the policy has `approver = "other_member"` and the membership that opened change request 42 approves its intent set

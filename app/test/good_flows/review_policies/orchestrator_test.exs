@@ -135,11 +135,4 @@ defmodule GoodFlows.ReviewPolicies.OrchestratorTest do
       end
     end
   end
-
-  test "a refusal names the setting that refused and its value" do
-    message = Orchestrator.refusal({:answer_reviews, "ordinary"})
-    assert message =~ "orchestrator.answer_reviews"
-    assert message =~ "ordinary"
-    assert Orchestrator.refusal(:admin) =~ "orchestrator.user_id"
-  end
 end

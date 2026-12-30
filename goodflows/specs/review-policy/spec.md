@@ -18,7 +18,7 @@ The API SHALL provide `GET /api/v1/projects/:project/review-policy` (the current
 - **THEN** the API responds `404`
 
 ### Requirement: Any sk_ or pk_ key reads the policy
-Every `GET` review policy route SHALL accept any valid `sk_` or `pk_` key of the account. For a `pk_` key, each version's `note` and `written_by` MUST be null. `ck_` keys MUST return `403` on every review policy route. Missing, expired or revoked keys MUST return `401`.
+Every `GET` review policy route SHALL accept any valid `sk_` or `pk_` key of the account. For a `pk_` key, each version's `note` and `written_by` MUST be null, and `orchestrator.user_id` MUST be left out of its `policy` and `effective` documents. `ck_` keys MUST return `403` on every review policy route. Missing, expired or revoked keys MUST return `401`.
 
 #### Scenario: Public key reads
 - **WHEN** a client with a `pk_` key reads the review policy history of a project whose version `1` has `note` `Require ci`
@@ -58,6 +58,7 @@ A project with no written version SHALL have current version `0`: a default that
 - `coverage`: `unmapped_areas` and `undriven_features` `ignore`, `ignore_paths` `["**/*.md", "**/*.txt", "**/*.toml", "**/*.yaml", "**/*.yml", "**/*.ini", "**/*.cfg", "**/*.conf", "goodflows/changes/**"]`.
 - `merge`: `lease_ttl` `10m`, `regrade_merge_result` true. The merge-result check applies only to a change request whose verdict grades a scenario set, so version 0 needs no merge-result run either.
 - `review`: `carry` `identical_diff`.
+- `orchestrator`: no `user_id`, `approve_changes` `two_way`, `merge` `two_way`, `answer_questions` `ordinary`, `answer_reviews` `ordinary`.
 
 #### Scenario: New project
 - **WHEN** a client reads the review policy of a project that never wrote one
@@ -109,7 +110,7 @@ The write body MUST contain `previous_version` (a nonnegative integer), `policy`
 - **THEN** the API responds `409` and the current version stays `3`
 
 ### Requirement: The policy document has fixed sections
-`policy` MUST be a JSON object with `format` `review-policy/1` and only the sections `scenarios`, `evidence`, `claims`, `paths`, `size`, `coverage`, `merge` and `review`, each holding only the keys the next requirement lists. Every section and key other than `format` MAY be omitted and then takes its version 0 value. An unknown section or key, or a null, MUST return `422` on that key. The stored document MUST be kept as given.
+`policy` MUST be a JSON object with `format` `review-policy/1` and only the sections `scenarios`, `evidence`, `claims`, `paths`, `size`, `coverage`, `merge`, `review` and `orchestrator`, each holding only the keys the next requirement lists. Every section and key other than `format` MAY be omitted and then takes its version 0 value. An unknown section or key, or a null, MUST return `422` on that key. The stored document MUST be kept as given.
 
 #### Scenario: Partial document
 - **WHEN** an admin writes `{"format": "review-policy/1", "size": {"max_changed_files": 10}}`
@@ -124,7 +125,7 @@ The write body MUST contain `previous_version` (a nonnegative integer), `policy`
 - **THEN** the API responds `422` with an error on `policy.format` and stores nothing
 
 ### Requirement: Each section holds fixed keys
-The allowed keys SHALL be: `scenarios`: `require_approved_intent`, `should_failures`, `spec_gaps`, `approver`, `diff_only`; `evidence`: `required_workflows`, `ignore_paths`; `claims`: `one_way_door`, `min_proof_level`, `open_items`; `paths`: a list of `{glob, outcome}`; `size`: `max_changed_files`, `max_changed_lines`; `coverage`: `unmapped_areas`, `undriven_features`, `ignore_paths`; `merge`: `lease_ttl`, `regrade_merge_result`; `review`: `carry`. Any other key MUST return `422` on that key.
+The allowed keys SHALL be: `scenarios`: `require_approved_intent`, `should_failures`, `spec_gaps`, `approver`, `diff_only`; `evidence`: `required_workflows`, `ignore_paths`; `claims`: `one_way_door`, `min_proof_level`, `open_items`; `paths`: a list of `{glob, outcome}`; `size`: `max_changed_files`, `max_changed_lines`; `coverage`: `unmapped_areas`, `undriven_features`, `ignore_paths`; `merge`: `lease_ttl`, `regrade_merge_result`; `review`: `carry`; `orchestrator`: `user_id`, `approve_changes`, `merge`, `answer_questions`, `answer_reviews`. Any other key MUST return `422` on that key.
 
 #### Scenario: Unknown key in a section
 - **WHEN** an admin writes a policy with `claims.max_open_items` `3`
@@ -348,3 +349,9 @@ The dashboard's review policy page SHALL list `evidence.required_jobs` with each
 #### Scenario: No required jobs
 - **WHEN** the policy sets no `evidence.required_jobs`
 - **THEN** the page shows `none` for them and no advisory notice
+
+### Requirement: The policy names an orchestrator and its limits
+`orchestrator.user_id` SHALL name the one member of the project's account who is the project's orchestrator. `approve_changes` MUST be `none`, `small_two_way`, `two_way` or `any`; `merge` MUST be `none`, `two_way` or `any`; `answer_questions` and `answer_reviews` MUST each be `none`, `ordinary` or `any`. Any other value MUST return `422` on that key and store nothing. The effective document SHALL leave `user_id` out when the policy writes none. Without a `user_id` the project has no orchestrator and the other keys SHALL have no effect. The limits SHALL bind the orchestrator's member in that project whichever key, dashboard session or MCP client it uses, in addition to `scenarios.approver`, and SHALL bind no other member. `active_settings` SHALL list the section's settings, and the dashboard's review policy page SHALL show them.
+
+### Requirement: An owner or admin cannot be the orchestrator
+A policy write whose `orchestrator.user_id` is not a member of the project's account, or is an owner or admin of it, MUST return `422` on `policy.orchestrator.user_id` and store nothing, except that an exact retry of the current version SHALL still return `200` with it. While the current policy's orchestrator is an owner or admin, the server SHALL refuse every decision the four limits cover from that member with `403` and `errors.error` `orchestrator_forbidden`, whatever the limits say, and record nothing.
