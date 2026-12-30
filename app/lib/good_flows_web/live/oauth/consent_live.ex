@@ -215,7 +215,11 @@ defmodule GoodFlowsWeb.Oauth.ConsentLive do
               @scopes != [] && "border-t border-base-300/40 pt-4"
             ]}>
               <%!-- Inert, not disabled: a ticked box would turn from gray to green on every load. --%>
-              <div id="oauth-consent-decide-control" inert={!@connected?}>
+              <div
+                id="oauth-consent-decide-control"
+                inert={!@connected?}
+                phx-hook=".NoSubmitOnEnter"
+              >
                 <.input
                   id="oauth-consent-decide"
                   field={@form[:decide]}
@@ -308,6 +312,17 @@ defmodule GoodFlowsWeb.Oauth.ConsentLive do
           </footer>
         </.form>
       </article>
+      <script :type={Phoenix.LiveView.ColocatedHook} name=".NoSubmitOnEnter">
+        // Enter in a form's checkbox submits the form, which here would allow
+        // the request while the member is still choosing. Space toggles it.
+        export default {
+          mounted() {
+            this.el.addEventListener("keydown", (event) => {
+              if (event.key === "Enter") event.preventDefault();
+            });
+          }
+        }
+      </script>
     </Layouts.app>
     """
   end
@@ -363,7 +378,8 @@ defmodule GoodFlowsWeb.Oauth.ConsentLive do
 
     query =
       Map.merge(query, %{
-        "consent_ok" => ConsentChoice.sign(nonce, granted),
+        "consent_ok" =>
+          ConsentChoice.sign(nonce, granted, Oauth.requested_scopes(query["scope"])),
         "scope" => Enum.join(granted, " ")
       })
 

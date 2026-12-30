@@ -151,15 +151,18 @@ defmodule GoodFlowsWeb.OauthTest do
       token_response(ctx.user, ctx.account, opts)
     end
 
-    defp refresh(ctx, response, scope) do
+    defp refresh(ctx, response, scope, body \\ %{}, query \\ %{}) do
       build_conn()
-      |> post("/oauth/token", %{
-        "grant_type" => "refresh_token",
-        "refresh_token" => response["refresh_token"],
-        "client_id" => ctx.client_id,
-        "scope" => scope,
-        "resource" => Oauth.account_mcp_url(ctx.account.slug)
-      })
+      |> post(
+        "/oauth/token?" <> URI.encode_query(query),
+        Map.merge(body, %{
+          "grant_type" => "refresh_token",
+          "refresh_token" => response["refresh_token"],
+          "client_id" => ctx.client_id,
+          "scope" => scope,
+          "resource" => Oauth.account_mcp_url(ctx.account.slug)
+        })
+      )
       |> json_response(200)
     end
 
@@ -222,6 +225,20 @@ defmodule GoodFlowsWeb.OauthTest do
       mcp = %{mcp | token: refreshed["access_token"]}
       conn = mcp_post(mcp, "tools/call", %{"name" => "move_change", "arguments" => move})
       assert json_response(conn, 403)["error"] == "insufficient_scope"
+    end
+
+    # Boruta also takes parameters from an unsigned JWT, sent or linked to.
+    test "is kept by a refresh that names scopes in a request object", ctx do
+      forms = [
+        %{"request" => request_object(%{"scope" => "mcp:read"})},
+        %{"request" => request_object(%{"scope" => "mcp:read other"})},
+        %{"request_uri" => "http://127.0.0.1:1/request.jwt"}
+      ]
+
+      for form <- forms, {body, query} <- [{form, %{}}, {%{}, form}] do
+        given = allow(ctx, decide: true)
+        assert refresh(ctx, given, "", body, query)["scope"] == @all, inspect({body, query})
+      end
     end
 
     test "starts ticked for a client that asks, whatever was chosen before", ctx do
@@ -368,7 +385,7 @@ defmodule GoodFlowsWeb.OauthTest do
         assert redirected_to(taken) == "/oauth/consent"
 
         # The same request with that session's own choice does get a code.
-        own = %{query | "consent_ok" => ConsentChoice.sign(nonce, ["mcp:read"])}
+        own = %{query | "consent_ok" => ConsentChoice.sign(nonce, ["mcp:read"], [])}
         assert other |> recycle() |> get("/oauth/authorize", own) |> code_from_redirect()
       end
 
@@ -400,6 +417,13 @@ defmodule GoodFlowsWeb.OauthTest do
         back = conn |> recycle() |> get(path)
         assert code_from_redirect(back)
         assert back |> recycle() |> get(path) |> consent_view() |> ticked?() == ticked
+
+        # So does the link after another request took over the session.
+        params = authorize_params(ctx.account, %{"scope" => "mcp:write"})
+        again = back |> recycle() |> get("/oauth/authorize", params) |> recycle() |> get(path)
+        view = consent_view(again)
+        assert ticked?(view) == ticked
+        assert has_element?(view, "#oauth-consent-permission-mcp-read")
       end
     end
 
@@ -415,7 +439,49 @@ defmodule GoodFlowsWeb.OauthTest do
     end
   end
 
+  # An unsigned JWT with request parameters (RFC 9101), which Boruta reads.
+  defp request_object(claims) do
+    encode = &(&1 |> Jason.encode!() |> Base.url_encode64(padding: false))
+    encode.(%{"alg" => "HS256", "typ" => "JWT"}) <> "." <> encode.(claims) <> ".c2ln"
+  end
+
   describe "token" do
+    # The endpoint checks the account and Boruta issues the token, so both must
+    # read the same request: here one would see a code for the first account,
+    # the other a refresh of the second account's token.
+    test "a refresh token cannot be turned into a token for another account", %{
+      user: user,
+      account: account
+    } do
+      other = account_fixture()
+      account_user_fixture(other, user)
+      held = token_response(user, account, scope: "mcp:read")
+      given = token_response(user, other, scope: "mcp:read mcp:write", decide: true)
+      resource = Oauth.account_mcp_url(account.slug)
+
+      seen = %{
+        "grant_type" => "authorization_code",
+        "code" => held["access_token"],
+        "resource" => resource
+      }
+
+      claims = %{"grant_type" => "refresh_token", "refresh_token" => given["refresh_token"]}
+      hidden = %{"request" => request_object(claims)}
+      client = %{"client_id" => Oauth.client_id()}
+
+      for {query, body} <- [
+            {seen, Map.merge(client, hidden)},
+            {Map.merge(seen, hidden), client},
+            {seen, Map.merge(client, claims)}
+          ] do
+        conn = post(build_conn(), "/oauth/token?" <> URI.encode_query(query), body)
+        assert json_response(conn, 400)["error"] == "invalid_target"
+      end
+
+      scopes = from t in "oauth_tokens", where: t.resource == ^resource, select: t.scope
+      assert scopes |> GoodFlows.Repo.all() |> Enum.uniq() == ["mcp:read"]
+    end
+
     test "the code cannot be redeemed for a different account", %{user: user, account: account} do
       other = account_fixture()
       account_user_fixture(other, user)

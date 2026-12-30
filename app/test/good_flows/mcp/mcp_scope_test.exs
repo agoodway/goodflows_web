@@ -12,6 +12,8 @@ defmodule GoodFlows.MCPScopeTest do
 
   alias GoodFlows.Accounts
   alias GoodFlowsWeb.ConnCase
+  alias Plug.Adapters.Test.Conn, as: TestConn
+  alias Plug.Conn.Query
 
   @legacy "2025-03-26"
 
@@ -106,6 +108,16 @@ defmodule GoodFlows.MCPScopeTest do
     ]
   end
 
+  # The call as form fields under `_json`, where `Plug.Parsers` puts a batch.
+  defp multipart(call) do
+    fields =
+      for {name, value} <- %{"_json" => call} |> Query.encode() |> URI.query_decoder() do
+        ~s(--XX\r\ncontent-disposition: form-data; name="#{name}"\r\n\r\n#{value}\r\n)
+      end
+
+    Enum.join(fields) <> "--XX--\r\n"
+  end
+
   for era <- [:modern, :legacy] do
     test "a #{era} call runs only with its tool's scope, in every form Arbor accepts", ctx do
       {send, forms} =
@@ -138,13 +150,16 @@ defmodule GoodFlows.MCPScopeTest do
           :legacy -> &send_legacy/6
         end
 
-      for type <- ["", "text/plain", "text/json", "json", "application/x-www-form-urlencoded"],
-          scope <- ~w(mcp:read mcp:write) do
-        headers = [{"content-type", type}]
-        conn = send.(ctx, scope, "close_change_request", ctx.close, headers, &Jason.encode!/1)
+      types = ["", "text/plain", "text/json", "json", "application/x-www-form-urlencoded"]
+      json = for type <- types, do: {[{"content-type", type}], &Jason.encode!/1}
+      multipart = {[{"content-type", "multipart/form-data; boundary=XX"}], &multipart/1}
 
-        assert json_response(conn, 415)["error"] == "unsupported_media_type", inspect(type)
-        assert state(ctx) == "draft", inspect(type)
+      for {headers, form} <- [{[], &Jason.encode!/1}, multipart | json],
+          scope <- ~w(mcp:read mcp:write) do
+        conn = send.(ctx, scope, "close_change_request", ctx.close, headers, form)
+
+        assert json_response(conn, 415)["error"] == "unsupported_media_type", inspect(headers)
+        assert state(ctx) == "draft", inspect(headers)
       end
     end
   end
@@ -162,6 +177,29 @@ defmodule GoodFlows.MCPScopeTest do
       conn = send_legacy(ctx, "mcp:read", "close_change_request", ctx.close, @json, encode)
       assert response(conn, 403) =~ "insufficient_scope", label
       assert state(ctx) == "draft", label
+    end
+  end
+
+  # The parsed body and the one the adapter still holds differ here, so a call
+  # that Arbor read by itself would run without having been checked.
+  test "the request that was checked is the one that runs", ctx do
+    call = &mcp_request("tools/call", %{"name" => &1, "arguments" => &2})
+    unread = "close_change_request" |> call.(ctx.close) |> Jason.encode!()
+
+    headers = [
+      {"authorization", "Bearer " <> ctx.tokens["mcp:read"]} | modern_headers("tools/call")
+    ]
+
+    for {name, status} <- [{"list_projects", 200}, {"close_change_request", 400}] do
+      conn =
+        (headers ++ [{"mcp-name", name} | @json])
+        |> Enum.reduce(build_conn(), fn {key, value}, conn -> put_req_header(conn, key, value) end)
+        |> TestConn.conn(:post, mcp_path(ctx.account), unread)
+        |> Map.put(:body_params, call.("list_projects", %{}))
+        |> @endpoint.call(@endpoint.init([]))
+
+      assert conn.status == status, name
+      assert state(ctx) == "draft", name
     end
   end
 

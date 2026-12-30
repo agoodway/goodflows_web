@@ -108,12 +108,10 @@ defmodule GoodFlowsWeb.Oauth.AuthorizeController do
   # When it is refused, such as a link reopened from the browser's history,
   # the screen is for what the client asked for, not for that choice.
   defp restore_asked_scope(conn) do
-    asked = get_session(conn, :oauth_authorize_params) || %{}
-
-    if conn.query_params["consent_ok"] &&
-         asked["code_challenge"] == conn.query_params["code_challenge"],
-       do: Oauth.put_scopes(conn, Oauth.requested_scopes(asked["scope"])),
-       else: conn
+    case ConsentChoice.asked(conn.query_params["consent_ok"]) do
+      {:ok, scopes} -> Oauth.put_scopes(conn, scopes)
+      :error -> conn
+    end
   end
 
   @impl Boruta.Oauth.AuthorizeApplication

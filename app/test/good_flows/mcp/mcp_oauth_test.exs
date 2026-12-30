@@ -118,7 +118,9 @@ defmodule GoodFlows.MCPOAuthTest do
 
       assert error_body(conn, 403) == "insufficient_scope"
       assert challenged_scopes(conn) == ["mcp:read", "mcp:write"]
-      assert json_response(conn, 403)["error_description"] =~ "Sign in again"
+
+      assert json_response(conn, 403)["error_description"] =~
+               "Sign in again with the scopes this challenge names"
     end
 
     test "a write token cannot read", %{user: user, account: account} do

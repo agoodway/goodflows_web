@@ -323,6 +323,18 @@ defmodule GoodFlows.MCPOrchestratorToolsTest do
       assert change!(ctx, "broken")["state"] == "backlog"
     end
 
+    test "a call whose arguments could not be checked is not blamed on them", ctx do
+      limits = Application.get_env(:arbor_mcp, :json_schema, [])
+      on_exit(fn -> Application.put_env(:arbor_mcp, :json_schema, limits) end)
+      # Arbor gives up on arguments over its size limit as it does at its time limit.
+      Application.put_env(:arbor_mcp, :json_schema, max_instance_bytes: 1)
+
+      assert {:error, message} = tool(ctx, "list_changes", %{})
+      assert message =~ "arguments could not be checked"
+      assert message =~ "Nothing was done. Send the same call again."
+      refute message =~ "Correct it"
+    end
+
     test "every other refusal carries the API's code and names what is at fault", ctx do
       waiting!(ctx, "a-change")
       move = &tool(ctx, "move_change", Map.put(&1, "change_id", "a-change"))

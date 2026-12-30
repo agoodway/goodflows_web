@@ -11,7 +11,8 @@ defmodule GoodFlows.MCP.Result do
       @explained_tools ["move_change"]
 
   after `use Arbor.MCP.Server.DSL` answers such an error for those tools with
-  what the schema allows appended.
+  what the schema allows appended. When Arbor gave up on checking the
+  arguments, which it words like an error in them, the answer says so instead.
   """
 
   alias Arbor.MCP.Server.{Context, Result}
@@ -51,6 +52,18 @@ defmodule GoodFlows.MCP.Result do
 
   @doc "`result`, with what `schema` allows when it is an input validation error."
   @spec explain_input_error(map(), map()) :: map()
+  def explain_input_error(
+        %{isError: true, content: [%{text: "Input validation error: invalid"}]},
+        _schema
+      ) do
+    # All Arbor says when its check runs out of time or hits a size limit.
+    error(
+      "The arguments could not be checked, for example because the server is busy. " <>
+        "Nothing was done. Send the same call again. If it keeps failing, " <>
+        "the arguments may be too large."
+    )
+  end
+
   def explain_input_error(
         %{isError: true, content: [%{text: "Input validation error" <> _ = text}]},
         schema

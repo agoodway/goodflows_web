@@ -16,6 +16,7 @@ defmodule GoodFlows.MCPCase do
   import Plug.Conn
 
   alias GoodFlows.Oauth
+  alias Plug.Adapters.Test.Conn, as: TestConn
 
   @endpoint GoodFlowsWeb.Endpoint
   @protocol "2026-07-28"
@@ -185,7 +186,9 @@ defmodule GoodFlows.MCPCase do
   def mcp_post_body(mcp, body, headers) do
     (bearer(mcp[:token]) ++ headers)
     |> Enum.reduce(build_conn(), fn {key, value}, conn -> put_req_header(conn, key, value) end)
-    |> post(mcp_path(mcp.account), body)
+    # `post/3` refuses a body without a content type.
+    |> TestConn.conn(:post, mcp_path(mcp.account), body)
+    |> @endpoint.call(@endpoint.init([]))
   end
 
   defp bearer(nil), do: []

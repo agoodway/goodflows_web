@@ -4,6 +4,10 @@ defmodule GoodFlowsWeb.Oauth.TokenController do
 
   A refreshed token keeps the scopes the member granted: they can differ
   from the ones the client asked for, so a `scope` in the refresh is ignored.
+
+  Parameters come from the request body only. Boruta would also take them from
+  an unsigned JWT in `request` or behind `request_uri`, so those are dropped:
+  the request checked here has to be the one Boruta runs.
   """
 
   @behaviour Boruta.Oauth.TokenApplication
@@ -25,6 +29,7 @@ defmodule GoodFlowsWeb.Oauth.TokenController do
   def token(%Plug.Conn{} = conn, _params) do
     conn =
       conn
+      |> keep_body_params()
       |> Oauth.bind_stored_client()
       |> Oauth.canonicalize_redirect_uri()
 
@@ -48,6 +53,11 @@ defmodule GoodFlowsWeb.Oauth.TokenController do
           error_description: "resource does not match this authorization server"
         })
     end
+  end
+
+  defp keep_body_params(%{body_params: params} = conn) do
+    params = Map.drop(params, ["request", "request_uri"])
+    %{conn | params: params, query_params: %{}, body_params: params}
   end
 
   defp exchange_token(conn) do
