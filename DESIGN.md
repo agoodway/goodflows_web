@@ -160,7 +160,9 @@ CSS (`text-transform`), so the accessible text stays sentence case.
 - Use the spacing rhythm 4, 8, 12, 16, 24, and 32px. Match the surrounding
   component instead of introducing arbitrary gaps.
 - Panels and tables have a 1px `--line` border and a 6px radius; panels add a
-  lightly tinted header and 16px body padding. Shared
+  lightly tinted header and 16px body padding. A table that is all a panel
+  holds needs no second frame: give the panel `.change-panel-flush`, or
+  `.panel-wide-tables` when it holds text beside its tables. Shared
   buttons and modals have a 4px radius. Tags, badges, navigation items, menus
   and code samples use 2px. Form fields use square corners. These differences
   are deliberate.
@@ -243,7 +245,16 @@ slot; an open row gets a full-width row directly below it, id
 `<row id>-details`, on a lightly tinted surface, and below `md` it shows
 without a label. `row_open` is for list rows only: a stream tracks one DOM
 id per item, so a details row would be orphaned on delete or reset, and
-`table/1` raises if `rows` is a stream. The page owns the open state and
+`table/1` raises if `rows` is a stream. A stream, for rows that arrive while
+people read (the code reviews of a change request), gives a row a details
+item of its own when the row is first opened: `span_from` returns 0 for it and
+`row_class` returns `data-table-details`, which gives it the same surface, plus
+`hidden` while it is closed again. Its rows are also grids with fixed minimum
+columns (`.code-review-rows`), which a browser lays out quickly when there are
+many. Never skip rows that are out of view with `content-visibility`: Chrome
+leaves their cells and toggles out of the accessibility tree. Wide content in
+a details row scrolls in its own box and never widens the table. The page owns
+the open state and
 puts the toggle, a `ghost` icon button with `aria-expanded`, `aria-controls`
 naming the details row while it is open (and no `aria-controls` while it is
 closed, since the row does not exist then) and an accessible name naming the
@@ -258,6 +269,19 @@ markers and indents, paragraph spacing, `code` and `pre` in the tag style
 the data table border style, and links in the `text_link/1` color. Use it for
 any rendered Markdown; never `raw/1` anything that has not passed the
 sanitizer.
+
+An opened code review renders its Markdown the same way with
+`keep_all: true`, which shows raw HTML, images and links it does not allow
+as text (a block of raw HTML as a code block), and anything else Markdown
+would drop, such as surplus table cells.
+Text that takes too long to format shows as it was sent in a `.text-as-sent`
+block, whose parts the browser lays out only when they come into view. Chrome
+leaves parts it has not laid out out of the accessibility tree, so that block
+is `aria-hidden` and a `.text-as-sent-spoken` copy beside it, in `sr-only`,
+holds the whole text and its line ends for screen readers. The copy is generated
+content, which the browser's search does not find and a copied selection leaves
+out. It is drawn left to right, because Chrome names generated content in the
+order it is drawn.
 
 Image evidence (an unexpired artifact whose content type is `image/*`) shows
 as an `.evidence-gallery` strip: each `.evidence-shot` is an `.evidence-thumb`

@@ -197,6 +197,24 @@ decisions:
     by: agent
     why: Clients already handle these errors there.
     rejected: [name the field that holds the character]
+  - id: D31
+    question: What does an opened review show for a link it cannot link to, and for an image?
+    answer: Its text followed by its address, as plain text. That covers relative links and script links.
+    by: agent
+    why: "Found while building: the scenario text rules drop such an address, and a review often links a finding to a file in the repository. The page's content security policy blocks images from other sites, so a reader would see neither the image nor its address."
+    rejected: [drop the address as scenario text does, load the images]
+  - id: D32
+    question: When exactly does an opened review show plain text instead of formatted text?
+    answer: The page formats the text of all findings together and the report on its own. Either shows as plain text when it has more than 100,000 lines, when formatting fails, or when formatting takes too long. Too long is over 1,500 ms for a review of at most 20,000 bytes and over 500 ms for a larger one.
+    by: agent
+    why: "Found while building: the browser needs the rest of the 2 seconds to show a large review, and it needs longer than that for more than 100,000 formatted lines. A short review shows at once, but formatting the first one took up to 900 ms on a busy machine that had just started."
+    rejected: [one limit of 500 ms for every review, wait the full 2 seconds before plain text]
+  - id: D33
+    question: Which Git facts decide covers_head when the head has facts for several target branches?
+    answer: The facts for the change request's current target branch. After a retarget, a review of an earlier commit covers the head again once facts for the new target are reported.
+    by: agent
+    why: "Found while building: the verdict reads the same facts, so a review and a verify run on one commit still count alike, as D12 says."
+    rejected: [the facts for any target branch]
 left_to_builder:
   - The layout of the code review section and of an opened review, as long as outcome, severity and whether a review covers the current head are readable as text and not told apart by color alone.
   - The wording of errors and labels, with the bar that each error names the input or state at fault and what to do next, and never repeats a submitted value.

@@ -18,13 +18,21 @@ defmodule GoodFlowsWeb.MCP.Tools do
   use Arbor.MCP.Server.Handler
   use Arbor.MCP.Server.DSL
 
-  alias GoodFlows.{Accounts, ChangeRequests, Projects, Review, WorkflowRuns}
+  alias GoodFlows.{Accounts, ChangeRequests, CodeReviews, Projects, Review, WorkflowRuns}
   alias GoodFlows.MCP.{Result, Scope}
   alias GoodFlows.Projects.Project
   alias GoodFlows.ReviewPolicies.Orchestrator
   alias GoodFlows.StorageErrors
   alias GoodFlows.TestReports.RunTests
-  alias GoodFlowsWeb.Api.V1.{ChangeRequestJSON, ProjectJSON, ReviewJSON, WorkflowRunJSON}
+
+  alias GoodFlowsWeb.Api.V1.{
+    ChangeRequestJSON,
+    CodeReviewJSON,
+    ProjectJSON,
+    ReviewJSON,
+    WorkflowRunJSON
+  }
+
   alias GoodFlowsWeb.ChangesetJSON
 
   tool "list_projects", "List the account's active projects" do
@@ -102,6 +110,42 @@ defmodule GoodFlowsWeb.MCP.Tools do
       result =
         with_change_request(args, fn _account, _project, change_request ->
           {:ok, ReviewJSON.packet(%{packet: Review.packet(change_request)})}
+        end)
+
+      {:ok, result, state}
+    end)
+  end
+
+  tool "list_code_reviews",
+       "List a change request's code reviews, newest first, with outcome and finding counts" do
+    annotations(readOnlyHint: true)
+    param(:project, :string, required: true, description: "Project slug from list_projects")
+    param(:number, :integer, required: true, minimum: 1)
+
+    run(fn args, state ->
+      result =
+        with_change_request(args, fn _account, _project, change_request ->
+          reviews = CodeReviews.list(change_request)
+          {:ok, CodeReviewJSON.index(%{reviews: reviews, redact?: false})}
+        end)
+
+      {:ok, result, state}
+    end)
+  end
+
+  tool "get_code_review", "Show a code review with its findings and full report" do
+    annotations(readOnlyHint: true)
+    param(:project, :string, required: true, description: "Project slug from list_projects")
+    param(:number, :integer, required: true, minimum: 1)
+    param(:review_id, :string, required: true, description: "review_id from list_code_reviews")
+
+    run(fn args, state ->
+      result =
+        with_change_request(args, fn _account, _project, change_request ->
+          case CodeReviews.get(change_request, args[:review_id]) do
+            {:ok, review} -> {:ok, CodeReviewJSON.show(%{review: review, redact?: false})}
+            {:error, :not_found} -> {:error, :code_review_not_found}
+          end
         end)
 
       {:ok, result, state}
@@ -422,6 +466,12 @@ defmodule GoodFlowsWeb.MCP.Tools do
       "Project #{inspect(slug)} is archived, so it takes no writes. An owner or admin of " <>
         "the account must unarchive it first, in the dashboard or with " <>
         "POST /api/v1/projects/#{slug}/unarchive."
+    )
+  end
+
+  defp error(:code_review_not_found, _args) do
+    Result.error(
+      "The change request has no code review with this review_id. Call list_code_reviews for its reviews."
     )
   end
 

@@ -384,7 +384,13 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeControllerTest do
       too_deep = String.duplicate("[", 9) <> String.duplicate("]", 9)
 
       assert ctx.sk_conn |> post_json(versions_path(ctx), too_deep) |> json_response(422) ==
-               %{"errors" => %{"body" => ["is nested too deeply"]}}
+               %{
+                 "errors" => %{
+                   "body" => [
+                     "is nested deeper than the limit of 8 levels of objects and arrays; send a flatter document"
+                   ]
+                 }
+               }
 
       assert versions_count() == 0
     end

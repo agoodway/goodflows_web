@@ -25,8 +25,8 @@ Refs: D6, D8, D10, D19, D21, G1, G2
 `GET .../code-reviews` SHALL return every review of the change request, newest stored first, each with `review_id`, `commit`, `dirty`, `covers_head`, `outcome`, `reviewer`, `finding_counts` (the number of `blocker`, `should_fix` and `note` findings), `posted_by` (the `user_id` and `key_id` that posted it, each null once deleted) and `inserted_at`. `GET .../code-reviews/:review_id` SHALL return the same fields with `findings` and `report` as sent. An unknown `review_id` MUST return `404`. Both SHALL accept `sk_` and `pk_` keys; a `ck_` key MUST get `403`.
 
 ### Requirement: A code review says whether it covers the head
-Refs: D2, D12, D26, A1
-`covers_head` SHALL be true exactly when `dirty` is false and the review's `commit` is the change request's current head, or is in that head's Git facts with every later commit changing only files that the evidence ignore rules for verify runs ignore, under the policy version the stored verdict used, or the current one when no verdict is stored.
+Refs: D2, D12, D26, D33, A1
+`covers_head` SHALL be true exactly when `dirty` is false and the review's `commit` is the change request's current head, or is in that head's Git facts for the current target branch with every later commit changing only files that the evidence ignore rules for verify runs ignore, under the policy version the stored verdict used, or the current one when no verdict is stored.
 
 ### Requirement: Public keys see a code review's outline only
 Refs: D8, D23, A1, A3
