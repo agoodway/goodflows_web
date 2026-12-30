@@ -8,7 +8,13 @@ defmodule GoodFlowsWeb.Api.V1.MeControllerTest do
 
   setup %{conn: conn} do
     user = user_fixture()
-    {:ok, account} = GoodFlows.Accounts.create_account(user, %{name: "Acme Corp"})
+
+    {:ok, account} =
+      GoodFlows.Accounts.create_account(user, %{
+        name: "Acme Corp",
+        slug: unique_account_slug()
+      })
+
     account_user = GoodFlows.Accounts.get_account_user(user, account)
     {api_key, token} = api_key_fixture(account_user, %{name: "Worker", type: :public})
 
@@ -26,13 +32,14 @@ defmodule GoodFlowsWeb.Api.V1.MeControllerTest do
     assert_schema(body, "MeResponse", ApiSpec.spec())
 
     assert %{
-             "account" => %{"id" => account_id, "slug" => "acme-corp"},
+             "account" => %{"id" => account_id, "slug" => account_slug},
              "user" => %{"email" => email},
              "role" => "owner",
              "api_key" => %{"id" => key_id, "type" => "public"}
            } = body["data"]
 
     assert account_id == ctx.account.id
+    assert account_slug == ctx.account.slug
     assert email == ctx.user.email
     assert key_id == ctx.api_key.id
   end
