@@ -57,7 +57,7 @@ defmodule GoodFlowsWeb.OauthTest do
 
       assert metadata["resource"] == Oauth.account_mcp_url(account.slug)
       assert metadata["authorization_servers"] == [Oauth.issuer()]
-      assert metadata["scopes_supported"] == ["mcp:read", "mcp:write", "mcp:decide"]
+      assert metadata["scopes_supported"] == ["mcp:read", "mcp:write", "mcp:decide", "mcp:policy"]
     end
 
     test "protected-resource metadata is a 404 for an unknown account" do
@@ -75,7 +75,7 @@ defmodule GoodFlowsWeb.OauthTest do
       assert metadata["token_endpoint"] == Oauth.issuer() <> "/oauth/token"
       assert metadata["registration_endpoint"] == Oauth.issuer() <> "/oauth/register"
       assert metadata["code_challenge_methods_supported"] == ["S256"]
-      assert metadata["scopes_supported"] == ["mcp:read", "mcp:write", "mcp:decide"]
+      assert metadata["scopes_supported"] == ["mcp:read", "mcp:write", "mcp:decide", "mcp:policy"]
     end
   end
 
@@ -438,6 +438,64 @@ defmodule GoodFlowsWeb.OauthTest do
         assert ticked?(view) == ticked
         assert has_element?(view, "#oauth-consent-permission-mcp-read")
       end
+    end
+
+    test "is separate from the mcp:policy choice, which works the same way", ctx do
+      policy = "#oauth-consent-policy"
+      boxes = fn view -> {ticked?(view), has_element?(view, policy <> "[checked]")} end
+
+      # Offered unticked to a client that did not ask, and left out.
+      view = screen(ctx)
+      assert has_element?(view, policy)
+      assert has_element?(view, policy <> "-description", "owner or admin")
+      assert boxes.(view) == {false, false}
+      assert allow(ctx)["scope"] == "mcp:read mcp:write"
+
+      # Given to a client that never asks, kept by a refresh, remembered.
+      given = allow(ctx, policy: true)
+      assert given["scope"] == "mcp:read mcp:write mcp:policy"
+      assert refresh(ctx, given, "mcp:read")["scope"] == "mcp:read mcp:write mcp:policy"
+      assert boxes.(screen(ctx)) == {false, true}
+
+      assert allow(ctx, policy: false, decide: true)["scope"] == @all
+      assert boxes.(screen(ctx)) == {true, false}
+      assert allow(ctx, policy: true)["scope"] == @all <> " mcp:policy"
+
+      # Taken back, a refresh does not bring it back.
+      taken = allow(ctx, policy: false, decide: false)
+      assert refresh(ctx, taken, @all <> " mcp:policy")["scope"] == "mcp:read mcp:write"
+
+      # Asked for, it starts ticked and is no entry of the list.
+      view = screen(ctx, %{"scope" => "mcp:read mcp:policy"})
+      assert boxes.(view) == {false, true}
+      refute has_element?(view, "#oauth-consent-permission-mcp-policy")
+      assert allow(ctx, scope: "mcp:read mcp:policy", policy: false)["scope"] == "mcp:read"
+
+      # The shared local client has no memory.
+      local = %{ctx | client_id: Oauth.client_id()}
+      assert allow(local, policy: true)["scope"] == "mcp:read mcp:write mcp:policy"
+      assert boxes.(screen(local)) == {false, false}
+    end
+
+    test "and the mcp:policy one cannot both be left out when nothing else was asked for", ctx do
+      asked = %{"client_id" => ctx.client_id, "scope" => "mcp:decide mcp:policy"}
+      view = ctx.user |> authorize(authorize_params(ctx.account, asked)) |> consent_view()
+      choose = &form(view, "#oauth-consent-form", %{"consent" => &1})
+
+      render_change(choose.(%{"decide" => "false", "policy" => "false"}))
+      assert has_element?(view, "#oauth-consent-allow[disabled]")
+      assert has_element?(view, "#oauth-consent-nothing span")
+      render_submit(choose.(%{"decide" => "false", "policy" => "false"}))
+      assert GoodFlows.Repo.aggregate(GoodFlows.Oauth.Consent, :count) == 0
+
+      render_change(choose.(%{"decide" => "false", "policy" => "true"}))
+      refute has_element?(view, "#oauth-consent-allow[disabled]")
+
+      assert allow(ctx, scope: asked["scope"], decide: false)["scope"] == "mcp:policy"
+
+      # A box the client did not ask for is enough.
+      only_policy = allow(ctx, scope: "mcp:decide", decide: false, policy: true)
+      assert only_policy["scope"] == "mcp:policy"
     end
 
     # During a rolling deploy an old node holds the scope list Boruta cached

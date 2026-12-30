@@ -3,9 +3,10 @@ defmodule GoodFlowsWeb.Oauth.ConsentLive do
   Consent screen for an account MCP OAuth client. Not an account picker.
 
   The member allows the scopes the client asked for as a whole, except
-  `mcp:decide`: that one is a checkbox for every client, whether it asked or
-  not. The box starts ticked when the client asked for the scope, or when the
-  member granted it the last time they allowed this client for this account.
+  `Oauth.choice_scopes/0`: each of those is a checkbox for every client,
+  whether it asked or not. A box starts ticked when the client asked for its
+  scope, or when the member granted it the last time they allowed this client
+  for this account.
   The shared local client gets no such memory, because any program on a
   computer can use it.
 
@@ -27,7 +28,23 @@ defmodule GoodFlowsWeb.Oauth.ConsentLive do
   alias GoodFlows.Oauth.Consent
   alias GoodFlowsWeb.Oauth.ConsentChoice
 
-  @decide "mcp:decide"
+  # The checkbox of each of `Oauth.choice_scopes/0`.
+  @choices [
+    %{
+      scope: "mcp:decide",
+      field: :decide,
+      label: "Approve changes and merges, and answer builders' questions, as you",
+      description: "It can also send a stored change back or abandon it."
+    },
+    %{
+      scope: "mcp:policy",
+      field: :policy,
+      label: "Change the review policy, as you",
+      description:
+        "It can replace the rules that decide whether change requests can merge. " <>
+          "This works only while you are an owner or admin of the account."
+    }
+  ]
 
   @impl true
   def mount(_params, session, socket) do
@@ -125,10 +142,12 @@ defmodule GoodFlowsWeb.Oauth.ConsentLive do
     requested = Oauth.requested_scopes(query["scope"])
     basis = identity_basis || Oauth.identity_basis(client)
 
-    decide? =
-      @decide in requested or
-        (Oauth.unique_identity?(basis) and
-           @decide in Consent.last_granted(user, query["client_id"], account))
+    remembered =
+      if Oauth.unique_identity?(basis),
+        do: Consent.last_granted(user, query["client_id"], account),
+        else: []
+
+    chosen = Enum.filter(Oauth.choice_scopes(), &(&1 in requested or &1 in remembered))
 
     socket
     |> assign(
@@ -144,18 +163,17 @@ defmodule GoodFlowsWeb.Oauth.ConsentLive do
       account: account,
       resource: query["resource"],
       hostname: redirect_hostname(redirect_uri),
-      scopes: requested -- [@decide],
+      scopes: requested -- Oauth.choice_scopes(),
+      choices: @choices,
       loopback_only?: uris != [] and Enum.all?(uris, &Oauth.loopback_http?/1)
     )
-    |> assign_choice(decide?)
+    |> assign_chosen(chosen)
   end
 
-  # The scopes to grant follow from the box; the form shows its state.
-  defp assign_choice(socket, decide?) do
-    assign(socket,
-      form: to_form(%{"decide" => decide?}, as: :consent),
-      granted: socket.assigns.scopes ++ if(decide?, do: [@decide], else: [])
-    )
+  # The scopes to grant follow from the boxes; the form shows their state.
+  defp assign_chosen(socket, chosen) do
+    fields = Map.new(@choices, &{to_string(&1.field), &1.scope in chosen})
+    assign(socket, form: to_form(fields, as: :consent), granted: socket.assigns.scopes ++ chosen)
   end
 
   @impl true
@@ -215,25 +233,27 @@ defmodule GoodFlowsWeb.Oauth.ConsentLive do
               @scopes != [] && "border-t border-base-300/40 pt-4"
             ]}>
               <%!-- Inert, not disabled: a ticked box would turn from gray to green on every load. --%>
-              <div
-                id="oauth-consent-decide-control"
-                inert={!@connected?}
-                phx-hook=".NoSubmitOnEnter"
-              >
-                <.input
-                  id="oauth-consent-decide"
-                  field={@form[:decide]}
-                  type="checkbox"
-                  class="ui-checkbox shrink-0"
-                  label="Approve changes and merges, and answer builders' questions, as you"
-                  aria-describedby="oauth-consent-decide-description oauth-consent-decide-note"
-                />
+              <div :for={choice <- @choices} class="mb-2 grid gap-1">
+                <div
+                  id={"oauth-consent-#{choice.field}-control"}
+                  inert={!@connected?}
+                  phx-hook=".NoSubmitOnEnter"
+                >
+                  <.input
+                    id={"oauth-consent-#{choice.field}"}
+                    field={@form[choice.field]}
+                    type="checkbox"
+                    class="ui-checkbox shrink-0"
+                    label={choice.label}
+                    aria-describedby={"oauth-consent-#{choice.field}-description oauth-consent-choice-note"}
+                  />
+                </div>
+                <p id={"oauth-consent-#{choice.field}-description"} class="pl-6 text-sm text-muted">
+                  {choice.description} <code>{choice.scope}</code>
+                </p>
               </div>
-              <p id="oauth-consent-decide-description" class="pl-6 text-sm text-muted">
-                It can also send a stored change back or abandon it. <code>mcp:decide</code>
-              </p>
-              <p id="oauth-consent-decide-note" class="pl-6 text-sm text-muted">
-                Your choice applies to this sign-in. Leaving the box unticked does not end access
+              <p id="oauth-consent-choice-note" class="pl-6 text-sm text-muted">
+                Your choices apply to this sign-in. Leaving a box unticked does not end access
                 this application already has.
               </p>
             </div>
@@ -285,7 +305,7 @@ defmodule GoodFlowsWeb.Oauth.ConsentLive do
             </div>
             <p id="oauth-consent-nothing" role="status" class="text-sm text-muted">
               <span :if={@granted == []} class="mb-3 block">
-                Deciding is all this application asked for. Tick the box to allow it, or deny the request.
+                This application asked only for permissions that have a box. Tick at least one to allow it, or deny the request.
               </span>
             </p>
             <div class="flex items-center justify-end gap-3">
@@ -329,11 +349,11 @@ defmodule GoodFlowsWeb.Oauth.ConsentLive do
 
   @impl true
   def handle_event("choose", params, socket),
-    do: {:noreply, assign_choice(socket, decide?(params))}
+    do: {:noreply, assign_chosen(socket, chosen(params))}
 
-  # The submitted form carries the box as the member saw it.
+  # The submitted form carries the boxes as the member saw them.
   def handle_event("allow", params, socket) do
-    socket = assign_choice(socket, decide?(params))
+    socket = assign_chosen(socket, chosen(params))
     %{account: account, granted: granted, query: query} = socket.assigns
     user = socket.assigns.current_scope.user
 
@@ -371,7 +391,11 @@ defmodule GoodFlowsWeb.Oauth.ConsentLive do
     end
   end
 
-  defp decide?(params), do: get_in(params, ["consent", "decide"]) == "true"
+  defp chosen(params) do
+    for %{scope: scope, field: field} <- @choices,
+        get_in(params, ["consent", to_string(field)]) == "true",
+        do: scope
+  end
 
   defp authorize_query(socket) do
     %{consent_nonce: nonce, granted: granted, query: query} = socket.assigns
@@ -397,7 +421,7 @@ defmodule GoodFlowsWeb.Oauth.ConsentLive do
 
   defp scope_description("mcp:read"),
     do:
-      "Read this account's projects, stored changes and their files, change requests, reviews, builders' questions and workflow runs, and its verify runs with their evidence files."
+      "Read this account's projects, stored changes and their files, change requests, reviews, review policies, builders' questions and workflow runs, and its verify runs with their evidence files."
 
   defp scope_description("mcp:write"),
     do:

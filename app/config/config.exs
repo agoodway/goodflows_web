@@ -136,7 +136,7 @@ config :good_flows, :oauth,
   redirect_uri: "http://127.0.0.1/callback",
   client_id: "11111111-1111-4111-8111-111111111111",
   provision_local_client: false,
-  scopes: ["mcp:read", "mcp:write", "mcp:decide"],
+  scopes: ["mcp:read", "mcp:write", "mcp:decide", "mcp:policy"],
   # What a client that names no scope is told to ask for, and gets.
   default_scopes: ["mcp:read", "mcp:write"],
   dcr_body_limit: 16_384,

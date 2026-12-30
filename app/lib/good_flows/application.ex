@@ -41,6 +41,7 @@ defmodule GoodFlows.Application do
           transport: :mounted_http,
           handler: GoodFlowsWeb.MCP.Server,
           handler_args: [],
+          middleware: [GoodFlowsWeb.MCP.RequestMeta],
           request_timeout_ms: 30_000,
           max_output_frame_bytes: 8_388_608,
           max_output_term_bytes: 8_388_608,

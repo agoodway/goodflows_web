@@ -49,6 +49,10 @@ defmodule GoodFlows.Oauth do
   @spec default_scopes() :: [String.t()]
   def default_scopes, do: Keyword.fetch!(oauth_env(), :default_scopes)
 
+  @doc "The scopes a member chooses with a checkbox on the consent screen."
+  @spec choice_scopes() :: [String.t()]
+  def choice_scopes, do: scopes() -- default_scopes()
+
   @doc """
   Parses a space-delimited scope string.
 

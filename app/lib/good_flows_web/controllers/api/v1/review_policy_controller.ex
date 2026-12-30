@@ -26,11 +26,17 @@ defmodule GoodFlowsWeb.Api.V1.ReviewPolicyController do
     ValidationErrorResponse
   }
 
+  @body_limit [limit: :review_policy_max_body_bytes, default: 262_144]
+
   plug :require_admin when action in [:update]
   plug GoodFlowsWeb.Plugs.RefuseArchivedProject when action in [:update]
-  plug JsonBody, [limit: :review_policy_max_body_bytes, default: 262_144] when action in [:update]
+  plug JsonBody, @body_limit when action in [:update]
 
   action_fallback GoodFlowsWeb.FallbackController
+
+  @doc "The `JsonBody` options of a policy write, which the MCP tool shares."
+  @spec body_limit() :: keyword()
+  def body_limit, do: @body_limit
 
   tags(["Review policy"])
 

@@ -9,8 +9,8 @@ Refs: D1, D4, D5, D6, G2
 The MCP tool `set_review_policy` SHALL take `project`, `previous_version`, `policy` and `note`, all required, SHALL refuse any other argument, and SHALL write the whole policy under the API's validation, retry and version conflict rules, with the same effect on verdicts, returning the version as `get_review_policy` does. It SHALL be allowed only to an owner or admin of the account, checked when the call runs. The version's `policy_version_created` event SHALL have `channel` `mcp`. A refused write SHALL be a tool error that stores nothing and records no event; a version conflict's error SHALL name the current version, and a validation error SHALL name the same paths the API's `422` names, without echoing submitted values.
 
 ### Requirement: MCP policy writes keep the API's input limits
-Refs: D4
-`set_review_policy` SHALL refuse arguments that, as compact JSON, are larger than the API's policy body limit (262,144 bytes by default) or nested deeper than the API allows, any integer the API refuses for its size, and any string or key in `policy` or `note` that holds U+0000. Each of these refusals SHALL name the argument at fault. Duplicate keys SHALL NOT be detected over MCP. Every policy these limits accept SHALL be returned in full by both tools.
+Refs: D4, D7
+`set_review_policy` SHALL refuse arguments that, as compact JSON, are larger than the API's policy body limit (262,144 bytes by default) or nested deeper than the API allows, any integer the API refuses for its size, and any string or key in `policy` or `note` that holds U+0000. Each of these refusals SHALL name the argument at fault. The exception is a call over the MCP server's own limits, which are 1,000,000 bytes for the request and 64 levels of nesting for the arguments. The server SHALL refuse such a call before the tool runs and MAY leave the argument out. Duplicate keys SHALL NOT be detected over MCP. Every policy these limits accept SHALL be returned in full by both tools.
 
 ### Requirement: Policy writes over MCP need the mcp:policy scope
 Refs: D2, G2, A1

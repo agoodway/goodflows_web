@@ -17,8 +17,9 @@ defmodule GoodFlows.MCP.Result do
 
   alias Arbor.MCP.Server.{Context, Result}
 
-  # Arbor's default `max_output_frame_bytes` and `max_output_term_bytes`. It
-  # drops a larger message, and the call then ends without an answer.
+  # The most `fits_message?/1` lets a page take. Arbor drops a message over its
+  # own `max_output_frame_bytes` or `max_output_term_bytes`, which
+  # `GoodFlows.Application` sets higher, and the call then ends without an answer.
   @max_message_bytes 1_048_576
   # The keys Arbor adds around a result, such as `_meta`.
   @envelope_bytes 1_024
@@ -80,7 +81,7 @@ defmodule GoodFlows.MCP.Result do
 
   @doc """
   Whether `result`, as the answer to the request being served, fits in one
-  MCP message. Arbor limits both the JSON it sends, in which the JSON text of
+  1 MiB MCP message. Arbor limits both the JSON it sends, in which the JSON text of
   `ok/1` is escaped, and the size of the Erlang term it is made from.
   """
   @spec fits_message?(map()) :: boolean()

@@ -27,6 +27,7 @@ defmodule GoodFlowsWeb.Plugs.JsonBody do
 
   import Plug.Conn
 
+  alias GoodFlows.DocumentErrors
   alias GoodFlows.JsonDocument
   alias GoodFlowsWeb.{RawBody, RawBodyHeaders}
 
@@ -67,6 +68,55 @@ defmodule GoodFlowsWeb.Plugs.JsonBody do
 
   defp limit(opts), do: Application.get_env(:good_flows, opts[:limit], opts[:default])
 
+  @doc """
+  Applies the size, nesting, integer and U+0000 rules of `read/2` to an
+  object that was already decoded, such as an MCP call's arguments. Size and
+  nesting are those of its compact JSON. A refusal names the keys of `object`
+  at fault: for the size, the key with the largest value. A duplicate key is
+  gone by now, so it is not refused.
+  """
+  @spec check_object(%{String.t() => term()}, keyword()) ::
+          {:ok, map()} | {:error, %{String.t() => [String.t()]}}
+  def check_object(object, opts) do
+    with :ok <- check_object_size(object, limit(opts)),
+         :ok <- check_object_depth(object),
+         {:error, errors} when is_list(errors) <- JsonDocument.normalize(object) do
+      by_key =
+        for error <- errors do
+          {path, message} = name_range(error)
+          {Enum.take(path, 1), message}
+        end
+
+      {:error, DocumentErrors.render(by_key)}
+    end
+  end
+
+  defp check_object_size(object, limit) do
+    size = json_size(object)
+
+    if size <= limit do
+      :ok
+    else
+      {key, _value} = Enum.max_by(object, fn {_key, value} -> json_size(value) end)
+
+      message =
+        "is too large: the arguments are #{size} bytes of JSON, over the limit of #{limit}"
+
+      {:error, %{key => [message]}}
+    end
+  end
+
+  defp json_size(value), do: value |> Jason.encode_to_iodata!() |> IO.iodata_length()
+
+  defp check_object_depth(object) do
+    Enum.find_value(object, :ok, fn {key, value} ->
+      case JsonDocument.check_depth(Jason.encode!(%{key => value}), @max_depth) do
+        :ok -> nil
+        {:error, :too_deep} -> {:error, %{key => [too_deep()]}}
+      end
+    end)
+  end
+
   @doc "The overall body read deadline in milliseconds."
   @spec read_timeout_ms() :: pos_integer()
   def read_timeout_ms,
@@ -99,11 +149,7 @@ defmodule GoodFlowsWeb.Plugs.JsonBody do
     do: reject_errors(conn, reason, opts[:errors])
 
   defp reject(conn, :too_deep, _opts) do
-    message =
-      "is nested deeper than the limit of #{@max_depth} levels of objects and arrays; " <>
-        "send a flatter document"
-
-    send_json(conn, 422, %{errors: %{"body" => [message]}})
+    send_json(conn, 422, %{errors: %{"body" => [too_deep()]}})
   end
 
   defp reject(conn, :too_large, opts) do
@@ -114,6 +160,11 @@ defmodule GoodFlowsWeb.Plugs.JsonBody do
   defp reject(conn, reason, _opts) do
     {status, detail} = error(reason)
     send_json(conn, status, %{errors: %{detail: detail}})
+  end
+
+  defp too_deep do
+    "is nested deeper than the limit of #{@max_depth} levels of objects and arrays; " <>
+      "send a flatter document"
   end
 
   defp reject_errors(conn, errors, {module, function}),

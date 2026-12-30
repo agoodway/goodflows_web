@@ -112,10 +112,15 @@ defmodule GoodFlowsWeb.MCP.Error do
   end
 
   defp next_step(missing) do
-    if "mcp:decide" in missing do
-      "Sign in again and tick the box for mcp:decide on the page where you allow the client."
-    else
-      "Sign in again with the scopes this challenge names, and allow the client."
+    case Enum.filter(Oauth.choice_scopes(), &(&1 in missing)) do
+      [] ->
+        "Sign in again with the scopes this challenge names, and allow the client."
+
+      choices ->
+        scopes = if missing -- choices != [], do: " with the scopes this challenge names"
+
+        "Sign in again#{scopes} and tick the box for #{Enum.join(choices, " and the box for ")} " <>
+          "on the page where you allow the client."
     end
   end
 end

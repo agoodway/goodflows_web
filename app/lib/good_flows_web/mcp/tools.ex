@@ -17,8 +17,9 @@ defmodule GoodFlowsWeb.MCP.Tools do
   The tools for stored changes, builders' questions and merge approvals
   (`list_changes`, `get_change`, `move_change`, `list_questions`,
   `answer_question` and `approve_merge`) refuse an argument they do not
-  define, naming it: a misspelled filter or note must not be lost. The
-  others ignore one. Their refusals start with the API's error code where
+  define, naming it: a misspelled filter or note must not be lost.
+  `set_review_policy` refuses one too, and the others ignore it. The six
+  tools' refusals start with the API's error code where
   it has one, and name the values an argument takes when one is outside the
   input schema (`GoodFlows.MCP.Result`).
   """
@@ -36,11 +37,13 @@ defmodule GoodFlowsWeb.MCP.Tools do
     OrchestratorDecisions,
     Projects,
     Review,
+    ReviewPolicies,
     StoredChanges,
     VerifyRuns,
     WorkflowRuns
   }
 
+  alias GoodFlows.Accounts.AccountUser
   alias GoodFlows.MCP.{Result, Scope}
   alias GoodFlows.Projects.Project
   alias GoodFlows.ReviewPolicies.Orchestrator
@@ -54,12 +57,17 @@ defmodule GoodFlowsWeb.MCP.Tools do
     ProjectJSON,
     QuestionJSON,
     ReviewJSON,
+    ReviewPolicyJSON,
     StoredChangeJSON,
     VerifyRunJSON,
     WorkflowRunJSON
   }
 
+  alias GoodFlowsWeb.Api.V1.ReviewPolicyController
   alias GoodFlowsWeb.{ChangesetJSON, FallbackController}
+  alias GoodFlowsWeb.Plugs.JsonBody
+
+  @policy_arguments ~w(project previous_version policy note)
 
   tool "list_projects", "List the account's active projects" do
     annotations(readOnlyHint: true)
@@ -629,7 +637,7 @@ defmodule GoodFlowsWeb.MCP.Tools do
   # refuse an undefined one too, but without naming it.
   defp with_checked_args(args, fun) do
     defined = for {key, _value} when is_atom(key) <- args, do: Atom.to_string(key)
-    sent = for {key, _value} when is_binary(key) <- args, key != "_meta", do: key
+    sent = for {key, _value} when is_binary(key) <- args, do: key
     nul = for {key, value} when is_atom(key) and is_binary(value) <- args, value =~ <<0>>, do: key
 
     case {sent -- defined, nul} do
@@ -660,6 +668,104 @@ defmodule GoodFlowsWeb.MCP.Tools do
     if rendered |> Result.ok() |> Result.fits_message?(),
       do: {:ok, rendered},
       else: {:error, reason}
+  end
+
+  tool "get_review_policy",
+       "Show a project's review policy, the rules that decide whether its change requests can merge: policy as written, and effective with the defaults filled in" do
+    annotations(readOnlyHint: true)
+    param(:project, :string, required: true, description: "Project slug from list_projects")
+
+    param(:version, :integer,
+      minimum: 0,
+      maximum: 2_147_483_647,
+      description: "A past version, 0 for the default; the current version when left out"
+    )
+
+    run(fn args, state -> {:ok, read_policy(args), state} end)
+  end
+
+  tool "set_review_policy",
+       "Replace a project's whole review policy with a new version; only an owner or admin of the account may. Read get_review_policy first, change its policy (not effective), and pass all of it: a setting left out goes back to its default. Every draft and open change request is judged again under the new version" do
+    annotations(readOnlyHint: false, destructiveHint: true, idempotentHint: true)
+    param(:project, :string, required: true, description: "Project slug from list_projects")
+
+    param(:previous_version, :integer,
+      required: true,
+      description: "The current version, from get_review_policy; the write replaces it"
+    )
+
+    param(:policy, :object,
+      required: true,
+      description: "The whole review-policy/1 document, with format review-policy/1"
+    )
+
+    param(:note, :string,
+      required: true,
+      description: "Why the policy changes, up to 1,024 bytes; kept in its history"
+    )
+
+    run(fn args, state -> {:ok, write_policy(args), state} end)
+  end
+
+  defp read_policy(args) do
+    with_project(args, fn _account, project ->
+      with {:ok, version} <- policy_version(project, args[:version]) do
+        {:ok, ReviewPolicyJSON.show(%{version: version, redact?: false})}
+      end
+    end)
+  end
+
+  defp policy_version(project, nil), do: {:ok, ReviewPolicies.current(project)}
+
+  # The integer schema also accepts 1.0, which is the JSON number 1.
+  defp policy_version(project, number) when is_float(number),
+    do: policy_version(project, trunc(number))
+
+  defp policy_version(project, number) do
+    with {:error, :not_found} <- ReviewPolicies.get_version(project, number),
+         do: {:error, {:no_policy_version, number}}
+  end
+
+  defp write_policy(args) do
+    with_project(args, fn _account, project ->
+      with {:ok, actor} <- actor(),
+           :ok <- require_policy_admin(actor),
+           :ok <- refuse_archived(project),
+           {:ok, body} <- policy_body(args),
+           {:ok, _status, version} <- ReviewPolicies.write(project, actor, body) do
+        {:ok, ReviewPolicyJSON.show(%{version: version, redact?: false})}
+      else
+        {:error, :policy_version_conflict} ->
+          {:error, {:policy_version_conflict, ReviewPolicies.current(project).version}}
+
+        {:error, {:invalid_body, errors}} ->
+          {:error, {:invalid_policy_write, errors}}
+
+        {:error, _reason} = error ->
+          error
+      end
+    end)
+  end
+
+  defp require_policy_admin(%{account_user: account_user}) do
+    if AccountUser.admin?(account_user),
+      do: :ok,
+      else: {:error, {:not_policy_admin, account_user.role}}
+  end
+
+  # The API body in the arguments, under the limits the API puts on it.
+  # `args` also has an atom key per declared argument. An `_meta` in it is the
+  # caller's own, because `GoodFlowsWeb.MCP.RequestMeta` keeps the request's out.
+  defp policy_body(args) do
+    arguments = for {key, value} <- args, is_binary(key), into: %{}, do: {key, value}
+
+    with [] <- Map.keys(arguments) -- @policy_arguments,
+         {:ok, body} <- JsonBody.check_object(arguments, ReviewPolicyController.body_limit()) do
+      {:ok, Map.delete(body, "project")}
+    else
+      {:error, errors} -> {:error, {:invalid_body, errors}}
+      unknown -> {:error, {:unknown_arguments, unknown}}
+    end
   end
 
   defp run_tests(args) do
@@ -894,6 +1000,52 @@ defmodule GoodFlowsWeb.MCP.Tools do
     Result.error(
       "Too many reads of tests are running, or the database did not answer in time. Try " <>
         "again, and name a job to read fewer reports if it keeps failing."
+    )
+  end
+
+  defp error({:invalid_policy_write, errors}, _args) do
+    Result.error(
+      "The policy was not changed. Fix these arguments and call set_review_policy again: " <>
+        Jason.encode!(%{errors: errors})
+    )
+  end
+
+  # Only a name that cannot carry a value is repeated.
+  defp error({:unknown_arguments, names}, _args) do
+    named = for name <- names, name =~ ~r/\A[A-Za-z0-9_]{1,64}\z/, do: " " <> name
+
+    Result.error(
+      "The policy was not changed. The call has unknown arguments#{if named != [], do: ":"}" <>
+        "#{Enum.join(named, ",")}. Leave them out; this tool takes only " <>
+        Enum.join(@policy_arguments, ", ") <> "."
+    )
+  end
+
+  defp error({:no_policy_version, number}, args) do
+    Result.error(
+      "Project #{inspect(args[:project])} has no review policy version #{number}. Leave " <>
+        "version out for the current one."
+    )
+  end
+
+  defp error({:not_policy_admin, role}, _args) do
+    Result.error(
+      "Your role in this account is #{role}, and only an owner or admin may change the " <>
+        "review policy. Ask one of them to make this change."
+    )
+  end
+
+  defp error({:policy_version_conflict, current}, _args) do
+    Result.error(
+      "previous_version is not the current version: the current version is #{current}. Call " <>
+        "get_review_policy, make your change to that policy, and pass previous_version #{current}."
+    )
+  end
+
+  defp error({:enqueue_failed, _reason}, _args) do
+    Result.error(
+      "Nothing was changed: the change requests' verdicts could not be queued to be judged " <>
+        "again. Send the same call again."
     )
   end
 

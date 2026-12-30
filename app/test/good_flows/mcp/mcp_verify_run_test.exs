@@ -296,7 +296,7 @@ defmodule GoodFlows.MCPVerifyRunTest do
     Logger.configure(level: :debug)
     on_exit(fn -> Logger.configure(level: level) end)
     # A token with every scope, so each call gets past the scope check.
-    mcp = %{ctx.mcp | token: access_token(ctx.user, ctx.account, decide: true)}
+    mcp = %{ctx.mcp | token: access_token(ctx.user, ctx.account, decide: true, policy: true)}
     tools = json_response(mcp_post(mcp, "tools/list", %{}), 200)["result"]["tools"]
     tools = Enum.filter(tools, &("project" in (&1["inputSchema"]["required"] || [])))
     assert length(tools) >= 10
@@ -308,6 +308,8 @@ defmodule GoodFlows.MCPVerifyRunTest do
           "number" -> {"number", 1}
           "answer" -> {"answer", "approve"}
           "to" -> {"to", "backlog"}
+          "previous_version" -> {"previous_version", 0}
+          "policy" -> {"policy", %{"format" => "review-policy/1"}}
           name -> {name, Ecto.UUID.generate()}
         end)
 

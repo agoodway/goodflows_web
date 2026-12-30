@@ -67,6 +67,11 @@ defmodule GoodFlowsWeb.HowToLive do
             already connected, sign that client in again. Signing in again with the box unticked
             leaves it out of the new sign-in only: access the client already has keeps it.
           </p>
+          <p id="how-to-policy-note" class="text-muted">
+            <code>set_review_policy</code>
+            changes the rules that decide whether change requests can merge, so it needs <code>mcp:policy</code>. That scope has its own box on the same page and works the same
+            way. The tool works only for an owner or admin of this account.
+          </p>
         </div>
       </.panel>
 
@@ -228,7 +233,8 @@ defmodule GoodFlowsWeb.HowToLive do
     for {scope, label} <- [
           {"mcp:read", "Read (mcp:read)"},
           {"mcp:write", "Write (mcp:write)"},
-          {"mcp:decide", "Decide (mcp:decide)"}
+          {"mcp:decide", "Decide (mcp:decide)"},
+          {"mcp:policy", "Review policy (mcp:policy)"}
         ] do
       tools = for {tool, ^scope} <- scopes, do: tool
       {String.replace(scope, ":", "-"), label, Enum.sort(tools)}

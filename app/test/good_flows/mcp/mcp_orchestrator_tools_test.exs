@@ -136,6 +136,7 @@ defmodule GoodFlows.MCPOrchestratorToolsTest do
 
       for {args, name} <- [
             {%{"status" => "ready_for_human"}, "status"},
+            {%{"_meta" => %{"progressToken" => 1}}, "_meta"},
             {%{"state" => "waiting"}, "state"},
             {%{"tag" => "nope"}, "tag"},
             {%{"cursor" => "garbage"}, "cursor"},

@@ -2,7 +2,8 @@ defmodule GoodFlows.ReviewPolicies.Version do
   @moduledoc """
   One immutable `review-policy/1` version of a project. `document` is the
   policy as written; `previous_version` the version it replaced; `note` an
-  optional comment; and the membership and key that wrote it. Versions are
+  optional comment; and the membership and key that wrote it (no key for
+  a write made over MCP). Versions are
   numbered from 1 and deleted with their project.
   """
   use Ecto.Schema

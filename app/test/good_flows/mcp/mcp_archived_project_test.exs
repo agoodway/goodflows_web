@@ -3,20 +3,23 @@ defmodule GoodFlows.MCPArchivedProjectTest do
   # and every write tool refuses it.
   use GoodFlows.MCPCase, async: false
 
+  import Ecto.Query, only: [from: 2]
   import GoodFlows.ChangeRequestFixtures, only: [create_cr: 2]
   import GoodFlows.SpryFixtures, only: [project_fixture: 2]
   import GoodFlows.StoredChangeFixtures, only: [store_change!: 3]
 
   alias GoodFlows.Accounts
   alias GoodFlows.ChangeRequests.ChangeRequest
+  alias GoodFlows.ProjectEvents.Event
   alias GoodFlows.Projects
   alias GoodFlows.Repo
+  alias GoodFlows.ReviewPolicies
   alias GoodFlowsWeb.ConnCase
 
   setup :setup_mcp_account
 
   setup %{user: user, account: account, mcp: mcp} do
-    mcp = %{mcp | token: access_token(user, account, decide: true)}
+    mcp = %{mcp | token: access_token(user, account, decide: true, policy: true)}
     alpha = project_fixture(account, %{"slug" => "alpha"})
     beta = project_fixture(account, %{"slug" => "beta"})
     {key, sk} = api_key_fixture(Accounts.get_account_user(user, account), %{type: :private})
@@ -47,6 +50,9 @@ defmodule GoodFlows.MCPArchivedProjectTest do
 
     assert {:ok, %{"data" => []}} =
              call_tool(mcp, "list_questions", %{"project" => "beta", "number" => number})
+
+    assert {:ok, %{"data" => %{"version" => 0}}} =
+             call_tool(mcp, "get_review_policy", %{"project" => "beta"})
   end
 
   # Every tool tools/list does not mark read-only, so a new write tool
@@ -55,7 +61,7 @@ defmodule GoodFlows.MCPArchivedProjectTest do
     %{mcp: mcp, beta: beta, number: number} = ctx
     tools = json_response(mcp_post(mcp, "tools/list", %{}), 200)["result"]["tools"]
     writes = Enum.reject(tools, &get_in(&1, ["annotations", "readOnlyHint"]))
-    assert length(writes) >= 8
+    assert length(writes) >= 9
 
     before = Repo.get_by!(ChangeRequest, project_id: beta.id, number: number)
 
@@ -66,6 +72,8 @@ defmodule GoodFlows.MCPArchivedProjectTest do
           "number" -> {"number", number}
           "answer" -> {"answer", "approve"}
           "to" -> {"to", "backlog"}
+          "previous_version" -> {"previous_version", 0}
+          "policy" -> {"policy", %{"format" => "review-policy/1"}}
           key -> {key, "x"}
         end)
 
@@ -77,5 +85,11 @@ defmodule GoodFlows.MCPArchivedProjectTest do
     end
 
     assert Repo.get_by!(ChangeRequest, project_id: beta.id, number: number) == before
+    assert ReviewPolicies.current(beta).version == 0
+
+    refute Repo.exists?(
+             from e in Event,
+               where: e.project_id == ^beta.id and e.type == "policy_version_created"
+           )
   end
 end

@@ -3,9 +3,10 @@ defmodule GoodFlows.MCP.Authorization do
   Which OAuth scope each MCP tool needs.
 
   The scopes are independent: none implies another. `mcp:decide` covers what
-  a project's orchestrator decides, and a client is never told to ask for it
-  at sign-in (`GoodFlows.Oauth.default_scopes/0`). Every tool the server
-  exposes must appear here; a test checks the two lists match.
+  a project's orchestrator decides and `mcp:policy` writing the review policy,
+  and a client is never told to ask for either at sign-in
+  (`GoodFlows.Oauth.default_scopes/0`). Every tool the server exposes must
+  appear here; a test checks the two lists match.
   """
 
   alias GoodFlows.Oauth
@@ -13,6 +14,7 @@ defmodule GoodFlows.MCP.Authorization do
   @read "mcp:read"
   @write "mcp:write"
   @decide "mcp:decide"
+  @policy "mcp:policy"
 
   @tool_scopes %{
     "list_projects" => @read,
@@ -29,6 +31,7 @@ defmodule GoodFlows.MCP.Authorization do
     "get_change" => @read,
     "list_questions" => @read,
     "get_verify_run" => @read,
+    "get_review_policy" => @read,
     "answer_review_item" => @write,
     "complete_review_task" => @write,
     "ready_change_request" => @write,
@@ -36,12 +39,13 @@ defmodule GoodFlows.MCP.Authorization do
     "reopen_change_request" => @write,
     "move_change" => @decide,
     "answer_question" => @decide,
-    "approve_merge" => @decide
+    "approve_merge" => @decide,
+    "set_review_policy" => @policy
   }
 
   @doc "Every MCP scope."
   @spec scopes() :: [String.t()]
-  def scopes, do: [@read, @write, @decide]
+  def scopes, do: [@read, @write, @decide, @policy]
 
   @doc "The tool-to-scope policy."
   @spec tool_scopes() :: %{String.t() => String.t()}
@@ -61,33 +65,28 @@ defmodule GoodFlows.MCP.Authorization do
 
   A `tools/call` needs its tool's scope, and every scope when it does not
   name its tool as text. Everything else, including a call to a tool that
-  does not exist, needs any one MCP scope. Returns the missing scopes when
-  the request is not allowed: the tool's, or the default ones for a token
-  with no MCP scope.
+  does not exist, needs any one MCP scope, and a batch needs what all its
+  requests need. Returns the missing scopes when the request is not allowed:
+  those it needs, or the default ones for a token with no MCP scope.
   """
   @spec authorize(term(), [String.t()]) :: :ok | {:error, [String.t()]}
   def authorize(_request, []), do: {:error, Oauth.default_scopes()}
 
-  def authorize(batch, granted) when is_list(batch) do
-    Enum.find_value(batch, :ok, fn request ->
-      case authorize(request, granted) do
-        :ok -> nil
-        {:error, _missing} = refused -> refused
-      end
-    end)
-  end
+  def authorize(request, granted) do
+    needed = needed_scopes(request)
 
-  def authorize(%{"method" => "tools/call"} = call, granted) do
-    case call_scopes(call) -- granted do
+    case Enum.filter(scopes(), &(&1 in needed and &1 not in granted)) do
       [] -> :ok
       missing -> {:error, missing}
     end
   end
 
-  def authorize(_request, _granted), do: :ok
+  defp needed_scopes(batch) when is_list(batch), do: Enum.flat_map(batch, &needed_scopes/1)
 
-  defp call_scopes(%{"params" => %{"name" => name}}) when is_binary(name),
-    do: @tool_scopes |> Map.take([name]) |> Map.values()
+  defp needed_scopes(%{"method" => "tools/call", "params" => %{"name" => name}})
+       when is_binary(name),
+       do: @tool_scopes |> Map.take([name]) |> Map.values()
 
-  defp call_scopes(_call), do: scopes()
+  defp needed_scopes(%{"method" => "tools/call"}), do: scopes()
+  defp needed_scopes(_request), do: []
 end

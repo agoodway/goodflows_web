@@ -54,8 +54,8 @@ defmodule GoodFlows.MCPCase do
   Runs the OAuth flow as `user` for `account` and returns the access token.
 
   Options: `:scope` (default `mcp:read mcp:write`; nil sends none),
-  `:client_id` (default the shared local client) and `:decide`, as in
-  `allow_consent/2`.
+  `:client_id` (default the shared local client), and `:decide` and `:policy`,
+  as in `allow_consent/2`.
   """
   def access_token(user, account, opts \\ []) do
     token_response(user, account, opts)["access_token"]
@@ -105,17 +105,15 @@ defmodule GoodFlows.MCPCase do
 
   @doc """
   Allows the request on the consent screen an authorize request redirected
-  to. `decide: true` or `false` ticks or unticks `mcp:decide` first; without
-  it the box stays as the screen shows it.
+  to. `decide: true` or `false` ticks or unticks `mcp:decide` first, and
+  `policy:` does the same for `mcp:policy`; without them the boxes stay as the
+  screen shows them.
   """
   def allow_consent(conn, opts \\ []) do
     view = consent_view(conn)
 
-    fields =
-      case Keyword.fetch(opts, :decide) do
-        {:ok, decide} -> %{"consent" => %{"decide" => to_string(decide)}}
-        :error -> %{}
-      end
+    choices = for {key, value} <- Keyword.take(opts, [:decide, :policy]), do: {key, "#{value}"}
+    fields = if choices == [], do: %{}, else: %{"consent" => Map.new(choices)}
 
     {:error, {:redirect, %{to: authorize_path}}} =
       view |> form("#oauth-consent-form", fields) |> render_submit()
