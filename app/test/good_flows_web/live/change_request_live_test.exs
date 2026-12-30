@@ -390,11 +390,18 @@ defmodule GoodFlowsWeb.ChangeRequestLiveTest do
                "add-login"
              )
 
+      assert has_element?(
+               view,
+               "header a#header-change-link[href='#{changes}/add-login']",
+               "Open change"
+             )
+
       {:ok, view, _html} = live(ctx.conn, show_path(ctx, unstored.number))
 
       assert has_element?(view, "#details-panel #change-id-tag", "add-ghost")
       refute has_element?(view, "#details-panel a#change-id-link")
       refute has_element?(view, "#details-panel a[href^='#{changes}']")
+      refute has_element?(view, "#header-change-link")
     end
 
     test "needs_review is summarized by kind and each item shows its subject", ctx do

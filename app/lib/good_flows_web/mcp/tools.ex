@@ -13,17 +13,30 @@ defmodule GoodFlowsWeb.MCP.Tools do
   project with a tool error before looking anything up under it;
   `list_projects` lists only active projects, and the read tools answer
   for archived ones too.
+
+  The tools for stored changes, builders' questions and merge approvals
+  (`list_changes`, `get_change`, `move_change`, `list_questions`,
+  `answer_question` and `approve_merge`) refuse an argument they do not
+  define, naming it: a misspelled filter or note must not be lost. The
+  others ignore one. Their refusals start with the API's error code where
+  it has one, and name the values an argument takes when one is outside the
+  input schema (`GoodFlows.MCP.Result`).
   """
 
   use Arbor.MCP.Server.Handler
   use Arbor.MCP.Server.DSL
 
+  @before_compile GoodFlows.MCP.Result
+  @explained_tools ~w(list_changes get_change move_change list_questions answer_question approve_merge)
+
   alias GoodFlows.{
     Accounts,
     ChangeRequests,
     CodeReviews,
+    OrchestratorDecisions,
     Projects,
     Review,
+    StoredChanges,
     VerifyRuns,
     WorkflowRuns
   }
@@ -37,13 +50,16 @@ defmodule GoodFlowsWeb.MCP.Tools do
   alias GoodFlowsWeb.Api.V1.{
     ChangeRequestJSON,
     CodeReviewJSON,
+    MergeApprovalJSON,
     ProjectJSON,
+    QuestionJSON,
     ReviewJSON,
+    StoredChangeJSON,
     VerifyRunJSON,
     WorkflowRunJSON
   }
 
-  alias GoodFlowsWeb.ChangesetJSON
+  alias GoodFlowsWeb.{ChangesetJSON, FallbackController}
 
   tool "list_projects", "List the account's active projects" do
     annotations(readOnlyHint: true)
@@ -384,6 +400,268 @@ defmodule GoodFlowsWeb.MCP.Tools do
     run(fn args, state -> {:ok, transition(args, :reopen), state} end)
   end
 
+  tool "list_changes",
+       "List a project's stored changes, the plans agents build from, most recently updated first. Pass state=ready_for_human for the ones waiting for approval" do
+    annotations(readOnlyHint: true)
+    param(:project, :string, required: true, description: "Project slug from list_projects")
+
+    param(:state, :string,
+      description:
+        "One or more comma-separated states of backlog, ready_for_human, ready_for_agent, in_progress, in_review, done, abandoned"
+    )
+
+    param(:assignee, :string, description: "A member's email, or none for unassigned changes")
+
+    param(:tag, :string,
+      description: "One or more comma-separated tag names; a change must have every one"
+    )
+
+    param(:priority, :string,
+      description: "One or more comma-separated priorities of none, low, medium, high, urgent"
+    )
+
+    param(:sort, :string,
+      enum: ["updated", "rank", "priority"],
+      description: "updated (default, newest first), rank (the board's order) or priority"
+    )
+
+    param(:limit, :integer, minimum: 1, maximum: 200, description: "Page size, default 50")
+    param(:cursor, :string, description: "next_cursor from the previous page, with the same sort")
+
+    run(fn args, state ->
+      too_large =
+        "This page is too large for one MCP message. Call again with a lower limit " <>
+          "(it is 50 when left out)."
+
+      {:ok, args |> with_checked_args(&list_changes/1) |> fit_message(too_large), state}
+    end)
+  end
+
+  tool "get_change",
+       "Show a stored change with its state, validation, linked change requests and the files of its latest version: change.md, the spec deltas and qa-scenarios.md" do
+    annotations(readOnlyHint: true)
+    param(:project, :string, required: true, description: "Project slug from list_projects")
+    param(:change_id, :string, required: true, description: "Change id from list_changes")
+
+    param(:file, :string,
+      description: "Path of one file of the latest version, to return only that file"
+    )
+
+    run(fn args, state -> {:ok, with_checked_args(args, &get_change/1), state} end)
+  end
+
+  tool "move_change",
+       "Move a stored change to another state as the signed-in member. Moving it to ready_for_agent approves its latest version for building; read that version with get_change first" do
+    annotations(readOnlyHint: false, destructiveHint: true, idempotentHint: true)
+    param(:project, :string, required: true, description: "Project slug from list_projects")
+    param(:change_id, :string, required: true, description: "Change id from list_changes")
+
+    param(:to, :string,
+      required: true,
+      enum: [
+        "backlog",
+        "ready_for_human",
+        "ready_for_agent",
+        "in_progress",
+        "in_review",
+        "done",
+        "abandoned"
+      ],
+      description:
+        "ready_for_agent approves, backlog or ready_for_human sends back, abandoned gives the change up. in_review and done follow the change's change requests and cannot be chosen"
+    )
+
+    param(:version, :integer,
+      minimum: 1,
+      description:
+        "The version you decided on, from get_change; required for ready_for_agent. A move that names an older one is refused"
+    )
+
+    param(:note, :string, description: "Why, kept with the move; at most 4,000 characters")
+
+    run(fn args, state -> {:ok, with_checked_args(args, &move_change/1), state} end)
+  end
+
+  tool "list_questions",
+       "List the questions builders ask on a change request, oldest first, with their recommendation, risk and answer" do
+    annotations(readOnlyHint: true)
+    param(:project, :string, required: true, description: "Project slug from list_projects")
+    param(:number, :integer, required: true, minimum: 1, description: "Change request number")
+
+    param(:state, :string,
+      enum: ["open", "answered"],
+      description: "Only questions in this state; all when left out"
+    )
+
+    run(fn args, state -> {:ok, with_checked_args(args, &list_questions/1), state} end)
+  end
+
+  tool "answer_question",
+       "Answer a builder's question as the signed-in member. A question takes one answer, which cannot be changed" do
+    annotations(readOnlyHint: false, destructiveHint: false, idempotentHint: true)
+    param(:project, :string, required: true, description: "Project slug from list_projects")
+    param(:number, :integer, required: true, minimum: 1, description: "Change request number")
+    param(:question_id, :string, required: true, description: "Question id from list_questions")
+    param(:answer, :string, required: true, description: "At most 10,000 bytes")
+
+    param(:note, :string,
+      schema: %{type: ["string", "null"]},
+      description: "Why, for the builder; at most 10,000 bytes"
+    )
+
+    run(fn args, state -> {:ok, with_checked_args(args, &answer_question/1), state} end)
+  end
+
+  tool "approve_merge",
+       "Record the project's orchestrator's yes to merging a change request. Only the member the review policy names as orchestrator may, once, and it cannot be taken back" do
+    annotations(readOnlyHint: false, destructiveHint: false, idempotentHint: true)
+    param(:project, :string, required: true, description: "Project slug from list_projects")
+    param(:number, :integer, required: true, minimum: 1, description: "Change request number")
+
+    param(:note, :string,
+      schema: %{type: ["string", "null"]},
+      description: "Kept with the approval; at most 10,000 bytes"
+    )
+
+    run(fn args, state -> {:ok, with_checked_args(args, &approve_merge/1), state} end)
+  end
+
+  defp list_changes(args) do
+    with_project(args, fn _account, project ->
+      params = page_params(args, ~w(state assignee tag priority sort))
+
+      with {:ok, page} <- StoredChanges.list(project, params),
+           do: {:ok, StoredChangeJSON.index(page)}
+    end)
+  end
+
+  defp get_change(args) do
+    with_project(args, fn _account, project ->
+      with {:ok, found} <- find_change(project, args[:change_id]),
+           do: found |> StoredChangeJSON.show() |> narrow_change(args[:file])
+    end)
+  end
+
+  defp narrow_change(%{data: data}, file) do
+    paths = Enum.map(data.files, & &1.path)
+
+    with {:ok, files} <- pick_file(data, paths, file),
+         do: fit({:ok, %{data: %{data | files: files}}}, {:change_too_large, paths})
+  end
+
+  defp find_change(project, change_id) do
+    with {:error, :not_found} <- StoredChanges.get(project, change_id),
+         do: {:error, :change_not_stored}
+  end
+
+  defp pick_file(data, _paths, nil), do: {:ok, data.files}
+
+  defp pick_file(data, paths, file) do
+    case Enum.filter(data.files, &(&1.path == file)) do
+      [] -> {:error, {:file_not_in_version, data.version, paths}}
+      files -> {:ok, files}
+    end
+  end
+
+  defp move_change(args) do
+    with_project(args, fn _account, project ->
+      with :ok <- refuse_archived(project),
+           {:ok, actor} <- actor(),
+           {:ok, _found} <- find_change(project, args[:change_id]),
+           {:ok, change} <-
+             StoredChanges.move(
+               project,
+               actor,
+               args[:change_id],
+               body(args, ~w(to version note))
+             ),
+           do: {:ok, StoredChangeJSON.change(%{change: change})}
+    end)
+  end
+
+  defp list_questions(args) do
+    with_change_request(args, fn _account, _project, change_request ->
+      %{data: questions} =
+        QuestionJSON.index(%{questions: OrchestratorDecisions.questions(change_request)})
+
+      state = args[:state]
+      questions = Enum.filter(questions, &(state in [nil, &1.state]))
+      fit({:ok, %{data: questions}}, :questions_too_large)
+    end)
+  end
+
+  defp answer_question(args) do
+    with_writable_change_request(args, fn _account, _project, change_request ->
+      # As on the route, before the answer itself is checked.
+      with :ok <- OrchestratorDecisions.require_active(change_request),
+           {:ok, actor} <- actor(),
+           {:ok, _status, question} <-
+             answer_question(
+               change_request,
+               actor,
+               args[:question_id],
+               body(args, ~w(answer note))
+             ),
+           do: {:ok, QuestionJSON.show(%{question: question})}
+    end)
+  end
+
+  defp answer_question(change_request, actor, question_id, body) do
+    with {:error, :not_found} <-
+           OrchestratorDecisions.answer(change_request, actor, question_id, body),
+         do: {:error, :question_not_asked}
+  end
+
+  defp approve_merge(args) do
+    with_writable_change_request(args, fn _account, _project, change_request ->
+      with :ok <- OrchestratorDecisions.require_active(change_request),
+           {:ok, actor} <- actor(),
+           {:ok, _status, approval} <-
+             OrchestratorDecisions.approve_merge(change_request, actor, body(args, ~w(note))),
+           do: {:ok, MergeApprovalJSON.show(%{approval: approval})}
+    end)
+  end
+
+  # Runs `fun` unless `args` hold an argument the tool does not define or a
+  # text with U+0000, which the API's JSON bodies refuse and the database
+  # cannot take. Arbor keeps every argument under its string key and adds an
+  # atom key for each one the tool defines. A closed input schema would
+  # refuse an undefined one too, but without naming it.
+  defp with_checked_args(args, fun) do
+    defined = for {key, _value} when is_atom(key) <- args, do: Atom.to_string(key)
+    sent = for {key, _value} when is_binary(key) <- args, key != "_meta", do: key
+    nul = for {key, value} when is_atom(key) and is_binary(value) <- args, value =~ <<0>>, do: key
+
+    case {sent -- defined, nul} do
+      {[unknown | _rest], _nul} ->
+        Result.error(
+          "Unknown argument #{unknown |> String.slice(0, 100) |> inspect()}: this tool does " <>
+            "not define it, so nothing was done. Remove it, or fix its name from the tool's " <>
+            "input schema, and call again."
+        )
+
+      {[], [key | _rest]} ->
+        Result.error(
+          "Invalid arguments: #{key} must not contain U+0000. Remove it and call again."
+        )
+
+      {[], []} ->
+        fun.(args)
+    end
+  end
+
+  # The API's body of a write, without the arguments left out.
+  defp body(args, keys) do
+    for key <- keys, value = args[String.to_existing_atom(key)], into: %{}, do: {key, value}
+  end
+
+  # `rendered` when it fits in one MCP message, else `reason` as the error.
+  defp fit({:ok, rendered}, reason) do
+    if rendered |> Result.ok() |> Result.fits_message?(),
+      do: {:ok, rendered},
+      else: {:error, reason}
+  end
+
   defp run_tests(args) do
     with_project(args, fn account, project ->
       params = page_params(args, ~w(outcome job search sort))
@@ -480,7 +758,7 @@ defmodule GoodFlowsWeb.MCP.Tools do
 
   defp with_change_request(args, fun) do
     with_project(args, fn account, project ->
-      with {:ok, change_request} <- ChangeRequests.get(project, args[:number]) do
+      with {:ok, change_request} <- find_change_request(project, args[:number]) do
         fun.(account, project, change_request)
       end
     end)
@@ -491,10 +769,15 @@ defmodule GoodFlowsWeb.MCP.Tools do
   defp with_writable_change_request(args, fun) do
     with_project(args, fn account, project ->
       with :ok <- refuse_archived(project),
-           {:ok, change_request} <- ChangeRequests.get(project, args[:number]) do
+           {:ok, change_request} <- find_change_request(project, args[:number]) do
         fun.(account, project, change_request)
       end
     end)
+  end
+
+  defp find_change_request(project, number) do
+    with {:error, :not_found} <- ChangeRequests.get(project, number),
+         do: {:error, :no_change_request}
   end
 
   defp refuse_archived(%Project{} = project) do
@@ -513,6 +796,70 @@ defmodule GoodFlowsWeb.MCP.Tools do
   defp error(:not_found, args) do
     Result.error(
       "Not found in project #{inspect(args[:project])}. Call list_projects for its slugs."
+    )
+  end
+
+  defp error(:no_change_request, args) do
+    Result.error(
+      "Not found in project #{inspect(args[:project])}: change request number " <>
+        "#{args[:number]}. Call list_change_requests for its numbers."
+    )
+  end
+
+  defp error(:change_not_stored, args) do
+    Result.error(
+      "Not found in project #{inspect(args[:project])}: change_id " <>
+        "#{inspect(args[:change_id])}. Call list_changes for its change ids."
+    )
+  end
+
+  defp error(:question_not_asked, args) do
+    Result.error(
+      "Not found on change request #{args[:number]}: question_id " <>
+        "#{inspect(args[:question_id])}. Call list_questions for its question ids."
+    )
+  end
+
+  defp error({:file_not_in_version, nil, _paths}, args) do
+    Result.error(
+      "#{args[:change_id]} has no version yet, so it has no file #{inspect(args[:file])}. " <>
+        "Leave file out to read the change."
+    )
+  end
+
+  defp error({:file_not_in_version, version, paths}, args) do
+    Result.error(
+      "Version #{version} of #{args[:change_id]} has no file #{inspect(args[:file])}. " <>
+        "Pass one of its paths: #{Enum.join(paths, ", ")}."
+    )
+  end
+
+  defp error({:change_too_large, paths}, %{file: file} = args) when file != nil do
+    Result.error(
+      "#{file} is too large for one MCP message, so MCP cannot return it. The API can: " <>
+        "GET /api/v1/projects/#{args[:project]}/changes/#{args[:change_id]} with a private " <>
+        "(sk_) key. The version's files are #{Enum.join(paths, ", ")}."
+    )
+  end
+
+  defp error({:change_too_large, paths}, _args) do
+    Result.error(
+      "This change is too large for one MCP message. Call get_change once per file, with " <>
+        "file set to one of its paths: #{Enum.join(paths, ", ")}."
+    )
+  end
+
+  defp error(:questions_too_large, %{state: state}) when state != nil do
+    Result.error(
+      "The #{state} questions are too large for one MCP message. Read them on the change " <>
+        "request's page in the dashboard, or with the API's questions route."
+    )
+  end
+
+  defp error(:questions_too_large, _args) do
+    Result.error(
+      "The questions are too large for one MCP message. Call again with state open for the " <>
+        "ones that wait for an answer."
     )
   end
 
@@ -552,7 +899,7 @@ defmodule GoodFlowsWeb.MCP.Tools do
 
   defp error({:project_archived, slug}, _args) do
     Result.error(
-      "Project #{inspect(slug)} is archived, so it takes no writes. An owner or admin of " <>
+      "project_archived: Project #{inspect(slug)} is archived, so it takes no writes. An owner or admin of " <>
         "the account must unarchive it first, in the dashboard or with " <>
         "POST /api/v1/projects/#{slug}/unarchive."
     )
@@ -600,6 +947,69 @@ defmodule GoodFlowsWeb.MCP.Tools do
 
   defp error({:orchestrator_forbidden, reason}, _args),
     do: Result.error("orchestrator_forbidden: " <> Orchestrator.refusal(reason))
+
+  defp error(:not_orchestrator, _args) do
+    Result.error(
+      "not_orchestrator: Only the member the review policy names in orchestrator.user_id may " <>
+        "approve a merge here, and you are not that member. Ask the orchestrator to approve " <>
+        "it, or an owner or admin to name you in the policy."
+    )
+  end
+
+  defp error(:approver_forbidden, _args) do
+    Result.error(
+      "approver_forbidden: The project's scenarios.approver does not let you approve this " <>
+        "version. Ask a member it allows to move the change to ready_for_agent."
+    )
+  end
+
+  defp error(:already_answered, _args) do
+    Result.error(
+      "already_answered: The question already has another answer, and the first answer " <>
+        "stands. Read it with list_questions."
+    )
+  end
+
+  defp error({:decisions_closed, state}, _args),
+    do: Result.error(FallbackController.decisions_closed_detail(state))
+
+  defp error({:version_conflict, latest}, _args) do
+    Result.error(
+      "version_conflict: " <> FallbackController.version_conflict_detail(latest, latest)
+    )
+  end
+
+  defp error({:transition_not_allowed, from, to}, _args) do
+    Result.error("transition_not_allowed: " <> FallbackController.transition_detail(from, to))
+  end
+
+  defp error({:state_derived, from, to}, _args) do
+    Result.error(
+      "state_derived: No one moves a change from #{from} to #{to} by hand: in_review and done " <>
+        "follow the change's change requests. Open, ready or merge a change request instead."
+    )
+  end
+
+  defp error({:change_request_active, change_requests}, _args) do
+    numbers = Enum.map_join(change_requests, ", ", &"##{&1.number} (#{&1.state})")
+
+    Result.error(
+      "change_request_active: Change requests #{numbers} still work on this change. Close " <>
+        "them, then abandon the change."
+    )
+  end
+
+  defp error({:change_invalid, validation}, _args) do
+    Result.error(
+      "change_invalid: The change's latest version does not validate against the project's " <>
+        "specs. Have its #{validation["errors_total"]} errors fixed and pushed, then try " <>
+        "again: " <> Jason.encode!(Map.take(validation, ~w(errors errors_total)))
+    )
+  end
+
+  defp error(:validation_unfinished, _args) do
+    Result.error("Validating the change could not finish, so nothing was changed. Call again.")
+  end
 
   defp error({:invalid_body, errors}, _args),
     do: Result.error("Invalid arguments: " <> Jason.encode!(%{errors: errors}))

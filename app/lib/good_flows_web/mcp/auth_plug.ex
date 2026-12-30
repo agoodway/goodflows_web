@@ -95,7 +95,7 @@ defmodule GoodFlowsWeb.MCP.AuthPlug do
 
       match?({:error, _missing}, authorize_request(conn, granted)) ->
         {:error, missing} = authorize_request(conn, granted)
-        Error.insufficient_scope(conn, missing)
+        Error.insufficient_scope(conn, missing, granted)
 
       true ->
         conn

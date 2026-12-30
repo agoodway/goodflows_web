@@ -6,10 +6,13 @@ defmodule GoodFlowsWeb.MCP.Error do
   alias GoodFlows.MCP.Authorization
   alias GoodFlows.Oauth
 
-  @doc "HTTP 401 JSON body with an account-specific WWW-Authenticate challenge."
+  @doc """
+  HTTP 401 JSON body with an account-specific WWW-Authenticate challenge,
+  which names the scopes to sign in with.
+  """
   @spec unauthorized(Plug.Conn.t(), String.t(), String.t()) :: Plug.Conn.t()
   def unauthorized(conn, error, description) do
-    send_auth_error(conn, 401, error, description, [])
+    send_auth_error(conn, 401, error, description, scope: Oauth.default_scopes())
   end
 
   @doc "HTTP 403 JSON body with an account-specific WWW-Authenticate challenge."
@@ -92,18 +95,27 @@ defmodule GoodFlowsWeb.MCP.Error do
 
   defp maybe_scope_param(parts, _), do: parts
 
-  @doc "HTTP 403 insufficient_scope advertising `required` scopes."
-  @spec insufficient_scope(Plug.Conn.t(), [String.t()] | String.t()) :: Plug.Conn.t()
-  def insufficient_scope(conn, required) do
-    scopes = List.wrap(required)
-    scopes = if scopes == [], do: Authorization.scopes(), else: scopes
-    scope = Enum.join(scopes, " ")
-
+  @doc """
+  HTTP 403 insufficient_scope for a token without the `missing` scopes. The
+  challenge also names the MCP scopes the token has (`granted`), because some
+  clients then ask for exactly the scopes it names. The description says how
+  to get the missing ones, for a client that shows it to its member instead.
+  """
+  @spec insufficient_scope(Plug.Conn.t(), [String.t()], [String.t()]) :: Plug.Conn.t()
+  def insufficient_scope(conn, missing, granted) do
     forbidden(
       conn,
       "insufficient_scope",
-      "The access token is missing the #{scope} scope.",
-      scope: scope
+      "The access token is missing the #{Enum.join(missing, " ")} scope. " <> next_step(missing),
+      scope: Enum.filter(Authorization.scopes(), &(&1 in missing or &1 in granted))
     )
+  end
+
+  defp next_step(missing) do
+    if "mcp:decide" in missing do
+      "Sign in again and tick the box for mcp:decide on the page where you allow the client."
+    else
+      "Sign in again with the scopes this challenge names, and allow the client."
+    end
   end
 end

@@ -45,10 +45,14 @@ defmodule GoodFlows.Oauth do
   @spec scopes() :: [String.t()]
   def scopes, do: Keyword.fetch!(oauth_env(), :scopes)
 
+  @doc "The scopes of an authorization request that names none."
+  @spec default_scopes() :: [String.t()]
+  def default_scopes, do: Keyword.fetch!(oauth_env(), :default_scopes)
+
   @doc """
   Parses a space-delimited scope string.
 
-  Absent or empty values default to the configured scopes. Any unsupported
+  Absent or empty values mean `default_scopes/0`. Any unsupported
   member makes the complete request `invalid_scope`.
   """
   @spec parse_scope(String.t() | nil) :: {:ok, [String.t()]} | {:error, :invalid_scope}
@@ -57,7 +61,7 @@ defmodule GoodFlows.Oauth do
     allowed = scopes()
 
     cond do
-      names == [] -> {:ok, allowed}
+      names == [] -> {:ok, default_scopes()}
       Enum.any?(names, &(&1 not in allowed)) -> {:error, :invalid_scope}
       true -> {:ok, Enum.uniq(names)}
     end
@@ -128,13 +132,13 @@ defmodule GoodFlows.Oauth do
   @spec bind_stored_client(Plug.Conn.t()) :: Plug.Conn.t()
   def bind_stored_client(%Plug.Conn{} = conn), do: bind_client(conn, :stored)
 
-  @doc "True when remembered consent is allowed for this client identity."
+  @doc "True when a member's earlier choice may pre-tick the consent screen for this client."
   @spec unique_identity?(Client.t() | atom()) :: boolean()
   def unique_identity?(basis) when basis in [:preregistered, :cimd, :dcr], do: true
   def unique_identity?(%Client{} = client), do: unique_identity?(identity_basis(client))
   def unique_identity?(_), do: false
 
-  @doc "Client identity basis used for consent reuse."
+  @doc "How the client's identity is established."
   @spec identity_basis(Client.t()) :: atom()
   def identity_basis(%Client{} = client), do: Clients.identity_basis(client)
 
@@ -244,10 +248,15 @@ defmodule GoodFlows.Oauth do
   @spec canonicalize_scope(Plug.Conn.t()) :: Plug.Conn.t()
   def canonicalize_scope(%Plug.Conn{} = conn) do
     case parse_scope(request_param(conn, "scope")) do
-      {:ok, names} -> replace_param(conn, "scope", Enum.join(names, " "))
+      {:ok, names} -> put_scopes(conn, names)
       {:error, :invalid_scope} -> Plug.Conn.assign(conn, :oauth_invalid_scope, true)
     end
   end
+
+  @doc "Makes `scopes` the request's `scope`, whatever it asked for."
+  @spec put_scopes(Plug.Conn.t(), [String.t()]) :: Plug.Conn.t()
+  def put_scopes(%Plug.Conn{} = conn, scopes),
+    do: replace_param(conn, "scope", Enum.join(scopes, " "))
 
   @doc """
   Rewrites loopback `redirect_uri` on authorize/token requests to the
@@ -285,9 +294,9 @@ defmodule GoodFlows.Oauth do
   end
 
   @doc """
-  Inserts the development loopback client and MCP scopes when they are missing.
+  Inserts the development loopback client when it is missing.
 
-  Existing operator-managed records are left unchanged.
+  An existing operator-managed record is left unchanged.
   """
   @spec ensure_local_client!() :: Client.t()
   def ensure_local_client! do

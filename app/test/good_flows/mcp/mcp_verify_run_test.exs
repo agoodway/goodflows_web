@@ -295,7 +295,9 @@ defmodule GoodFlows.MCPVerifyRunTest do
     level = Logger.level()
     Logger.configure(level: :debug)
     on_exit(fn -> Logger.configure(level: level) end)
-    tools = json_response(mcp_post(ctx.mcp, "tools/list", %{}), 200)["result"]["tools"]
+    # A token with every scope, so each call gets past the scope check.
+    mcp = %{ctx.mcp | token: access_token(ctx.user, ctx.account, decide: true)}
+    tools = json_response(mcp_post(mcp, "tools/list", %{}), 200)["result"]["tools"]
     tools = Enum.filter(tools, &("project" in (&1["inputSchema"]["required"] || [])))
     assert length(tools) >= 10
 
@@ -305,12 +307,13 @@ defmodule GoodFlows.MCPVerifyRunTest do
           "project" -> {"project", url}
           "number" -> {"number", 1}
           "answer" -> {"answer", "approve"}
+          "to" -> {"to", "backlog"}
           name -> {name, Ecto.UUID.generate()}
         end)
 
       log =
         capture_log([level: :debug], fn ->
-          assert {:error, message} = call_tool(ctx.mcp, tool["name"], arguments)
+          assert {:error, message} = call_tool(mcp, tool["name"], arguments)
           assert message =~ "no project with the given project slug", tool["name"]
         end)
 

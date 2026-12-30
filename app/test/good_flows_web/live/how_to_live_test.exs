@@ -47,6 +47,14 @@ defmodule GoodFlowsWeb.HowToLiveTest do
     assert has_element?(view, "#how-to-scope-mcp-read", "list_projects")
     assert has_element?(view, "#how-to-scope-mcp-write", "answer_review_item")
     refute has_element?(view, "#how-to-scope-mcp-read", "answer_review_item")
+
+    for tool <- ~w(move_change answer_question approve_merge) do
+      assert has_element?(view, "#how-to-scope-mcp-decide", tool)
+      refute has_element?(view, "#how-to-scope-mcp-write", tool)
+    end
+
+    assert has_element?(view, "#how-to-decide-note", "mcp:decide")
+    assert has_element?(view, "#how-to-decide-note", "access the client already has keeps it")
   end
 
   test "links the agent and API setup to this account's keys", %{

@@ -513,6 +513,20 @@
   .ui-button.phx-submit-loading,
   .phx-submit-loading .ui-button { opacity: 0.5; cursor: not-allowed; }
 
+  /* The consent screen before its LiveView connects. A normal load connects
+     within the delay, so its blocked controls do not flash; after it they dim
+     and the note that says why opens. */
+  .consent-connecting .ui-button:disabled,
+  .consent-connecting #oauth-consent-deny:disabled,
+  .consent-connecting [inert] .ui-checkbox {
+    opacity: 1;
+    animation: consent-dim 1ms 2s forwards;
+  }
+  .consent-connecting #oauth-consent-connecting {
+    overflow: hidden;
+    animation: consent-note 1ms 2s backwards;
+  }
+
   /* ---- Form controls ---- */
 
   /* The gap belongs between a field and what follows it, unless the parent sets its own. */
@@ -2072,6 +2086,9 @@
     border-top: 1px solid var(--line-soft);
     background: var(--color-base-100);
   }
+
+  @keyframes consent-dim { to { opacity: 0.5; } }
+  @keyframes consent-note { from { height: 0; visibility: hidden; } }
 
   @keyframes modal-backdrop-in {
     from { opacity: 0; }

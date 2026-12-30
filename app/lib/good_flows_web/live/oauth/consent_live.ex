@@ -1,6 +1,23 @@
 defmodule GoodFlowsWeb.Oauth.ConsentLive do
   @moduledoc """
   Consent screen for an account MCP OAuth client. Not an account picker.
+
+  The member allows the scopes the client asked for as a whole, except
+  `mcp:decide`: that one is a checkbox for every client, whether it asked or
+  not. The box starts ticked when the client asked for the scope, or when the
+  member granted it the last time they allowed this client for this account.
+  The shared local client gets no such memory, because any program on a
+  computer can use it.
+
+  What was allowed goes back to the authorize endpoint as a signed
+  `GoodFlowsWeb.Oauth.ConsentChoice`, the only thing that endpoint trusts.
+  The returned query's `scope` names the same scopes for a node of the
+  previous release, which reads only that: during a rolling deploy it then
+  honors an unticked box and refuses a ticked one instead of dropping it.
+
+  The controls take no input until the page is connected. Before that, a
+  changed box would be reset when the page connects, and Allow would send
+  the form as a plain GET.
   """
 
   use GoodFlowsWeb, :live_view
@@ -8,6 +25,9 @@ defmodule GoodFlowsWeb.Oauth.ConsentLive do
   alias GoodFlows.AccountContext
   alias GoodFlows.Oauth
   alias GoodFlows.Oauth.Consent
+  alias GoodFlowsWeb.Oauth.ConsentChoice
+
+  @decide "mcp:decide"
 
   @impl true
   def mount(_params, session, socket) do
@@ -15,6 +35,7 @@ defmodule GoodFlowsWeb.Oauth.ConsentLive do
   end
 
   defp load_consent(socket, session) do
+    socket = assign(socket, :connected?, connected?(socket))
     query = session["oauth_authorize_params"] || %{}
     original_redirect = session["oauth_original_redirect_uri"]
     identity_basis = session["oauth_identity_basis"]
@@ -101,10 +122,16 @@ defmodule GoodFlowsWeb.Oauth.ConsentLive do
        ) do
     redirect_uri = original_redirect || query["redirect_uri"]
     uris = List.wrap(client.redirect_uris)
-    scopes = Oauth.requested_scopes(query["scope"])
+    requested = Oauth.requested_scopes(query["scope"])
     basis = identity_basis || Oauth.identity_basis(client)
 
-    assign(socket,
+    decide? =
+      @decide in requested or
+        (Oauth.unique_identity?(basis) and
+           @decide in Consent.last_granted(user, query["client_id"], account))
+
+    socket
+    |> assign(
       auth: true,
       page_title: "Authorize application",
       query: query,
@@ -117,8 +144,17 @@ defmodule GoodFlowsWeb.Oauth.ConsentLive do
       account: account,
       resource: query["resource"],
       hostname: redirect_hostname(redirect_uri),
-      scopes: scopes,
+      scopes: requested -- [@decide],
       loopback_only?: uris != [] and Enum.all?(uris, &Oauth.loopback_http?/1)
+    )
+    |> assign_choice(decide?)
+  end
+
+  # The scopes to grant follow from the box; the form shows its state.
+  defp assign_choice(socket, decide?) do
+    assign(socket,
+      form: to_form(%{"decide" => decide?}, as: :consent),
+      granted: socket.assigns.scopes ++ if(decide?, do: [@decide], else: [])
     )
   end
 
@@ -146,107 +182,180 @@ defmodule GoodFlowsWeb.Oauth.ConsentLive do
           </p>
         </header>
 
-        <section id="oauth-consent-permissions" class="border-b border-base-300/40 px-5 py-4">
-          <h2 class="text-xs font-medium uppercase tracking-wide text-base-content/50">
-            Requested permissions
-          </h2>
-          <ul class="mt-3 space-y-3">
-            <li
-              :for={scope <- @scopes}
-              id={"oauth-consent-permission-#{scope_dom_id(scope)}"}
-              class="flex items-start gap-3"
-            >
-              <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-primary/10">
-                <.icon name={scope_icon(scope)} class="size-4 text-primary" />
-              </span>
-              <div class="min-w-0">
-                <p class="text-sm font-semibold text-base-content">{scope_title(scope)}</p>
-                <p class="text-sm text-base-content/60">{scope_description(scope)}</p>
-                <code class="text-xs text-base-content/40">{scope}</code>
-              </div>
-            </li>
-          </ul>
-        </section>
-
-        <section id="oauth-consent-details" class="border-b border-base-300/40 px-5 py-4">
-          <h2 class="text-xs font-medium uppercase tracking-wide text-base-content/50">
-            Connection details
-          </h2>
-          <dl class="mt-3 space-y-2 text-sm">
-            <div id="oauth-consent-account" class="flex flex-wrap justify-between gap-x-4">
-              <dt class="text-base-content/50">Account</dt>
-              <dd class="font-medium text-base-content">{@account.name}</dd>
-            </div>
-            <div id="oauth-consent-resource" class="flex flex-wrap justify-between gap-x-4">
-              <dt class="text-base-content/50">MCP destination</dt>
-              <dd class="min-w-0 break-all"><code class="text-xs">{@resource}</code></dd>
-            </div>
-            <div
-              :if={@hostname}
-              id="oauth-consent-hostname"
-              class="flex flex-wrap justify-between gap-x-4"
-            >
-              <dt class="text-base-content/50">Sends you back to</dt>
-              <dd class="min-w-0 break-all"><code class="text-xs">{@hostname}</code></dd>
-            </div>
-          </dl>
-        </section>
-
-        <aside
-          :if={@loopback_only?}
-          id="oauth-consent-loopback-warning"
-          class="flex items-start gap-3 border-b border-base-300/40 bg-warning/10 px-5 py-3"
-          role="note"
+        <.form
+          for={@form}
+          id="oauth-consent-form"
+          class={!@connected? && "consent-connecting"}
+          autocomplete="off"
+          phx-change="choose"
+          phx-submit={JS.push("allow", loading: "#oauth-consent-actions button")}
         >
-          <.icon name="hero-computer-desktop" class="mt-0.5 size-4 shrink-0 text-warning" />
-          <p class="text-sm text-base-content/70">
-            This is an application running on this computer. Only allow it if you started it.
-          </p>
-        </aside>
+          <section id="oauth-consent-permissions" class="border-b border-base-300/40 px-5 py-4">
+            <h2 class="text-xs font-medium uppercase tracking-wide text-base-content/50">
+              Permissions
+            </h2>
+            <ul :if={@scopes != []} class="mt-3 space-y-3">
+              <li
+                :for={scope <- @scopes}
+                id={"oauth-consent-permission-#{scope_dom_id(scope)}"}
+                class="flex items-start gap-3"
+              >
+                <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-primary/10">
+                  <.icon name={scope_icon(scope)} class="size-4 text-primary" />
+                </span>
+                <div class="min-w-0">
+                  <p class="text-sm font-semibold text-base-content">{scope_title(scope)}</p>
+                  <p class="text-sm text-base-content/60">{scope_description(scope)}</p>
+                  <code class="text-xs text-base-content/40">{scope}</code>
+                </div>
+              </li>
+            </ul>
+            <div class={[
+              "mt-3 grid gap-1",
+              @scopes != [] && "border-t border-base-300/40 pt-4"
+            ]}>
+              <%!-- Inert, not disabled: a ticked box would turn from gray to green on every load. --%>
+              <div
+                id="oauth-consent-decide-control"
+                inert={!@connected?}
+                phx-hook=".NoSubmitOnEnter"
+              >
+                <.input
+                  id="oauth-consent-decide"
+                  field={@form[:decide]}
+                  type="checkbox"
+                  class="ui-checkbox shrink-0"
+                  label="Approve changes and merges, and answer builders' questions, as you"
+                  aria-describedby="oauth-consent-decide-description oauth-consent-decide-note"
+                />
+              </div>
+              <p id="oauth-consent-decide-description" class="pl-6 text-sm text-muted">
+                It can also send a stored change back or abandon it. <code>mcp:decide</code>
+              </p>
+              <p id="oauth-consent-decide-note" class="pl-6 text-sm text-muted">
+                Your choice applies to this sign-in. Leaving the box unticked does not end access
+                this application already has.
+              </p>
+            </div>
+          </section>
 
-        <footer id="oauth-consent-actions" class="flex items-center justify-end gap-3 px-5 py-4">
-          <button
-            id="oauth-consent-deny"
-            type="button"
-            class="rounded-lg px-3.5 py-2 text-sm font-medium text-base-content/70 transition-colors hover:bg-base-200 hover:text-base-content"
-            phx-click={JS.push("deny", loading: "#oauth-consent-actions button")}
-            phx-disable-with="Denying..."
+          <section id="oauth-consent-details" class="border-b border-base-300/40 px-5 py-4">
+            <h2 class="text-xs font-medium uppercase tracking-wide text-base-content/50">
+              Connection details
+            </h2>
+            <dl class="mt-3 space-y-2 text-sm">
+              <div id="oauth-consent-account" class="flex flex-wrap justify-between gap-x-4">
+                <dt class="text-base-content/50">Account</dt>
+                <dd class="font-medium text-base-content">{@account.name}</dd>
+              </div>
+              <div id="oauth-consent-resource" class="flex flex-wrap justify-between gap-x-4">
+                <dt class="text-base-content/50">MCP destination</dt>
+                <dd class="min-w-0 break-all"><code class="text-xs">{@resource}</code></dd>
+              </div>
+              <div
+                :if={@hostname}
+                id="oauth-consent-hostname"
+                class="flex flex-wrap justify-between gap-x-4"
+              >
+                <dt class="text-base-content/50">Sends you back to</dt>
+                <dd class="min-w-0 break-all"><code class="text-xs">{@hostname}</code></dd>
+              </div>
+            </dl>
+          </section>
+
+          <aside
+            :if={@loopback_only?}
+            id="oauth-consent-loopback-warning"
+            class="flex items-start gap-3 border-b border-base-300/40 bg-warning/10 px-5 py-3"
+            role="note"
           >
-            Deny
-          </button>
-          <.button
-            id="oauth-consent-allow"
-            variant="primary"
-            phx-click={JS.push("allow", loading: "#oauth-consent-actions button")}
-            phx-disable-with="Allowing..."
-          >
-            Allow access <.icon name="hero-arrow-right-mini" class="size-4" />
-          </.button>
-        </footer>
+            <.icon name="hero-computer-desktop" class="mt-0.5 size-4 shrink-0 text-warning" />
+            <p class="text-sm text-base-content/70">
+              This is an application running on this computer. Only allow it if you started it.
+            </p>
+          </aside>
+
+          <footer id="oauth-consent-actions" class="px-5 py-4">
+            <div :if={!@connected?} id="oauth-consent-connecting" role="status">
+              <p class="pb-3 text-sm text-muted">
+                This page is not connected to GoodFlows yet, so you cannot answer here. Reload it.
+                If that does not help, check that your browser runs JavaScript for this site.
+                Nothing is allowed until you choose Allow access.
+              </p>
+            </div>
+            <p id="oauth-consent-nothing" role="status" class="text-sm text-muted">
+              <span :if={@granted == []} class="mb-3 block">
+                Deciding is all this application asked for. Tick the box to allow it, or deny the request.
+              </span>
+            </p>
+            <div class="flex items-center justify-end gap-3">
+              <button
+                id="oauth-consent-deny"
+                type="button"
+                class="rounded-lg px-3.5 py-2 text-sm font-medium text-base-content/70 transition-colors hover:bg-base-200 hover:text-base-content"
+                disabled={!@connected?}
+                phx-click={JS.push("deny", loading: "#oauth-consent-actions button")}
+                phx-disable-with="Denying..."
+              >
+                Deny
+              </button>
+              <.button
+                id="oauth-consent-allow"
+                type="submit"
+                variant="primary"
+                disabled={!@connected? or @granted == []}
+                phx-disable-with="Allowing..."
+              >
+                Allow access <.icon name="hero-arrow-right-mini" class="size-4" />
+              </.button>
+            </div>
+          </footer>
+        </.form>
       </article>
+      <script :type={Phoenix.LiveView.ColocatedHook} name=".NoSubmitOnEnter">
+        // Enter in a form's checkbox submits the form, which here would allow
+        // the request while the member is still choosing. Space toggles it.
+        export default {
+          mounted() {
+            this.el.addEventListener("keydown", (event) => {
+              if (event.key === "Enter") event.preventDefault();
+            });
+          }
+        }
+      </script>
     </Layouts.app>
     """
   end
 
   @impl true
-  def handle_event("allow", _params, socket) do
+  def handle_event("choose", params, socket),
+    do: {:noreply, assign_choice(socket, decide?(params))}
+
+  # The submitted form carries the box as the member saw it.
+  def handle_event("allow", params, socket) do
+    socket = assign_choice(socket, decide?(params))
+    %{account: account, granted: granted, query: query} = socket.assigns
     user = socket.assigns.current_scope.user
-    query = socket.assigns.query
-    account = socket.assigns.account
 
-    if AccountContext.full_member?(user, account) and Oauth.valid_resource?(query["resource"]) do
-      Consent.grant!(
-        user,
-        query["client_id"],
-        socket.assigns.scopes,
-        query["resource"],
-        socket.assigns.identity_basis
-      )
+    cond do
+      # An empty scope would mean the default ones.
+      granted == [] ->
+        {:noreply, socket}
 
-      {:noreply,
-       redirect(socket, to: "/oauth/authorize?" <> URI.encode_query(authorize_query(socket)))}
-    else
-      {:noreply, redirect(socket, to: ~p"/")}
+      AccountContext.full_member?(user, account) and Oauth.valid_resource?(query["resource"]) ->
+        Consent.grant!(
+          user,
+          query["client_id"],
+          granted,
+          query["resource"],
+          socket.assigns.identity_basis
+        )
+
+        {:noreply,
+         redirect(socket, to: "/oauth/authorize?" <> URI.encode_query(authorize_query(socket)))}
+
+      true ->
+        {:noreply, redirect(socket, to: ~p"/")}
     end
   end
 
@@ -262,14 +371,17 @@ defmodule GoodFlowsWeb.Oauth.ConsentLive do
     end
   end
 
+  defp decide?(params), do: get_in(params, ["consent", "decide"]) == "true"
+
   defp authorize_query(socket) do
-    query = socket.assigns.query
+    %{consent_nonce: nonce, granted: granted, query: query} = socket.assigns
 
     query =
-      case socket.assigns.consent_nonce do
-        nonce when is_binary(nonce) and nonce != "" -> Map.put(query, "consent_ok", nonce)
-        _ -> query
-      end
+      Map.merge(query, %{
+        "consent_ok" =>
+          ConsentChoice.sign(nonce, granted, Oauth.requested_scopes(query["scope"])),
+        "scope" => Enum.join(granted, " ")
+      })
 
     case socket.assigns.original_redirect do
       uri when is_binary(uri) -> Map.put(query, "redirect_uri", uri)
@@ -279,13 +391,13 @@ defmodule GoodFlowsWeb.Oauth.ConsentLive do
 
   defp scope_dom_id(scope) when is_binary(scope), do: String.replace(scope, ":", "-")
 
-  defp scope_title("mcp:read"), do: "Read projects, change requests and runs"
+  defp scope_title("mcp:read"), do: "Read projects, changes, change requests and runs"
   defp scope_title("mcp:write"), do: "Change change requests and reviews"
   defp scope_title(scope), do: scope
 
   defp scope_description("mcp:read"),
     do:
-      "Read this account's projects, change requests, reviews and workflow runs, and its verify runs with their evidence files."
+      "Read this account's projects, stored changes and their files, change requests, reviews, builders' questions and workflow runs, and its verify runs with their evidence files."
 
   defp scope_description("mcp:write"),
     do:
