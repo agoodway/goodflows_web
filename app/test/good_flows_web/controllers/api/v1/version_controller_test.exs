@@ -13,7 +13,7 @@ defmodule GoodFlowsWeb.Api.V1.VersionControllerTest do
 
   @sha "71e3f4c2f13028bd22299e524d8179dd7a16ed6c"
   @unknown_build %{
-    "version" => "1.5.0",
+    "version" => "1.6.0",
     "commit" => nil,
     "built_at" => nil,
     "minimum_cli_version" => "0.17.0"
@@ -123,7 +123,7 @@ defmodule GoodFlowsWeb.Api.V1.VersionControllerTest do
     end
 
     test "has the version the route reports", %{conn: conn, doc: doc} do
-      assert doc["info"]["version"] == "1.5.0"
+      assert doc["info"]["version"] == "1.6.0"
       assert data(conn)["version"] == doc["info"]["version"]
     end
 

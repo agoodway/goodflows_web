@@ -5,6 +5,7 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeStateTest do
   use GoodFlowsWeb.ConnCase, async: true
 
   import Ecto.Query, only: [from: 2]
+  import GoodFlows.AccountsFixtures
   import GoodFlows.ChangeRequestFixtures
   import GoodFlows.SpryFixtures
   import OpenApiSpex.TestAssertions
@@ -863,6 +864,145 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeStateTest do
       assert ctx.sk_conn
              |> move(ctx, "gone", %{"to" => "ready_for_agent", "version" => 1})
              |> json_response(200)
+    end
+  end
+
+  describe "the orchestrator's approval limit" do
+    # The owner pushes; `bot` is the plain member the policy names.
+    setup ctx do
+      bot = account_user_fixture(ctx.account, user_fixture(), :member)
+      {_key, token} = api_key_fixture(bot, %{type: :private})
+      %{bot: bot, bot_conn: api_conn(token)}
+    end
+
+    defp orchestrate!(ctx, limits \\ %{}, approver \\ "any") do
+      {:ok, :created, _} =
+        GoodFlows.ReviewPolicies.write(ctx.project, ctx.owner, ctx.sk_key, %{
+          "previous_version" => GoodFlows.ReviewPolicies.current(ctx.project).version,
+          "policy" => %{
+            "format" => "review-policy/1",
+            "scenarios" => %{"approver" => approver},
+            "orchestrator" => Map.put(limits, "user_id", ctx.bot.user_id)
+          }
+        })
+    end
+
+    defp pushed!(ctx, id, size, door, base \\ 0) do
+      if base == 0, do: ctx.sk_conn |> create(ctx, id) |> json_response(201)
+      change_md = change_md(id, "size: #{size}\ndoor: #{door}\n")
+      files = %{"change.md" => change_md, "qa-scenarios.md" => qa_md(id)}
+      ctx.sk_conn |> push(ctx, id, files, base) |> json_response(201)
+    end
+
+    defp approve(conn, ctx, id, version \\ 1),
+      do: move(conn, ctx, id, %{"to" => "ready_for_agent", "version" => version})
+
+    # The error of a refused approval that changed and recorded nothing.
+    defp refused!(ctx, id, version \\ 1) do
+      before = {read(ctx, id), moves(ctx, id), events(ctx, "change_state_changed")}
+      errors = (ctx.bot_conn |> approve(ctx, id, version) |> json_response(403))["errors"]
+      assert {read(ctx, id), moves(ctx, id), events(ctx, "change_state_changed")} == before
+      errors
+    end
+
+    test "by default it approves two-way changes of any size and no one-way change", ctx do
+      orchestrate!(ctx)
+      pushed!(ctx, "wide", "project", "two_way")
+      pushed!(ctx, "risky", "small", "one_way")
+
+      assert %{"data" => %{"state" => "ready_for_agent", "approved_version" => 1}} =
+               ctx.bot_conn |> approve(ctx, "wide") |> json_response(200)
+
+      assert %{"error" => "orchestrator_forbidden", "detail" => detail} = refused!(ctx, "risky")
+      assert detail =~ "orchestrator.approve_changes is two_way"
+
+      # The limit is on approving only, and on the orchestrator only.
+      assert ctx.bot_conn
+             |> move(ctx, "risky", %{"to" => "ready_for_human"})
+             |> json_response(200)
+
+      assert %{"data" => %{"approved_version" => 1}} =
+               ctx.member_sk_conn |> approve(ctx, "risky") |> json_response(200)
+    end
+
+    test "each value of approve_changes allows the versions it names", ctx do
+      changes = [
+        {"small-two", "small", "two_way"},
+        {"project-two", "project", "two_way"},
+        {"small-one", "small", "one_way"},
+        {"project-one", "project", "one_way"}
+      ]
+
+      for {id, size, door} <- changes, do: pushed!(ctx, id, size, door)
+
+      for {value, allowed} <- [
+            {"none", []},
+            {"small_two_way", ~w(small-two)},
+            {"two_way", ~w(small-two project-two)},
+            {"any", ~w(small-two project-two small-one project-one)}
+          ] do
+        orchestrate!(ctx, %{"approve_changes" => value})
+
+        for {id, _size, _door} <- changes do
+          if id in allowed do
+            assert ctx.bot_conn |> approve(ctx, id) |> json_response(200)
+            # A repeat of a standing approval records nothing, so no limit applies.
+            assert ctx.bot_conn |> approve(ctx, id) |> json_response(200)
+            assert ctx.bot_conn |> move(ctx, id, %{"to" => "backlog"}) |> json_response(200)
+          else
+            assert refused!(ctx, id)["error"] == "orchestrator_forbidden", "#{value} #{id}"
+          end
+        end
+      end
+    end
+
+    test "it judges the latest version, after the approver policy and before a version conflict",
+         ctx do
+      orchestrate!(ctx)
+      pushed!(ctx, "turned-risky", "small", "two_way")
+      pushed!(ctx, "turned-risky", "small", "one_way", 1)
+      assert refused!(ctx, "turned-risky", 1)["error"] == "orchestrator_forbidden"
+      assert refused!(ctx, "turned-risky", 2)["error"] == "orchestrator_forbidden"
+
+      pushed!(ctx, "turned-safe", "small", "one_way")
+      pushed!(ctx, "turned-safe", "small", "two_way", 1)
+
+      assert %{"errors" => %{"error" => "version_conflict", "latest_version" => 2}} =
+               ctx.bot_conn |> approve(ctx, "turned-safe", 1) |> json_response(409)
+
+      assert ctx.bot_conn |> approve(ctx, "turned-safe", 2) |> json_response(200)
+
+      orchestrate!(ctx, %{}, "admin")
+      assert refused!(ctx, "turned-risky", 2)["error"] == "approver_forbidden"
+
+      ctx.sk_conn |> create(ctx, "empty") |> json_response(201)
+      orchestrate!(ctx)
+
+      assert %{"errors" => %{"error" => "version_conflict", "latest_version" => 0}} =
+               ctx.bot_conn |> approve(ctx, "empty") |> json_response(409)
+    end
+
+    test "an orchestrator that became an admin approves nothing", ctx do
+      orchestrate!(ctx, %{"approve_changes" => "any"})
+      pushed!(ctx, "add-login", "small", "two_way")
+      ctx.bot |> Ecto.Changeset.change(role: :admin) |> Repo.update!()
+      assert refused!(ctx, "add-login")["error"] == "orchestrator_forbidden"
+    end
+
+    test "it holds for a move made from the dashboard", ctx do
+      orchestrate!(ctx)
+      pushed!(ctx, "wide", "project", "two_way")
+      pushed!(ctx, "risky", "small", "one_way")
+      by = GoodFlows.Review.dashboard_actor(ctx.bot)
+      body = %{"to" => "ready_for_agent", "version" => 1}
+
+      assert {:error, {:orchestrator_forbidden, {:approve_changes, "two_way"}}} =
+               GoodFlows.StoredChanges.move(ctx.project, by, "risky", body)
+
+      assert %{"state" => "backlog", "approved_version" => nil} = read(ctx, "risky")["data"]
+
+      assert {:ok, %Change{approved_version: 1}} =
+               GoodFlows.StoredChanges.move(ctx.project, by, "wide", body)
     end
   end
 

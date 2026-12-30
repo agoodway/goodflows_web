@@ -20,7 +20,8 @@ defmodule GoodFlows.StoredChanges do
 
   `move/4` moves a change among the states before `in_progress`; moving it
   into `ready_for_agent` approves the latest version under the project's
-  `scenarios.approver`. Every move other than a retry is recorded
+  `scenarios.approver` and, for its orchestrator,
+  `orchestrator.approve_changes`. Every move other than a retry is recorded
   (`list_transitions/3`) with a `change_state_changed` project event;
   creations, pushes and deletes record `change_created`, `change_pushed`
   and `change_deleted`.
@@ -72,6 +73,7 @@ defmodule GoodFlows.StoredChanges do
   alias GoodFlows.Repo
   alias GoodFlows.Review
   alias GoodFlows.ReviewPolicies
+  alias GoodFlows.ReviewPolicies.Orchestrator
 
   alias GoodFlows.StoredChanges.{
     Change,
@@ -704,6 +706,9 @@ defmodule GoodFlows.StoredChanges do
   records nothing. Errors, in this order: `:not_found`, `{:invalid_body,
   errors}`, `{:transition_not_allowed, from, to}`, `:approver_forbidden`
   for an approving move the project's `scenarios.approver` refuses,
+  `{:orchestrator_forbidden, reason}` for one by the project's
+  orchestrator that `orchestrator.approve_changes` refuses, judged on the
+  size and door of the latest version,
   `{:version_conflict, latest_number}` (0 for a change with no version),
   and `{:invalid_body, errors}` for an approving move of a version
   without `qa-scenarios.md`.
@@ -713,6 +718,7 @@ defmodule GoodFlows.StoredChanges do
           | {:error,
              :not_found
              | :approver_forbidden
+             | {:orchestrator_forbidden, Orchestrator.reason()}
              | {:invalid_body, DocumentErrors.errors()}
              | {:transition_not_allowed, String.t(), String.t()}
              | {:version_conflict, non_neg_integer()}}
@@ -910,13 +916,31 @@ defmodule GoodFlows.StoredChanges do
     end
   end
 
-  defp check_approval(project, actor, latest, %{to: to, version: version}, latest_number) do
+  defp check_approval(project, actor, latest, %{to: to} = move, latest_number) do
     approving? = to == "ready_for_agent"
 
+    with :ok <- if(approving?, do: check_approver(project, actor, latest), else: :ok),
+         do: check_version(latest, move, latest_number, approving?)
+  end
+
+  defp check_approver(project, actor, latest) do
     cond do
-      approving? and not approver?(project, actor, latest) ->
+      not approver?(project, actor, latest) ->
         {:error, :approver_forbidden}
 
+      # A change with no version has nothing to judge; naming one is a conflict.
+      latest == nil ->
+        :ok
+
+      true ->
+        project.id
+        |> Orchestrator.for_member(actor.account_user)
+        |> Orchestrator.allow({:approve_changes, latest})
+    end
+  end
+
+  defp check_version(latest, %{version: version}, latest_number, approving?) do
+    cond do
       version != nil and version != latest_number ->
         {:error, {:version_conflict, latest_number}}
 
@@ -1640,6 +1664,23 @@ defmodule GoodFlows.StoredChanges do
     |> order_by(desc: :id)
     |> limit(1)
     |> Repo.one()
+  end
+
+  @doc """
+  The `door` of the approved version of the project's change `change_id`,
+  or nil when the project has no such change or no approval of it stands.
+  """
+  @spec approved_door(Ecto.UUID.t(), String.t() | nil) :: String.t() | nil
+  def approved_door(_project_id, nil), do: nil
+
+  def approved_door(project_id, change_id) do
+    Repo.one(
+      from c in Change,
+        join: v in Version,
+        on: v.stored_change_id == c.id and v.version == c.approved_version,
+        where: c.project_id == ^project_id and c.change_id == ^change_id,
+        select: v.door
+    )
   end
 
   @doc """

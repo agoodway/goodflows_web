@@ -117,6 +117,12 @@ decisions:
     by: agent
     why: It matches merge approvals (N3) and keeps cleared items from reopening on the next push.
     rejected: [stop carrying them]
+  - id: D17
+    question: May the orchestrator withdraw an answer on an item its limit refuses?
+    answer: Yes, in the dashboard, as any member can. The limits cover only actions that store an answer.
+    by: agent
+    why: "Found while building: the page hid Unapprove and Withdraw choice from the orchestrator on those items, but the requirement \"Members withdraw an approval or a choice in the dashboard\" lets any member withdraw. A withdrawal stores no answer and only sends the item back to a person."
+    rejected: [treat a withdrawal as an answer the limit refuses]
 left_to_builder:
   - Storage, and the wording and layout of what the dashboard shows, as long as a member can tell a risky question, an open question and a question the orchestrator answered apart.
   - The wording of errors, with the bar that each names the input, limit or state at fault and what to do next, and that a refusal of the orchestrator names the policy setting that refused it.

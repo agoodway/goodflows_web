@@ -93,12 +93,17 @@ defmodule GoodFlowsWeb.Api.V1.ReviewController do
     `request_change` and `reject` create a task. `approve` and `reject` on
     a `scenario_set_approval` item record the same decision on the set
     digest as the approval and rejection calls and follow
-    `scenarios.approver`; any private key answers other items. A new head
+    `scenarios.approver`; any private key answers other items. The policy's
+    `orchestrator.answer_reviews` also limits the project's orchestrator:
+    `none` allows no item, `ordinary` every item except `sensitive_path`,
+    `one_way_door`, `question` and a `merge_conflict_resolved` whose subject
+    names a policy glob, and `any` every item. A new head
     starts a full review: answers count only at the head they were given
     at. Checked in order: the change request is `draft` or `open` (`409`),
     the body (`422`), `head` is current (`409` with the current `head`),
     the item exists at the head (`404`), the answer suits it (`422`), the
-    approver (`403`). Strict JSON, 64 KiB.
+    approver (`403`), the orchestrator's limit (`403`
+    `orchestrator_forbidden`). Strict JSON, 64 KiB.
     """,
     parameters:
       ApiParams.project() ++
@@ -110,8 +115,8 @@ defmodule GoodFlowsWeb.Api.V1.ReviewController do
       bad_request: {"Malformed JSON or unreadable body", "application/json", ErrorResponse},
       unauthorized: @unauthorized,
       forbidden:
-        {"Public or cache keys, or refused by `scenarios.approver`", "application/json",
-         ErrorResponse},
+        {"Public or cache keys, refused by `scenarios.approver`, or `orchestrator_forbidden`",
+         "application/json", ErrorResponse},
       not_found:
         {"No such project or change request, or no such item at the current head",
          "application/json", ErrorResponse},
@@ -158,7 +163,9 @@ defmodule GoodFlowsWeb.Api.V1.ReviewController do
     (`409` with the current `head`), then every id is an item at the head
     whose `earlier_answer.reapplicable` is true (`422` with an error on
     `item_ids[<index>]` naming its `not_reapplicable_reason`, or that it is not
-    an item at the head). Strict JSON, 64 KiB.
+    an item at the head), then the project's orchestrator may answer every
+    item, as on the answer route (`403` `orchestrator_forbidden`). Strict
+    JSON, 64 KiB.
     """,
     parameters: ApiParams.project() ++ @number_param,
     request_body: {"Items to re-apply", "application/json", ReviewReapplyRequest, required: true},
@@ -166,7 +173,8 @@ defmodule GoodFlowsWeb.Api.V1.ReviewController do
       created: {"Stored", "application/json", ReviewAnswerListResponse},
       bad_request: {"Malformed JSON or unreadable body", "application/json", ErrorResponse},
       unauthorized: @unauthorized,
-      forbidden: @forbidden,
+      forbidden:
+        {"Public or cache keys, or `orchestrator_forbidden`", "application/json", ErrorResponse},
       not_found: @not_found,
       not_acceptable: @not_acceptable,
       conflict:

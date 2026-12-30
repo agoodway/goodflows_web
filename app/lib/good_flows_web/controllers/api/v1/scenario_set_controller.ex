@@ -91,7 +91,9 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetController do
     before it) has a `qa-scenarios.md` equal to `content` byte for byte, an
     `approve` decision with channel `change` is recorded on the digest,
     attributed to the membership and key that made the approving move,
-    under the current `scenarios.approver`. The upload succeeds either way;
+    under the current `scenarios.approver`; the orchestrator's limits were
+    applied when it approved the change and are not applied again. The
+    upload succeeds either way;
     `change_approval` says whether the approval stands and, when not, why.
     Any other `approval` value, or `approval` on a diff set, is `422`.
     """,
@@ -228,8 +230,8 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetController do
        "application/json", ScenarioSetDecisionResponse},
     unauthorized: @unauthorized,
     forbidden:
-      {"Public or cache keys, or refused by `scenarios.approver`", "application/json",
-       ErrorResponse},
+      {"Public or cache keys, refused by `scenarios.approver`, or `orchestrator_forbidden`",
+       "application/json", ErrorResponse},
     not_found:
       {"No such project or change request, or a `diff` set", "application/json", ErrorResponse},
     not_acceptable: @not_acceptable,
@@ -246,7 +248,9 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetController do
     Records an `approve` decision on `digest`, which must be the current
     intent version's digest (`409` otherwise). The project's
     `scenarios.approver` decides who may (`any`, `other_member` than the
-    opener, or `admin`). The approval binds to the digest, not the head.
+    opener, or `admin`), and `orchestrator.answer_reviews` `none` refuses the
+    project's orchestrator (`403` `orchestrator_forbidden`), as it does for
+    a rejection. The approval binds to the digest, not the head.
     Only `intent` takes decisions here; `diff` is `404`, and diff digests
     take decisions only through `diff_set_weakened` review answers.
     """,
@@ -261,8 +265,8 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetController do
   operation(:reject,
     summary: "Reject the current intent digest",
     description:
-      "Records a `reject` decision with a required `note` (1 to 10,000 bytes). A digest " <>
-        "is approved only while its latest decision is `approve`.",
+      "Records a `reject` decision with a required `note` (1 to 10,000 bytes), by whoever " <>
+        "may approve. A digest is approved only while its latest decision is `approve`.",
     parameters: ApiParams.project() ++ @number_param ++ @source_param,
     request_body: {"Rejection", "application/json", ScenarioSetDecisionRequest, required: true},
     responses: @decision_responses ++ @json_errors

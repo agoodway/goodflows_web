@@ -6,7 +6,8 @@ defmodule GoodFlowsWeb.Api.V1.ReviewPolicyJSON do
   `effective.evidence.ignore_paths`, and `builtin_paths`, the `paths`
   entries applied after `effective.paths` unless it lists the same glob.
   Public keys
-  (`redact?: true`) see `note` and `written_by` as null. Version 0 has
+  (`redact?: true`) see `note` and `written_by` as null, and `policy` and
+  `effective` without `orchestrator.user_id`. Version 0 has
   `written_by`, `note` and `inserted_at` null.
 
   Every response also carries a top-level `strict_authorization`:
@@ -41,8 +42,8 @@ defmodule GoodFlowsWeb.Api.V1.ReviewPolicyJSON do
     %{
       version: version.version,
       previous_version: version.previous_version,
-      policy: version.document,
-      effective: Document.effective(version.document),
+      policy: document(version.document, redact?),
+      effective: version.document |> Document.effective() |> document(redact?),
       note: if(redact?, do: nil, else: version.note),
       written_by: written_by(version, redact?),
       inserted_at: version.inserted_at && DateTime.to_iso8601(version.inserted_at),
@@ -51,6 +52,11 @@ defmodule GoodFlowsWeb.Api.V1.ReviewPolicyJSON do
       builtin_paths: Document.builtin_paths()
     }
   end
+
+  defp document(%{"orchestrator" => section} = document, true),
+    do: %{document | "orchestrator" => Map.delete(section, "user_id")}
+
+  defp document(document, _redact?), do: document
 
   defp written_by(%Version{version: 0}, _redact?), do: nil
   defp written_by(%Version{}, true), do: nil

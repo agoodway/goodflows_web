@@ -191,6 +191,33 @@ defmodule GoodFlows.ReviewPolicies.DocumentTest do
       end
     end
 
+    test "each orchestrator limit takes only its own values" do
+      changes = ~w(none small_two_way two_way any)
+      merge = ~w(none two_way any)
+      answers = ~w(none ordinary any)
+
+      for {key, allowed} <- [
+            {"approve_changes", changes},
+            {"merge", merge},
+            {"answer_questions", answers},
+            {"answer_reviews", answers}
+          ] do
+        for ok <- allowed do
+          section = %{"orchestrator" => %{key => ok}}
+
+          assert {:ok, %{policy: %{"orchestrator" => %{^key => ^ok}}}} =
+                   Document.validate_write(write(policy(section)))
+        end
+
+        for bad <- Enum.uniq(changes ++ answers ++ ["", nil, true]) -- allowed do
+          errors = errors(write(policy(%{"orchestrator" => %{key => bad}})))
+          assert Map.keys(errors) == ["policy.orchestrator.#{key}"]
+          assert [message] = errors["policy.orchestrator.#{key}"]
+          for value <- allowed, do: assert(message =~ value)
+        end
+      end
+    end
+
     test "note is 1 to 1024 bytes and previous_version nonnegative" do
       assert errors(write(policy(%{}), %{"note" => ""}))["note"]
       assert errors(write(policy(%{}), %{"note" => String.duplicate("a", 1025)}))["note"]

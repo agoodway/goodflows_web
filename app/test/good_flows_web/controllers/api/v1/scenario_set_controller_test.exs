@@ -14,6 +14,7 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetControllerTest do
 
   alias GoodFlows.Caches.Keys
   alias GoodFlows.Repo
+  alias GoodFlows.ScenarioSets
   alias GoodFlows.ScenarioSets.{Decision, Version}
   alias GoodFlowsWeb.ApiSpec
 
@@ -420,6 +421,150 @@ defmodule GoodFlowsWeb.Api.V1.ScenarioSetControllerTest do
     assert ctx.member_sk_conn
            |> post_json(sets_path(ctx, "/intent/approvals"), %{"digest" => d1})
            |> json_response(201)
+  end
+
+  describe "the orchestrator's limit" do
+    # The owner writes policies and opens change request 1; `bot` is the
+    # plain member the policy names.
+    setup ctx do
+      user = GoodFlows.AccountsFixtures.user_fixture()
+      bot = GoodFlows.AccountsFixtures.account_user_fixture(ctx.account, user, :member)
+      {_key, token} = GoodFlows.AccountsFixtures.api_key_fixture(bot, %{type: :private})
+      created = ctx.sk_conn |> upload(ctx, set_body(intent_fm("add-export")))
+      digest = json_response(created, 201)["data"]["digest"]
+      %{bot: bot, bot_conn: api_conn(token), digest: digest}
+    end
+
+    defp orchestrate!(ctx, limits \\ %{}, approver \\ "any") do
+      settings = %{
+        "scenarios" => %{"require_approved_intent" => true, "approver" => approver},
+        "orchestrator" => Map.put(limits, "user_id", ctx.bot.user_id)
+      }
+
+      previous = GoodFlows.ReviewPolicies.current(ctx.project).version
+      policy!(ctx.sk_conn, ctx.project.slug, settings, previous)
+    end
+
+    defp decide(conn, ctx, route, body \\ %{}),
+      do: post_json(conn, sets_path(ctx, "/intent/#{route}"), Map.put(body, "digest", ctx.digest))
+
+    # The errors of a refused decision that recorded nothing.
+    defp refused!(conn, ctx, route, body \\ %{}) do
+      before = {count(Decision), count(GoodFlows.ProjectEvents.Event)}
+      errors = (conn |> decide(ctx, route, body) |> json_response(403))["errors"]
+      assert {count(Decision), count(GoodFlows.ProjectEvents.Event)} == before
+      errors
+    end
+
+    defp set_approved?(ctx) do
+      shown = ctx.sk_conn |> get(sets_path(ctx, "/intent/versions/1")) |> json_response(200)
+      shown["data"]["approved"]
+    end
+
+    test "by default it approves and rejects, and none refuses both", ctx do
+      orchestrate!(ctx)
+      note = %{"note" => "too thin"}
+      assert ctx.bot_conn |> decide(ctx, "rejections", note) |> json_response(201)
+      assert ctx.bot_conn |> decide(ctx, "approvals") |> json_response(201)
+      assert set_approved?(ctx)
+
+      other = create_cr(ctx.sk_conn, ctx.project.slug, %{"change_id" => "add-other"})
+      ctx = %{ctx | number: other["number"]}
+      created = ctx.sk_conn |> upload(ctx, set_body(intent_fm("add-other")))
+      ctx = %{ctx | digest: json_response(created, 201)["data"]["digest"]}
+      orchestrate!(ctx, %{"answer_reviews" => "none"})
+
+      for {route, body} <- [{"approvals", %{}}, {"rejections", note}] do
+        assert %{"error" => "orchestrator_forbidden", "detail" => detail} =
+                 refused!(ctx.bot_conn, ctx, route, body)
+
+        assert detail =~ "orchestrator.answer_reviews is none"
+      end
+
+      refute set_approved?(ctx)
+
+      # The limit binds no other member.
+      assert ctx.member_sk_conn |> decide(ctx, "approvals") |> json_response(201)
+      assert set_approved?(ctx)
+    end
+
+    test "an orchestrator that became an admin decides nothing", ctx do
+      orchestrate!(ctx, %{"answer_reviews" => "any"})
+      {:ok, _promoted} = GoodFlows.Accounts.update_account_user_role(ctx.bot, :admin)
+
+      assert %{"error" => "orchestrator_forbidden", "detail" => detail} =
+               refused!(ctx.bot_conn, ctx, "approvals")
+
+      assert detail =~ "owner or admin"
+    end
+
+    test "it comes after the state and scenarios.approver, and before the body", ctx do
+      orchestrate!(ctx, %{"answer_reviews" => "none"})
+      # A rejection without its note.
+      assert refused!(ctx.bot_conn, ctx, "rejections")["error"] == "orchestrator_forbidden"
+
+      orchestrate!(ctx, %{"answer_reviews" => "none"}, "admin")
+      refute Map.has_key?(refused!(ctx.bot_conn, ctx, "approvals"), "error")
+
+      orchestrate!(ctx, %{"answer_reviews" => "none"})
+
+      ctx.sk_conn
+      |> post_json(cr_path(ctx.project.slug, ctx.number, "/close"), %{})
+      |> json_response(200)
+
+      assert ctx.bot_conn |> decide(ctx, "approvals") |> json_response(409)
+    end
+
+    test "it holds for a decision made from the dashboard", ctx do
+      orchestrate!(ctx, %{"answer_reviews" => "none"})
+      change_request = Repo.one!(GoodFlows.ChangeRequests.ChangeRequest)
+      body = %{"digest" => ctx.digest}
+      approve = fn -> ScenarioSets.decide(change_request, ctx.bot, nil, :approve, body) end
+
+      assert approve.() == {:error, {:orchestrator_forbidden, {:answer_reviews, "none"}}}
+      assert count(Decision) == 0
+
+      orchestrate!(ctx)
+      assert {:ok, :created, %Decision{}} = approve.()
+    end
+
+    # What happens to the orchestrator between its approval of the change
+    # and the upload that asks for it.
+    for later <- ["nothing changes", "every limit becomes none", "it becomes an admin"] do
+      test "its approval of a change is credited to the uploaded set when #{later}", ctx do
+        orchestrate!(ctx)
+        approve_change!(ctx.bot_conn, ctx.project.slug, "add-login")
+        cr = create_cr(ctx.sk_conn, ctx.project.slug, %{"change_id" => "add-login"})
+        ctx = %{ctx | number: cr["number"]}
+
+        case unquote(later) do
+          "nothing changes" ->
+            :ok
+
+          "every limit becomes none" ->
+            settings = ~w(approve_changes merge answer_questions answer_reviews)
+            orchestrate!(ctx, Map.new(settings, &{&1, "none"}))
+
+          "it becomes an admin" ->
+            {:ok, _promoted} = GoodFlows.Accounts.update_account_user_role(ctx.bot, :admin)
+        end
+
+        body = %{
+          "content" => GoodFlows.StoredChangeFixtures.qa_md("add-login"),
+          "sections" => [%{"id" => "1", "sha256" => section_sha("1")}],
+          "approval" => "change"
+        }
+
+        created = ctx.sk_conn |> upload(ctx, body) |> json_response(201)
+        assert created["data"]["change_approval"] == %{"recorded" => true}
+        assert created["data"]["approved"]
+
+        assert [%Decision{decision: "approve", channel: "change"} = decision] =
+                 Repo.all(Decision)
+
+        assert decision.account_user_id == ctx.bot.id
+      end
+    end
   end
 
   describe "approval with the change" do

@@ -7,7 +7,16 @@ defmodule GoodFlows.MCPToolsTest do
   import GoodFlows.MergeFixtures, only: [retarget: 4]
 
   import GoodFlows.ReviewFixtures,
-    only: [answer: 5, events: 2, facts!: 4, claims!: 5, item!: 2, packet: 3]
+    only: [
+      answer: 5,
+      events: 2,
+      facts!: 4,
+      claims!: 5,
+      item!: 2,
+      packet: 3,
+      policy!: 3,
+      policy!: 4
+    ]
 
   import GoodFlows.SpryFixtures, only: [project_fixture: 1]
   import GoodFlows.WorkflowRunFixtures, only: [stored_run: 3]
@@ -143,6 +152,34 @@ defmodule GoodFlows.MCPToolsTest do
 
       assert message =~ head
       assert item!(packet(api, project.slug, number), "question")["answer"] == nil
+    end
+
+    test "an item the orchestrator's limit refuses is not answered", ctx do
+      bot = user_fixture()
+      account_user_fixture(ctx.account, bot, :member)
+      mcp = %{ctx.mcp | token: access_token(bot, ctx.account)}
+      slug = ctx.project.slug
+      policy!(ctx.api, slug, %{"orchestrator" => %{"user_id" => bot.id}})
+      item = ctx.api |> packet(slug, ctx.number) |> item!("question")
+
+      args = %{
+        "project" => slug,
+        "number" => ctx.number,
+        "item_id" => item["id"],
+        "answer" => "choose",
+        "option" => "Per key",
+        "head" => ctx.head
+      }
+
+      assert {:error, "orchestrator_forbidden: " <> detail} =
+               call_tool(mcp, "answer_review_item", args)
+
+      assert detail =~ "orchestrator.answer_reviews is ordinary"
+      assert item!(packet(ctx.api, slug, ctx.number), "question")["answer"] == nil
+
+      limits = %{"user_id" => bot.id, "answer_reviews" => "any"}
+      policy!(ctx.api, slug, %{"orchestrator" => limits}, 1)
+      assert {:ok, %{"data" => _}} = call_tool(mcp, "answer_review_item", args)
     end
 
     test "ready, close and reopen move the change request as the signed-in member", %{

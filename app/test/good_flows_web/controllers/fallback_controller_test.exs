@@ -34,4 +34,13 @@ defmodule GoodFlowsWeb.FallbackControllerTest do
     refute detail =~ "Another lease holds"
     assert detail =~ "changed while" and detail =~ "acquire again"
   end
+
+  test "a refused orchestrator gets orchestrator_forbidden naming the setting", %{conn: conn} do
+    reason = {:orchestrator_forbidden, {:merge, "two_way"}}
+
+    assert %{"errors" => %{"error" => "orchestrator_forbidden", "detail" => detail}} =
+             conn |> FallbackController.call({:error, reason}) |> json_response(403)
+
+    assert detail =~ "orchestrator.merge"
+  end
 end

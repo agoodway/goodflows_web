@@ -5,9 +5,11 @@ defmodule GoodFlows.ReviewPolicies.Document do
   version, and the validator for write bodies.
 
   A policy has `format` `review-policy/1` and the optional sections
-  `scenarios`, `evidence`, `claims`, `paths`, `size`, `coverage`, `merge`
-  and `review`, each with fixed optional keys (design D5). An omitted section or
-  key takes its version 0 value in `effective/1`; `paths` is replaced as a
+  `scenarios`, `evidence`, `claims`, `paths`, `size`, `coverage`, `merge`,
+  `review` and `orchestrator`, each with fixed optional keys (design D5). An
+  omitted section or key takes its version 0 value in `effective/1`, except
+  `orchestrator.user_id`, which has none and stays left out: released CLIs
+  cannot print a null there. `paths` is replaced as a
   whole. Verdicts apply `builtin_paths/0` after `paths` unless `paths`
   lists the same glob. An unknown section or key, or a null, is an error
   on that key. The stored document is kept as given.
@@ -41,6 +43,9 @@ defmodule GoodFlows.ReviewPolicies.Document do
   @diff_only_outcomes ~w(needs_review weakening ignore)
   @carry_modes ~w(identical_diff unchanged_items)
   @approvers ~w(any other_member admin)
+  @approve_limits ~w(none small_two_way two_way any)
+  @merge_limits ~w(none two_way any)
+  @answer_limits ~w(none ordinary any)
   @proof_levels ~w(stated pointed walked ran)
   @max_required_workflows 32
   @max_required_jobs 64
@@ -74,7 +79,13 @@ defmodule GoodFlows.ReviewPolicies.Document do
         ~w(**/*.md **/*.txt **/*.toml **/*.yaml **/*.yml **/*.ini **/*.cfg **/*.conf goodflows/changes/**)
     },
     "merge" => %{"lease_ttl" => "10m", "regrade_merge_result" => true},
-    "review" => %{"carry" => "identical_diff"}
+    "review" => %{"carry" => "identical_diff"},
+    "orchestrator" => %{
+      "approve_changes" => "two_way",
+      "merge" => "two_way",
+      "answer_questions" => "ordinary",
+      "answer_reviews" => "ordinary"
+    }
   }
 
   @active_settings ~w(
@@ -98,6 +109,11 @@ defmodule GoodFlows.ReviewPolicies.Document do
     merge.lease_ttl
     merge.regrade_merge_result
     review.carry
+    orchestrator.user_id
+    orchestrator.approve_changes
+    orchestrator.merge
+    orchestrator.answer_questions
+    orchestrator.answer_reviews
   )
 
   @builtin_ignore_paths ["goodflows/specs/**/*.md", "goodflows/changes/**/*.md"]
@@ -222,16 +238,35 @@ defmodule GoodFlows.ReviewPolicies.Document do
            "regrade_merge_result" => :boolean
          }),
        "review" =>
-         {:omit, {:object, %{"carry" => {:optional, {:fun, &carry_errors/2, :review_carry}}}}}
+         {:omit, {:object, %{"carry" => {:optional, one_of(@carry_modes, :review_carry)}}}},
+       "orchestrator" =>
+         {:omit,
+          {:object,
+           %{
+             "user_id" => {:optional, {:fun, &user_id_errors/2, :user_id}},
+             "approve_changes" => {:optional, one_of(@approve_limits, :approve_changes)},
+             "merge" => {:optional, one_of(@merge_limits, :merge)},
+             "answer_questions" => {:optional, one_of(@answer_limits, :answer_questions)},
+             "answer_reviews" => {:optional, one_of(@answer_limits, :answer_reviews)}
+           }}}
      }}
   end
 
   # A null is refused here too, with the same message, so the error names
   # the allowed values.
-  defp carry_errors(value, _path) when value in @carry_modes, do: []
+  defp one_of(values, kind) do
+    {first, [last]} = Enum.split(values, -1)
+    message = "must be #{Enum.join(first, ", ")} or #{last}"
+    {:fun, fn value, path -> if value in values, do: [], else: [{path, message}] end, kind}
+  end
 
-  defp carry_errors(_value, path),
-    do: [{path, "must be #{Enum.join(@carry_modes, " or ")}"}]
+  # Whether the id names a plain member is checked where the version is
+  # stored (`GoodFlows.ReviewPolicies.write/4`).
+  defp user_id_errors(value, path) do
+    if is_binary(value) and byte_size(value) == 36 and Ecto.UUID.cast(value) != :error,
+      do: [],
+      else: [{path, "must be the user id (a UUID) of a member; leave it out for no orchestrator"}]
+  end
 
   defp section(fields), do: {:omit, {:object, Map.new(fields, fn {k, v} -> {k, {:omit, v}} end)}}
 

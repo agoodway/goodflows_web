@@ -10,7 +10,9 @@ defmodule GoodFlows.ReviewPolicies do
   concurrent writes on the same version give one new version and one
   `:policy_version_conflict`. A retry (`previous_version` one below the
   current version, with the current version's `policy` and `note`) returns
-  the current version. Only owners and admins write.
+  the current version. Only owners and admins write, and a version cannot
+  name anyone but a plain member of the account as `orchestrator.user_id`
+  (`GoodFlows.ReviewPolicies.Orchestrator`).
 
   A new version recomputes the verdict of every `draft` and `open` change
   request of the project in the same transaction
@@ -27,7 +29,7 @@ defmodule GoodFlows.ReviewPolicies do
   alias GoodFlows.Projects.Project
   alias GoodFlows.Repo
   alias GoodFlows.Review
-  alias GoodFlows.ReviewPolicies.{Document, Glob, Version}
+  alias GoodFlows.ReviewPolicies.{Document, Glob, Orchestrator, Version}
 
   @default_page_size 50
   @max_page_size 200
@@ -152,7 +154,8 @@ defmodule GoodFlows.ReviewPolicies do
   @doc """
   Writes a new version from a normalized body. Returns `{:ok, :created,
   version}`, `{:ok, :retry, version}` for an exact retry, or an error:
-  `:forbidden` (not an owner or admin), `{:invalid_body, errors}`,
+  `:forbidden` (not an owner or admin), `{:invalid_body, errors}` (also
+  for an orchestrator that is not a plain member of the account),
   `:policy_version_conflict`, or `:not_found` when the project is gone.
   """
   @spec write(Project.t(), AccountUser.t(), ApiKey.t(), term()) ::
@@ -187,6 +190,12 @@ defmodule GoodFlows.ReviewPolicies do
     current = current(project.id)
 
     cond do
+      retry?(write, current) ->
+        {:retry, current}
+
+      error = orchestrator_error(project, write.policy) ->
+        Repo.rollback({:invalid_body, %{"policy.orchestrator.user_id" => [error]}})
+
       write.previous_version == current.version ->
         version =
           %Version{}
@@ -213,11 +222,29 @@ defmodule GoodFlows.ReviewPolicies do
 
         {:created, version}
 
-      retry?(write, current) ->
-        {:retry, current}
-
       true ->
         Repo.rollback(:policy_version_conflict)
+    end
+  end
+
+  defp orchestrator_error(project, policy) do
+    user_id = Orchestrator.user_id(policy["orchestrator"] || %{})
+
+    member =
+      user_id && Repo.get_by(AccountUser, user_id: user_id, account_id: project.account_id)
+
+    cond do
+      user_id == nil ->
+        nil
+
+      member == nil ->
+        "is not a member of this account; name one of its plain members"
+
+      AccountUser.admin?(member) ->
+        "is an owner or admin, who could loosen the orchestrator's limits; name a plain member"
+
+      true ->
+        nil
     end
   end
 

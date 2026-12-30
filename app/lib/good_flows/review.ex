@@ -14,7 +14,10 @@ defmodule GoodFlows.Review do
   current head (`{:stale_head, head}`), that the item exists at the head
   (`:not_found`), that the answer and option suit the item, and, for
   `scenario_set_approval` and `diff_set_weakened`, the policy's
-  `scenarios.approver` (`:forbidden`). It replaces the item's earlier
+  `scenarios.approver` (`:forbidden`), and last, for the project's
+  orchestrator, the policy's `orchestrator.answer_reviews`
+  (`{:orchestrator_forbidden, reason}`), which also limits `reapply/3` and
+  `approve_all/5` but no carried answer. It replaces the item's earlier
   answer at the head (whose `open` task becomes `stale`), records an
   `approve` or `reject` decision on the set digest for a
   `scenario_set_approval` item, creates a task for `request_change` and
@@ -72,7 +75,7 @@ defmodule GoodFlows.Review do
   alias GoodFlows.ProjectEvents
   alias GoodFlows.Repo
   alias GoodFlows.Review.{Answer, Items, Packet, Task}
-  alias GoodFlows.ReviewPolicies.Glob
+  alias GoodFlows.ReviewPolicies.{Glob, Orchestrator}
   alias GoodFlows.ScenarioSets
   alias GoodFlows.TestReports.Shape
 
@@ -224,6 +227,7 @@ defmodule GoodFlows.Review do
              | :not_found
              | :forbidden
              | :stale_digest
+             | {:orchestrator_forbidden, Orchestrator.reason()}
              | {:stale_head, String.t() | nil}
              | {:invalid_body, DocumentErrors.errors()}}
   def answer(
@@ -256,8 +260,10 @@ defmodule GoodFlows.Review do
   approved together. It stores nothing when the change request is not
   active (`:not_active`), `head` is not current (`{:stale_head, head}`),
   any id is not an item at the head or not of those kinds (`:not_found`),
-  any item already has an answer at the head (`:answered`), or the note is
-  invalid (`{:invalid_body, errors}`). Returns `{:ok, answers}`.
+  any item already has an answer at the head (`:answered`), the
+  orchestrator's limit refuses any of them (`{:orchestrator_forbidden,
+  reason}`), or the note is invalid (`{:invalid_body, errors}`). Returns
+  `{:ok, answers}`.
   """
   @spec approve_all(ChangeRequest.t(), actor(), String.t() | nil, [String.t()], String.t() | nil) ::
           {:ok, [Answer.t()]}
@@ -265,6 +271,7 @@ defmodule GoodFlows.Review do
              :not_active
              | :not_found
              | :answered
+             | {:orchestrator_forbidden, Orchestrator.reason()}
              | {:stale_head, String.t() | nil}
              | {:invalid_body, DocumentErrors.errors()}}
   def approve_all(
@@ -313,7 +320,9 @@ defmodule GoodFlows.Review do
     answered = current_answers(change_request)
     if Enum.any?(ids, &Map.has_key?(answered, &1)), do: Repo.rollback(:answered)
 
-    digests = Packet.content_digests(change_request, verdict, Enum.map(ids, &items[&1]))
+    selected = Enum.map(ids, &items[&1])
+    check_orchestrator(change_request, actor, selected)
+    digests = Packet.content_digests(change_request, verdict, selected)
     answers = Enum.map(ids, &store_answer(change_request, actor, items[&1], attrs, digests[&1]))
     ChangeRequests.recompute(change_request)
     answers
@@ -331,7 +340,9 @@ defmodule GoodFlows.Review do
   `head` is current (`{:stale_head, head}`), then that every id is an
   item at the head whose `earlier_answer` is `reapplicable`
   (`{:invalid_body, errors}` with one error per refused id on
-  `item_ids[<index>]` naming its `not_reapplicable_reason`). Each item
+  `item_ids[<index>]` naming its `not_reapplicable_reason`), then that the
+  orchestrator's limit allows every item (`{:orchestrator_forbidden,
+  reason}`). Each item
   then gets an answer at the head with the earlier answer's `answer`,
   `option` and `note`, made by `actor`, with `reapplied_from` (see
   `GoodFlows.Review.Answer`), the item's content digest and the effects
@@ -343,7 +354,8 @@ defmodule GoodFlows.Review do
           | {:error,
              :not_active
              | {:stale_head, String.t() | nil}
-             | {:invalid_body, DocumentErrors.errors()}}
+             | {:invalid_body, DocumentErrors.errors()}
+             | {:orchestrator_forbidden, Orchestrator.reason()}}
   def reapply(
         %ChangeRequest{} = change_request,
         %{account_user: %AccountUser{}, channel: channel} = actor,
@@ -414,6 +426,7 @@ defmodule GoodFlows.Review do
     if errors != %{}, do: Repo.rollback({:invalid_body, errors})
 
     selected = Enum.map(item_ids, &items[&1])
+    check_orchestrator(change_request, actor, selected)
     digests = Packet.content_digests(change_request, verdict, selected)
 
     answers =
@@ -623,6 +636,8 @@ defmodule GoodFlows.Review do
            do: Repo.rollback(reason)
     end
 
+    check_orchestrator(change_request, actor, [item])
+
     if item.kind == "scenario_set_approval" do
       [digest] = item.subject
 
@@ -641,6 +656,18 @@ defmodule GoodFlows.Review do
 
     ChangeRequests.recompute(change_request)
     answer
+  end
+
+  # Rolls back when the actor is the project's orchestrator and the current
+  # policy's `orchestrator.answer_reviews` refuses any of `items`.
+  defp check_orchestrator(change_request, actor, items) do
+    limits = Orchestrator.for_member(change_request.project_id, actor.account_user)
+
+    for item <- items,
+        {:error, reason} <- [Orchestrator.allow(limits, {:answer_reviews, Items.risk(item)})],
+        do: Repo.rollback(reason)
+
+    :ok
   end
 
   # Stores the answer with the item's content digest, supersedes the

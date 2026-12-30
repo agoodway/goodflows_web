@@ -5,6 +5,8 @@ defmodule GoodFlowsWeb.FallbackController do
   """
   use GoodFlowsWeb, :controller
 
+  alias GoodFlows.OrchestratorDecisions
+  alias GoodFlows.ReviewPolicies.Orchestrator
   alias GoodFlowsWeb.{ChangesetJSON, ErrorJSON}
   alias Plug.Conn.Status
 
@@ -328,6 +330,51 @@ defmodule GoodFlowsWeb.FallbackController do
           "The project's scenarios.approver does not let this key's member approve this " <>
             "version; ask a member it allows to move the change to ready_for_agent"
       }
+    })
+  end
+
+  def call(conn, {:error, {:orchestrator_forbidden, reason}}) do
+    conn
+    |> put_status(:forbidden)
+    |> json(%{errors: %{error: "orchestrator_forbidden", detail: Orchestrator.refusal(reason)}})
+  end
+
+  def call(conn, {:error, :not_orchestrator}) do
+    conn
+    |> put_status(:forbidden)
+    |> json(%{
+      errors: %{
+        error: "not_orchestrator",
+        detail:
+          "Only the member the review policy names in orchestrator.user_id may approve a " <>
+            "merge here, and this key's member is not that member; ask the orchestrator to " <>
+            "approve it, or an owner or admin to name this member in the policy"
+      }
+    })
+  end
+
+  def call(conn, {:error, {:decisions_closed, state}}) do
+    conn
+    |> put_status(:conflict)
+    |> json(%{errors: %{detail: decisions_closed_detail(state)}})
+  end
+
+  def call(conn, {:error, :already_answered}) do
+    conflict(conn, %{
+      error: "already_answered",
+      detail:
+        "The question already has another answer, and the first answer stands; read it with " <>
+          "GET /api/v1/projects/:project/change-requests/:number/questions"
+    })
+  end
+
+  def call(conn, {:error, :too_many_questions}) do
+    conflict(conn, %{
+      error: "too_many_questions",
+      detail:
+        "The change request already holds #{OrchestratorDecisions.max_questions()} questions, " <>
+          "the most it may hold, and questions are never removed; ask the rest where a " <>
+          "person reads them, such as the builder's thread"
     })
   end
 
@@ -674,6 +721,16 @@ defmodule GoodFlowsWeb.FallbackController do
     |> put_status(status)
     |> json(ErrorJSON.render("#{Status.code(status)}.json", %{}))
   end
+
+  defp decisions_closed_detail("closed"),
+    do:
+      "The change request is closed, so it takes no question, answer or merge approval; " <>
+        "reopen it first"
+
+  defp decisions_closed_detail("merged"),
+    do:
+      "The change request is merged, which is final, so it takes no question, answer or " <>
+        "merge approval; open a new change request for further work"
 
   defp conflict_detail("not_open"), do: "The change request is not open"
   defp conflict_detail("stale_head"), do: "head is not the change request's current head"

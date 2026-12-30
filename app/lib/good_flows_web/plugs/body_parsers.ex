@@ -59,7 +59,8 @@ defmodule GoodFlowsWeb.Plugs.BodyParsers do
   syncing a feature index, creating, pushing, moving, validating or editing the fields of a
   stored change or committing its pending push, uploading the specs snapshot, creating a release, starting or finishing a deployment, answering a review
   item, re-applying earlier review answers, setting a parent or dependencies, retargeting, acquiring a merge
-  lease, joining a merge queue, reporting a merge conflict resolution, recording a defect, creating, renaming or recoloring a tag, and registering a webhook (whose URL is a
+  lease, joining a merge queue, asking or answering a builder's question,
+  approving a merge, reporting a merge conflict resolution, recording a defect, creating, renaming or recoloring a tag, and registering a webhook (whose URL is a
   credential, so it never becomes request params). The state
   changes (`ready`, `draft`, `close`, `reopen`), marking a review task
   done, a merge lease heartbeat, publishing a release and rotating a webhook's signing secret
@@ -79,7 +80,23 @@ defmodule GoodFlowsWeb.Plugs.BodyParsers do
         path_info: ["api", "v1", "projects", _project, "change-requests", _number, action]
       })
       when action in ~w(ready draft close reopen merged git-facts claims retarget merge-lease
-                       merge-queue),
+                       merge-queue questions merge-approval),
+      do: true
+
+  def strict_json_route?(%Plug.Conn{
+        method: "POST",
+        path_info: [
+          "api",
+          "v1",
+          "projects",
+          _project,
+          "change-requests",
+          _number,
+          "questions",
+          _question_id,
+          "answer"
+        ]
+      }),
       do: true
 
   def strict_json_route?(%Plug.Conn{

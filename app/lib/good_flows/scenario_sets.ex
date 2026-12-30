@@ -9,7 +9,8 @@ defmodule GoodFlows.ScenarioSets do
   or answers `:duplicate` when its digest equals the current version's. An
   intent set's `change` must equal the change request's linked
   `change_id`. `decide/5` records an `approve` or `reject` decision on the
-  current intent digest, under the policy's `scenarios.approver`. An
+  current intent digest, under the policy's `scenarios.approver` and, for
+  the project's orchestrator, its `orchestrator.answer_reviews`. An
   intent upload with `"approval": "change"` records an approval with
   channel `change`, credited to the approving move, when the version that
   approves the linked stored change holds the same `qa-scenarios.md` bytes
@@ -39,6 +40,7 @@ defmodule GoodFlows.ScenarioSets do
   alias GoodFlows.Repo
   alias GoodFlows.Review
   alias GoodFlows.ReviewPolicies
+  alias GoodFlows.ReviewPolicies.Orchestrator
   alias GoodFlows.ScenarioSets.{Decision, Document, Version}
   alias GoodFlows.StoredChanges.Change, as: StoredChange
   alias GoodFlows.StoredChanges.Transition
@@ -194,6 +196,8 @@ defmodule GoodFlows.ScenarioSets do
   channel `change`, the mover's membership and key (none for a dashboard
   move), and the change id and
   approving version is recorded. Nothing here changes the change's state.
+  The orchestrator's limits are not applied: `orchestrator.approve_changes`
+  was, when the orchestrator made the approving move.
   """
   @spec change_approval(ChangeRequest.t(), String.t(), String.t()) ::
           {change_approval(), boolean()}
@@ -469,17 +473,22 @@ defmodule GoodFlows.ScenarioSets do
   digest from a normalized body (`digest`, and `note` for a rejection),
   by `account_user` through `api_key` (channel `cli`), or with a nil key
   from the dashboard (channel `dashboard`). The current policy's
-  `scenarios.approver` decides who may. Returns
+  `scenarios.approver` decides who may, and its
+  `orchestrator.answer_reviews` whether the project's orchestrator may. Returns
   `{:ok, :created, decision}`, `{:ok, :retry, decision}` when the digest's
   latest decision was made by the same membership with the same `decision`
-  and `note`, or `:not_active`, `:forbidden`, `{:invalid_body, errors}` or
-  `:stale_digest` (checked in that order, so a change request that is not
-  live is always `:not_active`).
+  and `note`, or `:not_active`, `:forbidden`, `{:orchestrator_forbidden,
+  reason}`, `{:invalid_body, errors}` or `:stale_digest` (checked in that
+  order, so a change request that is not live is always `:not_active`).
   """
   @spec decide(ChangeRequest.t(), AccountUser.t(), ApiKey.t() | nil, :approve | :reject, term()) ::
           {:ok, :created | :retry, Decision.t()}
           | {:error,
-             :forbidden | :not_active | :stale_digest | {:invalid_body, DocumentErrors.errors()}}
+             :forbidden
+             | :not_active
+             | :stale_digest
+             | {:orchestrator_forbidden, Orchestrator.reason()}
+             | {:invalid_body, DocumentErrors.errors()}}
   def decide(
         %ChangeRequest{} = change_request,
         %AccountUser{} = account_user,
@@ -490,6 +499,7 @@ defmodule GoodFlows.ScenarioSets do
       when kind in [:approve, :reject] do
     with :ok <- ChangeRequests.require_active(change_request),
          :ok <- check_approver(change_request, account_user),
+         :ok <- check_orchestrator(change_request, account_user),
          {:ok, attrs} <- decision_body(kind, body) do
       Repo.transaction(fn -> decide_locked(change_request, account_user, api_key, attrs) end)
       |> tap(fn _ -> MergeQueue.run_scheduled() end)
@@ -503,6 +513,8 @@ defmodule GoodFlows.ScenarioSets do
   @doc """
   `:ok` when the project's current `scenarios.approver` lets `account_user`
   decide on the change request's intent set, else `{:error, :forbidden}`.
+  The orchestrator's limit is not part of it: `decide/5` and
+  `GoodFlows.Review.answer/4` each apply it after this.
   """
   @spec check_approver(ChangeRequest.t(), AccountUser.t()) :: :ok | {:error, :forbidden}
   def check_approver(change_request, account_user) do
@@ -517,6 +529,12 @@ defmodule GoodFlows.ScenarioSets do
       end
 
     if allowed?, do: :ok, else: {:error, :forbidden}
+  end
+
+  defp check_orchestrator(change_request, account_user) do
+    change_request.project_id
+    |> Orchestrator.for_member(account_user)
+    |> Orchestrator.allow({:answer_reviews, :ordinary})
   end
 
   defp decision_body(kind, body) do

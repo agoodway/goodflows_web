@@ -67,6 +67,19 @@ defmodule GoodFlows.Review.Items do
   def answers(_kind), do: ["approve", "request_change"]
 
   @doc """
+  Whether an item is risky or ordinary to the review policy's
+  `orchestrator.answer_reviews`. A `merge_conflict_resolved` item is risky
+  when its subject names a policy glob rather than a feature.
+  """
+  @spec risk(%{:kind => String.t(), :subject => [String.t()], optional(atom()) => term()}) ::
+          :ordinary | :risky
+  def risk(%{kind: kind}) when kind in ~w(sensitive_path one_way_door question), do: :risky
+
+  def risk(%{kind: "merge_conflict_resolved", subject: ["feature:" <> _id | _]}), do: :ordinary
+  def risk(%{kind: "merge_conflict_resolved"}), do: :risky
+  def risk(_item), do: :ordinary
+
+  @doc """
   The items of `reasons` (in reason order), with the claims front matter
   at the head (or nil) to split `open_items` and the head's `diff.files`
   (or nil) to key `sensitive_path` items.

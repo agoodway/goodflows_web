@@ -11,6 +11,7 @@ defmodule GoodFlowsWeb.StoredChangeBoardGateLiveTest do
   import GoodFlows.SpryFixtures
   import Phoenix.LiveViewTest
 
+  alias GoodFlows.ReviewPolicies
   alias GoodFlows.StoredChangeFixtures
   alias GoodFlows.StoredChanges
 
@@ -65,6 +66,7 @@ defmodule GoodFlowsWeb.StoredChangeBoardGateLiveTest do
 
     %{
       project: project,
+      owner: owner,
       key: key,
       path: "/dashboard/accounts/#{account.slug}/projects/web/changes"
     }
@@ -174,6 +176,41 @@ defmodule GoodFlowsWeb.StoredChangeBoardGateLiveTest do
     assert has_element?(view, "#flash-error", "g-one was not moved: Validating the change")
     assert has_element?(view, "#flash-error", "temporary failure; try again")
     refute has_element?(view, "#move-dialog")
+    assert state(ctx) == "backlog"
+    assert length(moves(ctx)) == count
+  end
+
+  test "an approval the orchestrator's limit refuses after its dialog was closed names the setting",
+       ctx do
+    Application.put_env(:good_flows, :stored_change_validator, Gated)
+    {:ok, view, _html} = live(ctx.conn, ctx.path)
+    count = length(moves(ctx))
+
+    view |> element("#card-g-one-move-ready_for_agent") |> render_click()
+    view |> form("#move-dialog-form", move: %{note: ""}) |> render_submit()
+    assert_receive {:validating, validator}, 5_000
+    render_hook(view, "cancel_dialog", %{})
+
+    {:ok, :created, _version} =
+      ReviewPolicies.write(ctx.project, ctx.owner, ctx.key, %{
+        "previous_version" => 0,
+        "policy" => %{
+          "format" => "review-policy/1",
+          "orchestrator" => %{"user_id" => ctx.user.id, "approve_changes" => "none"}
+        }
+      })
+
+    send(validator, :go)
+    render_async(view, 5_000)
+
+    assert has_element?(
+             view,
+             "#flash-error",
+             "g-one was not moved: The review policy's orchestrator.approve_changes is none"
+           )
+
+    refute has_element?(view, "#move-dialog")
+    assert has_element?(view, "#column-backlog-cards #card-g-one")
     assert state(ctx) == "backlog"
     assert length(moves(ctx)) == count
   end

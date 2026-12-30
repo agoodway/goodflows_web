@@ -5,7 +5,8 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
   Any `sk_` key of the account creates, pushes, moves, edits the fields
   of, reads and deletes (project write pipeline for create, push, move,
   field edit and delete); the approving move to `ready_for_agent` also
-  passes the project's `scenarios.approver`. `pk_` keys list changes and
+  passes the project's `scenarios.approver` and, for its orchestrator,
+  `orchestrator.approve_changes`. `pk_` keys list changes and
   versions, with the pusher null and each assignee's email null; a `pk_`
   read of a change or a version is `403` whether or not the id exists, as
   is a read of its moves, and so is a `pk_` list filtered by an assignee
@@ -211,7 +212,9 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
     Decided in this order: `404`; `422` on the body; `state_derived` and
     `transition_not_allowed`; the `200` that records nothing; `change_request_active`; `403`
     `approver_forbidden` when the project's `scenarios.approver` refuses the approving move
-    (`other_member`: the member who pushed the version may not approve it); `409`
+    (`other_member`: the member who pushed the version may not approve it); `403`
+    `orchestrator_forbidden` when the mover is the project's orchestrator and its
+    `orchestrator.approve_changes` does not allow the latest version's `size` and `door`; `409`
     `version_conflict` when `version` is not the latest; `422` when the approved version has
     no `qa-scenarios.md`. Answers with the change's `state`, `title` and `approved_version`.
 
@@ -230,7 +233,8 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeController do
       bad_request: {"Malformed JSON or unreadable body", "application/json", ErrorResponse},
       unauthorized: @unauthorized,
       forbidden:
-        {"Public or cache keys, or `approver_forbidden`", "application/json", ErrorResponse},
+        {"Public or cache keys, `approver_forbidden` or `orchestrator_forbidden`",
+         "application/json", ErrorResponse},
       not_found: {"No such project or change", "application/json", ErrorResponse},
       not_acceptable: @not_acceptable,
       request_timeout: {"Body was not received in time", "application/json", ErrorResponse},

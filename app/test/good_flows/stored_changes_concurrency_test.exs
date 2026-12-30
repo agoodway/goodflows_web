@@ -141,6 +141,77 @@ defmodule GoodFlows.StoredChangesConcurrencyTest do
     assert {change.state, change.approved_version} == {"backlog", nil}
   end
 
+  # A plain member the project's policy names as its orchestrator, with its key.
+  defp orchestrator!(ctx) do
+    {bot, key} =
+      unboxed(fn ->
+        user = user_fixture()
+        bot = account_user_fixture(ctx.account, user, :member)
+        {key, _token} = api_key_fixture(bot, %{type: :private})
+        owner = Accounts.get_account_user(ctx.user, ctx.account)
+
+        {:ok, :created, _policy} =
+          GoodFlows.ReviewPolicies.write(ctx.project, owner, ctx.api_key, %{
+            "previous_version" => 0,
+            "policy" => %{
+              "format" => "review-policy/1",
+              "orchestrator" => %{"user_id" => user.id}
+            }
+          })
+
+        {bot, key}
+      end)
+
+    on_exit(fn ->
+      unboxed(fn -> Repo.delete_all(from u in User, where: u.id == ^bot.user_id) end)
+    end)
+
+    key
+  end
+
+  for {first, second} <- [{"two_way", "one_way"}, {"one_way", "two_way"}] do
+    test "an orchestrator approving a #{first} version as a #{second} one is pushed approves neither",
+         ctx do
+      key = orchestrator!(ctx)
+      create!(ctx)
+
+      versioned = fn door, base ->
+        change_md = GoodFlows.StoredChangeFixtures.change_md("add-login", "door: #{door}\n")
+        put_in(body("add-login", "", base), ["files", "change.md"], change_md)
+      end
+
+      {:ok, :created, _v1, nil} = unboxed(fn -> push(ctx, versioned.(unquote(first), 0)) end)
+
+      lock = hold(fn -> ChangeRequests.lock_change_id(ctx.project.id, "add-login") end)
+      pushed = start(fn -> push(ctx, versioned.(unquote(second), 1)) end)
+      assert blocked?(pushed)
+
+      moved =
+        start(fn ->
+          StoredChanges.move(ctx.project, key, "add-login", %{
+            "to" => "ready_for_agent",
+            "version" => 1
+          })
+        end)
+
+      assert blocked?(moved)
+      release(lock)
+
+      assert {:ok, :created, %Version{version: 2}, 1} = Task.await(elem(pushed, 0), 15_000)
+
+      # The limit is judged on the version pushed meanwhile, not the one read before the lock.
+      expected =
+        if unquote(second) == "one_way",
+          do: {:orchestrator_forbidden, {:approve_changes, "two_way"}},
+          else: {:version_conflict, 2}
+
+      assert {:error, ^expected} = Task.await(elem(moved, 0), 15_000)
+
+      change = unboxed(fn -> Repo.get_by!(Change, project_id: ctx.project.id) end)
+      assert {change.state, change.approved_version} == {"backlog", nil}
+    end
+  end
+
   test "a move to ready_for_human naming no version is a conflict after an invalid push", ctx do
     create!(ctx)
     {:ok, :created, v1, nil} = unboxed(fn -> push(ctx, body("add-login", "v1")) end)

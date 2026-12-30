@@ -315,6 +315,16 @@ defmodule GoodFlowsWeb.Router do
     get "/change-requests/:number/tasks", ReviewController, :tasks
     post "/change-requests/:number/tasks/:task_id/done", ReviewController, :done
 
+    get "/change-requests/:number/questions", QuestionController, :index
+    post "/change-requests/:number/questions", QuestionController, :create
+
+    post "/change-requests/:number/questions/:question_id/answer",
+         QuestionController,
+         :answer
+
+    get "/change-requests/:number/merge-approval", MergeApprovalController, :show
+    post "/change-requests/:number/merge-approval", MergeApprovalController, :create
+
     post "/verify-runs", VerifyRunController, :create
     post "/verify-runs/:run_id/commit", VerifyRunController, :commit
     post "/feature-index", FeatureIndexController, :create
