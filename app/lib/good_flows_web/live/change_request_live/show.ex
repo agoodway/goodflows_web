@@ -550,6 +550,16 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
             </span>
           </span>
         </:subtitle>
+        <:actions :if={@change_request.change_id && @change_stored?}>
+          <.button
+            id="header-change-link"
+            navigate={change_path(@current_account, @project, @change_request.change_id)}
+            size="sm"
+            icon="hero-document-duplicate"
+          >
+            Open change
+          </.button>
+        </:actions>
       </.header>
 
       <div
@@ -1300,9 +1310,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
             <.text_link
               :if={@change_request.change_id && @change_stored?}
               id="change-id-link"
-              navigate={
-                ~p"/dashboard/accounts/#{@current_account.slug}/projects/#{@project.slug}/changes/#{@change_request.change_id}"
-              }
+              navigate={change_path(@current_account, @project, @change_request.change_id)}
             >
               <span class="font-mono">{@change_request.change_id}</span>
             </.text_link>
@@ -3067,6 +3075,9 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
 
   defp show_path(account, project, number),
     do: ~p"/dashboard/accounts/#{account.slug}/projects/#{project.slug}/change-requests/#{number}"
+
+  defp change_path(account, project, change_id),
+    do: ~p"/dashboard/accounts/#{account.slug}/projects/#{project.slug}/changes/#{change_id}"
 
   defp subject_context(assigns) do
     %{
