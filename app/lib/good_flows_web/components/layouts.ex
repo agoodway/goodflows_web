@@ -166,6 +166,10 @@ defmodule GoodFlowsWeb.Layouts do
   attr :current_scope, :map, required: true
   attr :current_account, :map, default: nil
 
+  attr :accessible_accounts, :list,
+    default: nil,
+    doc: "the user's `{account, role}` memberships, set with `:current_account`"
+
   def sidebar_content(assigns) do
     assigns = assign(assigns, :account_base, account_dashboard_path(assigns.current_account))
 
@@ -238,6 +242,7 @@ defmodule GoodFlowsWeb.Layouts do
         id="account-switcher"
         current_scope={@current_scope}
         current_account={@current_account}
+        accessible_accounts={@accessible_accounts}
       />
     </div>
     """
