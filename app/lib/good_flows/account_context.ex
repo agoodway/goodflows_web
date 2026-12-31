@@ -55,6 +55,27 @@ defmodule GoodFlows.AccountContext do
   def get_account_for_user_by_slug(_user, _slug), do: {:error, :not_found}
 
   @doc """
+  Like `get_account_for_user_by_slug/2`, and also returns the user's active
+  memberships as `list_user_accounts/1` does. The membership check reads
+  that list, so opening an account for a dashboard page and listing the
+  account switcher's accounts take one membership query.
+  """
+  @spec get_account_with_memberships_by_slug(User.t(), String.t() | nil) ::
+          {:ok, Account.t(), [{Account.t(), AccountUser.role()}]} | {:error, :not_found}
+  def get_account_with_memberships_by_slug(%User{} = user, slug) when is_binary(slug) do
+    with true <- String.valid?(slug) and not String.contains?(slug, <<0>>),
+         %Account{status: :active} = account <- Accounts.get_account_by_slug(slug),
+         memberships = list_user_accounts(user),
+         true <- Enum.any?(memberships, fn {member_of, _role} -> member_of.id == account.id end) do
+      {:ok, account, memberships}
+    else
+      _ -> {:error, :not_found}
+    end
+  end
+
+  def get_account_with_memberships_by_slug(_user, _slug), do: {:error, :not_found}
+
+  @doc """
   Fetches the active account whose slug, current or former, equals `slug`,
   with no membership check: public pages have no user, and the MCP endpoint
   and its OAuth metadata resolve the account before they know the user. Unknown slugs, suspended accounts and

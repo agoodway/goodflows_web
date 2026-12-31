@@ -263,9 +263,13 @@ defmodule GoodFlowsWeb.UserAuth do
   def on_mount(:load_account_context, params, _session, socket) do
     user = socket.assigns.current_scope.user
 
-    case AccountContext.get_account_for_user_by_slug(user, params["account_slug"]) do
-      {:ok, account} ->
-        {:cont, Phoenix.Component.assign(socket, :current_account, account)}
+    case AccountContext.get_account_with_memberships_by_slug(user, params["account_slug"]) do
+      {:ok, account, memberships} ->
+        {:cont,
+         Phoenix.Component.assign(socket,
+           current_account: account,
+           accessible_accounts: memberships
+         )}
 
       {:error, :not_found} ->
         socket =

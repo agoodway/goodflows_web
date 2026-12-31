@@ -5,10 +5,13 @@ defmodule GoodFlowsWeb.Components.AccountSwitcher do
   Links use `href` (full page load) rather than `navigate` so the request
   passes through `GoodFlowsWeb.Plugs.LoadAccount`, which records the
   account as the session's `last_account_id`.
+
+  It lists `accessible_accounts`, the memberships
+  `GoodFlowsWeb.UserAuth.on_mount(:load_account_context, ...)` loaded when it
+  opened the account, and runs no query of its own, so an account joined
+  or a role changed shows on the next page load.
   """
   use GoodFlowsWeb, :live_component
-
-  alias GoodFlows.AccountContext
 
   @impl true
   def render(assigns) do
@@ -76,10 +79,7 @@ defmodule GoodFlowsWeb.Components.AccountSwitcher do
   @impl true
   def update(assigns, socket) do
     socket = assign(socket, assigns)
-
-    accessible_accounts =
-      socket.assigns[:accessible_accounts] ||
-        AccountContext.list_user_accounts(assigns.current_scope.user)
+    accessible_accounts = socket.assigns.accessible_accounts
 
     current_role =
       Enum.find_value(accessible_accounts, fn {account, role} ->

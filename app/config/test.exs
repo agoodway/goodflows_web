@@ -14,7 +14,11 @@ config :good_flows, GoodFlows.Repo,
   hostname: "localhost",
   database: "good_flows_test#{System.get_env("MIX_TEST_PARTITION")}",
   pool: Ecto.Adapters.SQL.Sandbox,
-  pool_size: System.schedulers_online() * 2
+  pool_size: System.schedulers_online() * 2,
+  # A checkout under a full CI run waits for a connection instead of being
+  # dropped after DBConnection's 50 ms default; a deadlock fails within 10 s.
+  queue_target: 5000,
+  queue_interval: 10_000
 
 # We don't run a server during test. If one is required,
 # you can enable the server option below.

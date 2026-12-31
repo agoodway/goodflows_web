@@ -552,7 +552,17 @@ defmodule GoodFlows.Accounts do
   unassigning every stored change assigned to them, in one transaction.
   The membership row is locked first, so a field edit assigning the member
   either commits before the removal, which then unassigns that change too,
-  or finds the member gone.
+  or finds the member gone, and a key mint for the member waits and then
+  finds the member gone.
+
+  Every key the membership owns, in any project and with any status, is
+  deleted before the membership row. Each record a key wrote then has its
+  key reference cleared before the membership delete clears its member
+  reference, so removal does not depend on the order Postgres runs the
+  foreign key actions in, which once failed for rows written earlier in the
+  same transaction.
+
+  A step that fails raises and rolls the whole removal back.
   """
   def remove_user_from_account(%Account{} = account, %User{} = user) do
     Repo.transaction(fn ->
@@ -569,6 +579,7 @@ defmodule GoodFlows.Accounts do
 
         account_user ->
           GoodFlows.StoredChanges.unassign_member(account_user)
+          Repo.delete_all(from k in ApiKey, where: k.account_user_id == ^account_user.id)
           Repo.delete!(account_user)
       end
     end)
