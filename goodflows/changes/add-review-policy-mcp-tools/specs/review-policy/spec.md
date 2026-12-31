@@ -14,11 +14,15 @@ Refs: D4, D7
 
 ### Requirement: Policy writes over MCP need the mcp:policy scope
 Refs: D2, D8, G2, A1
-`set_review_policy` SHALL need the OAuth scope `mcp:policy`, which SHALL imply no other scope and be implied by none. The server SHALL list it among the scopes it supports, and the consent screen and the dashboard's how-to page SHALL show it as its own entry. A call whose token has another MCP scope but not this one SHALL be refused as other calls without their tool's scope are, naming `mcp:policy`. Access and refresh tokens issued before this change SHALL NOT gain it. When the token has at least one MCP scope, the challenge of a request refused for a tool's scope SHALL name, in `scope`, every scope the request is missing and the MCP scopes the token already has, except that it SHALL NOT name `mcp:policy` when the request does not need it, and its description SHALL name only the missing scopes; a JSON-RPC batch counts as one request that needs the scopes of all its calls.
+`set_review_policy` SHALL need the OAuth scope `mcp:policy`, which SHALL imply no other scope and be implied by none. The server SHALL list it among the scopes it supports, and the consent screen and the dashboard's how-to page SHALL show it as its own entry. A call whose token has another MCP scope but not this one SHALL be refused as other calls without their tool's scope are, naming `mcp:policy`. Access and refresh tokens issued before this change SHALL NOT gain it. A JSON-RPC batch SHALL count as one request that needs the scopes of all its calls, and a `tools/call` that does not name its tool as text SHALL need every MCP scope. When the token has at least one MCP scope, the challenge of a request refused for a tool's scope SHALL name, in `scope`, every scope the request is missing and every MCP scope the token already has, and its description SHALL name only the missing scopes.
 
-### Requirement: A client gets mcp:policy only by asking for it
+### Requirement: Clients are not told to ask for mcp:policy at sign-in
 Refs: D3, A1
 An OAuth authorization request that names no scope SHALL be treated as asking for `mcp:read` and `mcp:write`. The MCP endpoint's challenge to a request with no valid token, or with a token that has no MCP scope, SHALL name `mcp:read` and `mcp:write` and SHALL NOT name `mcp:policy`.
+
+### Requirement: The member chooses mcp:policy on the consent screen
+Refs: D9, A1
+The consent screen SHALL offer `mcp:policy` as a checkbox of its own for every client, under the same rules as the `mcp:decide` checkbox: when it starts ticked, when an earlier choice counts, and what the issued and refreshed tokens carry. The two boxes SHALL be independent: choosing or remembering one SHALL NOT change the other.
 
 ## MODIFIED Requirements
 
