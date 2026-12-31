@@ -6,10 +6,13 @@ defmodule GoodFlowsWeb.MCP.Error do
   alias GoodFlows.MCP.Authorization
   alias GoodFlows.Oauth
 
-  @doc "HTTP 401 JSON body with an account-specific WWW-Authenticate challenge."
+  @doc """
+  HTTP 401 JSON body with an account-specific WWW-Authenticate challenge,
+  which names the scopes to sign in with.
+  """
   @spec unauthorized(Plug.Conn.t(), String.t(), String.t()) :: Plug.Conn.t()
   def unauthorized(conn, error, description) do
-    send_auth_error(conn, 401, error, description, [])
+    send_auth_error(conn, 401, error, description, scope: Oauth.default_scopes())
   end
 
   @doc "HTTP 403 JSON body with an account-specific WWW-Authenticate challenge."
@@ -20,13 +23,12 @@ defmodule GoodFlowsWeb.MCP.Error do
 
   @doc "Generic JSON HTTP 404 that does not disclose account data."
   @spec not_found(Plug.Conn.t()) :: Plug.Conn.t()
-  def not_found(conn) do
-    conn
-    |> put_cors_origin()
-    |> put_resp_header("vary", "Origin")
-    |> put_resp_content_type("application/json")
-    |> send_resp(404, Jason.encode!(%{error: "not_found", error_description: "Not found"}))
-    |> halt()
+  def not_found(conn), do: send_error(conn, 404, "not_found", "Not found")
+
+  @doc "JSON HTTP 415 for a request body that is not JSON."
+  @spec unsupported_media_type(Plug.Conn.t()) :: Plug.Conn.t()
+  def unsupported_media_type(conn) do
+    send_error(conn, 415, "unsupported_media_type", "Content-Type must be application/json.")
   end
 
   @doc "Echo an allowed request Origin on MCP error responses."
@@ -57,6 +59,11 @@ defmodule GoodFlowsWeb.MCP.Error do
   defp send_auth_error(conn, status, error, description, opts) do
     conn
     |> put_resp_header("www-authenticate", www_authenticate(conn, error, description, opts))
+    |> send_error(status, error, description)
+  end
+
+  defp send_error(conn, status, error, description) do
+    conn
     |> put_cors_origin()
     |> put_resp_header("vary", "Origin")
     |> put_resp_content_type("application/json")
@@ -88,18 +95,32 @@ defmodule GoodFlowsWeb.MCP.Error do
 
   defp maybe_scope_param(parts, _), do: parts
 
-  @doc "HTTP 403 insufficient_scope advertising `required` scopes."
-  @spec insufficient_scope(Plug.Conn.t(), [String.t()] | String.t()) :: Plug.Conn.t()
-  def insufficient_scope(conn, required) do
-    scopes = List.wrap(required)
-    scopes = if scopes == [], do: Authorization.scopes(), else: scopes
-    scope = Enum.join(scopes, " ")
-
+  @doc """
+  HTTP 403 insufficient_scope for a token without the `missing` scopes. The
+  challenge also names the MCP scopes the token has (`granted`), because some
+  clients then ask for exactly the scopes it names. The description says how
+  to get the missing ones, for a client that shows it to its member instead.
+  """
+  @spec insufficient_scope(Plug.Conn.t(), [String.t()], [String.t()]) :: Plug.Conn.t()
+  def insufficient_scope(conn, missing, granted) do
     forbidden(
       conn,
       "insufficient_scope",
-      "The access token is missing the #{scope} scope.",
-      scope: scope
+      "The access token is missing the #{Enum.join(missing, " ")} scope. " <> next_step(missing),
+      scope: Enum.filter(Authorization.scopes(), &(&1 in missing or &1 in granted))
     )
+  end
+
+  defp next_step(missing) do
+    case Enum.filter(Oauth.choice_scopes(), &(&1 in missing)) do
+      [] ->
+        "Sign in again with the scopes this challenge names, and allow the client."
+
+      choices ->
+        scopes = if missing -- choices != [], do: " with the scopes this challenge names"
+
+        "Sign in again#{scopes} and tick the box for #{Enum.join(choices, " and the box for ")} " <>
+          "on the page where you allow the client."
+    end
   end
 end

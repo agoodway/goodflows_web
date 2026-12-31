@@ -16,6 +16,7 @@ defmodule GoodFlows.MCPCase do
   import Plug.Conn
 
   alias GoodFlows.Oauth
+  alias Plug.Adapters.Test.Conn, as: TestConn
 
   @endpoint GoodFlowsWeb.Endpoint
   @protocol "2026-07-28"
@@ -52,7 +53,9 @@ defmodule GoodFlows.MCPCase do
   @doc """
   Runs the OAuth flow as `user` for `account` and returns the access token.
 
-  Options: `:scope` (default both MCP scopes).
+  Options: `:scope` (default `mcp:read mcp:write`; nil sends none),
+  `:client_id` (default the shared local client), and `:decide` and `:policy`,
+  as in `allow_consent/2`.
   """
   def access_token(user, account, opts \\ []) do
     token_response(user, account, opts)["access_token"]
@@ -62,21 +65,23 @@ defmodule GoodFlows.MCPCase do
   def token_response(user, account, opts \\ []) do
     {verifier, challenge} = pkce_pair()
     resource = Oauth.account_mcp_url(account.slug)
+    client_id = Keyword.get(opts, :client_id, Oauth.client_id())
+    scope = Keyword.get(opts, :scope, "mcp:read mcp:write")
 
     code =
       build_conn()
       |> GoodFlowsWeb.ConnCase.log_in_user(user)
       |> get("/oauth/authorize", %{
         "response_type" => "code",
-        "client_id" => Oauth.client_id(),
+        "client_id" => client_id,
         "redirect_uri" => Oauth.redirect_uri(),
         "code_challenge" => challenge,
         "code_challenge_method" => "S256",
-        "scope" => Keyword.get(opts, :scope, "mcp:read mcp:write"),
+        "scope" => scope || "",
         "state" => "test-state",
         "resource" => resource
       })
-      |> allow_consent()
+      |> allow_consent(opts)
       |> code_from_redirect()
 
     build_conn()
@@ -84,7 +89,7 @@ defmodule GoodFlows.MCPCase do
       "grant_type" => "authorization_code",
       "code" => code,
       "redirect_uri" => Oauth.redirect_uri(),
-      "client_id" => Oauth.client_id(),
+      "client_id" => client_id,
       "code_verifier" => verifier,
       "resource" => resource
     })
@@ -98,15 +103,29 @@ defmodule GoodFlows.MCPCase do
     {verifier, challenge}
   end
 
-  @doc "Clicks Allow on the consent screen an authorize request redirected to."
-  def allow_consent(conn) do
-    assert redirected_to(conn) == "/oauth/consent"
-    {:ok, view, _html} = conn |> recycle() |> live("/oauth/consent")
+  @doc """
+  Allows the request on the consent screen an authorize request redirected
+  to. `decide: true` or `false` ticks or unticks `mcp:decide` first, and
+  `policy:` does the same for `mcp:policy`; without them the boxes stay as the
+  screen shows them.
+  """
+  def allow_consent(conn, opts \\ []) do
+    view = consent_view(conn)
+
+    choices = for {key, value} <- Keyword.take(opts, [:decide, :policy]), do: {key, "#{value}"}
+    fields = if choices == [], do: %{}, else: %{"consent" => Map.new(choices)}
 
     {:error, {:redirect, %{to: authorize_path}}} =
-      view |> element("#oauth-consent-allow") |> render_click()
+      view |> form("#oauth-consent-form", fields) |> render_submit()
 
     conn |> recycle() |> get(authorize_path)
+  end
+
+  @doc "The consent screen an authorize request redirected to."
+  def consent_view(conn) do
+    assert redirected_to(conn) == "/oauth/consent"
+    {:ok, view, _html} = conn |> recycle() |> live("/oauth/consent")
+    view
   end
 
   @doc "Where the authorize page sends the browser: the client's redirect URI with its query."
@@ -133,29 +152,41 @@ defmodule GoodFlows.MCPCase do
   `Authorization` header.
   """
   def mcp_post(mcp, method, params, extra_headers \\ []) do
+    headers = [{"content-type", "application/json"} | modern_headers(method)] ++ extra_headers
+    mcp_post_body(mcp, method |> mcp_request(params) |> Jason.encode!(), headers)
+  end
+
+  @doc "The headers of a stateless MCP 2026-07-28 request, without a content type."
+  def modern_headers(method) do
+    [
+      {"accept", "application/json"},
+      {"mcp-protocol-version", @protocol},
+      {"mcp-method", method}
+    ]
+  end
+
+  @doc "A stateless MCP 2026-07-28 JSON-RPC request."
+  def mcp_request(method, params) do
     meta = %{
       "io.modelcontextprotocol/protocolVersion" => @protocol,
       "io.modelcontextprotocol/clientCapabilities" => %{}
     }
 
-    body = %{
+    %{
       "jsonrpc" => "2.0",
       "id" => 1,
       "method" => method,
       "params" => Map.put(params, "_meta", meta)
     }
+  end
 
-    headers =
-      [
-        {"content-type", "application/json"},
-        {"accept", "application/json"},
-        {"mcp-protocol-version", @protocol},
-        {"mcp-method", method}
-      ] ++ bearer(mcp[:token]) ++ extra_headers
-
-    headers
+  @doc "POSTs `body` as it is to an account's MCP endpoint and returns the conn."
+  def mcp_post_body(mcp, body, headers) do
+    (bearer(mcp[:token]) ++ headers)
     |> Enum.reduce(build_conn(), fn {key, value}, conn -> put_req_header(conn, key, value) end)
-    |> post(mcp_path(mcp.account), Jason.encode!(body))
+    # `post/3` refuses a body without a content type.
+    |> TestConn.conn(:post, mcp_path(mcp.account), body)
+    |> @endpoint.call(@endpoint.init([]))
   end
 
   defp bearer(nil), do: []

@@ -163,6 +163,77 @@ defmodule GoodFlowsWeb.Api.V1.VerifyRunControllerTest do
     assert ctx.sk_conn |> get(runs_path(ctx, "?limit=0")) |> json_response(422)
   end
 
+  describe "show narrowed by scenario and result" do
+    setup ctx do
+      files = %{"shared" => "s", "one" => "1", "two" => "2", "loose" => "l"}
+
+      results = [
+        result("S1", "passed", ["one", "shared"]),
+        result("S2", "failed", ["two", "shared"])
+      ]
+
+      artifacts = for id <- ~w(two shared one loose), do: artifact(id, files[id])
+      document = run_doc(ctx.digest, "intent", sha(1), results, artifacts: artifacts)
+      final_run(ctx.sk_conn, ctx.project.slug, document, files)
+
+      %{path: runs_path(ctx, "/#{document["run_id"]}")}
+    end
+
+    test "a public key gets the narrowed run with the same fields hidden", ctx do
+      for query <- ["scenario=S2", "result=failed"] do
+        data = ctx.pk_conn |> get(ctx.path <> "?" <> query) |> json_response(200)
+        assert_schema(data, "VerifyRunResponse", ApiSpec.spec())
+        %{"document" => document, "artifacts" => artifacts} = data["data"]
+
+        assert [%{"id" => "S2", "result" => "failed", "reason" => nil, "failed_step" => nil}] =
+                 document["results"],
+               query
+
+        assert Enum.map(document["artifacts"], & &1["id"]) == ~w(two shared), query
+        assert document["source"]["changed_files"] == nil
+
+        assert artifacts == [
+                 %{"id" => "shared", "expired" => false},
+                 %{"id" => "two", "expired" => false}
+               ],
+               query
+      end
+    end
+
+    test "an artifact that several matching results name is returned once", ctx do
+      results = [result("S1", "failed", ["shared"]), result("S2", "failed", ["shared"])]
+      artifacts = [artifact("shared", "s")]
+      document = run_doc(ctx.digest, "intent", sha(1), results, artifacts: artifacts)
+      final_run(ctx.sk_conn, ctx.project.slug, document, %{"shared" => "s"})
+      path = runs_path(ctx, "/#{document["run_id"]}?result=failed")
+
+      %{"data" => data} = ctx.sk_conn |> get(path) |> json_response(200)
+      assert Enum.map(data["document"]["results"], & &1["id"]) == ~w(S1 S2)
+      assert Enum.map(data["document"]["artifacts"], & &1["id"]) == ["shared"]
+      assert Enum.map(data["artifacts"], & &1["id"]) == ["shared"]
+    end
+
+    test "an unknown scenario is 404 and says so", ctx do
+      for query <- ["scenario=S9", "scenario=", "scenario[]=S1", "scenario=S9&result=passed"] do
+        body = ctx.sk_conn |> get(ctx.path <> "?" <> query) |> json_response(404)
+        assert body["errors"]["detail"] =~ "scenario", query
+      end
+    end
+
+    test "an invalid result is 422, whether or not the run or scenario exists", ctx do
+      missing = runs_path(ctx, "/#{Ecto.UUID.generate()}")
+
+      for path <- [ctx.path, missing],
+          query <- ["result=broken", "result=", "result[]=passed", "scenario=S9&result=broken"] do
+        body = ctx.sk_conn |> get(path <> "?" <> query) |> json_response(422)
+        assert %{"errors" => %{"result" => [message]}} = body
+        assert message =~ "not_run"
+      end
+
+      assert ctx.sk_conn |> get(missing <> "?result=passed") |> json_response(404)
+    end
+  end
+
   describe "public key redaction" do
     test "results, features, changed files, threads and absent links", ctx do
       document =

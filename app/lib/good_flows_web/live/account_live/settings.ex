@@ -33,7 +33,7 @@ defmodule GoodFlowsWeb.AccountLive.Settings do
   @impl true
   def render(assigns) do
     ~H"""
-    <div class="mx-auto max-w-5xl space-y-4 lg:space-y-6">
+    <div class="space-y-4 lg:space-y-6">
       <.header icon="hero-building-office">
         Account settings
         <:subtitle>{@current_account.name}</:subtitle>
@@ -48,6 +48,7 @@ defmodule GoodFlowsWeb.AccountLive.Settings do
           :if={@owner?}
           for={@form}
           id="account-slug-form"
+          class="max-w-5xl"
           phx-change="validate"
           phx-submit="save"
         >

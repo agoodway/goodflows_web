@@ -5,8 +5,10 @@ defmodule GoodFlowsWeb.FallbackController do
   """
   use GoodFlowsWeb, :controller
 
+  alias GoodFlows.CodeReviews
   alias GoodFlows.OrchestratorDecisions
   alias GoodFlows.ReviewPolicies.Orchestrator
+  alias GoodFlows.StoredChanges.Change
   alias GoodFlowsWeb.{ChangesetJSON, ErrorJSON}
   alias Plug.Conn.Status
 
@@ -193,22 +195,31 @@ defmodule GoodFlowsWeb.FallbackController do
   end
 
   def call(conn, {:error, {:version_conflict, latest}}) do
-    {number, files, artifacts} =
+    {number, content} =
       case latest do
-        nil -> {0, [], []}
-        n when is_integer(n) -> {n, nil, nil}
-        version -> {version.version, version_files(version), version_artifacts(version)}
+        nil ->
+          {0, %{files: [], artifacts: []}}
+
+        n when is_integer(n) ->
+          {n, %{}}
+
+        version ->
+          {version.version,
+           %{
+             type: Change.type(version),
+             files: version_files(version),
+             artifacts: version_artifacts(version)
+           }}
       end
 
-    errors =
-      %{
+    conflict(
+      conn,
+      Map.merge(content, %{
         error: "version_conflict",
         latest_version: number,
         detail: version_conflict_detail(latest, number)
-      }
-      |> then(&if files, do: Map.merge(&1, %{files: files, artifacts: artifacts}), else: &1)
-
-    conflict(conn, errors)
+      })
+    )
   end
 
   def call(conn, {:error, {:change_invalid, validation}}) do
@@ -384,6 +395,32 @@ defmodule GoodFlowsWeb.FallbackController do
         "The change request already holds #{OrchestratorDecisions.max_questions()} questions, " <>
           "the most it may hold, and questions are never removed; ask the rest where a " <>
           "person reads them, such as the builder's thread"
+    })
+  end
+
+  def call(conn, {:error, :review_id_conflict}) do
+    conflict(conn, %{
+      error: "review_id_conflict",
+      detail:
+        "The change request already has a different review under this review_id, and a " <>
+          "stored review never changes; post this one with a new review_id"
+    })
+  end
+
+  def call(conn, {:error, {:change_request_not_active, state}}) do
+    conflict(conn, %{
+      error: "change_request_not_active",
+      detail: code_review_refused_detail(state)
+    })
+  end
+
+  def call(conn, {:error, :code_review_limit}) do
+    conflict(conn, %{
+      error: "code_review_limit",
+      detail:
+        "The change request already holds #{CodeReviews.max_reviews()} code reviews, the " <>
+          "most it may hold, and reviews are never removed; keep this one outside GoodFlows, " <>
+          "or open a new change request for the remaining work"
     })
   end
 
@@ -783,15 +820,25 @@ defmodule GoodFlowsWeb.FallbackController do
     |> json(ErrorJSON.render("#{Status.code(status)}.json", %{}))
   end
 
-  defp decisions_closed_detail("closed"),
+  @doc "Why a change request in this state takes no question, answer or merge approval."
+  @spec decisions_closed_detail(String.t()) :: String.t()
+  def decisions_closed_detail("closed"),
     do:
       "The change request is closed, so it takes no question, answer or merge approval; " <>
         "reopen it first"
 
-  defp decisions_closed_detail("merged"),
+  def decisions_closed_detail("merged"),
     do:
       "The change request is merged, which is final, so it takes no question, answer or " <>
         "merge approval; open a new change request for further work"
+
+  defp code_review_refused_detail("closed"),
+    do: "The change request is closed, so it takes no new code review; reopen it first"
+
+  defp code_review_refused_detail("merged"),
+    do:
+      "The change request is merged, which is final, so it takes no new code review; post " <>
+        "the review on the change request of the follow-up work"
 
   defp conflict_detail("not_open"), do: "The change request is not open"
   defp conflict_detail("stale_head"), do: "head is not the change request's current head"
@@ -873,36 +920,38 @@ defmodule GoodFlowsWeb.FallbackController do
   defp unprocessable(conn, errors),
     do: conn |> put_status(:unprocessable_entity) |> json(%{errors: errors})
 
-  defp transition_detail("done", to),
+  @doc "Why a change in state `from` cannot be moved to `to`, and what to do instead."
+  @spec transition_detail(String.t(), String.t()) :: String.t()
+  def transition_detail("done", to),
     do:
       "The change is done, which is final, so no one moves it to #{to}; create a new " <>
         "change with a new id for further work"
 
-  defp transition_detail(from, "in_progress"),
+  def transition_detail(from, "in_progress"),
     do:
       "A change starts only from ready_for_agent, and this one is #{from}; approve it by " <>
         "moving it to ready_for_agent, then start it"
 
-  defp transition_detail(from, to) when from in ~w(in_progress in_review),
+  def transition_detail(from, to) when from in ~w(in_progress in_review),
     do:
       "A change in #{from} moves to #{to} only through its change requests; it can only be " <>
         "abandoned by hand once none of them is draft or open"
 
-  defp transition_detail("ready_for_agent", "ready_for_agent"),
+  def transition_detail("ready_for_agent", "ready_for_agent"),
     do:
       "The change is already in ready_for_agent and stands approved at its " <>
         "approved_version; move it back to ready_for_human, then move it to " <>
         "ready_for_agent naming the version to approve"
 
-  defp transition_detail("backlog", "ready_for_human"),
+  def transition_detail("backlog", "ready_for_human"),
     do: "A change with no version cannot move to ready_for_human; push its files first"
 
-  defp transition_detail("abandoned", to),
+  def transition_detail("abandoned", to),
     do:
       "An abandoned change cannot move to #{to}; restore it to backlog first, then move it " <>
         "from there"
 
-  defp transition_detail(from, to),
+  def transition_detail(from, to),
     do:
       "A change cannot move from #{from} to #{to}; read its state and move it only to a " <>
         "state its current one allows"
@@ -920,21 +969,27 @@ defmodule GoodFlowsWeb.FallbackController do
   defp archive_refused_detail("abandoned"), do: locked_detail("abandoned")
   defp archive_refused_detail(_before_build), do: "push without archive"
 
+  @doc """
+  Why the version a move or push named is refused, given the change's latest
+  one: its number for a move, the version (or nil) for a push.
+  """
+  @spec version_conflict_detail(non_neg_integer() | struct() | nil, non_neg_integer()) ::
+          String.t()
   # A move answers with the latest number only; a push with the version.
   # Reached only from backlog (to abandoned or ready_for_agent) and from
   # abandoned (to backlog): leaving version out works for the first and
   # last, and approving needs a pushed version, which backlog accepts.
-  defp version_conflict_detail(0, _number),
+  def version_conflict_detail(0, _number),
     do:
       "The change has no version yet; leave version out, or, to approve it, push its " <>
         "files to it in backlog first"
 
-  defp version_conflict_detail(latest, number) when is_integer(latest),
+  def version_conflict_detail(latest, number) when is_integer(latest),
     do:
-      "The latest version is #{number}, not the one named; review version #{number}, " <>
-        "then move the change again naming version #{number}"
+      "The version named or validated is not the latest or was replaced; review version " <>
+        "#{number}, then move the change again naming version #{number}"
 
-  defp version_conflict_detail(_latest, number),
+  def version_conflict_detail(_latest, number),
     do:
       "The latest version is #{number}, not the one named; read version #{number}, " <>
         "merge your edit into it and send it again with #{number}"

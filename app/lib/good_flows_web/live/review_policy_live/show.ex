@@ -42,7 +42,9 @@ defmodule GoodFlowsWeb.ReviewPolicyLive.Show do
   @sections [
     {"scenarios", "Scenarios",
      [
-       {"require_approved_intent", "Hold the verdict pending until an intent set is approved"},
+       {"require_approved_intent",
+        "Hold the verdict pending until an intent set is approved; a linked change approved " <>
+          "as a chore needs none"},
        {"should_failures", "Outcome when a Should scenario fails"},
        {"spec_gaps", "Outcome when a spec scenario has no check"},
        {"approver", "Who may approve a scenario set"},
@@ -167,7 +169,7 @@ defmodule GoodFlowsWeb.ReviewPolicyLive.Show do
   @impl true
   def render(assigns) do
     ~H"""
-    <div :if={assigns[:version]} class="mx-auto max-w-5xl space-y-4 lg:space-y-6">
+    <div :if={assigns[:version]} class="space-y-4 lg:space-y-6">
       <.header icon="hero-scale">
         Review policy
         <:subtitle>

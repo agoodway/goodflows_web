@@ -29,19 +29,27 @@ defmodule GoodFlows.Application do
         {Registry, keys: :duplicate, name: GoodFlows.ProjectEvents.waiters()},
         GoodFlows.ProjectEvents.Listener,
         GoodFlows.Oauth.MetadataCache,
-        # The two byte limits are for the unsent answers of the whole node, before
-        # and while they are written. An answer counts about twice its size, so
-        # three pages of `list_run_tests` can pass the 4 MiB defaults, and a call
-        # over either limit ends in an internal error.
-        {Arbor.MCP.Server.Runtime,
-         name: GoodFlows.MCP.Runtime,
-         transport: :mounted_http,
-         handler: GoodFlowsWeb.MCP.Server,
-         handler_args: [],
-         request_timeout_ms: 30_000,
-         max_output_bytes: 33_554_432,
-         max_http_io_bytes: 33_554_432,
-         services: [replay_cache: []]}
+        {
+          Arbor.MCP.Server.Runtime,
+          # `get_code_review` answers with a review of up to 2 MiB, once as
+          # JSON and once as JSON escaped again in a string: at most 6 MiB.
+          # The two limits without `frame` or `term` are for the unsent answers of
+          # the whole node, before and while they are written. An answer counts
+          # about twice its size, so three pages of `list_run_tests` can pass the
+          # 4 MiB defaults, and a call over either limit ends in an internal error.
+          name: GoodFlows.MCP.Runtime,
+          transport: :mounted_http,
+          handler: GoodFlowsWeb.MCP.Server,
+          handler_args: [],
+          middleware: [GoodFlowsWeb.MCP.RequestMeta],
+          request_timeout_ms: 30_000,
+          max_output_frame_bytes: 8_388_608,
+          max_output_term_bytes: 8_388_608,
+          max_output_bytes: 67_108_864,
+          max_http_io_frame_bytes: 8_388_608,
+          max_http_io_bytes: 67_108_864,
+          services: [replay_cache: []]
+        }
       ] ++
         webhook_children() ++
         pgflow_children() ++

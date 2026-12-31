@@ -72,6 +72,38 @@ defmodule GoodFlowsWeb.VerifyRunHygieneTest do
     refute inspect(sentry) =~ Fake.signature()
   end
 
+  test "a presigned URL sent to the show route is not logged or reported", ctx do
+    bytes = "transcript bytes"
+    document = doc(ctx, artifacts: [artifact("t", bytes, "text/plain")])
+    final_run(ctx.sk_conn, ctx.project.slug, document, %{"t" => bytes})
+    path = @path <> "/#{document["run_id"]}"
+
+    shown = ctx.sk_conn |> get(path) |> json_response(200)
+    url = hd(shown["data"]["artifacts"])["download_url"]
+    assert url =~ Fake.signature()
+    Sentry.Test.start_collecting_sentry_reports()
+
+    encoded = String.replace(path, "verify-runs", "verify%2Druns")
+
+    for path <- [path, encoded],
+        {name, status} <- [{"scenario", 404}, {"result", 422}, {"other", 200}] do
+      log =
+        at_debug(fn ->
+          body = ctx.sk_conn |> get(path, %{name => url}) |> json_response(status)
+          if status != 200, do: refute(inspect(body) =~ Fake.signature())
+          {:ok, _id} = Sentry.capture_message("after the request", result: :sync)
+        end)
+
+      assert log =~ "GET #{path}"
+      refute log =~ Fake.signature(), "the log holds a link sent as #{name}"
+
+      assert [report] = Sentry.Test.pop_sentry_reports()
+      assert report.request.url =~ path
+      text = inspect(report, limit: :infinity, printable_limit: :infinity)
+      refute text =~ Fake.signature(), "the error report holds a link sent as #{name}"
+    end
+  end
+
   test "a store failure during commit is 503 with retry-after and no URL", ctx do
     bytes = "x"
     document = doc(ctx, artifacts: [artifact("t", bytes, "text/plain")])

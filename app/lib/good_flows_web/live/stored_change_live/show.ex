@@ -10,6 +10,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
   the latest version instead.
 
   The header shows the change's title, as escaped text, its state, the
+  type of the version (or, with no version, the change's own), the
   version, the version's validity with its error count, which opens the
   Validation panel, and the change's id. The change's description, when it
   has one, follows as escaped text with its line breaks. A change with no
@@ -83,8 +84,8 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
   # unless it is listed here. A draft restored while the project is
   # archived opens read-only, with no Save.
   @read_events ~w(cancel_dialog draft_edit toggle_new_tag editor_cancel discard_confirm
-                  discard_cancel select_file draft_change add_spec remove_file add_artifact
-                  remove_artifact save_confirm_cancel upload_progress conflict_discard
+                  discard_cancel select_file draft_change add_spec add_scenarios remove_file
+                  add_artifact remove_artifact save_confirm_cancel upload_progress conflict_discard
                   restore_draft)
   @max_page_size 200
   @git_diff_step "To see what changed, compare the two versions with git diff in the change's repository."
@@ -426,7 +427,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
 
     ~H"""
     <Editor.root>
-      <div :if={@gone && @editor} class="mx-auto max-w-5xl space-y-4 lg:space-y-6">
+      <div :if={@gone && @editor} class="space-y-4 lg:space-y-6">
         <.header icon="hero-document-duplicate">
           <span id="change-id" class="break-all font-mono">{@change_id}</span>
           <:subtitle>Deleted</:subtitle>
@@ -438,7 +439,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
           board_path={list_path(@current_account, @project)}
         />
       </div>
-      <div :if={assigns[:change]} class="mx-auto max-w-5xl space-y-4 lg:space-y-6">
+      <div :if={assigns[:change]} class="space-y-4 lg:space-y-6">
         <div class="[&>header>div:first-child]:items-start xl:[&>header]:flex-nowrap xl:[&>header]:items-start">
           <.header icon="hero-document-duplicate">
             <span id="change-title" class="break-words">{@change.title}</span>
@@ -447,6 +448,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Show do
                 <span id="change-state" class="inline-flex">
                   <.change_status_badge status={@change.state} />
                 </span>
+                <.change_type id="change-type" of={@version || @change} />
                 <.validity :if={@version} validation={@version.validation} />
                 <span id="change-subtitle">
                   <%= cond do %>

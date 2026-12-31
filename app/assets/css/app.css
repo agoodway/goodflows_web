@@ -513,6 +513,20 @@
   .ui-button.phx-submit-loading,
   .phx-submit-loading .ui-button { opacity: 0.5; cursor: not-allowed; }
 
+  /* The consent screen before its LiveView connects. A normal load connects
+     within the delay, so its blocked controls do not flash; after it they dim
+     and the note that says why opens. */
+  .consent-connecting .ui-button:disabled,
+  .consent-connecting #oauth-consent-deny:disabled,
+  .consent-connecting [inert] .ui-checkbox {
+    opacity: 1;
+    animation: consent-dim 1ms 2s forwards;
+  }
+  .consent-connecting #oauth-consent-connecting {
+    overflow: hidden;
+    animation: consent-note 1ms 2s backwards;
+  }
+
   /* ---- Form controls ---- */
 
   /* The gap belongs between a field and what follows it, unless the parent sets its own. */
@@ -721,6 +735,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 1rem;
+    max-width: 64rem; /* the value stays within sight of its label in a full-width panel */
     padding: 0.625rem 0;
   }
 
@@ -811,7 +826,7 @@
 
   .change-prose { max-width: 65ch; margin-bottom: 0.5rem; font-size: 0.875rem; line-height: 1.6; }
 
-  /* A panel whose rows reach its edges. */
+  /* A panel whose rows reach its edges. A table in it has no frame of its own. */
   .change-panel-flush > .section-card-body { padding: 0; }
 
   .change-file { padding: 0.25rem; }
@@ -922,6 +937,24 @@
     font-size: 0.6875rem;
     font-weight: 600;
   }
+
+  /* Text shown as it was sent (ChangeRequestLive.CodeReview), in blocks of
+     200 lines that are laid out only when they come into view. */
+  .text-as-sent {
+    font-size: 0.8125rem;
+    line-height: 1.25rem;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .text-as-sent > div:not(:last-child) { content-visibility: auto; contain-intrinsic-height: auto 250rem; }
+
+  /* The same blocks for screen readers, since Chrome leaves blocks it has not
+     laid out out of the accessibility tree. As generated content the text is
+     not found twice by the browser's search, and not copied twice. Chrome
+     names it in the order it is drawn, so right-to-left text is drawn in the
+     order it was sent. */
+  .text-as-sent-spoken > p::before { content: attr(data-text); white-space: pre; unicode-bidi: bidi-override; direction: ltr; }
 
   /* ---- Change editor (StoredChangeLive.Editor) ---- */
 
@@ -1219,6 +1252,25 @@
     .change-editor-status { flex-basis: auto; }
   }
 
+  /* ---- Project overview (ProjectLive.Show) ---- */
+
+  .project-overview { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+  .project-change-counts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }
+
+  @media (width >= 40rem) { .project-change-counts { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
+  @media (width >= 64rem) { .project-overview { gap: 1.5rem; } }
+
+  /* Six counts share a row once the longest badge fits its box. */
+  @media (84rem <= width < 98rem) or (width >= 148rem) {
+    .project-change-counts { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  }
+
+  @media (width >= 98rem) {
+    .project-overview { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+    .project-overview > :first-child { grid-column: 1 / -1; }
+  }
+
   /* ---- Changes board (StoredChangeLive.Index) ---- */
 
   .view-switch {
@@ -1331,9 +1383,15 @@
   }
 
   .board-column-cards { display: flex; flex-direction: column; gap: 0.5rem; }
-  .board-column-cards:not(:has(> li)) { display: none; }
 
   @media (min-width: 768px) {
+    /* Two cards across once both get 17.75rem. */
+    .board-column-cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(min(100%, max(17.75rem, 50% - 0.25rem)), 1fr));
+      align-items: start;
+    }
+
     .change-board {
       position: relative;
       grid-template-columns: var(--board-columns);
@@ -1353,7 +1411,27 @@
     }
 
     .board-column-header { position: sticky; top: 0; z-index: 1; }
+
+    /* An empty column beside ones with cards: its name, read downwards. */
+    .board-column-rail { display: block; }
+    .board-column-rail > .board-column-header {
+      align-items: center;
+      width: 100%;
+      padding: 0.625rem 0;
+      writing-mode: vertical-rl;
+    }
+    .board-column-rail h2 { white-space: nowrap; }
+    .board-column-rail .board-column-note {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
   }
+
+  .board-column-cards:not(:has(> li)) { display: none; }
 
   .board-column-more { display: flex; justify-content: center; }
 
@@ -1374,6 +1452,8 @@
   .board-card[data-dragging] { opacity: 0.5; }
   .board-card[data-drop="before"] { box-shadow: 0 -2px 0 var(--color-primary); }
   .board-card[data-drop="after"] { box-shadow: 0 2px 0 var(--color-primary); }
+  .board-card[data-drop="left"] { box-shadow: -2px 0 0 var(--color-primary); }
+  .board-card[data-drop="right"] { box-shadow: 2px 0 0 var(--color-primary); }
   .board-column[data-drop="into"] { border-color: var(--color-primary); }
   .board-card-pending { opacity: 0.7; }
 
@@ -1411,6 +1491,9 @@
   .changes-list-meta + .changes-list-meta { margin-top: 0.25rem; }
 
   .changes-list .changes-list-updated { font-family: var(--font-mono); font-size: 0.75rem; color: var(--text-muted); }
+
+  /* On a wide window the other columns share the width instead of packing to the right. */
+  @media (width >= 98rem) { .changes-list .data-table .changes-list-change { width: 55%; } }
 
   @media (min-width: 768px) {
     .changes-list .data-table tbody td { padding-block: 0.75rem; vertical-align: baseline; }
@@ -1500,6 +1583,12 @@
     background: var(--color-base-100);
   }
 
+  .change-panel-flush > .section-card-body > .list-table { border: 0; border-radius: 0; }
+
+  /* A panel that holds text and tables: the tables reach its edges, the text keeps its padding. */
+  .panel-wide-tables .list-table { margin-inline: -1rem; border-inline: 0; border-radius: 0; }
+  .panel-wide-tables > .section-card-body > :last-child > .list-table:last-child { margin-bottom: -1rem; border-bottom: 0; }
+
   .data-table { overflow-x: auto; }
   .data-table table { width: 100%; font-size: 0.8125rem; }
 
@@ -1527,12 +1616,17 @@
     vertical-align: middle;
   }
 
-  .data-table tbody tr:last-child td { border-bottom: none; }
+  .data-table > table > tbody > tr:is(:last-child, :has(+ .hidden:last-child)) > td { border-bottom: none; }
   .data-table .table-actions { width: 0; text-align: right; white-space: nowrap; }
 
   .data-table tbody > tr.data-table-details > td {
     padding: 0.75rem 1rem 1rem;
     background: color-mix(in oklch, var(--color-base-200) 50%, transparent);
+  }
+
+  /* A long code line scrolls in its own box instead of widening the table. */
+  @media (min-width: 768px) {
+    .data-table tbody > tr.data-table-details > td { max-width: 0; }
   }
 
   /* A Markdown table inside a data table keeps its own table layout. */
@@ -1575,7 +1669,7 @@
     }
 
     .data-table tbody tr { border-bottom: 1px solid var(--line); padding: 0.375rem 0; }
-    .data-table tbody tr:last-child { border-bottom: none; }
+    .data-table tbody tr:is(:last-child, :has(+ .hidden:last-child)) { border-bottom: none; }
 
     .data-table tbody td {
       display: flex;
@@ -1602,6 +1696,26 @@
     .data-table tbody > tr.data-table-details > td { display: block; }
     .data-table .table-actions { width: 100%; justify-content: flex-end; }
     .data-table .table-actions:not(:has(a, button)) { display: none; }
+  }
+
+  /* ---- Code review rows (ChangeRequestLive.Show) ---- */
+
+  /* A change request can hold 100 reviews, which a browser lays out faster
+     as grids than as rows of a table. The columns have definite minimums, so
+     they line up from row to row. No row may be skipped while it is out of
+     view (content-visibility): Chrome then leaves its cells and its toggle
+     out of the accessibility tree. */
+  @media (min-width: 768px) {
+    .code-review-rows .data-table > table,
+    .code-review-rows .data-table > table > :is(thead, tbody) { display: block; }
+
+    .code-review-rows .data-table > table > :is(thead, tbody) > tr:not(.hidden) {
+      display: grid;
+      grid-template-columns: 10.25rem minmax(8.25rem, 0.7fr) 7.75rem minmax(6.5rem, 1fr) 10.875rem;
+    }
+
+    .code-review-rows .data-table > table > tbody > tr > td { align-content: center; }
+    .code-review-rows .data-table > table > tbody > tr.data-table-details > td { grid-column: 1 / -1; max-width: none; min-width: 0; }
   }
 
   /* ---- Workflow run rows (WorkflowRunComponents.run_row/1) ---- */
@@ -1972,6 +2086,9 @@
     border-top: 1px solid var(--line-soft);
     background: var(--color-base-100);
   }
+
+  @keyframes consent-dim { to { opacity: 0.5; } }
+  @keyframes consent-note { from { height: 0; visibility: hidden; } }
 
   @keyframes modal-backdrop-in {
     from { opacity: 0; }

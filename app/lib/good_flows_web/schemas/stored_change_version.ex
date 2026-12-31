@@ -6,6 +6,7 @@ defmodule GoodFlowsWeb.Schemas.StoredChangeVersion do
   """
   require OpenApiSpex
 
+  alias GoodFlows.StoredChanges.Change
   alias GoodFlowsWeb.Schemas.{StoredChangeSource, StoredChangeValidation, WorkflowRunParts}
   alias OpenApiSpex.Schema
 
@@ -17,6 +18,13 @@ defmodule GoodFlowsWeb.Schemas.StoredChangeVersion do
       description: "True only for the version an archive push stored"
     },
     approved: %Schema{type: :boolean, description: "True only for the change's approved_version"},
+    type: %Schema{
+      type: :string,
+      enum: Change.types(),
+      description:
+        "What kind of work the change is, from `change.md`; `feature` when it names no known " <>
+          "type, and for versions stored before types were read"
+    },
     size: %Schema{type: :string, enum: ~w(small project), nullable: true},
     door: %Schema{type: :string, enum: ~w(one_way two_way), nullable: true},
     capabilities: %Schema{type: :array, items: %Schema{type: :string}, nullable: true},
@@ -41,6 +49,7 @@ defmodule GoodFlowsWeb.Schemas.StoredChangeVersion do
     :version,
     :archived,
     :approved,
+    :type,
     :size,
     :door,
     :capabilities,
@@ -60,12 +69,13 @@ defmodule GoodFlowsWeb.Schemas.StoredChangeVersion do
   def required, do: @required
 
   @doc """
-  The version's properties, each nullable, for the read of a change that
-  has no version yet.
+  The version's properties, each nullable but `type`, for the read of a
+  change that has no version yet.
   """
   @spec nullable_properties() :: map()
   def nullable_properties do
     Map.new(@properties, fn
+      {:type, schema} -> {:type, schema}
       {key, %Schema{} = schema} -> {key, %{schema | nullable: true}}
       {key, module} -> {key, %Schema{allOf: [module], nullable: true}}
     end)

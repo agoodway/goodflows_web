@@ -1,36 +1,34 @@
 defmodule GoodFlows.Oauth.Provisioning do
   @moduledoc """
-  Idempotent OAuth scope and client provisioning used by releases and tests.
+  Idempotent OAuth client provisioning used by releases and tests. The
+  scopes need none: `GoodFlows.Oauth.Scopes` reads them from configuration.
   """
 
   import Ecto.Query
 
   alias Boruta.Ecto.Client
-  alias Boruta.Ecto.Scope
   alias GoodFlows.Oauth
   alias GoodFlows.Oauth.TokenResource
   alias GoodFlows.Repo
 
-  @scope_labels %{
-    "mcp:read" => "MCP read",
-    "mcp:write" => "MCP write"
-  }
-
-  @doc "Ensure configured MCP scopes and required application clients exist."
+  @doc "Ensure the required application clients exist."
   @spec provision() :: :ok | {:error, String.t()}
   def provision do
-    with :ok <- ensure_scopes(),
-         :ok <- ensure_introspection_client(),
-         :ok <- maybe_ensure_local_client() do
-      :ok
-    end
+    with :ok <- ensure_introspection_client(), do: maybe_ensure_local_client()
   end
 
   @doc "Insert the development loopback client when it is missing."
   @spec ensure_local_client() :: {:ok, Client.t()} | {:error, String.t()}
   def ensure_local_client do
-    _ = ensure_scopes()
-    insert_or_keep_local_client()
+    attrs = local_client_attrs()
+
+    case Repo.get(Client, Oauth.client_id()) do
+      nil ->
+        {:ok, %Client{} |> Client.create_changeset(attrs) |> Repo.insert!()}
+
+      %Client{} = client ->
+        keep_or_conflict(client, attrs)
+    end
   end
 
   @doc "Count unbound OAuth credentials and consents without mutating them."
@@ -66,23 +64,6 @@ defmodule GoodFlows.Oauth.Provisioning do
 
       true ->
         {:ok, do_backfill_unbound(resource)}
-    end
-  end
-
-  defp ensure_scopes do
-    Enum.each(Oauth.scopes(), &ensure_scope/1)
-    :ok
-  end
-
-  defp ensure_scope(name) do
-    case Repo.get_by(Scope, name: name) do
-      nil ->
-        %Scope{}
-        |> Scope.changeset(%{name: name, public: true, label: Map.get(@scope_labels, name, name)})
-        |> Repo.insert!()
-
-      %Scope{} ->
-        :ok
     end
   end
 
@@ -152,18 +133,6 @@ defmodule GoodFlows.Oauth.Provisioning do
       end
     else
       :ok
-    end
-  end
-
-  defp insert_or_keep_local_client do
-    attrs = local_client_attrs()
-
-    case Repo.get(Client, Oauth.client_id()) do
-      nil ->
-        {:ok, %Client{} |> Client.create_changeset(attrs) |> Repo.insert!()}
-
-      %Client{} = client ->
-        keep_or_conflict(client, attrs)
     end
   end
 

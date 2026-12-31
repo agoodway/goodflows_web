@@ -14,6 +14,7 @@ defmodule GoodFlowsWeb.Api.V1.VerifyRunController do
 
   alias GoodFlows.Accounts.ApiKey
   alias GoodFlows.VerifyRuns
+  alias GoodFlows.VerifyRuns.Document
   alias GoodFlowsWeb.ApiParams
   alias GoodFlowsWeb.Plugs.JsonBody
 
@@ -184,22 +185,64 @@ defmodule GoodFlowsWeb.Api.V1.VerifyRunController do
     gets a `download_url` for each unexpired artifact of a `final` run.
     Public keys see results' `reason` and `failed_step`, features'
     `entry_point`, `source.changed_files` and `links.threads` as null.
+
+    `scenario` and `result` narrow the answer, for example to the evidence
+    of one scenario. With either, `document.results` holds only the results
+    that meet every filter given, and `document.artifacts` and `artifacts`
+    only the artifacts those results name in `evidence`; an artifact that no
+    result names is returned only without filters. The other fields stay as
+    stored. When the run has the scenario but no result matches, the three
+    lists are empty.
     """,
-    parameters: ApiParams.project() ++ @run_id_param,
+    parameters:
+      ApiParams.project() ++
+        @run_id_param ++
+        [
+          scenario: [
+            in: :query,
+            type: :string,
+            description:
+              "Only the result of this scenario ID, compared in string form. An ID the run " <>
+                "does not have is `404`.",
+            required: false
+          ],
+          result: [
+            in: :query,
+            schema: %Schema{type: :string, enum: Document.outcomes()},
+            description:
+              "Only results with this `result`. An empty or any other value is `422`, " <>
+                "whether or not the run exists.",
+            required: false
+          ]
+        ],
     responses: [
       ok: {"The run", "application/json", VerifyRunResponse},
       unauthorized: @unauthorized,
       forbidden: {"Cache keys", "application/json", ErrorResponse},
-      not_found: {"No such project or run", "application/json", ErrorResponse},
+      not_found:
+        {"No such project or run, or the run has no such `scenario`", "application/json",
+         ErrorResponse},
       not_acceptable: @not_acceptable,
-      unprocessable_entity: {"Invalid project slug", "application/json", ValidationErrorResponse}
+      unprocessable_entity:
+        {"Invalid `result` or project slug", "application/json", ValidationErrorResponse}
     ]
   )
 
-  @doc "Shows one verify run."
-  def show(conn, %{"run_id" => run_id}) do
-    with {:ok, run} <- VerifyRuns.get(conn.assigns.project, run_id) do
-      render(conn, :show, run: run, redact?: not ApiKey.can_write?(conn.assigns.current_api_key))
+  @doc "Shows one verify run, narrowed by `scenario` and `result` when given."
+  def show(conn, %{"run_id" => run_id} = params) do
+    case VerifyRuns.show(conn.assigns.project, run_id, params) do
+      {:ok, run} ->
+        redact? = not ApiKey.can_write?(conn.assigns.current_api_key)
+        render(conn, :show, run: run, redact?: redact?)
+
+      {:error, :scenario_not_in_run} ->
+        {:error,
+         {:not_found,
+          "The run has no result for this scenario; leave scenario out to read the run's " <>
+            "scenario ids in document.results"}}
+
+      {:error, _reason} = error ->
+        error
     end
   end
 end

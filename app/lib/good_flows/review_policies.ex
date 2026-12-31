@@ -5,7 +5,7 @@ defmodule GoodFlows.ReviewPolicies do
 
   A project that never wrote a policy has version 0
   (`GoodFlows.ReviewPolicies.Document.default/0`), which is never stored.
-  `write/4` stores version `n + 1` when the body names the current version
+  `write/3` stores version `n + 1` when the body names the current version
   `n` as `previous_version`, under a row lock on the project, so two
   concurrent writes on the same version give one new version and one
   `:policy_version_conflict`. A retry (`previous_version` one below the
@@ -37,6 +37,14 @@ defmodule GoodFlows.ReviewPolicies do
   @typedoc "One page of versions; `next_cursor` is nil on the last page."
   @type page :: %{versions: [Version.t()], next_cursor: String.t() | nil}
 
+  @typedoc "Why a write stored nothing."
+  @type write_error ::
+          :forbidden
+          | :not_found
+          | :policy_version_conflict
+          | {:invalid_body, map()}
+          | {:enqueue_failed, term()}
+
   @doc "The project's current version: the newest stored one, or version 0."
   @spec current(Project.t() | Ecto.UUID.t()) :: Version.t()
   def current(%Project{id: id}), do: current(id)
@@ -66,6 +74,19 @@ defmodule GoodFlows.ReviewPolicies do
   @spec compiled(Ecto.UUID.t()) :: GoodFlows.ChangeRequests.Rules.policy()
   def compiled(project_id) do
     version = current(project_id)
+    compile(version.version, version.document)
+  end
+
+  @doc """
+  Version `number` of the project compiled like `compiled/1`, or the
+  current version when `number` is nil.
+  """
+  @spec compiled(Ecto.UUID.t(), non_neg_integer() | nil) ::
+          GoodFlows.ChangeRequests.Rules.policy()
+  def compiled(project_id, nil), do: compiled(project_id)
+
+  def compiled(project_id, number) do
+    {:ok, version} = get_version(%Project{id: project_id}, number)
     compile(version.version, version.document)
   end
 
@@ -151,20 +172,26 @@ defmodule GoodFlows.ReviewPolicies do
   defp list_params(params),
     do: KeysetCursor.integer_page_params(params, @default_page_size, @max_page_size)
 
+  @doc "`write/3` as the API request made with `api_key` by `account_user`."
+  @spec write(Project.t(), AccountUser.t(), ApiKey.t(), term()) ::
+          {:ok, :created | :retry, Version.t()} | {:error, write_error()}
+  def write(%Project{} = project, %AccountUser{} = account_user, %ApiKey{} = api_key, body),
+    do: write(project, Review.cli_actor(account_user, api_key), body)
+
   @doc """
-  Writes a new version from a normalized body. Returns `{:ok, :created,
+  Writes a new version as `actor` from a normalized body. Returns `{:ok, :created,
   version}`, `{:ok, :retry, version}` for an exact retry, or an error:
   `:forbidden` (not an owner or admin), `{:invalid_body, errors}` (also
   for an orchestrator that is not a plain member of the account),
-  `:policy_version_conflict`, or `:not_found` when the project is gone.
+  `:policy_version_conflict`, `:not_found` when the project is gone, or
+  `{:enqueue_failed, reason}` when the verdict recompute can't be queued.
   """
-  @spec write(Project.t(), AccountUser.t(), ApiKey.t(), term()) ::
-          {:ok, :created | :retry, Version.t()}
-          | {:error, :forbidden | :not_found | :policy_version_conflict | {:invalid_body, map()}}
-  def write(%Project{} = project, %AccountUser{} = account_user, %ApiKey{} = api_key, body) do
-    with :ok <- require_admin(account_user),
+  @spec write(Project.t(), Review.actor(), term()) ::
+          {:ok, :created | :retry, Version.t()} | {:error, write_error()}
+  def write(%Project{} = project, %{account_user: %AccountUser{}} = actor, body) do
+    with :ok <- require_admin(actor.account_user),
          {:ok, write} <- validate(body) do
-      Repo.transaction(fn -> write_locked(project, account_user, api_key, write) end)
+      Repo.transaction(fn -> write_locked(project, actor, write) end)
       |> tap(fn _ -> MergeQueue.run_scheduled() end)
       |> case do
         {:ok, {status, version}} -> {:ok, status, Repo.preload(version, :account_user)}
@@ -183,7 +210,7 @@ defmodule GoodFlows.ReviewPolicies do
     end
   end
 
-  defp write_locked(project, account_user, api_key, write) do
+  defp write_locked(project, actor, write) do
     lock = from p in Project, where: p.id == ^project.id, lock: "FOR NO KEY UPDATE", select: p.id
     if Repo.one(lock) == nil, do: Repo.rollback(:not_found)
 
@@ -205,8 +232,8 @@ defmodule GoodFlows.ReviewPolicies do
             previous_version: current.version,
             document: write.policy,
             note: write.note,
-            account_user_id: account_user.id,
-            api_key_id: api_key.id
+            account_user_id: actor.account_user.id,
+            api_key_id: actor.api_key && actor.api_key.id
           })
           |> Repo.insert!()
 
@@ -217,7 +244,7 @@ defmodule GoodFlows.ReviewPolicies do
           nil,
           "policy_version_created",
           %{"version" => version.version, "note" => version.note},
-          Review.cli_actor(account_user, api_key)
+          actor
         )
 
         {:created, version}

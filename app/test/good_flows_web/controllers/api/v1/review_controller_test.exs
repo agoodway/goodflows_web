@@ -564,14 +564,16 @@ defmodule GoodFlowsWeb.Api.V1.ReviewControllerTest do
       assert artifact["url"] =~ "fake-object-store"
       assert artifact["url"] =~ "X-Amz-Expires=900"
       {:ok, expires_at, 0} = DateTime.from_iso8601(artifact["expires_at"])
-      assert DateTime.diff(expires_at, before) in 900..905
+      assert DateTime.compare(expires_at, DateTime.add(before, 900)) != :lt
+      assert DateTime.compare(expires_at, DateTime.add(DateTime.utc_now(), 900)) != :gt
 
       # A later read presigns again, valid for 15 minutes from that read.
       second_before = DateTime.utc_now()
       [again] = item!(packet(ctx.sk_conn, slug, 1), "failed_scenario")["data"]["artifacts"]
       assert again["url"] =~ "X-Amz-Expires=900"
       {:ok, again_expires_at, 0} = DateTime.from_iso8601(again["expires_at"])
-      assert DateTime.diff(again_expires_at, second_before, :millisecond) in 899_000..905_000
+      assert DateTime.compare(again_expires_at, DateTime.add(second_before, 900)) != :lt
+      assert DateTime.compare(again_expires_at, DateTime.add(DateTime.utc_now(), 900)) != :gt
       assert DateTime.compare(again_expires_at, expires_at) in [:gt, :eq]
 
       not_run = item!(packet, "not_run")

@@ -144,7 +144,8 @@ defmodule GoodFlowsWeb.Router do
     pipe_through :mcp
 
     # Every method goes to one plug: Arbor answers the ones MCP does not use.
-    match :*, "/mcp", GoodFlowsWeb.MCP.AuthPlug, []
+    # Not logged: `Parameters:` would hold a presigned URL sent to a tool.
+    match :*, "/mcp", GoodFlowsWeb.MCP.AuthPlug, [], log: false
   end
 
   # OAuth discovery documents (RFC 9728 and RFC 8414). Clients probe several
@@ -245,8 +246,11 @@ defmodule GoodFlowsWeb.Router do
         :show
 
     get "/change-requests/:number/scenario-sets/:source/compare", ScenarioSetController, :compare
+    get "/change-requests/:number/code-reviews", CodeReviewController, :index
+    get "/change-requests/:number/code-reviews/:review_id", CodeReviewController, :show
     get "/verify-runs", VerifyRunController, :index
-    get "/verify-runs/:run_id", VerifyRunController, :show
+    # Not logged: `Parameters:` would hold a presigned URL sent as a filter.
+    get "/verify-runs/:run_id", VerifyRunController, :show, log: false
     get "/feature-index", FeatureIndexController, :show
     get "/feature-index/versions", FeatureIndexController, :index
     get "/feature-index/versions/:version", FeatureIndexController, :show_version
@@ -359,6 +363,7 @@ defmodule GoodFlowsWeb.Router do
 
     get "/change-requests/:number/merge-approval", MergeApprovalController, :show
     post "/change-requests/:number/merge-approval", MergeApprovalController, :create
+    post "/change-requests/:number/code-reviews", CodeReviewController, :create
 
     post "/verify-runs", VerifyRunController, :create
     post "/verify-runs/:run_id/commit", VerifyRunController, :commit

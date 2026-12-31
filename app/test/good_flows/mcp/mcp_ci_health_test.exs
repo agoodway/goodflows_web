@@ -98,7 +98,7 @@ defmodule GoodFlows.MCPCiHealthTest do
   end
 
   test "an unknown project or an invalid parameter is a tool error", ctx do
-    assert {:error, "Not found" <> _} =
+    assert {:error, "The account has no project" <> _} =
              call_tool(ctx.mcp, @tool, %{ctx.args | "project" => "nope"})
 
     assert {:error, message} = call_tool(ctx.mcp, @tool, Map.delete(ctx.args, "workflow"))

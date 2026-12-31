@@ -232,7 +232,8 @@ defmodule GoodFlows.MergeLeasesTest do
     test "a heartbeat sets expires_at to now plus the TTL", ctx do
       before = DateTime.utc_now()
       assert {:ok, lease} = MergeLeases.heartbeat(ctx.project, ctx.sk_key, ctx.lease.id)
-      assert DateTime.diff(lease.expires_at, before, :second) in 599..600
+      assert DateTime.compare(lease.expires_at, DateTime.add(before, 600)) != :lt
+      assert DateTime.compare(lease.expires_at, DateTime.add(DateTime.utc_now(), 600)) != :gt
       assert DateTime.after?(lease.expires_at, ctx.lease.expires_at)
 
       assert [%Event{data: %{"expires_at" => expires_at}, actor_key_id: key_id}] =

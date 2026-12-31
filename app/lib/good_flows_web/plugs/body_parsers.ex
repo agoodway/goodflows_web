@@ -12,18 +12,30 @@ defmodule GoodFlowsWeb.Plugs.BodyParsers do
   limits. `GET` on the workflow-run path is parsed normally, because list
   filters and cursors live in the query string.
   `GoodFlowsWeb.Plugs.RequireParsedBody` and
-  `GoodFlowsWeb.SentryScrubber` use the same predicate. Every other request
-  is parsed with the options given here, unchanged.
+  `GoodFlowsWeb.SentryScrubber` use the same predicate.
+
+  On an account's MCP endpoint only JSON is parsed. `GoodFlowsWeb.MCP.AuthPlug`
+  refuses any other body, which may hold a presigned URL and so must not become
+  request params, because those reach the debug log and Sentry. Every other
+  request is parsed with the options given here, unchanged.
   """
   @behaviour Plug
 
   @impl Plug
-  def init(opts), do: Plug.Parsers.init(opts)
+  def init(opts) do
+    {Plug.Parsers.init(opts), Plug.Parsers.init(Keyword.put(opts, :parsers, [:json]))}
+  end
 
   @impl Plug
-  def call(conn, opts) do
-    if raw_body_route?(conn), do: conn, else: Plug.Parsers.call(conn, opts)
+  def call(conn, {opts, json_only}) do
+    cond do
+      raw_body_route?(conn) -> conn
+      mcp_route?(conn) -> Plug.Parsers.call(conn, json_only)
+      true -> Plug.Parsers.call(conn, opts)
+    end
   end
+
+  defp mcp_route?(conn), do: match?(["accounts", _account, "mcp"], decoded_path(conn))
 
   @doc """
   Whether `conn` (or a path) addresses a route that reads its own raw body.
@@ -35,20 +47,34 @@ defmodule GoodFlowsWeb.Plugs.BodyParsers do
   would skip `Plug.Parsers` on `GET`, leaving `query_params` unfetched and
   dropping list filters and cursors. Test report uploads match in both
   forms, on the path alone, as before.
+
+  The conn's path segments are percent-decoded first, as `Phoenix.Router`
+  decodes them to pick the route, so an encoded spelling such as
+  `code%2Dreviews` is left unparsed too. Like the router, `URI.decode/1`
+  leaves an invalid encoding as it is.
   """
   @spec raw_body_route?(Plug.Conn.t() | [String.t()]) :: boolean()
-  def raw_body_route?(%Plug.Conn{
-        method: "POST",
-        path_info: ["api", "v1", "projects", _project, "workflow-runs"]
-      }),
-      do: true
-
   def raw_body_route?(%Plug.Conn{} = conn) do
-    strict_json_route?(conn) or raw_body_route?(conn.path_info)
+    conn = %{conn | path_info: decoded_path(conn)}
+
+    workflow_run_upload?(conn) or strict_json_route?(conn) or
+      test_report_upload?(conn.path_info)
   end
 
   def raw_body_route?(path_info) when is_list(path_info),
     do: test_report_upload?(path_info)
+
+  @doc "The path segments of `conn`, percent-decoded as `Phoenix.Router` matches them."
+  @spec decoded_path(Plug.Conn.t()) :: [String.t()]
+  def decoded_path(%Plug.Conn{path_info: path_info}), do: Enum.map(path_info, &URI.decode/1)
+
+  defp workflow_run_upload?(%Plug.Conn{
+         method: "POST",
+         path_info: ["api", "v1", "projects", _project, "workflow-runs"]
+       }),
+       do: true
+
+  defp workflow_run_upload?(%Plug.Conn{}), do: false
 
   @doc """
   Whether `conn` is a change request or review policy write whose body
@@ -60,7 +86,7 @@ defmodule GoodFlowsWeb.Plugs.BodyParsers do
   stored change or committing its pending push, uploading the specs snapshot, creating a release, starting or finishing a deployment, answering a review
   item, re-applying earlier review answers, setting a parent or dependencies, retargeting, acquiring a merge
   lease, joining a merge queue, asking or answering a builder's question,
-  approving a merge, reporting a merge conflict resolution, recording a defect, creating, renaming or recoloring a tag, and registering a webhook (whose URL is a
+  approving a merge, posting a code review, reporting a merge conflict resolution, recording a defect, creating, renaming or recoloring a tag, and registering a webhook (whose URL is a
   credential, so it never becomes request params). The state
   changes (`ready`, `draft`, `close`, `reopen`), marking a review task
   done, a merge lease heartbeat, publishing a release and rotating a webhook's signing secret
@@ -80,7 +106,7 @@ defmodule GoodFlowsWeb.Plugs.BodyParsers do
         path_info: ["api", "v1", "projects", _project, "change-requests", _number, action]
       })
       when action in ~w(ready draft close reopen merged git-facts claims retarget merge-lease
-                       merge-queue questions merge-approval),
+                       merge-queue questions merge-approval code-reviews),
       do: true
 
   def strict_json_route?(%Plug.Conn{

@@ -18,7 +18,7 @@ defmodule GoodFlowsWeb.DashboardLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <div id="dashboard" class="mx-auto max-w-5xl space-y-4 lg:space-y-6">
+    <div id="dashboard" class="space-y-4 lg:space-y-6">
       <.header icon="hero-squares-2x2">
         {@current_account.name}
         <:subtitle><code>{@current_account.slug}</code></:subtitle>

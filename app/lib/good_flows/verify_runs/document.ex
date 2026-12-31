@@ -59,6 +59,10 @@ defmodule GoodFlows.VerifyRuns.Document do
   @spec format() :: String.t()
   def format, do: @format
 
+  @doc "The values of a scenario's `result`."
+  @spec outcomes() :: [String.t()]
+  def outcomes, do: @outcomes
+
   @doc "The largest accepted artifact `size` in bytes."
   @spec max_artifact_bytes() :: pos_integer()
   def max_artifact_bytes, do: @max_artifact_bytes

@@ -551,6 +551,9 @@ defmodule GoodFlowsWeb.CoreComponents do
   toggle that changes it. Below `md` the cell shows without a label.
   `row_open` is for list rows only: a stream tracks one DOM id per item, so
   a details row would be orphaned on delete or reset. Passing both raises.
+  A stream gives an opened row a details item of its own instead, with
+  `span_from` 0 and the `row_class` `data-table-details`, plus `hidden`
+  while it is closed again.
 
   ## Examples
 
@@ -563,6 +566,7 @@ defmodule GoodFlowsWeb.CoreComponents do
   attr :rows, :list, required: true
   attr :row_id, :any, default: nil, doc: "the function for generating the row id"
   attr :row_click, :any, default: nil, doc: "the function for handling phx-click on each row"
+  attr :row_class, :any, default: nil, doc: "the function returning extra classes for a row"
   attr :empty, :boolean, default: false, doc: "whether there are no rows to show"
 
   attr :span_from, :any,
@@ -615,7 +619,10 @@ defmodule GoodFlowsWeb.CoreComponents do
           <%= for row <- @rows do %>
             <tr
               id={@row_id && @row_id.(row)}
-              class={@row_click && "data-table-row-link"}
+              class={[
+                @row_click && "data-table-row-link",
+                @row_class && @row_class.(@row_item.(row))
+              ]}
             >
               <td
                 :for={col <- Enum.take(@col, span_index(@span_from, @row_item.(row), @col))}
@@ -788,7 +795,7 @@ defmodule GoodFlowsWeb.CoreComponents do
 
   def menu(assigns) do
     ~H"""
-    <div class={["dropdown", "dropdown-#{@position}", @class]}>
+    <div class={["dropdown", menu_position(@position), @class]}>
       <div
         tabindex="0"
         role="button"
@@ -804,6 +811,11 @@ defmodule GoodFlowsWeb.CoreComponents do
     </div>
     """
   end
+
+  # Written out in full: Tailwind only generates the classes it can read here.
+  defp menu_position("start"), do: "dropdown-start"
+  defp menu_position("end"), do: "dropdown-end"
+  defp menu_position("top"), do: "dropdown-top"
 
   @doc """
   Renders a popover: a button that opens a small panel of content beside it,

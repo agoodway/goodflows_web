@@ -125,6 +125,9 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
      "post"},
     {"/api/v1/projects/{project}/change-requests/{number}/merge-approval", "get"},
     {"/api/v1/projects/{project}/change-requests/{number}/merge-approval", "post"},
+    {"/api/v1/projects/{project}/change-requests/{number}/code-reviews", "get"},
+    {"/api/v1/projects/{project}/change-requests/{number}/code-reviews", "post"},
+    {"/api/v1/projects/{project}/change-requests/{number}/code-reviews/{review_id}", "get"},
     {"/api/v1/projects/{project}/change-requests/{number}/parent", "put"},
     {"/api/v1/projects/{project}/change-requests/{number}/parent", "delete"},
     {"/api/v1/projects/{project}/change-requests/{number}/dependencies", "put"},
@@ -983,6 +986,17 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
         assert responses, "#{verb} #{path} is missing"
         assert Enum.sort(Map.keys(responses)) == Enum.sort(statuses), "#{verb} #{path}"
       end
+    end
+
+    test "showing a verify run takes scenario and result", %{paths: paths} do
+      operation = get_in(paths, [@vr <> "/{run_id}", "get"])
+      query = for %{"in" => "query"} = p <- operation["parameters"], into: %{}, do: {p["name"], p}
+
+      assert %{"scenario" => scenario, "result" => result} = query
+      assert map_size(query) == 2
+      refute scenario["required"] or result["required"]
+      assert result["schema"]["enum"] == ~w(passed failed not_run)
+      assert operation["responses"]["422"]["description"] =~ "`result`"
     end
 
     test "request bodies: JSON documents and Markdown claims", %{paths: paths} do

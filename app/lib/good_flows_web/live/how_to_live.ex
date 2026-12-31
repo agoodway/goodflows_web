@@ -33,7 +33,7 @@ defmodule GoodFlowsWeb.HowToLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <div id="how-to" class="mx-auto max-w-5xl space-y-4 lg:space-y-6">
+    <div id="how-to" class="space-y-4 lg:space-y-6">
       <.header icon="hero-book-open">
         How to
         <:subtitle>
@@ -59,6 +59,19 @@ defmodule GoodFlowsWeb.HowToLive do
               </span>
             </:item>
           </.list>
+          <p id="how-to-decide-note" class="text-muted">
+            <code>move_change</code>, <code>answer_question</code>
+            and <code>approve_merge</code>
+            decide in your name, so they need <code>mcp:decide</code>. Most clients do not ask for
+            it: tick its box on the page where you allow the client. To give it to a client that is
+            already connected, sign that client in again. Signing in again with the box unticked
+            leaves it out of the new sign-in only: access the client already has keeps it.
+          </p>
+          <p id="how-to-policy-note" class="text-muted">
+            <code>set_review_policy</code>
+            changes the rules that decide whether change requests can merge, so it needs <code>mcp:policy</code>. That scope has its own box on the same page and works the same
+            way. The tool works only for an owner or admin of this account.
+          </p>
         </div>
       </.panel>
 
@@ -217,7 +230,12 @@ defmodule GoodFlowsWeb.HowToLive do
   defp tools_by_scope do
     scopes = Authorization.tool_scopes()
 
-    for {scope, label} <- [{"mcp:read", "Read (mcp:read)"}, {"mcp:write", "Write (mcp:write)"}] do
+    for {scope, label} <- [
+          {"mcp:read", "Read (mcp:read)"},
+          {"mcp:write", "Write (mcp:write)"},
+          {"mcp:decide", "Decide (mcp:decide)"},
+          {"mcp:policy", "Review policy (mcp:policy)"}
+        ] do
       tools = for {tool, ^scope} <- scopes, do: tool
       {String.replace(scope, ":", "-"), label, Enum.sort(tools)}
     end

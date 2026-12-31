@@ -58,13 +58,37 @@ defmodule GoodFlowsWeb.Plugs.SentryContextTest do
     end
   end
 
-  test "search is left out of any JSON body" do
+  test "the query of a route that returns links is left out for every spelling of its path" do
+    for path <- [
+          "/api/v1/projects/web/verify-runs/1",
+          "/%61pi/v1/projects/web/verify%2druns/1",
+          "/api/v1/projects/web/verify%2Druns/%zz",
+          "/accounts/acme/mcp",
+          "/%61ccounts/acme/%6Dcp"
+        ] do
+      request = context(%{build_conn(:get, path) | query_string: "scenario=SECRET"})
+
+      assert request.url =~ path
+      refute inspect(request) =~ "SECRET", path
+    end
+  end
+
+  test "search and the arguments of every tool call are left out of any JSON body" do
     tool = %{"name" => "list_run_tests", "arguments" => %{"search" => "SECRET", "job" => "unit"}}
+    verify_run = %{"name" => "get_verify_run", "arguments" => %{"run_id" => "SECRET"}}
+    kept_run = %{"name" => "get_verify_run"}
+    answer = %{"name" => "answer_review_item", "arguments" => %{"note" => "SECRET"}}
 
     for {body, kept} <- [
-          {%{"params" => tool}, %{"params" => put_in(tool["arguments"], %{"job" => "unit"})}},
+          {%{"params" => tool}, %{"params" => %{"name" => "list_run_tests"}}},
+          {%{"params" => answer}, %{"params" => %{"name" => "answer_review_item"}}},
           {[[tool], 1, nil],
            %{"_json" => [[%{tool | "arguments" => %{"job" => "unit"}}], 1, nil]}},
+          {[%{"params" => verify_run}, 1], %{"_json" => [%{"params" => kept_run}, 1]}},
+          {%{"_json" => %{"params" => verify_run}}, %{"_json" => %{"params" => kept_run}}},
+          {%{"_json" => [%{"params" => verify_run}], "params" => verify_run},
+           %{"_json" => [%{"params" => kept_run}], "params" => kept_run}},
+          {%{"params" => %{verify_run | "arguments" => "SECRET"}}, %{"params" => kept_run}},
           {%{"search" => %{"a" => ["SECRET"]}}, %{}},
           {"text", %{"_json" => "text"}},
           {nil, %{"_json" => nil}}

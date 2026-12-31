@@ -9,6 +9,8 @@ Mimic.copy(GoodFlows.WorkflowRuns.Store)
 Mimic.copy(PgFlow.Runs)
 Mimic.copy(GoodFlows.Webhooks.Address)
 Mimic.copy(Req)
+Mimic.copy(GoodFlows.FeatureIndex)
+Mimic.copy(GoodFlowsWeb.ScenarioMarkdown)
 
 {:ok, _pid} = GoodFlows.Caches.ObjectStore.Fake.start_link()
 

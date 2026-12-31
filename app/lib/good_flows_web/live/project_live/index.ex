@@ -53,7 +53,7 @@ defmodule GoodFlowsWeb.ProjectLive.Index do
   @impl true
   def render(assigns) do
     ~H"""
-    <div class="mx-auto max-w-5xl space-y-4 lg:space-y-6">
+    <div class="space-y-4 lg:space-y-6">
       <.header icon="hero-folder">
         Projects
         <:subtitle>

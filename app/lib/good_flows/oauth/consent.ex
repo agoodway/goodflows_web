@@ -1,6 +1,7 @@
 defmodule GoodFlows.Oauth.Consent do
   @moduledoc """
-  Remembered OAuth grants per user, client, and exact account resource.
+  What a user last allowed a client per exact account resource. The consent
+  screen starts from it; it never stands in for asking.
   """
 
   use Ecto.Schema
@@ -8,7 +9,7 @@ defmodule GoodFlows.Oauth.Consent do
   import Ecto.Changeset
   import Ecto.Query
 
-  alias GoodFlows.Accounts.User
+  alias GoodFlows.Accounts.{Account, User}
   alias GoodFlows.Oauth
   alias GoodFlows.Repo
 
@@ -29,19 +30,24 @@ defmodule GoodFlows.Oauth.Consent do
   @type t :: %__MODULE__{}
 
   @doc """
-  True when this user already granted `client_id` a scope set that covers `scopes`
-  for the exact `resource`.
+  The scopes `user` granted `client_id` the last time they allowed it for
+  `account`, or `[]`. An account renamed since has a grant per URL the client
+  used, so the newest of them counts.
   """
-  @spec granted?(User.t(), String.t(), [String.t()], String.t()) :: boolean()
-  def granted?(%User{id: user_id}, client_id, scopes, resource)
-      when is_binary(client_id) and is_list(scopes) and is_binary(resource) do
-    case get(user_id, client_id, resource) do
-      %__MODULE__{scopes: granted} ->
-        MapSet.subset?(MapSet.new(scopes), MapSet.new(granted))
-
-      nil ->
-        false
-    end
+  @spec last_granted(User.t(), String.t(), Account.t()) :: [String.t()]
+  def last_granted(%User{id: user_id}, client_id, %Account{id: account_id})
+      when is_binary(client_id) do
+    Repo.all(
+      from c in __MODULE__,
+        where: c.user_id == ^user_id and c.client_id == ^client_id,
+        order_by: [desc: c.updated_at]
+    )
+    |> Enum.find_value([], fn consent ->
+      case Oauth.fetch_account_resource(consent.resource) do
+        {:ok, %Account{id: ^account_id}} -> consent.scopes
+        _other_account -> nil
+      end
+    end)
   end
 
   @doc """
@@ -65,16 +71,6 @@ defmodule GoodFlows.Oauth.Consent do
     |> Repo.insert!(
       on_conflict: {:replace, [:scopes, :identity_basis, :updated_at]},
       conflict_target: [:user_id, :client_id, :resource]
-    )
-  end
-
-  @doc "Returns the stored grant for this user, client, and resource, or nil."
-  @spec get(Ecto.UUID.t(), String.t(), String.t()) :: t() | nil
-  def get(user_id, client_id, resource)
-      when is_binary(user_id) and is_binary(client_id) and is_binary(resource) do
-    Repo.one(
-      from c in __MODULE__,
-        where: c.user_id == ^user_id and c.client_id == ^client_id and c.resource == ^resource
     )
   end
 

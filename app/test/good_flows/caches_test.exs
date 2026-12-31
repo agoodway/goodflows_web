@@ -37,14 +37,21 @@ defmodule GoodFlows.CachesTest do
     Repo.exists?(from d in "cache_object_deletions", where: d.object_key == ^object_key)
   end
 
+  # `expires_at` is `ttl` seconds after a time between `before` (a whole
+  # second, as some expiries are truncated) and now, however long the test took.
+  defp assert_expires_in(expires_at, ttl, before) do
+    assert DateTime.compare(expires_at, DateTime.add(before, ttl)) != :lt
+    assert DateTime.compare(expires_at, DateTime.add(DateTime.utc_now(), ttl)) != :gt
+  end
+
   # The row is gone and its object queued: sweeps leave the object alone
   # until the upload URL has expired and the sweep's 60-second clock-skew
   # margin has passed, then delete it.
-  defp assert_deleted_after_upload_url(reservation) do
+  defp assert_deleted_after_upload_url(reservation, before) do
     %{entry: entry, upload_url_expires_at: url_expires_at} = reservation
     object_key = entry.object_key
     refute Repo.get(Entry, entry.id)
-    assert DateTime.diff(entry.upload_expires_at, DateTime.utc_now()) in 890..900
+    assert_expires_in(entry.upload_expires_at, 900, before)
     assert DateTime.compare(url_expires_at, entry.upload_expires_at) != :gt
 
     delete_after =
@@ -119,7 +126,6 @@ defmodule GoodFlows.CachesTest do
         )
 
       single = reservation_fixture(ctx.project, upload_expires_at: future)
-      before = DateTime.utc_now()
       Repo.delete!(multipart)
       Repo.delete!(single)
 
@@ -131,8 +137,9 @@ defmodule GoodFlows.CachesTest do
         |> Map.new()
 
       {"up+load/id=", multipart_after} = rows[multipart.object_key]
-      multipart_after = DateTime.from_naive!(multipart_after, "Etc/UTC")
-      assert DateTime.diff(multipart_after, before, :second) in -1..1
+      # The trigger's now() is the start of the transaction the test runs in.
+      %{rows: [[transaction_start]]} = Repo.query!("SELECT timezone('UTC', now())")
+      assert NaiveDateTime.compare(multipart_after, transaction_start) == :eq
 
       {nil, single_after} = rows[single.object_key]
       assert DateTime.compare(DateTime.from_naive!(single_after, "Etc/UTC"), future) == :eq
@@ -262,6 +269,7 @@ defmodule GoodFlows.CachesTest do
   describe "reserve (4.3)" do
     test "reserves a key and presigns its upload with the signed headers", ctx do
       body = :crypto.strong_rand_bytes(64)
+      before = DateTime.utc_now(:second)
       assert {:ok, r} = reserve(ctx, hex(:k), body)
 
       assert r.entry.state == :reserved
@@ -272,8 +280,8 @@ defmodule GoodFlows.CachesTest do
       assert r.upload_headers["x-amz-checksum-sha256"] ==
                :sha256 |> :crypto.hash(body) |> Base.encode64()
 
-      assert DateTime.diff(r.entry.expires_at, DateTime.utc_now()) in 7_190..7_200
-      assert DateTime.diff(r.upload_url_expires_at, DateTime.utc_now()) in 890..900
+      assert_expires_in(r.entry.expires_at, 7_200, before)
+      assert_expires_in(r.upload_url_expires_at, 900, before)
     end
 
     test "a committed or unexpired key in the same scope is 409; another scope is fine", ctx do
@@ -528,6 +536,7 @@ defmodule GoodFlows.CachesTest do
     test "the three-part scenario signs each part's length and MD5 for the reservation TTL",
          ctx do
       attrs = parts_body(40_000_000, @mib16, 3)
+      before = DateTime.utc_now(:second)
       assert {:ok, r} = reserve(ctx, hex(:k), attrs)
 
       assert Enum.map(r.upload_parts, & &1.headers) == [
@@ -543,7 +552,7 @@ defmodule GoodFlows.CachesTest do
         assert query["X-Amz-Expires"] == "7200"
       end
 
-      assert DateTime.diff(r.upload_url_expires_at, DateTime.utc_now()) in 7_190..7_200
+      assert_expires_in(r.upload_url_expires_at, 7_200, before)
       assert DateTime.compare(r.upload_url_expires_at, r.entry.expires_at) != :gt
       assert DateTime.compare(r.entry.upload_expires_at, r.entry.expires_at) != :gt
     end
@@ -569,13 +578,14 @@ defmodule GoodFlows.CachesTest do
     end
 
     test "a reservation without parts is unchanged", ctx do
+      before = DateTime.utc_now(:second)
       assert {:ok, r} = reserve(ctx, hex(:k), "x")
 
       assert Map.keys(r) |> Enum.sort() ==
                [:entry, :upload_headers, :upload_url, :upload_url_expires_at]
 
       assert %{multipart_upload_id: nil, part_size: nil, part_md5s: nil} = r.entry
-      assert DateTime.diff(r.upload_url_expires_at, DateTime.utc_now()) in 890..900
+      assert_expires_in(r.upload_url_expires_at, 900, before)
     end
 
     test "invalid parts are 422 on parts and reserve nothing", ctx do
@@ -642,12 +652,12 @@ defmodule GoodFlows.CachesTest do
     test "409 aborts the upload it started and queues it", ctx do
       key = hex(:k)
       entry_fixture(ctx.project, key: key, scope: "main")
-      before = DateTime.utc_now()
+      before = DateTime.utc_now(:second)
 
       assert {:error, :cache_conflict} = reserve(ctx, key, parts_body(52_428_800, @mib16, 4))
       assert [{upload_id, object_key, :aborted}] = Fake.uploads(prefix(ctx))
       assert {^upload_id, delete_after} = deletion_row(object_key)
-      assert NaiveDateTime.diff(delete_after, DateTime.to_naive(before)) in 0..2
+      assert_expires_in(DateTime.from_naive!(delete_after, "Etc/UTC"), 0, before)
     end
 
     test "507 aborts the upload it started and queues it, evicting nothing", ctx do
@@ -687,8 +697,9 @@ defmodule GoodFlows.CachesTest do
   describe "commit (4.4)" do
     setup ctx do
       body = :crypto.strong_rand_bytes(256)
+      before = DateTime.utc_now(:second)
       {:ok, r} = reserve(ctx, hex(:k), body)
-      Map.merge(ctx, %{body: body, reservation: r})
+      Map.merge(ctx, %{body: body, before: before, reservation: r})
     end
 
     test "commits after a valid upload; a retry returns the same entry", ctx do
@@ -770,7 +781,7 @@ defmodule GoodFlows.CachesTest do
       Fake.put_object(r.entry.object_key, 255, nil)
 
       assert {:error, %Ecto.Changeset{}} = Caches.commit(ctx.project, ctx.sk_key, r.entry.id)
-      assert_deleted_after_upload_url(r)
+      assert_deleted_after_upload_url(r, ctx.before)
     end
 
     test "a purged reservation's object is deleted only after its upload URL expires", ctx do
@@ -778,7 +789,7 @@ defmodule GoodFlows.CachesTest do
       :ok = Fake.put(r.upload_url, r.upload_headers, ctx.body)
 
       assert {:ok, 1} = Caches.delete(ctx.project, hex(:k), %{"scope" => "main"})
-      assert_deleted_after_upload_url(r)
+      assert_deleted_after_upload_url(r, ctx.before)
     end
 
     test "another key, an expired reservation, another project, or a bad id is 404", ctx do

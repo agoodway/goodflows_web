@@ -2,6 +2,8 @@ defmodule GoodFlowsWeb.Schemas.StoredChangeConflictResponse do
   @moduledoc "OpenAPI schema: a `409` a stored change create, push, commit or move is refused with."
   require OpenApiSpex
 
+  alias GoodFlows.StoredChanges.Change
+
   alias GoodFlowsWeb.Schemas.{
     StoredChangeArtifact,
     StoredChangeFile,
@@ -18,7 +20,8 @@ defmodule GoodFlowsWeb.Schemas.StoredChangeConflictResponse do
 
     - `version_conflict`: the push's `base_version`, or the move's `version`, is not the
       latest version. `latest_version` is its number (0 for a change with no version); a push
-      also gets its `files` and `artifacts` to merge against.
+      also gets its `files` and `artifacts` to merge against and, unless the change has no
+      version, its `type`.
     - `change_locked`: the change's `state` (`in_progress`, `in_review`, `done` or
       `abandoned`) takes no ordinary push.
     - `archive_not_allowed`: an archive push to a change in `backlog`, `ready_for_human`,
@@ -49,6 +52,11 @@ defmodule GoodFlowsWeb.Schemas.StoredChangeConflictResponse do
           },
           detail: %Schema{type: :string},
           latest_version: %Schema{type: :integer, minimum: 0},
+          type: %Schema{
+            type: :string,
+            enum: Change.types(),
+            description: "The latest version's type, on a push's `version_conflict`"
+          },
           files: %Schema{type: :array, items: StoredChangeFile},
           artifacts: %Schema{type: :array, items: StoredChangeArtifact},
           state: StoredChangeState,

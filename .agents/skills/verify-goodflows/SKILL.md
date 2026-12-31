@@ -155,6 +155,18 @@ $C api create-project POST /api/v1/projects '{"slug":"verify-proj"}'
 
 `api <name>` saves `api/<name>.request`, `.status`, and `.json` under the run directory, then prints the HTTP status and body.
 
+MCP requests go to Acme Corp's endpoint as a client that signed in through the server's own OAuth flow. `mcp-login` needs the person logged in first, clicks Allow on the consent page (screenshot in `mcp/consent.png`) and keeps the access token in `$GF_RUN_DIR/mcp-token` (mode 600) without printing it. It asks for `mcp:read` alone unless `--scope` names more:
+
+```bash
+$C login
+$C mcp-login                                   # or: mcp-login --as teammate --scope "mcp:read mcp:write"
+$C mcp tools tools/list
+$C mcp projects tools/call '{"name":"list_projects","arguments":{}}'
+jq .result.structuredContent "$GF_RUN_DIR/mcp/projects.json"
+```
+
+`mcp <name> <method> [params-json]` saves `mcp/<name>.request`, `.status`, and `.json` like `api` does.
+
 Database side effects are checked read-only with `db`. Its connection settings are already set, so plain `psql` is not needed:
 
 ```bash
