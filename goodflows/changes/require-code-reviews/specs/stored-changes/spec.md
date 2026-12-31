@@ -1,0 +1,5 @@
+## MODIFIED Requirements
+
+### Requirement: Every verdict rule is an agent's or a person's
+Refs: D2, D10
+The server SHALL class every verdict rule as `agent` or `person`. `agent` SHALL be `git_facts_missing`, `claims_missing`, `scenario_results_missing`, `should_not_run`, `required_workflow_missing`, `feature_index_missing`, `unmapped_area`, `scenario_set_missing`, `merge_result_workflow_missing`, `must_failed`, `should_failed`, `required_workflow_failed`, `merge_result_workflow_failed`, `required_workflow_unqualified`, `merge_result_workflow_unqualified`, `code_review_missing` and `code_review_failed`. `person` SHALL be `scenario_set_approval`, `diff_set_weakened`, `diff_set_revision`, `one_way_door`, `undriven_feature`, `parent_not_merged`, `parent_closed`, `dependency_not_merged`, `merge_result_ungraded`, `merge_result_failed`, `proof_below_minimum`, `open_items`, `path_match`, `max_changed_files`, `max_changed_lines`, `spec_gap`, `diff_only_set`, `merge_conflict_resolved` and `code_review_needs_person`. A rule the verdict can produce that is in neither class SHALL fail the automated test suite.
