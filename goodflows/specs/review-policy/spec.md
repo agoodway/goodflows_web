@@ -58,6 +58,7 @@ A project with no written version SHALL have current version `0`: a default that
 - `coverage`: `unmapped_areas` and `undriven_features` `ignore`, `ignore_paths` `["**/*.md", "**/*.txt", "**/*.toml", "**/*.yaml", "**/*.yml", "**/*.ini", "**/*.cfg", "**/*.conf", "goodflows/changes/**"]`.
 - `merge`: `lease_ttl` `10m`, `regrade_merge_result` true. The merge-result check applies only to a change request whose verdict grades a scenario set, so version 0 needs no merge-result run either.
 - `review`: `carry` `identical_diff`.
+- `code_review`: `required` false, `failed_outcome` `ignore`, `max_failed` `3`, `cover_head` false.
 - `orchestrator`: no `user_id`, `approve_changes` `two_way`, `merge` `two_way`, `answer_questions` `ordinary`, `answer_reviews` `ordinary`.
 
 #### Scenario: New project
@@ -110,7 +111,7 @@ The write body MUST contain `previous_version` (a nonnegative integer), `policy`
 - **THEN** the API responds `409` and the current version stays `3`
 
 ### Requirement: The policy document has fixed sections
-`policy` MUST be a JSON object with `format` `review-policy/1` and only the sections `scenarios`, `evidence`, `claims`, `paths`, `size`, `coverage`, `merge`, `review` and `orchestrator`, each holding only the keys the next requirement lists. Every section and key other than `format` MAY be omitted and then takes its version 0 value. An unknown section or key, or a null, MUST return `422` on that key. The stored document MUST be kept as given.
+`policy` MUST be a JSON object with `format` `review-policy/1` and only the sections `scenarios`, `evidence`, `claims`, `paths`, `size`, `coverage`, `merge`, `review`, `code_review` and `orchestrator`, each holding only the keys the next requirement lists. Every section and key other than `format` MAY be omitted and then takes its version 0 value. An unknown section or key, or a null, MUST return `422` on that key. The stored document MUST be kept as given.
 
 #### Scenario: Partial document
 - **WHEN** an admin writes `{"format": "review-policy/1", "size": {"max_changed_files": 10}}`
@@ -125,7 +126,7 @@ The write body MUST contain `previous_version` (a nonnegative integer), `policy`
 - **THEN** the API responds `422` with an error on `policy.format` and stores nothing
 
 ### Requirement: Each section holds fixed keys
-The allowed keys SHALL be: `scenarios`: `require_approved_intent`, `should_failures`, `spec_gaps`, `approver`, `diff_only`; `evidence`: `required_workflows`, `ignore_paths`; `claims`: `one_way_door`, `min_proof_level`, `open_items`; `paths`: a list of `{glob, outcome}`; `size`: `max_changed_files`, `max_changed_lines`; `coverage`: `unmapped_areas`, `undriven_features`, `ignore_paths`; `merge`: `lease_ttl`, `regrade_merge_result`; `review`: `carry`; `orchestrator`: `user_id`, `approve_changes`, `merge`, `answer_questions`, `answer_reviews`. Any other key MUST return `422` on that key.
+The allowed keys SHALL be: `scenarios`: `require_approved_intent`, `should_failures`, `spec_gaps`, `approver`, `diff_only`; `evidence`: `required_workflows`, `ignore_paths`; `claims`: `one_way_door`, `min_proof_level`, `open_items`; `paths`: a list of `{glob, outcome}`; `size`: `max_changed_files`, `max_changed_lines`; `coverage`: `unmapped_areas`, `undriven_features`, `ignore_paths`; `merge`: `lease_ttl`, `regrade_merge_result`; `review`: `carry`; `code_review`: `required`, `failed_outcome`, `max_failed`, `cover_head`; `orchestrator`: `user_id`, `approve_changes`, `merge`, `answer_questions`, `answer_reviews`. Any other key MUST return `422` on that key.
 
 #### Scenario: Unknown key in a section
 - **WHEN** an admin writes a policy with `claims.max_open_items` `3`
@@ -373,3 +374,6 @@ An OAuth authorization request that names no scope SHALL be treated as asking fo
 
 ### Requirement: The member chooses mcp:policy on the consent screen
 The consent screen SHALL offer `mcp:policy` as a checkbox of its own for every client, under the same rules as the `mcp:decide` checkbox: when it starts ticked, when an earlier choice counts, and what the issued and refreshed tokens carry. The two boxes SHALL be independent: choosing or remembering one SHALL NOT change the other.
+
+### Requirement: The policy can require and judge code reviews
+`code_review.required` and `code_review.cover_head` MUST be booleans, `code_review.failed_outcome` MUST be `ignore`, `needs_review` or `blocked`, and `code_review.max_failed` MUST be an integer from 1 to 10. Any other value MUST return `422` on that key and store nothing. `active_settings` SHALL list the four settings, and the OpenAPI document, the MCP policy tools and the dashboard's review policy page SHALL describe or show them.

@@ -26,9 +26,6 @@ A new review on a `merged` or `closed` change request MUST return `409` with `er
 ### Requirement: Public keys see a code review's outline only
 For a `pk_` key, both reads SHALL return `review_id`, `commit`, `dirty`, `covers_head`, `outcome`, `finding_counts` and `inserted_at` as an `sk_` key sees them, and `reviewer`, `posted_by`, `findings` and `report`, where the read has them, as null.
 
-### Requirement: Code reviews never change the verdict
-Storing a review MUST NOT change the change request's verdict, its reasons or its review packet, whatever the outcome and findings say.
-
 ### Requirement: Review content stays out of logs and errors
 The server SHALL store a review without scanning it for secrets. A finding's title, description, path and suggested fix, and a report, MUST NOT appear in any server log line at any log level, crash reports included, in what the server sends to error tracking, or in any error response. A reviewer's name and model MUST NOT appear in an error response.
 
@@ -37,3 +34,6 @@ The MCP tools `list_code_reviews` (`project` and `number`) and `get_code_review`
 
 ### Requirement: Code review routes are in the OpenAPI document
 The OpenAPI document SHALL describe the three code review routes, the `code-review/1` document and every response status they return.
+
+### Requirement: Code reviews change the verdict only through the policy
+Under a policy whose `code_review.required` is false and `code_review.failed_outcome` is `ignore`, storing a review SHALL NOT change the verdict's state, its reasons or the review packet. A verdict reason, its message and a review item MUST NOT hold a finding's text or the report.
