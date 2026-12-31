@@ -87,6 +87,22 @@ defmodule GoodFlows.ChangeRequests.Rules do
   whatever the facts. Its message says whether a linking change request is
   still `draft` or `open`, every one is `closed`, or none links it.
   `inputs.dependencies` in the verdict lists the ids.
+
+  Code reviews (`require-code-reviews`) read `inputs.code_reviews`
+  (`GoodFlows.CodeReviews.verdict_inputs/1`) under the policy's
+  `code_review` section, once facts exist for the head. At most one of
+  three rules fires. A deciding review that failed, on whichever commit,
+  adds `code_review_failed` (`blocked`) or `code_review_needs_person`
+  (`needs_review`), both with subject `[<its review_id>]`, as
+  `failed_outcome` says; the second replaces the first from `max_failed`
+  failed reviews on. Otherwise `required` adds `code_review_missing`
+  (`pending`, `[]`) while no review counts or, with `cover_head`, the
+  deciding one does not count at the head by the verify runs' rule
+  (`Grading.counts?/4`) under this policy's ignored paths. A change request
+  that takes no more reviews gets `code_review_needs_person` in place of
+  the other two. That rule's message is built from the reviews alone: an
+  approval carries only while the message stays the same.
+  `inputs.code_review` in the verdict is the deciding review's id, or nil.
   """
 
   alias GoodFlows.ChangeRequests.Grading
@@ -96,6 +112,7 @@ defmodule GoodFlows.ChangeRequests.Rules do
 
   @precedence ~w(pending blocked needs_review)
   @gated ~w(needs_review blocked)
+  @failed_reviews ~w(fix_first dont_ship)
 
   @typedoc """
   A compiled policy: its version, effective document, `paths` regexes
@@ -129,7 +146,8 @@ defmodule GoodFlows.ChangeRequests.Rules do
           optional(:parent) => %{number: pos_integer(), state: String.t()} | nil,
           optional(:merge_result) => %{base: String.t(), runs: [Grading.run()]} | nil,
           optional(:resolution) => resolution() | nil,
-          optional(:dependencies) => [dependency()]
+          optional(:dependencies) => [dependency()],
+          optional(:code_reviews) => GoodFlows.CodeReviews.verdict_input() | nil
         }
 
   @typedoc """
@@ -193,9 +211,105 @@ defmodule GoodFlows.ChangeRequests.Rules do
       set_presence_reasons(inputs) ++
       parent_reasons(inputs[:parent]) ++
       Enum.flat_map(Map.get(inputs, :dependencies, []), &dependency_reasons/1) ++
-      if(facts?, do: grading_reasons(inputs) ++ merge_result_reasons(inputs), else: []) ++
+      if(facts?,
+        do:
+          grading_reasons(inputs) ++ merge_result_reasons(inputs) ++ code_review_reasons(inputs),
+        else: []
+      ) ++
       resolution_reasons(inputs)
   end
+
+  defp code_review_reasons(%{code_reviews: %{} = reviews, policy: policy} = inputs) do
+    settings = policy.effective["code_review"]
+
+    case code_review_finding(reviews, settings, inputs) do
+      nil -> []
+      :needs_person -> [code_review_needs_person(reviews)]
+      _agents when reviews.full? -> [code_review_needs_person(reviews)]
+      :failed -> [code_review_failed(reviews, settings["max_failed"])]
+      :missing -> [code_review_missing(reviews.deciding)]
+    end
+  end
+
+  defp code_review_reasons(_inputs), do: []
+
+  defp code_review_finding(reviews, settings, inputs) do
+    failed_outcome =
+      if failed_review?(reviews.deciding), do: settings["failed_outcome"], else: "ignore"
+
+    cond do
+      failed_outcome == "needs_review" -> :needs_person
+      failed_outcome == "blocked" and reviews.failed >= settings["max_failed"] -> :needs_person
+      failed_outcome == "blocked" -> :failed
+      not settings["required"] -> nil
+      review_counts?(reviews.deciding, settings, inputs) -> nil
+      true -> :missing
+    end
+  end
+
+  defp failed_review?(deciding), do: deciding != nil and deciding.outcome in @failed_reviews
+
+  defp review_counts?(nil, _settings, _inputs), do: false
+  defp review_counts?(_deciding, %{"cover_head" => false}, _inputs), do: true
+
+  defp review_counts?(deciding, _settings, inputs) do
+    commits = inputs.git_facts.document["commits"]
+    Grading.counts?(deciding.commit, inputs.head, commits, Map.get(inputs.policy, :ignore, []))
+  end
+
+  defp code_review_missing(nil),
+    do:
+      reason(
+        "code_review_missing",
+        "pending",
+        [],
+        "The policy's code_review.required asks for a code review of committed code, and " <>
+          "none is posted. Review the change and post the review"
+      )
+
+  defp code_review_missing(deciding),
+    do:
+      reason(
+        "code_review_missing",
+        "pending",
+        [],
+        "The policy's code_review.cover_head asks for a code review of the head, and the " <>
+          "newest one, #{deciding.review_id}, does not cover it. Review the head and post " <>
+          "the review"
+      )
+
+  defp code_review_failed(%{deciding: deciding, failed: failed}, max_failed),
+    do:
+      reason(
+        "code_review_failed",
+        "blocked",
+        [deciding.review_id],
+        "Code review #{deciding.review_id} failed with #{deciding.outcome}. Fix what it " <>
+          "found and post a new review; a person decides after #{max_failed} failed in a " <>
+          "row, and this is number #{failed}"
+      )
+
+  defp code_review_needs_person(%{deciding: deciding} = reviews) do
+    {subject, why} =
+      if failed_review?(deciding) do
+        {deciding.review_id,
+         "#{failed_in_a_row(reviews.failed)}, the last one #{deciding.review_id}"}
+      else
+        {(deciding && deciding.review_id) || reviews.newest,
+         "The change request holds #{reviews.stored} code reviews, the most it can take, and " <>
+           "none of them meets the policy"}
+      end
+
+    reason(
+      "code_review_needs_person",
+      "needs_review",
+      [subject],
+      why <> ". A person must approve going on without a passing review, or request a change"
+    )
+  end
+
+  defp failed_in_a_row(1), do: "1 code review of committed code failed"
+  defp failed_in_a_row(count), do: "#{count} code reviews of committed code failed in a row"
 
   defp resolution_reasons(%{resolution: %{} = resolution} = inputs) do
     key = resolution.patch_id || "commit:" <> resolution.commit
@@ -925,9 +1039,13 @@ defmodule GoodFlows.ChangeRequests.Rules do
       "diff_baseline_digest" => grading.diff && grading.diff[:baseline][:digest],
       "counted_runs" => grading.runs |> Enum.map(& &1.run_id) |> Enum.sort(),
       "feature_index_version" => grading.index && grading.index.version,
-      "dependencies" => inputs |> Map.get(:dependencies, []) |> Enum.map(& &1.change_id)
+      "dependencies" => inputs |> Map.get(:dependencies, []) |> Enum.map(& &1.change_id),
+      "code_review" => deciding_review_id(inputs[:code_reviews])
     }
   end
+
+  defp deciding_review_id(%{deciding: %{review_id: id}}), do: id
+  defp deciding_review_id(_none), do: nil
 
   defp hex(%{digest: digest}), do: Base.encode16(digest, case: :lower)
   defp hex(nil), do: nil

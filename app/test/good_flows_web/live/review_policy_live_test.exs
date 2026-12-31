@@ -185,6 +185,35 @@ defmodule GoodFlowsWeb.ReviewPolicyLiveTest do
     refute has_element?(view, "#setting-review-carry", "default")
   end
 
+  test "QA 2: the code review section shows the defaults, then the written values", ctx do
+    {:ok, view, _html} = live(ctx.conn, policy_path(ctx))
+
+    for {setting, value} <- [
+          {"required", "false"},
+          {"failed_outcome", "ignore"},
+          {"max_failed", "3"},
+          {"cover_head", "false"}
+        ] do
+      assert has_element?(view, "#setting-code_review-#{setting} .tag-badge", value)
+      assert has_element?(view, "#setting-code_review-#{setting}", "default")
+    end
+
+    section = %{
+      "required" => true,
+      "failed_outcome" => "blocked",
+      "max_failed" => 5,
+      "cover_head" => true
+    }
+
+    write!(ctx, 0, %{"code_review" => section}, "Require reviews")
+    {:ok, view, _html} = live(ctx.conn, policy_path(ctx))
+
+    for {setting, value} <- section do
+      assert has_element?(view, "#setting-code_review-#{setting} .tag-badge", to_string(value))
+      refute has_element?(view, "#setting-code_review-#{setting}", "default")
+    end
+  end
+
   test "QA 1: the orchestrator section shows the written member and the default limits", ctx do
     {:ok, view, _html} = live(ctx.conn, policy_path(ctx))
     assert has_element?(view, "#setting-orchestrator-user_id", "none")

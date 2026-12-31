@@ -35,7 +35,8 @@ defmodule GoodFlows.Review do
   previous head's or whose commits since the previous head touch only
   goodflows docs and the policy's ignored paths. With `review.carry`
   `unchanged_items` it then also copies each still unanswered item's
-  latest earlier answer when the item and its paths did not change.
+  latest earlier answer when the item and its paths did not change, except a
+  `code_review` item while the policy's `code_review.cover_head` is true.
 
   `packet/1` also gives each item its latest earlier answer: the most
   recently stored current answer to the same item id at another head,
@@ -767,7 +768,8 @@ defmodule GoodFlows.Review do
   in both heads' `diff.files`, or, without a blob on both, the answered
   head is an entry of the head's `commits`, the later entries follow it
   by first parents and none names the path, and the head's facts name it
-  somewhere. A call loads the Git facts of each distinct head at most
+  somewhere. While the policy's `code_review.cover_head` is true, this route
+  skips `code_review` items. A call loads the Git facts of each distinct head at most
   once: the previous head's row the routes above loaded is reused, and
   the other answered heads' rows come in one query.
   """
@@ -783,9 +785,18 @@ defmodule GoodFlows.Review do
     loaded = carry_previous(change_request, verdict, items, facts, policy)
 
     if policy.effective["review"]["carry"] == "unchanged_items",
-      do: carry_unchanged(change_request, verdict, items, facts, loaded)
+      do:
+        carry_unchanged(change_request, verdict, carried_unchanged(items, policy), facts, loaded)
 
     :ok
+  end
+
+  # With `cover_head` on, an approval past a failed code review lasts only
+  # while the code stays the same, which the routes of the previous head check.
+  defp carried_unchanged(items, policy) do
+    if policy.effective["code_review"]["cover_head"],
+      do: Enum.reject(items, &(&1.kind == "code_review")),
+      else: items
   end
 
   # Returns the Git facts documents it loaded, `%{head => document | nil}`,

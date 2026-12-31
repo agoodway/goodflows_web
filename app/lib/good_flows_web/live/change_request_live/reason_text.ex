@@ -36,7 +36,8 @@ defmodule GoodFlowsWeb.ChangeRequestLive.ReasonText do
     "undriven_feature" =>
       {"changed feature without a verification run",
        "changed features without a verification run"},
-    "merge_conflict_resolved" => {"resolved merge conflict", "resolved merge conflicts"}
+    "merge_conflict_resolved" => {"resolved merge conflict", "resolved merge conflicts"},
+    "code_review" => {"code review decision", "code review decisions"}
   }
 
   # Rules that are review items when their outcome is needs_review. When a
@@ -44,7 +45,8 @@ defmodule GoodFlowsWeb.ChangeRequestLive.ReasonText do
   # same nouns as the review items.
   @item_rules ~w(diff_only_set diff_set_weakened spec_gap one_way_door unmapped_area
                  undriven_feature should_failed should_not_run proof_below_minimum path_match
-                 max_changed_files max_changed_lines open_items merge_conflict_resolved)
+                 max_changed_files max_changed_lines open_items merge_conflict_resolved
+                 code_review_needs_person)
 
   @type phrase :: %{text: String.t(), href: String.t() | nil}
   @type sentence :: %{text: String.t(), link: %{label: String.t(), href: String.t()} | nil}
@@ -217,6 +219,16 @@ defmodule GoodFlowsWeb.ChangeRequestLive.ReasonText do
   defp rule_phrases("feature_index_missing", _reasons, ctx),
     do: [phrase("The feature list #{t(ctx, "is", "was")} missing")]
 
+  defp rule_phrases("code_review_missing", _reasons, ctx),
+    do: [phrase("A code review #{t(ctx, "is", "was")} missing", "#code-reviews-panel")]
+
+  defp rule_phrases("code_review_failed", reasons, _ctx),
+    do:
+      for(
+        [id] <- subjects(reasons),
+        do: phrase("The newest review of committed code failed", "#code-review-#{id}")
+      )
+
   defp rule_phrases("parent_not_merged", reasons, ctx),
     do:
       for(
@@ -383,6 +395,35 @@ defmodule GoodFlowsWeb.ChangeRequestLive.ReasonText do
       line(
         "This project #{t(ctx, "has", "had")} not synced its feature list, so nobody " <>
           "#{t(ctx, "can", "could")} tell which features the change #{t(ctx, "touches", "touched")}."
+      )
+
+  defp text("code_review_missing", _subject, _reason, ctx),
+    do:
+      line(
+        "The policy #{t(ctx, "asks", "asked")} for a code review, and nobody " <>
+          "#{t(ctx, "has", "had")} posted one that meets it." <>
+          t(ctx, " Review the newest commit and post the review.", ""),
+        "Code reviews",
+        "#code-reviews-panel"
+      )
+
+  defp text("code_review_failed", [id], _reason, ctx),
+    do:
+      line(
+        "The newest review of committed code said not to merge this change as it " <>
+          "#{t(ctx, "is", "was")}." <>
+          t(ctx, " Fix what it found and post a new review.", ""),
+        "Code review",
+        "#code-review-#{id}"
+      )
+
+  defp text("code_review_needs_person", _subject, _reason, ctx),
+    do:
+      line(
+        "A person #{t(ctx, "must", "had to")} decide whether this change " <>
+          "#{t(ctx, "goes", "went")} on without a passing code review.",
+        "Code reviews",
+        "#code-reviews-panel"
       )
 
   defp text("parent_not_merged", [number], _reason, ctx),

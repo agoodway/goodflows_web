@@ -25,7 +25,8 @@ defmodule GoodFlows.ChangeRequests.RulesTest do
         Keyword.get(opts, :git_facts, %{document: git_facts(@head, files: files), digest: <<1>>}),
       claims: claims && %{front_matter: claims, digest: <<2>>},
       workflows: Keyword.get(opts, :workflows, %{}),
-      policy: Keyword.get(opts, :policy, policy())
+      policy: Keyword.get(opts, :policy, policy()),
+      code_reviews: Keyword.get(opts, :code_reviews)
     }
   end
 
@@ -484,4 +485,122 @@ defmodule GoodFlows.ChangeRequests.RulesTest do
 
   defp assessment(state, run_id, detail \\ nil),
     do: %{"state" => state, "run_id" => run_id, "detail" => detail, "strict" => detail != nil}
+
+  describe "code reviews" do
+    defp reviews(overrides) do
+      Map.merge(
+        %{
+          deciding: %{review_id: "r-2", commit: @head, outcome: "fix_first"},
+          newest: "r-9",
+          failed: 1,
+          stored: 9,
+          full?: false
+        },
+        Map.new(overrides)
+      )
+    end
+
+    defp judged(settings, code_reviews, opts \\ []) do
+      policy = policy(%{"code_review" => settings})
+      verdict = evaluate([policy: policy, code_reviews: code_reviews] ++ opts)
+      Enum.map(verdict.reasons, &{&1["rule"], &1["outcome"], &1["subject"]})
+    end
+
+    @failed [{"code_review_failed", "blocked", ["r-2"]}]
+    @person [{"code_review_needs_person", "needs_review", ["r-2"]}]
+    @missing [{"code_review_missing", "pending", []}]
+
+    test "failed_outcome decides what a failed review does, required or not" do
+      for outcome <- ~w(fix_first dont_ship), required <- [true, false] do
+        deciding = %{review_id: "r-2", commit: @head, outcome: outcome}
+
+        for {setting, expected} <- [
+              {"blocked", @failed},
+              {"needs_review", @person},
+              {"ignore", []}
+            ] do
+          settings = %{"failed_outcome" => setting, "required" => required}
+          assert judged(settings, reviews(deciding: deciding)) == expected
+        end
+      end
+    end
+
+    test "max_failed hands a blocked review to a person" do
+      settings = %{"failed_outcome" => "blocked", "max_failed" => 2}
+      assert judged(settings, reviews(failed: 1)) == @failed
+      assert judged(settings, reviews(failed: 2)) == @person
+      assert judged(settings, reviews(failed: 3)) == @person
+    end
+
+    test "a failed review that does not cover the head is failed, not missing" do
+      strict = %{"required" => true, "cover_head" => true}
+      deciding = %{review_id: "r-2", commit: sha(7), outcome: "dont_ship"}
+      old = reviews(deciding: deciding)
+
+      assert judged(Map.put(strict, "failed_outcome", "blocked"), old) == @failed
+      assert judged(Map.put(strict, "failed_outcome", "needs_review"), old) == @person
+      assert judged(strict, old) == @missing
+      assert judged(%{"cover_head" => true}, old) == []
+    end
+
+    test "at the review limit a person decides instead of a review that cannot come" do
+      full = reviews(full?: true, stored: 100)
+      assert judged(%{"failed_outcome" => "blocked", "max_failed" => 10}, full) == @person
+
+      none = %{full | deciding: nil, failed: 0}
+
+      assert judged(%{"required" => true}, none) ==
+               [{"code_review_needs_person", "needs_review", ["r-9"]}]
+
+      passed = %{full | deciding: %{review_id: "r-2", commit: sha(7), outcome: "ship"}, failed: 0}
+      assert judged(%{"required" => true, "cover_head" => true}, passed) == @person
+      assert judged(%{"required" => true}, passed) == []
+      assert judged(%{}, full) == []
+    end
+
+    test "no rule runs without Git facts, but the inputs name the deciding review" do
+      settings = %{"required" => true, "failed_outcome" => "blocked"}
+      missing = [{"git_facts_missing", "pending", [@head]}]
+
+      assert judged(settings, reviews([]), git_facts: nil, claims: nil) == missing
+      assert judged(settings, nil, git_facts: nil, claims: nil) == missing
+
+      verdict = evaluate(git_facts: nil, claims: nil, code_reviews: reviews([]))
+      assert verdict.inputs["code_review"] == "r-2"
+      assert %{"code_review" => nil} = evaluate(code_reviews: reviews(deciding: nil)).inputs
+    end
+
+    test "the message a person approves stays the same at any head and under any policy" do
+      messages = fn deciding, full? ->
+        for settings <- [
+              %{"failed_outcome" => "needs_review"},
+              %{"failed_outcome" => "blocked", "max_failed" => 1},
+              %{"failed_outcome" => "blocked", "max_failed" => 4, "cover_head" => true},
+              %{"required" => true, "cover_head" => true}
+            ],
+            head <- [@head, sha(8)],
+            code_reviews = reviews(deciding: deciding, failed: 4, full?: full?),
+            reason <-
+              evaluate(
+                head: head,
+                git_facts: %{document: git_facts(head), digest: <<1>>},
+                policy: policy(%{"code_review" => settings}),
+                code_reviews: code_reviews
+              ).reasons,
+            reason["rule"] == "code_review_needs_person",
+            uniq: true,
+            do: reason["message"]
+      end
+
+      failed = %{review_id: "r-2", commit: @head, outcome: "fix_first"}
+      assert [message] = messages.(failed, false)
+      assert message =~ "4 code reviews"
+      assert message =~ "r-2"
+      # A review of uncommitted code that fills the change request changes nothing either.
+      assert messages.(failed, true) == [message]
+
+      assert [limit] = messages.(%{failed | outcome: "ship"}, true)
+      assert limit =~ "9 code reviews"
+    end
+  end
 end

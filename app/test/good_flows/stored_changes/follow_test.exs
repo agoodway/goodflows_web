@@ -27,14 +27,15 @@ defmodule GoodFlows.StoredChanges.FollowTest do
     assert MapSet.disjoint?(MapSet.new(Follow.agent_rules()), MapSet.new(Follow.person_rules()))
 
     assert Enum.sort(Follow.agent_rules()) ==
-             ~w(claims_missing feature_index_missing git_facts_missing
+             ~w(claims_missing code_review_failed code_review_missing feature_index_missing
+                git_facts_missing
                 merge_result_workflow_failed merge_result_workflow_missing
                 merge_result_workflow_unqualified must_failed required_workflow_failed
                 required_workflow_missing required_workflow_unqualified scenario_results_missing
                 scenario_set_missing should_failed should_not_run unmapped_area)
 
     assert Enum.sort(Follow.person_rules()) ==
-             ~w(dependency_not_merged diff_only_set diff_set_revision diff_set_weakened
+             ~w(code_review_needs_person dependency_not_merged diff_only_set diff_set_revision diff_set_weakened
                 max_changed_files max_changed_lines merge_conflict_resolved merge_result_failed
                 merge_result_ungraded one_way_door open_items parent_closed parent_not_merged
                 path_match proof_below_minimum scenario_set_approval spec_gap undriven_feature)

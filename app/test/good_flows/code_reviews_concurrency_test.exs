@@ -9,6 +9,7 @@ defmodule GoodFlows.CodeReviewsConcurrencyTest do
   import GoodFlows.ChangeRequestFixtures, only: [sha: 1]
   import GoodFlows.CodeReviewFixtures, only: [code_review: 1]
   import GoodFlows.SpryFixtures
+  import GoodFlows.StoredChangeFixtures, only: [approved_change!: 3]
 
   alias Ecto.Adapters.SQL.Sandbox
   alias GoodFlows.Accounts
@@ -19,6 +20,7 @@ defmodule GoodFlows.CodeReviewsConcurrencyTest do
   alias GoodFlows.ProjectEvents.Event
   alias GoodFlows.Repo
   alias GoodFlows.Review
+  alias GoodFlows.StoredChanges.{Change, Follow}
 
   setup do
     ctx =
@@ -31,10 +33,12 @@ defmodule GoodFlows.CodeReviewsConcurrencyTest do
         membership = Accounts.get_account_user(user, account)
         {key, _token} = api_key_fixture(membership, %{type: :private})
         body = %{"title" => "t", "source_branch" => "b", "target_branch" => "main"}
-        {:ok, cr} = ChangeRequests.create(account, project_fixture(account), key, body)
+        project = project_fixture(account)
+        {:ok, cr} = ChangeRequests.create(account, project, key, body)
 
         %{
           account: account,
+          project: project,
           user: user,
           cr: cr,
           key: key,
@@ -44,6 +48,7 @@ defmodule GoodFlows.CodeReviewsConcurrencyTest do
 
     on_exit(fn ->
       unboxed(fn ->
+        Repo.delete_all(from c in Change, where: c.project_id == ^ctx.project.id)
         Repo.delete_all(from c in ChangeRequest, where: c.account_id == ^ctx.account.id)
         Repo.delete_all(from a in Account, where: a.id == ^ctx.account.id)
         Repo.delete_all(from u in User, where: u.id == ^ctx.user.id)
@@ -197,6 +202,43 @@ defmodule GoodFlows.CodeReviewsConcurrencyTest do
 
     assert [%{commit: ^second, covers_head: true}, %{commit: ^first, covers_head: false}] =
              unboxed(read)
+  end
+
+  # Every transaction locks the linked change before it records an event. A
+  # post that recorded first would hold the event feed the other one needs
+  # while it waits for the change the other one holds.
+  test "a review posts while another change request of the same change closes", ctx do
+    [cr, sibling] =
+      unboxed(fn ->
+        approved_change!(ctx.project, ctx.key, "shared")
+
+        for branch <- ["one", "two"] do
+          body = %{"title" => "t", "source_branch" => branch, "change_id" => "shared"}
+          {:ok, cr} = ChangeRequests.create(ctx.account, ctx.project, ctx.key, body)
+          cr
+        end
+      end)
+
+    ctx = %{ctx | cr: cr}
+    parent = self()
+
+    close = fn ->
+      Repo.one!(from c in ChangeRequest, where: c.id == ^sibling.id, lock: "FOR UPDATE")
+      Follow.lock(ctx.project.id, [sibling])
+      send(parent, :locked)
+      receive(do: (:close -> :ok))
+      ChangeRequests.transition(sibling, ctx.key, :close)
+    end
+
+    closing = Task.async(fn -> unboxed(fn -> Repo.transaction(close) end) end)
+    assert_receive :locked, 5_000
+    posting = Task.async(fn -> unboxed(post(ctx, code_review(sha(1)))) end)
+    await_lock_waits(1)
+    send(closing.pid, :close)
+
+    assert {:ok, {:ok, %{state: "closed"}}} = Task.await(closing, 10_000)
+    assert {:ok, :created, _review} = Task.await(posting, 10_000)
+    assert [_review] = stored(ctx)
   end
 
   test "a review posted while the change request closes is refused", ctx do

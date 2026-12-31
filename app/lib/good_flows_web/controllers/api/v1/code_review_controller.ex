@@ -55,7 +55,9 @@ defmodule GoodFlowsWeb.Api.V1.CodeReviewController do
     Stores one `code-review/1` document on the change request (`201`). The
     reviewed `commit` need not be the head or a commit the change request
     knows, and the outcome is not checked against the findings. A stored
-    review never changes and moves no verdict.
+    review never changes. A new one that is not `dirty` counts for the
+    verdict, which is recomputed before the response, as the policy's
+    `code_review` section says; by default it changes nothing there.
 
     Checked in order: the body (`413`, `422`), the `review_id`, the state,
     the limit. A `review_id` the change request already has answers `200`

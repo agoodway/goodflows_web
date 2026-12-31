@@ -8,8 +8,8 @@ defmodule GoodFlows.Review.Packet do
 
   Item data comes only from inputs stored for the head: the claims front
   matter (hunks come only from its `decisions`), the Git facts, the
-  scenario set versions, the counted verify runs and the feature index
-  version the verdict used. Artifact GET URLs are presigned on every build
+  scenario set versions, the counted verify runs, the outline of the code
+  review a person decides on and the feature index version the verdict used. Artifact GET URLs are presigned on every build
   and expire after 15 minutes; an artifact whose object retention
   deleted has `expired` true and no URL, and without object storage `url`
   is nil.
@@ -19,6 +19,7 @@ defmodule GoodFlows.Review.Packet do
   alias GoodFlows.Caches.ObjectStore
   alias GoodFlows.ChangeRequests
   alias GoodFlows.ChangeRequests.{ChangeRequest, Verdict}
+  alias GoodFlows.CodeReviews
   alias GoodFlows.FeatureIndex
   alias GoodFlows.FeatureIndex.Version, as: IndexVersion
   alias GoodFlows.JsonDocument
@@ -629,6 +630,9 @@ defmodule GoodFlows.Review.Packet do
         Map.put(resolved, :glob, glob)
     end
   end
+
+  defp data(%{kind: "code_review", subject: [review_id]}, inputs),
+    do: CodeReviews.item_data(inputs.change_request, review_id)
 
   defp data(%{kind: "undriven_feature", subject: [id]}, inputs) do
     feature =

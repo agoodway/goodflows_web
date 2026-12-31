@@ -218,6 +218,30 @@ defmodule GoodFlows.ReviewPolicies.DocumentTest do
       end
     end
 
+    test "each code_review setting takes only its own values" do
+      booleans = [true, false]
+      outcomes = ~w(ignore needs_review blocked)
+
+      for {key, allowed, refused} <- [
+            {"required", booleans, ["yes", "true", 1, nil]},
+            {"cover_head", booleans, ["yes", "false", 0, nil]},
+            {"failed_outcome", outcomes, ["pending", "", true, nil]},
+            {"max_failed", Enum.to_list(1..10), [0, 11, -1, 3.0, "3", true, nil]}
+          ] do
+        for ok <- allowed do
+          section = %{"code_review" => %{key => ok}}
+
+          assert {:ok, %{policy: %{"code_review" => %{^key => ^ok}}}} =
+                   Document.validate_write(write(policy(section)))
+        end
+
+        for bad <- refused do
+          errors = errors(write(policy(%{"code_review" => %{key => bad}})))
+          assert Map.keys(errors) == ["policy.code_review.#{key}"], "#{key}: #{inspect(bad)}"
+        end
+      end
+    end
+
     test "note is 1 to 1024 bytes and previous_version nonnegative" do
       assert errors(write(policy(%{}), %{"note" => ""}))["note"]
       assert errors(write(policy(%{}), %{"note" => String.duplicate("a", 1025)}))["note"]

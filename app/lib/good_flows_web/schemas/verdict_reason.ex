@@ -22,7 +22,8 @@ defmodule GoodFlowsWeb.Schemas.VerdictReason do
           parent_not_merged parent_closed dependency_not_merged merge_result_ungraded
           merge_result_failed merge_conflict_resolved merge_result_workflow_missing
           merge_result_workflow_failed required_workflow_unqualified
-          merge_result_workflow_unqualified)
+          merge_result_workflow_unqualified code_review_missing code_review_failed
+          code_review_needs_person)
       },
       outcome: %Schema{type: :string, enum: ~w(pending blocked needs_review)},
       subject: %Schema{
@@ -39,7 +40,8 @@ defmodule GoodFlowsWeb.Schemas.VerdictReason do
             "`merge_result_workflow_missing` and `merge_result_workflow_failed`: " <>
             "`[workflow]`, on the resolved merge commit; `required_workflow_unqualified` " <>
             "and `merge_result_workflow_unqualified`: `[workflow, detail]`, where `detail` " <>
-            "is the assessment's `detail`)"
+            "is the assessment's `detail`; `code_review_failed` and " <>
+            "`code_review_needs_person`: `[review_id]`)"
       },
       message: %Schema{type: :string, nullable: true}
     }

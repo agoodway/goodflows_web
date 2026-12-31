@@ -113,6 +113,141 @@ defmodule GoodFlowsWeb.ChangeRequestCodeReviewsLiveTest do
   defp state(view),
     do: inspect(:sys.get_state(view.pid), limit: :infinity, printable_limit: :infinity)
 
+  describe "verdict reasons about code reviews" do
+    setup ctx do
+      claims!(ctx.sk_conn, ctx.slug, ctx.number, sha(1))
+      settings = %{"required" => true, "failed_outcome" => "blocked", "max_failed" => 2}
+      policy!(ctx.sk_conn, ctx.slug, %{"code_review" => settings})
+      :ok
+    end
+
+    test "say what is missing or failed and link to the reviews", ctx do
+      view = open_page(ctx)
+      missing = "#reasons li[data-rule=code_review_missing]"
+      assert text(view, missing) =~ "Review the newest commit and post the review."
+      assert has_element?(view, "#{missing} a[href='#code-reviews-panel']")
+
+      failed = post!(ctx, %{"outcome" => "fix_first"})
+      post!(ctx, %{"dirty" => true})
+      view = open_page(ctx)
+      link = "a[href='#code-review-#{failed}']"
+
+      assert has_element?(
+               view,
+               "#verdict-line-blocked #{link}",
+               "The newest review of committed code failed"
+             )
+
+      sentence = "#reasons li[data-rule=code_review_failed]"
+      assert text(view, sentence) =~ "The newest review of committed code said not to merge"
+      assert text(view, sentence) =~ "post a new review"
+      assert has_element?(view, "#{sentence} #{link}")
+      assert has_element?(view, "tr#code-review-#{failed}")
+    end
+
+    test "that were open at merge ask for nothing more", ctx do
+      ctx.sk_conn |> merged(ctx.slug, ctx.number, sha(100)) |> json_response(200)
+      view = open_page(ctx)
+      missing = text(view, "#reasons li[data-rule=code_review_missing]")
+      assert missing =~ "The policy asked for a code review, and nobody had posted one"
+      refute missing =~ "Review the newest commit"
+    end
+
+    test "that need a person show as a review item, and after merge in words", ctx do
+      for _n <- 1..2, do: post!(ctx, %{"outcome" => "fix_first"})
+      view = open_page(ctx)
+      assert has_element?(view, "#summary-code_review", "1 code review decision")
+      assert has_element?(view, "#review-group-code_review", "2 code reviews")
+
+      ctx.sk_conn |> merged(ctx.slug, ctx.number, sha(100)) |> json_response(200)
+      view = open_page(ctx)
+
+      assert has_element?(
+               view,
+               "#reasons li[data-rule=code_review_needs_person]",
+               "had to decide"
+             )
+    end
+  end
+
+  describe "the review item (require-code-reviews QA 7)" do
+    setup ctx do
+      claims!(ctx.sk_conn, ctx.slug, ctx.number, sha(1))
+      review_policy!(ctx, %{"failed_outcome" => "needs_review"}, 0)
+      :ok
+    end
+
+    defp review_policy!(ctx, settings, previous),
+      do: policy!(ctx.sk_conn, ctx.slug, %{"code_review" => settings}, previous)
+
+    defp item_id(ctx) do
+      item = ctx.sk_conn |> packet(ctx.slug, ctx.number) |> item!("code_review")
+      "item-" <> String.replace(item["id"], ":", "-")
+    end
+
+    test "shows what the reviewer said, opens the review and takes the approval", ctx do
+      id =
+        post!(ctx, %{
+          "outcome" => "dont_ship",
+          "reviewer" => %{"name" => "gs-review", "model" => "opus"},
+          "findings" => [finding("blocker", %{"title" => "Loses data"}), finding("note")]
+        })
+
+      view = open_page(ctx)
+      item = item_id(ctx)
+      assert has_element?(view, "#review-group-code_review h3", "Code review")
+
+      shown = text(view, "##{item}-subject")
+
+      for part <-
+            ["Don't ship", String.slice(sha(1), 0, 7), "1 blocker", "0 should fix"] ++
+              ["1 note", "gs-review", "opus", "self-reported"],
+          do: assert(shown =~ part)
+
+      refute shown =~ "uncommitted"
+      refute shown =~ "Loses data"
+      assert has_element?(view, "##{item}-approve")
+      assert has_element?(view, "##{item}-request_change", "Request change")
+
+      for _n <- 1..2 do
+        view |> element("##{item}-review[href='#code-review-#{id}']") |> render_click()
+        assert has_element?(view, "#code-review-#{id}-toggle[aria-expanded=true]")
+      end
+
+      child = find_live_child(view, "code-review-#{id}-content")
+      assert text(child, "#code-review-#{id}-finding-1") =~ "Loses data"
+      assert has_element?(child, "#code-review-#{id}-report", "Nothing to fix.")
+
+      view |> element("##{item}-approve") |> render_click()
+      assert has_element?(view, "##{item}[data-state=cleared]", "Approved")
+      assert has_element?(view, "#header-verdict", "Mergeable")
+    end
+
+    test "names the review in the re-apply dialog after the code changed", ctx do
+      post!(ctx, %{"outcome" => "fix_first"})
+      view = open_page(ctx)
+      item = item_id(ctx)
+      view |> element("##{item}-approve") |> render_click()
+
+      facts!(ctx.sk_conn, ctx.slug, ctx.number, sha(2))
+      claims!(ctx.sk_conn, ctx.slug, ctx.number, sha(2))
+      view = open_page(ctx)
+      assert has_element?(view, "##{item}[data-state=open]")
+      view |> element("##{item}-reapply") |> render_click()
+
+      assert text(view, "#reapply-items") =~
+               "Fix first · #{String.slice(sha(1), 0, 7)} · gs-review"
+    end
+
+    test "says that a review read uncommitted code", ctx do
+      review_policy!(ctx, %{"required" => true}, 1)
+      for _n <- 1..100, do: post!(ctx, %{"dirty" => true})
+      view = open_page(ctx)
+      assert text(view, "##{item_id(ctx)}-subject") =~ "Read uncommitted code"
+      assert has_element?(view, "#review-group-code_review", "100 code reviews")
+    end
+  end
+
   describe "the list (QA scenario 12)" do
     test "shows new reviews live, newest first, and the same after merge", ctx do
       view = open_page(ctx)

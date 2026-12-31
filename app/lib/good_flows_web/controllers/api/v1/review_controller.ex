@@ -97,8 +97,8 @@ defmodule GoodFlowsWeb.Api.V1.ReviewController do
     `scenarios.approver`; any private key answers other items. The policy's
     `orchestrator.answer_reviews` also limits the project's orchestrator:
     `none` allows no item, `ordinary` every item except `sensitive_path`,
-    `one_way_door`, `question` and a `merge_conflict_resolved` whose subject
-    names a policy glob, and `any` every item. A new head
+    `one_way_door`, `question`, `code_review` and a `merge_conflict_resolved`
+    whose subject names a policy glob, and `any` every item. A new head
     starts a full review: answers count only at the head they were given
     at. Checked in order: the change request is `draft` or `open` (`409`),
     the body (`422`), `head` is current (`409` with the current `head`),

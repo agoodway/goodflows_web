@@ -20,7 +20,8 @@ defmodule GoodFlows.Review.ItemsTest do
           {"path_match", "sensitive_path"},
           {"max_changed_files", "size"},
           {"max_changed_lines", "size"},
-          {"merge_conflict_resolved", "merge_conflict_resolved"}
+          {"merge_conflict_resolved", "merge_conflict_resolved"},
+          {"code_review_needs_person", "code_review"}
         ] do
       assert [%{kind: ^kind, rule: ^rule, answers: ["approve", "request_change"]}] =
                Items.build([reason(rule, "needs_review", ["x"])], nil)
@@ -48,7 +49,7 @@ defmodule GoodFlows.Review.ItemsTest do
   end
 
   test "risk is risky for the sensitive kinds and a resolution under a policy glob" do
-    risky = ~w(sensitive_path one_way_door question)
+    risky = ~w(sensitive_path one_way_door question code_review)
 
     for kind <- Items.kinds() -- ["merge_conflict_resolved"] do
       expected = if kind in risky, do: :risky, else: :ordinary

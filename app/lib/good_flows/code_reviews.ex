@@ -22,7 +22,13 @@ defmodule GoodFlows.CodeReviews do
   review posted after the head moved is never compared with the head from
   before. `list_at/2` goes by those its caller has read.
 
-  A review changes no verdict. Findings and reports are never logged, and a
+  A stored review recomputes the change request's verdict in the same
+  transaction; a post that stores nothing recomputes nothing. What a review
+  does to the verdict is up to the policy's `code_review` section, which
+  `GoodFlows.ChangeRequests.Rules` applies to `verdict_inputs/1`. Under the
+  default policy it changes no state, reason or review item.
+
+  Findings and reports are never logged, and a
   database error, which can quote them, is raised as
   `GoodFlows.CodeReviews.StorageError`.
   """
@@ -34,10 +40,12 @@ defmodule GoodFlows.CodeReviews do
   alias GoodFlows.DocumentErrors
   alias GoodFlows.FeatureIndex
   alias GoodFlows.JsonDocument
+  alias GoodFlows.MergeQueue
   alias GoodFlows.ProjectEvents
   alias GoodFlows.Repo
   alias GoodFlows.Review
   alias GoodFlows.ReviewPolicies
+  alias GoodFlows.StoredChanges.Follow
   alias GoodFlows.WorkflowRuns.Validator, as: RunValidator
 
   @max_reviews 100
@@ -75,6 +83,7 @@ defmodule GoodFlows.CodeReviews do
         {status, change_request |> put_covers_head(version, [review]) |> hd()}
       end
       |> transaction()
+      |> tap(fn _ -> MergeQueue.run_scheduled() end)
       |> case do
         {:ok, {status, review}} -> {:ok, status, Repo.preload(review, :account_user)}
         {:error, reason} -> {:error, reason}
@@ -92,7 +101,9 @@ defmodule GoodFlows.CodeReviews do
     case Repo.one(where(of(change_request), review_id: ^document["review_id"])) do
       nil ->
         review = store_new(change_request, actor, document, digest)
+        Follow.lock(change_request.project_id, [change_request])
         record_posted(change_request, review, actor)
+        ChangeRequests.recompute(change_request)
         {:created, review}
 
       %CodeReview{digest: ^digest} = review ->
@@ -151,6 +162,103 @@ defmodule GoodFlows.CodeReviews do
 
     %{project_id: project_id, number: number} = change_request
     ProjectEvents.record(project_id, number, "code_review_posted", data, actor)
+  end
+
+  @typedoc """
+  What the verdict reads of a change request's reviews. Only a review of
+  committed code (`dirty` false) counts, whichever commit it names.
+
+    * `deciding` - the newest counting review, or nil
+    * `newest` - the `review_id` of the newest review, counting or not, or nil
+    * `failed` - how many counting reviews failed since the newest counting
+      one with outcome `ship`, or in all when there is none
+    * `stored` - how many reviews are stored, and `full?` whether that is the most
+      a change request takes
+  """
+  @type verdict_input :: %{
+          deciding: %{review_id: String.t(), commit: String.t(), outcome: String.t()} | nil,
+          newest: String.t() | nil,
+          failed: non_neg_integer(),
+          stored: non_neg_integer(),
+          full?: boolean()
+        }
+
+  @doc """
+  The `t:verdict_input/0` of each of `change_requests`, by change request
+  id, read in one query without findings and reports. The caller holds the
+  change requests' row locks, so no review is added before its transaction
+  ends.
+  """
+  @spec verdict_inputs([ChangeRequest.t()]) :: %{Ecto.UUID.t() => verdict_input()}
+  def verdict_inputs([]), do: %{}
+
+  def verdict_inputs(change_requests) do
+    ids = Enum.map(change_requests, & &1.id)
+
+    reviews =
+      Repo.all(
+        from r in CodeReview,
+          where: r.change_request_id in ^ids,
+          order_by: [desc: r.position],
+          select: map(r, [:change_request_id, :review_id, :commit, :dirty, :outcome])
+      )
+      |> Enum.group_by(& &1.change_request_id)
+
+    Map.new(ids, &{&1, verdict_input(Map.get(reviews, &1, []))})
+  end
+
+  @doc """
+  What a `code_review` review item says of the change request's review
+  `review_id`: its outline as the API serves it, without a finding's text or
+  the report, and `failed_reviews`, the `failed` of `t:verdict_input/0`.
+  It leaves out `covers_head`, which a new head can change: an approval
+  carries only while this map stays the same.
+  """
+  @spec item_data(ChangeRequest.t(), String.t()) :: map()
+  def item_data(%ChangeRequest{id: id} = change_request, review_id) do
+    review =
+      Repo.one!(
+        from r in of(change_request),
+          where: r.review_id == ^review_id,
+          select: struct(r, ^@summary_fields)
+      )
+
+    %{^id => %{failed: failed}} = verdict_inputs([change_request])
+
+    %{
+      review_id: review.review_id,
+      commit: review.commit,
+      dirty: review.dirty,
+      outcome: review.outcome,
+      reviewer: reviewer(review),
+      finding_counts: %{
+        blocker: review.blocker_count,
+        should_fix: review.should_fix_count,
+        note: review.note_count
+      },
+      failed_reviews: failed
+    }
+  end
+
+  @doc "Who reviewed, as the review says: a name and, when it gave one, a model."
+  @spec reviewer(CodeReview.t()) :: map()
+  def reviewer(%{reviewer_name: name, reviewer_model: nil}), do: %{name: name}
+  def reviewer(%{reviewer_name: name, reviewer_model: model}), do: %{name: name, model: model}
+
+  # `reviews` are newest first.
+  defp verdict_input(reviews) do
+    counting = Enum.reject(reviews, & &1.dirty)
+    deciding = List.first(counting)
+    newest = List.first(reviews)
+    stored = length(reviews)
+
+    %{
+      deciding: deciding && Map.take(deciding, [:review_id, :commit, :outcome]),
+      newest: newest && newest.review_id,
+      failed: counting |> Enum.take_while(&(&1.outcome != "ship")) |> length(),
+      stored: stored,
+      full?: stored >= @max_reviews
+    }
   end
 
   @doc """

@@ -9,6 +9,7 @@ defmodule GoodFlowsWeb.Api.V1.MergeQueueControllerTest do
 
   import Ecto.Query
   import GoodFlows.ChangeRequestFixtures
+  import GoodFlows.CodeReviewFixtures, only: [code_review: 2, code_review!: 4]
   import GoodFlows.MergeFixtures
   import GoodFlows.ReviewFixtures
   import GoodFlows.SpryFixtures
@@ -484,6 +485,18 @@ defmodule GoodFlowsWeb.Api.V1.MergeQueueControllerTest do
       policy!(ctx.sk_conn, ctx.slug, %{}, 1)
       assert verdict(ctx.sk_conn, ctx.slug, ctx.b)["state"] == "mergeable"
       assert status!(ctx, ctx.b) == nil
+    end
+
+    test "a failed code review removes the ready entry and the next one gets the turn", ctx do
+      policy!(ctx.sk_conn, ctx.slug, %{"code_review" => %{"failed_outcome" => "blocked"}})
+      %{"entry_id" => b_entry, "state" => "ready"} = join!(ctx, ctx.b, sha(2))
+      %{"entry_id" => c_entry} = join!(ctx, ctx.c, sha(3))
+
+      review = code_review(sha(2), %{"outcome" => "dont_ship"})
+      code_review!(ctx.sk_conn, ctx.slug, ctx.b, review)
+
+      assert %Entry{state: "removed", removal_reason: "ineligible"} = entry!(b_entry)
+      assert %Entry{state: "ready"} = entry!(c_entry)
     end
 
     test "a refused rejoin removes the ready entry and the next one gets the turn", ctx do

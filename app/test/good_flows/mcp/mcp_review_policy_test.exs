@@ -150,6 +150,26 @@ defmodule GoodFlows.MCPReviewPolicyTest do
       assert read(ctx, %{"version" => 1.0}) == {:ok, written}
     end
 
+    test "sets the code review settings and reads them back", ctx do
+      section = %{
+        "required" => true,
+        "failed_outcome" => "needs_review",
+        "max_failed" => 10,
+        "cover_head" => true
+      }
+
+      assert {:error, message} =
+               write(ctx, %{"policy" => policy(%{"code_review" => %{"max_failed" => 11}})})
+
+      assert message =~ "policy.code_review.max_failed"
+      assert_nothing_stored(ctx)
+
+      assert {:ok, written} = write(ctx, %{"policy" => policy(%{"code_review" => section})})
+      assert written["data"]["effective"]["code_review"] == section
+      assert "code_review.required" in written["data"]["active_settings"]
+      assert read(ctx) == {:ok, written}
+    end
+
     test "is told which version or project does not exist", ctx do
       assert {:error, message} = read(ctx, %{"version" => 9})
       assert message =~ "version 9"

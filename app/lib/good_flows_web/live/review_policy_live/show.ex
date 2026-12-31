@@ -84,6 +84,17 @@ defmodule GoodFlowsWeb.ReviewPolicyLive.Show do
         "How answers carry to a new head: identical_diff only for an identical diff or " <>
           "docs-only commits; unchanged_items also when the item and its files did not change"}
      ]},
+    {"code_review", "Code review",
+     [
+       {"required", "Hold the verdict pending until a review of committed code is posted"},
+       {"failed_outcome", "Outcome when the newest review says fix_first or dont_ship"},
+       {"max_failed",
+        "Failed reviews since the last passing one before a person decides, when " <>
+          "failed_outcome is blocked"},
+       {"cover_head",
+        "A required review must also cover the current head, and an approval past a failed " <>
+          "one must be given again when the code changes"}
+     ]},
     {"orchestrator", "Orchestrator",
      [
        {"user_id", "The member who decides for builders; without one the limits do nothing"},

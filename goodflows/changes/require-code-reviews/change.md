@@ -134,6 +134,12 @@ decisions:
     by: agent
     why: The change the person judged is the same. A passing review is stricter here, because covers_head needs its commit in the branch.
     rejected: [ask again after every rebase]
+  - id: D20
+    question: What may the message of code_review_needs_person depend on?
+    answer: Only on the change request's reviews, never on the head, on whether a review covers it, or on a policy value.
+    by: agent
+    why: "Found while building: an approval carries to a new head only while the item's message is the same, and no requirement protected that."
+    rejected: [leave it to the builder]
 left_to_builder:
   - "Wording of verdict messages and of errors, as long as each names the review or setting at fault and what to do next, and code_review_needs_person says how many reviews failed or that the review limit was reached. The message of code_review_needs_person never depends on the head, the review's coverage or a policy value, because a changed message stops an approval from carrying."
   - "How the dashboard shows the new settings, reasons and item, as long as it follows how it shows the others."

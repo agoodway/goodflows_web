@@ -35,12 +35,13 @@ defmodule GoodFlows.Review.Items do
     "path_match" => "sensitive_path",
     "max_changed_files" => "size",
     "max_changed_lines" => "size",
-    "merge_conflict_resolved" => "merge_conflict_resolved"
+    "merge_conflict_resolved" => "merge_conflict_resolved",
+    "code_review_needs_person" => "code_review"
   }
 
   @item_kinds ~w(scenario_set_approval diff_only_set diff_set_weakened failed_scenario not_run
                  spec_gap one_way_door unproven_claim open_item question sensitive_path size
-                 unmapped_area undriven_feature merge_conflict_resolved)
+                 unmapped_area undriven_feature merge_conflict_resolved code_review)
 
   @clearing ~w(approve choose)
   @requesting ~w(request_change reject)
@@ -73,7 +74,8 @@ defmodule GoodFlows.Review.Items do
   """
   @spec risk(%{:kind => String.t(), :subject => [String.t()], optional(atom()) => term()}) ::
           :ordinary | :risky
-  def risk(%{kind: kind}) when kind in ~w(sensitive_path one_way_door question), do: :risky
+  def risk(%{kind: kind}) when kind in ~w(sensitive_path one_way_door question code_review),
+    do: :risky
 
   def risk(%{kind: "merge_conflict_resolved", subject: ["feature:" <> _id | _]}), do: :ordinary
   def risk(%{kind: "merge_conflict_resolved"}), do: :risky

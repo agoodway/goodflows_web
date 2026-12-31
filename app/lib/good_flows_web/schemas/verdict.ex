@@ -21,8 +21,18 @@ defmodule GoodFlowsWeb.Schemas.Verdict do
           "Digests of the inputs. Other keys (`git_facts`, `claims`, `required_workflows`, " <>
             "`approved_intent_digest`, `diff_baseline_digest`, `counted_runs`, " <>
             "`feature_index_version`, `dependencies`) are as before. `workflow_evidence` and " <>
-            "`resolution_workflow_evidence` are absent on a verdict stored before they existed.",
+            "`resolution_workflow_evidence` are absent on a verdict stored before they existed, " <>
+            "and so is `code_review`.",
         properties: %{
+          code_review: %Schema{
+            type: :string,
+            format: :uuid,
+            nullable: true,
+            description:
+              "The `review_id` of the code review that decides: the newest one of committed " <>
+                "code (`dirty` false), on any commit, whether or not the policy asks for " <>
+                "reviews. Null when no review counts."
+          },
           workflow_evidence: %Schema{
             type: :object,
             additionalProperties: WorkflowEvidence,

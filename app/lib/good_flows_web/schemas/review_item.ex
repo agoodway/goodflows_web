@@ -41,6 +41,10 @@ defmodule GoodFlowsWeb.Schemas.ReviewItem do
     - `undriven_feature`: `id`, `title`, `paths`
     - `merge_conflict_resolved`: `glob`, or the feature's `id` and `title`, the matched
       resolved `paths`, and the resolution's `commit`, `base` and `patch_id`
+    - `code_review`: the review's `review_id`, `commit`, `dirty`, `outcome`, `reviewer`
+      (`name`, `model` when given; self-reported) and `finding_counts` (`blocker`,
+      `should_fix`, `note`), and `failed_reviews` (how many reviews of committed code
+      failed since the last one that said `ship`). Read the findings from the review
 
     Each artifact has `id`, `content_type`, `size`, `url` and `expires_at` (a GET URL
     presigned on this read, valid 15 minutes; null without object storage) and
@@ -54,7 +58,7 @@ defmodule GoodFlowsWeb.Schemas.ReviewItem do
         type: :string,
         enum: ~w(scenario_set_approval diff_only_set diff_set_weakened failed_scenario not_run
           spec_gap one_way_door unproven_claim open_item question sensitive_path size
-          unmapped_area undriven_feature merge_conflict_resolved)
+          unmapped_area undriven_feature merge_conflict_resolved code_review)
       },
       rule: %Schema{type: :string},
       subject: %Schema{type: :array, items: %Schema{type: :string}},

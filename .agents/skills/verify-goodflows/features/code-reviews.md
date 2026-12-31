@@ -16,12 +16,14 @@ paths:
   - ".agents/skills/verify-goodflows/features/code-reviews.md"
   - "goodflows/changes/add-code-review-records/**"
   - "goodflows/changes/archive/*-add-code-review-records*"
+  - "goodflows/changes/require-code-reviews/**"
+  - "goodflows/changes/archive/*-require-code-reviews*"
   - "goodflows/specs/code-reviews/**"
 ---
 
 # Code reviews
 
-An agent or a person posts a code review to a change request as a `code-review/1` document: the commit it read, whether the tree was dirty, who reviewed, an outcome, findings and a report. The change request page lists every review, newest first, and opens one to its findings and report. A review is a record only: it never changes the verdict, and nobody can edit or delete it.
+An agent or a person posts a code review to a change request as a `code-review/1` document: the commit it read, whether the tree was dirty, who reviewed, an outcome, findings and a report. The change request page lists every review, newest first, and opens one to its findings and report. Nobody can edit or delete a review. The `code_review` section of the project's [review policy](./review-policy.md) decides what a review does to the verdict: under the default policy it changes neither the verdict's state nor its reasons.
 
 ## Sub-features
 
@@ -30,6 +32,8 @@ An agent or a person posts a code review to a change request as a `code-review/1
 - `code-review-coverage` answers `covers_head`: true for a clean review of the head, or of a commit that differs from the head only in files the policy ignores. A review with `dirty` true never covers the head.
 - `code-review-panel` shows the Code reviews panel (`#code-reviews-panel`) on the change request page: outcome, reviewed commit with `Covers the current head`, `Covers another commit only` or `Read uncommitted code`, finding counts, the reviewer marked `Self-reported`, and the stored time. New reviews appear without a reload.
 - `code-review-open` opens a review below its row to its findings and report. Markdown is formatted with unsafe HTML removed, and links and images show as text with their address.
+- `code-review-verdict` applies the policy's `code_review` section. The newest review with `dirty` false decides, on any commit. `required` true gives `code_review_missing` (`pending`) until such a review is posted, and with `cover_head` true until it covers the head. When it says `fix_first` or `dont_ship`, `failed_outcome` `blocked` gives `code_review_failed`, and `needs_review` gives `code_review_needs_person`. With `blocked`, `max_failed` failed reviews since the last `ship` also give `code_review_needs_person`. The verdict's `inputs.code_review` names the deciding review, or is null.
+- `code-review-item` turns `code_review_needs_person` into a review item of kind `code_review` with `approve` and `request_change`. Its card shows the review's outcome, commit, finding counts and reviewer, and its `Read the review` link opens the review in the panel.
 - `code-review-event` records one `code_review_posted` event for each new review, without its findings or report.
 
 ## How to get to it (user POV)
@@ -50,7 +54,9 @@ Preconditions:
 - **Read.** `$C api reviews GET "$CR/code-reviews"` lists the review with `finding_counts` and no `findings` key. `$C api review-one GET "$CR/code-reviews/$RID"` returns the findings and report as sent. With a `pk_` key both are 200 with the reviewer, poster, findings and report null.
 - **Panel.** Run `$C browser open "$GF_URL/dashboard/accounts/acme-corp/projects/verify-cr/change-requests/1"` and `$C browser wait "#code-review-$RID"`. The row shows `Fix first`, `Covers the current head`, `1 blocker`, `gs-review` and `Self-reported`. Post a second review with a new id: its row appears first within two seconds, without a reload.
 - **Open.** Run `$C browser click "#code-review-$RID-toggle"` and `$C browser wait "#code-review-$RID-findings"`. The finding shows its severity, confidence, path and line, and suggested fix, and `#code-review-$RID-report` shows a formatted heading and table. Post another review: the open one stays open.
-- **Verdict.** Compare `$C api verdict GET "$CR/verdict"` before and after posting a `dont_ship` review. Nothing changed.
+- **Verdict.** With no policy written, save `$C api verdict GET "$CR/verdict"` and `$C api review-packet GET "$CR/review"`, post a `dont_ship` review and read both again. The verdict's `state` and `reasons` and the packet are the same. `inputs.code_review` is now the new review's id, and `computed_at` is later.
+- **Policy.** Upload claims for the head as in [Change request page](./change-request-page.md), then `$C api cr-policy PUT /api/v1/projects/verify-cr/review-policy '{"previous_version":0,"policy":{"format":"review-policy/1","code_review":{"required":true,"failed_outcome":"blocked","max_failed":2}}}'`. While the change request has no review with `dirty` false, the verdict has `code_review_missing`. Post a `ship` review, which restarts the count of failed ones. After one `fix_first` review the verdict has `code_review_failed` with that review's id as `subject`, and `#verdict-line-blocked` reads `The newest review of committed code failed` with a link to `#code-review-<id>`. A `ship` review with `dirty` true changes neither. After a second `fix_first` review the verdict has `code_review_needs_person`.
+- **Item.** Reload the page and `$C browser wait --fn "document.querySelector('[data-phx-main]')?.classList.contains('phx-connected')"`, because a click before that only scrolls to the review. `#review-group-code_review` holds one item. `$C browser click '#review-group-code_review [id$="-review"]'` opens the review in the panel, and `$C browser click '#review-group-code_review [id$="-approve"]'` clears the item.
 - **Event.** `$C db "select count(*) from project_events where type = 'code_review_posted'"` counts one row per stored review. A retry adds none.
 - **Proof.** Keep the `api/` files, a screenshot of the panel with a review open, and `$C browser snapshot -s '#code-reviews-panel'`.
 

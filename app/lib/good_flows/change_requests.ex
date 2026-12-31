@@ -23,7 +23,8 @@ defmodule GoodFlows.ChangeRequests do
   parent always has a lower number than its child, so this order is
   parent-first, and paths that lock one row and then more (a parent, then
   its children; a parent `FOR SHARE`, then the child) follow it too. A workflow run upload
-  on a change request's head (`recompute_for_commit/3`) and a new policy
+  on a change request's head (`recompute_for_commit/3`), a new code review
+  (`GoodFlows.CodeReviews.post/3`) and a new policy
   version (`recompute_after_policy_write/1`) recompute too. A Git facts
   report and a workflow run upload on the same commit serialize on a
   transaction-level advisory lock keyed on (project, commit), so one of
@@ -78,6 +79,7 @@ defmodule GoodFlows.ChangeRequests do
   }
 
   alias GoodFlows.ChangeRequests.{Verdict, VerdictTransition}
+  alias GoodFlows.CodeReviews
   alias GoodFlows.JsonDocument
   alias GoodFlows.KeysetCursor
   alias GoodFlows.MergeLeases
@@ -1323,8 +1325,9 @@ defmodule GoodFlows.ChangeRequests do
   check does.
 
   Option `approved_types:` is what `approved_types/2` returned for change
-  requests recomputed together; without it, the linked change's is read
-  here.
+  requests recomputed together, and option `code_reviews:` what
+  `GoodFlows.CodeReviews.verdict_inputs/1` returned for them; without them,
+  the linked change's type and the change request's reviews are read here.
   """
   @spec recompute(ChangeRequest.t(), Rules.policy() | nil, keyword()) :: :ok | :skipped
   def recompute(change_request, policy \\ nil, opts \\ [])
@@ -1341,6 +1344,9 @@ defmodule GoodFlows.ChangeRequests do
     approved_types =
       Keyword.get_lazy(opts, :approved_types, fn -> approved_types([change_request], policy) end)
 
+    code_reviews =
+      Keyword.get_lazy(opts, :code_reviews, fn -> CodeReviews.verdict_inputs([change_request]) end)
+
     verdict =
       Rules.evaluate(%{
         head: change_request.head,
@@ -1353,7 +1359,8 @@ defmodule GoodFlows.ChangeRequests do
         parent: parent_input(change_request),
         dependencies: dependencies_input(change_request),
         merge_result: merge_result_input(change_request, facts, policy, grading, resolution),
-        resolution: resolution_input(change_request, resolution, policy)
+        resolution: resolution_input(change_request, resolution, policy),
+        code_reviews: Map.fetch!(code_reviews, change_request.id)
       })
 
     items =
@@ -1409,11 +1416,11 @@ defmodule GoodFlows.ChangeRequests do
   defp recompute_all(change_requests, policy),
     do: Follow.batch(fn -> recompute_each(change_requests, policy) end)
 
-  # Recomputes each of `change_requests`, all of one project, with the types
-  # of the changes they link read once.
   defp recompute_each(change_requests, policy) do
     approved_types = approved_types(change_requests, policy)
-    Enum.each(change_requests, &recompute(&1, policy, approved_types: approved_types))
+    code_reviews = CodeReviews.verdict_inputs(change_requests)
+    opts = [approved_types: approved_types, code_reviews: code_reviews]
+    Enum.each(change_requests, &recompute(&1, policy, opts))
   end
 
   # The type of the approved version of each change that `change_requests`,

@@ -353,7 +353,9 @@ defmodule GoodFlowsWeb.ApiSpec do
         the strict evidence rule. Every policy response carries
         `strict_authorization`: `unavailable` means this server cannot
         verify who produced a run, so strict floors are advisory and never
-        qualify. `orchestrator` names the one plain member who decides for
+        qualify. `code_review` says whether a change request needs a code
+        review and what a failed one does; by default neither changes a
+        verdict. `orchestrator` names the one plain member who decides for
         builders and limits what the server accepts from it; public keys
         read the limits without its `user_id`. A verdict's
         `inputs.workflow_evidence` (and
@@ -428,7 +430,12 @@ defmodule GoodFlowsWeb.ApiSpec do
         `dont_ship`), its findings and its whole Markdown report, and
         `covers_head` says whether it still covers the current head. A review
         is never changed or removed: sending it again is `200`, another
-        document under its `review_id` is `409`. It changes no verdict. A
+        document under its `review_id` is `409`. A stored review recomputes
+        the verdict before the `201`, and the policy's `code_review` section
+        decides what it does there: `code_review_missing` (`pending`) waits
+        for a review, `code_review_failed` (`blocked`) for a newer one that
+        passes, and `code_review_needs_person` (`needs_review`) for a person.
+        A verdict's `inputs.code_review` names the review that decides. A
         change request holds at most 100, and a merged or closed one takes no
         new one. Public keys see the outline: no reviewer, poster, findings or
         report.

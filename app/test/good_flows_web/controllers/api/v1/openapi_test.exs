@@ -780,6 +780,12 @@ defmodule GoodFlowsWeb.Api.V1.OpenApiTest do
       assert "required_workflow_unqualified" in rules
       assert "merge_result_workflow_unqualified" in rules
 
+      for rule <- ~w(code_review_missing code_review_failed code_review_needs_person),
+          do: assert(rule in rules)
+
+      assert inputs["code_review"]["nullable"]
+      assert "code_review" in schemas["ReviewItem"]["properties"]["kind"]["enum"]
+
       description = String.replace(doc["info"]["description"], ~r/\s+/, " ")
       assert description =~ "`unreported` for runs without `execution`"
       assert description =~ "`strict_authorization`"

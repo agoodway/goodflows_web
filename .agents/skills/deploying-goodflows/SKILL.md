@@ -87,6 +87,29 @@ fly deploy -a goodflows --image registry.fly.io/goodflows:<tag>
 
 The release command runs migrations again, which is a no-op for an older image. Verify the same way as a deploy, but compare the live `commit` with the commit in the image's label, not with `HEAD`. An image older than the version route answers it with 404. Warn the user if the newer release added migrations, since the schema stays migrated.
 
+### Rolling back past the code review rules
+
+Version 1.14.0 added the verdict rules `code_review_missing`, `code_review_failed` and `code_review_needs_person`. An older release does not know them. While a stored verdict still has one, the older release can answer 500 to a write on another change request that links the same stored change. `bin/recompute_verdicts` cannot repair two linked change requests that both have one, because it recomputes one at a time and reads the other's old reasons.
+
+When the live `version` is 1.14.0 or later and the image you roll back to is older, tell the user before the rollback that:
+
+- The older release ignores every project's `code_review` settings. A change request that only those rules held becomes mergeable, and can merge, until you roll forward.
+- It also refuses a policy that has a `code_review` section with 422. A policy written without the section turns the settings off for good, also after rolling forward.
+
+Then:
+
+1. Roll back as above and verify it.
+2. Open a shell on the machine with `fly ssh console -a goodflows` and recompute each project's verdicts together:
+
+   ```bash
+   /app/bin/good_flows eval 'Application.ensure_all_started(:ssl); Application.load(:good_flows); Ecto.Migrator.with_repo(GoodFlows.Repo, fn _ -> for(p <- GoodFlows.Repo.all(GoodFlows.Projects.Project), do: IO.inspect({p.slug, try do GoodFlows.ChangeRequests.recompute_project(p.id) rescue e -> {:failed, Exception.message(e)} end})) end)'
+   ```
+
+   It covers the projects of every account and prints each project's slug with the number of change requests it recomputed; an archived project shows 0. It writes no policy version. It was tested on 1.13.0, the release before these rules. A project that fails prints `:failed` with the error and does not stop the others. Fix its cause and run the command again, which is safe.
+3. In the same shell, run `/app/bin/recompute_verdicts; echo $?`. It must print `0`. Otherwise it names each change request that still fails.
+
+After rolling forward to 1.14.0 or later, the verdicts the older release computed still lack the code review rules. Run `fly ssh console -a goodflows -C /app/bin/recompute_verdicts` once the new release is live. It applies each project's current policy again, so a change request without a passing review is held again. It cannot undo a merge made in between.
+
 ## Failures
 
 - Build fails: read the builder output; it is the same Dockerfile `mix release` path, so reproduce locally with `MIX_ENV=prod mix release` in `app/` if the error is unclear.

@@ -6,10 +6,10 @@ defmodule GoodFlows.ReviewPolicies.Document do
 
   A policy has `format` `review-policy/1` and the optional sections
   `scenarios`, `evidence`, `claims`, `paths`, `size`, `coverage`, `merge`,
-  `review` and `orchestrator`, each with fixed optional keys (design D5). An
-  omitted section or key takes its version 0 value in `effective/1`, except
-  `orchestrator.user_id`, which has none and stays left out: released CLIs
-  cannot print a null there. `paths` is replaced as a
+  `review`, `code_review` and `orchestrator`, each with fixed optional keys
+  (design D5). An omitted section or key takes its version 0 value in
+  `effective/1`, except `orchestrator.user_id`, which has none and stays left
+  out: released CLIs cannot print a null there. `paths` is replaced as a
   whole. Verdicts apply `builtin_paths/0` after `paths` unless `paths`
   lists the same glob. An unknown section or key, or a null, is an error
   on that key. The stored document is kept as given.
@@ -42,6 +42,8 @@ defmodule GoodFlows.ReviewPolicies.Document do
   @review_outcomes ~w(needs_review ignore)
   @diff_only_outcomes ~w(needs_review weakening ignore)
   @carry_modes ~w(identical_diff unchanged_items)
+  @failed_outcomes ~w(ignore needs_review blocked)
+  @max_failed 1..10
   @approvers ~w(any other_member admin)
   @approve_limits ~w(none small_two_way two_way any)
   @merge_limits ~w(none two_way any)
@@ -80,6 +82,12 @@ defmodule GoodFlows.ReviewPolicies.Document do
     },
     "merge" => %{"lease_ttl" => "10m", "regrade_merge_result" => true},
     "review" => %{"carry" => "identical_diff"},
+    "code_review" => %{
+      "required" => false,
+      "failed_outcome" => "ignore",
+      "max_failed" => 3,
+      "cover_head" => false
+    },
     "orchestrator" => %{
       "approve_changes" => "two_way",
       "merge" => "two_way",
@@ -109,6 +117,10 @@ defmodule GoodFlows.ReviewPolicies.Document do
     merge.lease_ttl
     merge.regrade_merge_result
     review.carry
+    code_review.required
+    code_review.failed_outcome
+    code_review.max_failed
+    code_review.cover_head
     orchestrator.user_id
     orchestrator.approve_changes
     orchestrator.merge
@@ -239,6 +251,15 @@ defmodule GoodFlows.ReviewPolicies.Document do
          }),
        "review" =>
          {:omit, {:object, %{"carry" => {:optional, one_of(@carry_modes, :review_carry)}}}},
+       "code_review" =>
+         {:omit,
+          {:object,
+           %{
+             "required" => {:optional, :boolean},
+             "failed_outcome" => {:optional, one_of(@failed_outcomes, :failed_outcome)},
+             "max_failed" => {:optional, {:fun, &max_failed_errors/2, :max_failed}},
+             "cover_head" => {:optional, :boolean}
+           }}},
        "orchestrator" =>
          {:omit,
           {:object,
@@ -258,6 +279,12 @@ defmodule GoodFlows.ReviewPolicies.Document do
     {first, [last]} = Enum.split(values, -1)
     message = "must be #{Enum.join(first, ", ")} or #{last}"
     {:fun, fn value, path -> if value in values, do: [], else: [{path, message}] end, kind}
+  end
+
+  defp max_failed_errors(value, path) do
+    if is_integer(value) and value in @max_failed,
+      do: [],
+      else: [{path, "must be an integer from #{@max_failed.first} to #{@max_failed.last}"}]
   end
 
   # Whether the id names a plain member is checked where the version is

@@ -106,7 +106,9 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   and whether it is open now. The rows are a stream, in which the details
   of a review are an item of their own, sent when it is first opened: a new
   review then goes on top without moving the rows below it, which would drop
-  keyboard focus and scroll an open report back to its top.
+  keyboard focus and scroll an open report back to its top. A `code_review`
+  item shows the outline of its review and links to its row, which the link
+  also opens.
 
   The page reloads 500 ms after a project event, keeping an open answer
   or bulk dialog, the open scenario rows and the open reviews. It first
@@ -169,7 +171,8 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
     "size" => "Size",
     "unmapped_area" => "No feature for changed files",
     "undriven_feature" => "No verification run for changed features",
-    "merge_conflict_resolved" => "Resolved merge conflict"
+    "merge_conflict_resolved" => "Resolved merge conflict",
+    "code_review" => "Code review"
   }
 
   @kind_explainers %{
@@ -350,6 +353,20 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
     |> Enum.reduce(socket, &put_review_row(&2, &1, false))
   end
 
+  defp set_review_open(socket, id, open?) do
+    %{open_reviews: open, code_reviews: reviews} = socket.assigns
+    review = Enum.find(reviews, &(&1.review_id == id))
+
+    if review do
+      socket
+      |> assign(open_reviews: Map.put(open, id, open?))
+      |> put_review_row(review, false)
+      |> put_review_row(review, true)
+    else
+      socket
+    end
+  end
+
   # A review gets its details row when it is first opened, so that a long
   # list stays small. The row is hidden and empty while the review is closed
   # again: deleting it from the stream would leave the LiveView in it
@@ -372,7 +389,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
 
   defp review_row_class(%{details?: true, open?: true}), do: "data-table-details"
   defp review_row_class(%{details?: true}), do: "data-table-details hidden"
-  defp review_row_class(_row), do: nil
+  defp review_row_class(_row), do: "scroll-mt-24"
 
   # What decides whether the signed-in member may answer an item here:
   # the approver rule and, for the project's orchestrator, its limits.
@@ -1737,20 +1754,11 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   end
 
   def handle_event("toggle_code_review", %{"id" => id}, socket) do
-    %{open_reviews: open, code_reviews: reviews} = socket.assigns
-
-    review = Enum.find(reviews, &(&1.review_id == id))
-
-    if review do
-      {:noreply,
-       socket
-       |> assign(open_reviews: Map.update(open, id, true, &(not &1)))
-       |> put_review_row(review, false)
-       |> put_review_row(review, true)}
-    else
-      {:noreply, socket}
-    end
+    {:noreply, set_review_open(socket, id, socket.assigns.open_reviews[id] != true)}
   end
+
+  def handle_event("open_code_review", %{"id" => id}, socket),
+    do: {:noreply, set_review_open(socket, id, true)}
 
   def handle_event(
         "open_evidence",
@@ -2325,11 +2333,14 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   defp review_coverage(%{dirty: true}), do: "Read uncommitted code"
   defp review_coverage(_review), do: "Covers another commit only"
 
-  defp review_counts(review) do
+  defp review_counts(review),
+    do: review_counts(review.blocker_count, review.should_fix_count, review.note_count)
+
+  defp review_counts(blockers, should_fix, notes) do
     [
-      {review.blocker_count, "blocker", "blockers"},
-      {review.should_fix_count, "should fix", "should fix"},
-      {review.note_count, "note", "notes"}
+      {blockers, "blocker", "blockers"},
+      {should_fix, "should fix", "should fix"},
+      {notes, "note", "notes"}
     ]
   end
 
@@ -3161,6 +3172,10 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
     do: Enum.join(Enum.reject([data[:risk], data[:location]], &is_nil/1), " · ")
 
   defp reapply_subject(%{kind: "question", data: data}), do: data[:text]
+
+  defp reapply_subject(%{kind: "code_review", data: data}),
+    do: "#{review_outcome(data)} · #{short_sha(data.commit)} · #{data.reviewer.name}"
+
   defp reapply_subject(item), do: bulk_line(item)
 
   # "Approved by t@x at a1b2c3d · 2026-…" for an item's earlier answer,
@@ -3540,6 +3555,42 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
         Resolved in merge commit
         <.tag>{short_sha(@item.data[:commit])}</.tag>
       </p>
+    </div>
+    """
+  end
+
+  defp item_subject(%{item: %{kind: "code_review", data: data}} = assigns) do
+    %{blocker: blockers, should_fix: should_fix, note: notes} = data.finding_counts
+
+    assigns =
+      assign(assigns,
+        id: item_dom_id(assigns.item),
+        data: data,
+        counts: review_counts(blockers, should_fix, notes)
+      )
+
+    ~H"""
+    <div id={"#{@id}-subject"} class="space-y-1 text-sm">
+      <p class="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span class="font-medium">{review_outcome(@data)}</span>
+        <.tag>{short_sha(@data.commit)}</.tag>
+        <span :if={@data.dirty} class="text-xs text-muted">Read uncommitted code</span>
+      </p>
+      <p class="font-mono text-xs text-muted">
+        {Enum.map_join(@counts, " · ", fn {count, one, many} -> plural_count(count, one, many) end)}
+      </p>
+      <p class="text-xs text-muted wrap-anywhere">
+        Reviewer {@data.reviewer.name}{if @data.reviewer[:model], do: " · #{@data.reviewer.model}"} (self-reported)
+      </p>
+      <.link
+        id={"#{@id}-review"}
+        href={"#code-review-#{@data.review_id}"}
+        phx-click="open_code_review"
+        phx-value-id={@data.review_id}
+        class="inline-block text-xs underline decoration-base-300 underline-offset-2 hover:decoration-current"
+      >
+        Read the review
+      </.link>
     </div>
     """
   end

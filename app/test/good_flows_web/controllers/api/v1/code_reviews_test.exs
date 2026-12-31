@@ -613,20 +613,6 @@ defmodule GoodFlowsWeb.Api.V1.CodeReviewsTest do
     end
   end
 
-  test "a review changes neither the verdict nor the review packet", ctx do
-    before =
-      {verdict(ctx.sk_conn, ctx.slug, ctx.number), packet(ctx.sk_conn, ctx.slug, ctx.number)}
-
-    review!(
-      ctx,
-      code_review(ctx.head, %{"outcome" => "dont_ship", "findings" => [finding("blocker")]})
-    )
-
-    assert before ==
-             {verdict(ctx.sk_conn, ctx.slug, ctx.number),
-              packet(ctx.sk_conn, ctx.slug, ctx.number)}
-  end
-
   describe "the OpenAPI document" do
     setup ctx, do: %{doc: ctx.conn |> get(~p"/api/v1/openapi") |> json_response(200)}
 

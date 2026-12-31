@@ -5,6 +5,7 @@ defmodule GoodFlowsWeb.Api.V1.CodeReviewJSON do
   """
 
   alias GoodFlows.Accounts.AccountUser
+  alias GoodFlows.CodeReviews
   alias GoodFlows.CodeReviews.CodeReview
 
   @doc "Renders a change request's reviews, in order, without findings and reports."
@@ -25,7 +26,7 @@ defmodule GoodFlowsWeb.Api.V1.CodeReviewJSON do
       dirty: review.dirty,
       covers_head: review.covers_head,
       outcome: review.outcome,
-      reviewer: if(redact?, do: nil, else: reviewer(review)),
+      reviewer: if(redact?, do: nil, else: CodeReviews.reviewer(review)),
       finding_counts: %{
         blocker: review.blocker_count,
         should_fix: review.should_fix_count,
@@ -35,9 +36,6 @@ defmodule GoodFlowsWeb.Api.V1.CodeReviewJSON do
       inserted_at: DateTime.to_iso8601(review.inserted_at)
     }
   end
-
-  defp reviewer(%{reviewer_name: name, reviewer_model: nil}), do: %{name: name}
-  defp reviewer(%{reviewer_name: name, reviewer_model: model}), do: %{name: name, model: model}
 
   defp posted_by(%{account_user: %AccountUser{user_id: user_id}, api_key_id: key_id}),
     do: %{user_id: user_id, key_id: key_id}

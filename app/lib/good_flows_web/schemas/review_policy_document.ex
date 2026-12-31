@@ -150,6 +150,46 @@ removes no answer already carried"
           }
         }
       },
+      code_review: %Schema{
+        type: :object,
+        additionalProperties: false,
+        description:
+          "Whether a change request needs a code review and what a failed one does. Only " <>
+            "reviews of committed code (`dirty` false) count, on any commit, and the newest " <>
+            "decides. `required` and `failed_outcome` work independently",
+        properties: %{
+          required: %Schema{
+            type: :boolean,
+            description:
+              "Hold the verdict `pending` until a code review counts; false is the default"
+          },
+          failed_outcome: %Schema{
+            type: :string,
+            enum: ~w(ignore needs_review blocked),
+            description:
+              "What a deciding review with outcome `fix_first` or `dont_ship` does: " <>
+                "`ignore` (the default) nothing, `needs_review` sends it to a person, and " <>
+                "`blocked` blocks the merge until a newer review passes or `max_failed` is " <>
+                "reached. A new head does not clear a failed review"
+          },
+          max_failed: %Schema{
+            type: :integer,
+            minimum: 1,
+            maximum: 10,
+            description:
+              "With `failed_outcome` `blocked`, how many failed reviews since the last " <>
+                "passing one send the change request to a person; 3 is the default"
+          },
+          cover_head: %Schema{
+            type: :boolean,
+            description:
+              "With `required` true, the deciding review must also cover the current head " <>
+                "(its `covers_head`), and with `review.carry` `unchanged_items` an approval " <>
+                "past a failed review no longer carries once the code changes; false is " <>
+                "the default"
+          }
+        }
+      },
       orchestrator: %Schema{
         type: :object,
         additionalProperties: false,
@@ -192,7 +232,8 @@ removes no answer already carried"
             enum: @answers,
             description:
               "Which review items and scenario sets it may decide. `ordinary` (the default) " <>
-                "leaves out items about sensitive paths, one-way changes and claims questions"
+                "leaves out items about sensitive paths, one-way changes, claims questions, " <>
+                "code reviews and merge conflicts resolved under a policy glob"
           }
         }
       }

@@ -22,9 +22,9 @@ An owner or admin writes a project's review policy, the `review-policy/1` docume
 
 ## Sub-features
 
-- `policy-default` reads version 0 for a project that never wrote a policy, with `written_by`, `note` and `inserted_at` null and the default `effective` document.
+- `policy-default` reads version 0 for a project that never wrote a policy, with `written_by`, `note` and `inserted_at` null and the default `effective` document. Its `code_review` section is `required` false, `failed_outcome` `ignore`, `max_failed` `3` and `cover_head` false, so code reviews change no verdict's state or reasons until a version turns one of the first two on; [Code reviews](./code-reviews.md) drives what they do then.
 - `policy-write` stores version `previous_version + 1` (201) from an owner or admin `sk_` key, returns 200 for an exact retry, and 409 for a stale `previous_version`.
-- `policy-invalid` refuses a policy the server cannot accept with 422 on the offending key, such as `policy.coverage.ignore_paths`, and stores nothing.
+- `policy-invalid` refuses a policy the server cannot accept with 422 on the offending key, such as `policy.coverage.ignore_paths` or `policy.code_review.max_failed` (an integer from 1 to 10), and stores nothing.
 - `policy-history` lists stored versions newest first at `/versions` (version 0 is never listed) and reads one at `/versions/<n>` (404 for an unknown one).
 - `policy-public-key` lets a `pk_` key read with `note` and `written_by` null and refuses its write with 403.
 - `policy-page` shows the current version on the dashboard's Review policy page, with each setting of the effective document, `default` beside settings the version leaves unset, the document as written, and the History panel; `?version=N`, the `Older`/`Newer` buttons (`#older-version`, `#newer-version`) and the header picker (`#version-select`) show an older version with `#old-version-notice` linking back to the current one.

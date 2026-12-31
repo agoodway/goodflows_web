@@ -506,6 +506,95 @@ defmodule GoodFlowsWeb.Api.V1.ReviewPolicyControllerTest do
     end
   end
 
+  describe "code_review" do
+    @code_review %{
+      "required" => false,
+      "failed_outcome" => "ignore",
+      "max_failed" => 3,
+      "cover_head" => false
+    }
+    @code_review_settings ~w(code_review.required code_review.failed_outcome
+                             code_review.max_failed code_review.cover_head)
+
+    defp put_code_review(ctx, section, previous \\ 0) do
+      put_json(
+        ctx.sk_conn,
+        rp_path(ctx.project.slug),
+        body(previous, %{"code_review" => section})
+      )
+    end
+
+    test "QA 1: version 0 requires no review and ignores a failed one", ctx do
+      data = ctx.sk_conn |> get(rp_path(ctx.project.slug)) |> json_response(200)
+      assert_schema(data, "ReviewPolicyResponse", ApiSpec.spec())
+      assert data["data"]["version"] == 0
+      assert data["data"]["effective"]["code_review"] == @code_review
+    end
+
+    test "QA 2: an admin changes all four settings; omitted ones take their defaults", ctx do
+      section = %{
+        "required" => true,
+        "failed_outcome" => "blocked",
+        "max_failed" => 5,
+        "cover_head" => true
+      }
+
+      created = ctx |> put_code_review(section) |> json_response(201)
+      assert_schema(created, "ReviewPolicyResponse", ApiSpec.spec())
+      assert created["data"]["policy"]["code_review"] == section
+      assert created["data"]["effective"]["code_review"] == section
+      assert @code_review_settings -- created["data"]["active_settings"] == []
+
+      partial = ctx |> put_code_review(%{"required" => true}, 1) |> json_response(201)
+      assert partial["data"]["policy"]["code_review"] == %{"required" => true}
+      assert partial["data"]["effective"]["code_review"] == %{@code_review | "required" => true}
+    end
+
+    test "QA 2: any other value is 422 on its key and stores nothing", ctx do
+      assert ctx |> put_code_review(%{"max_failed" => 1}) |> json_response(201)
+      assert ctx |> put_code_review(%{"max_failed" => 10}, 1) |> json_response(201)
+
+      for {key, bad, named} <- [
+            {"max_failed", 0, "1 to 10"},
+            {"max_failed", 11, "1 to 10"},
+            {"failed_outcome", "pending", "ignore, needs_review or blocked"},
+            {"required", "yes", "boolean"},
+            {"cover_head", nil, "boolean"}
+          ] do
+        assert %{"errors" => errors} =
+                 ctx |> put_code_review(%{key => bad}, 2) |> json_response(422)
+
+        assert [{path, [message]}] = Map.to_list(errors)
+        assert path == "policy.code_review.#{key}"
+        assert message =~ named
+      end
+
+      assert %{"errors" => %{"policy.code_review" => ["has an unknown field"]}} =
+               ctx |> put_code_review(%{"severity" => "p1"}, 2) |> json_response(422)
+
+      assert ReviewPolicies.current(ctx.project).version == 2
+    end
+
+    test "the OpenAPI document describes the section", ctx do
+      schemas = ctx.sk_conn |> get("/api/v1/openapi") |> json_response(200)
+
+      section =
+        schemas["components"]["schemas"]["ReviewPolicyDocument"]["properties"]["code_review"]
+
+      assert section["additionalProperties"] == false
+
+      assert %{
+               "required" => %{"type" => "boolean"},
+               "cover_head" => %{"type" => "boolean"},
+               "failed_outcome" => %{"enum" => ["ignore", "needs_review", "blocked"]},
+               "max_failed" => %{"type" => "integer", "minimum" => 1, "maximum" => 10}
+             } = section["properties"]
+
+      assert map_size(section["properties"]) == 4
+      for {_key, setting} <- section["properties"], do: assert(setting["description"])
+    end
+  end
+
   describe "orchestrator" do
     @limits %{
       "approve_changes" => "two_way",
