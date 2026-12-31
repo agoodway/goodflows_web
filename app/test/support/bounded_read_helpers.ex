@@ -60,15 +60,15 @@ defmodule GoodFlows.BoundedReadHelpers do
     end
   end
 
-  @doc "Runs `fun` while every read waits for a lock on `test_reports`."
-  def while_locked(fun) do
+  @doc "Runs `fun` while every read and write of `table` waits for a lock."
+  def while_locked(table \\ "test_reports", fun) do
     {:ok, locker} =
       Repo.config()
       |> Keyword.take([:username, :password, :hostname, :port, :database])
       |> Postgrex.start_link()
 
     Postgrex.transaction(locker, fn conn ->
-      Postgrex.query!(conn, "LOCK TABLE test_reports IN ACCESS EXCLUSIVE MODE", [])
+      Postgrex.query!(conn, "LOCK TABLE #{table} IN ACCESS EXCLUSIVE MODE", [])
       fun.()
     end)
   end

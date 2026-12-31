@@ -479,9 +479,9 @@ defmodule GoodFlowsWeb.Api.V1.TestReportControllerTest do
     end
 
     test "a key deleted between auth and insert is 503; the retry fails auth", ctx do
-      expect(Store, :insert_all, fn schema, rows, opts ->
+      expect(Store, :transaction, fn fun, limit ->
         Repo.delete_all(where(Accounts.ApiKey, id: ^ctx.sk_key.id))
-        call_original(Store, :insert_all, [schema, rows, opts])
+        call_original(Store, :transaction, [fun, limit])
       end)
 
       body = report_json("complete")
@@ -496,8 +496,8 @@ defmodule GoodFlowsWeb.Api.V1.TestReportControllerTest do
     end
 
     test "after a lost commit confirmation the exact retry is 200 with the committed id", ctx do
-      expect(Store, :insert_all, fn schema, rows, opts ->
-        _committed = call_original(Store, :insert_all, [schema, rows, opts])
+      expect(Store, :transaction, fn fun, limit ->
+        _committed = call_original(Store, :transaction, [fun, limit])
         raise DBConnection.ConnectionError, "connection closed"
       end)
 

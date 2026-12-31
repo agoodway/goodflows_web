@@ -603,6 +603,14 @@ defmodule GoodFlowsWeb.Api.V1.CiHealthTest do
       assert [%{"median_duration_us" => 200_000, "runs" => 2}] = slow(ctx)
     end
 
+    test "have the file and line of the last execution in the report", ctx do
+      first = Map.merge(passed("a", 1), %{"file" => "first.exs", "line" => 1})
+      last = Map.merge(passed("a", 1), %{"file" => "last.exs", "line" => 2})
+      report(ctx, run(ctx), [first, last])
+
+      assert [%{"file" => "last.exs", "line" => 2}] = slow(ctx)
+    end
+
     test "count the previous window by the same rules", ctx do
       report(ctx, run(ctx), [passed("a", 1)])
       report(ctx, run(ctx, age: days(8)), [failed("a", 9_000)])
@@ -826,6 +834,114 @@ defmodule GoodFlowsWeb.Api.V1.CiHealthTest do
     test "a slug that breaks the slug rule is 422 on project", ctx do
       conn = get(ctx.sk_conn, "/api/v1/projects/Bad_Slug/ci-health", %{"workflow" => "ci"})
       assert %{"errors" => %{"project" => [_]}} = json_response(conn, 422)
+    end
+  end
+
+  describe "summaries of the reports" do
+    # Every kind of test the answer tells apart, in both windows. Returns the
+    # server ids of the reports.
+    setup ctx do
+      odd = %{
+        "name" => ~S(quotes " and \ é 測試),
+        "group" => "Gruppe \"ä\"",
+        "path" => ["\t", ~S(a\b), "ü"]
+      }
+
+      sets =
+        for id <- [111, "111", true], do: %{"name" => "set", "meta" => %{"parameter_id" => id}}
+
+      shared = [failed: 5_000, passed: 7_000]
+
+      runs =
+        for {{outcome, ms}, age} <- Enum.with_index(shared ++ shared) do
+          tests = [
+            passed("steady", ms),
+            Map.merge(passed("moves", 3), %{"file" => "f#{age}.exs", "line" => age + 10}),
+            Map.put(passed("mixed", ms), "outcome", to_string(outcome)),
+            failed("retried"),
+            passed("retried", ms),
+            %{"name" => "skipped", "outcome" => "skipped", "duration_us" => nil},
+            Map.merge(passed("x", ms + age), odd)
+            | sets
+          ]
+
+          run_id = run(ctx, age: 3_600 + age * days(3), commit: commit(1))
+          {run_id, tests, age}
+        end
+
+      ids =
+        for {run_id, tests, age} <- runs, report_id <- ["r1", "r2"] do
+          document =
+            report_of_tests(run_id, "test", report_id, tests,
+              complete: {age, report_id} != {0, "r2"}
+            )
+
+          stored_report_fixture(ctx.account, ctx.project, document).id
+        end
+
+      mac = run(ctx, environment: "mac")
+      report(ctx, mac, [passed("steady", 1)])
+      report(ctx, run(ctx), [])
+
+      %{ids: ids}
+    end
+
+    test "do not change the answer when all, some or none are there", ctx do
+      %{"environments" => [mac, orb]} = with_all = read(ctx, %{"limit" => "100"})
+      assert [%{"name" => "steady", "median_duration_us" => 1_000}] = mac["slow_tests"]
+
+      assert %{
+               "path" => ["\t", ~S(a\b), "ü"],
+               "group" => "Gruppe \"ä\"",
+               "runs" => 3,
+               "previous_runs" => 1
+             } = Enum.find(orb["slow_tests"], &(&1["name"] == ~S(quotes " and \ é 測試)))
+
+      sets = for %{"name" => "set"} = row <- orb["slow_tests"], do: row["parameter_id"]
+      assert Enum.sort(sets) == Enum.sort([111, "111", true])
+
+      assert %{"file" => "f0.exs", "line" => 10} =
+               Enum.find(orb["slow_tests"], &(&1["name"] == "moves"))
+
+      assert %{"retried" => 3, "mixed" => 0} =
+               Map.new(orb["flaky_tests"], &{&1["name"], &1["retried_runs"]})
+
+      assert map_size(summaries()) == 10
+      delete_summaries(Enum.take_every(ctx.ids, 3))
+      assert read(ctx, %{"limit" => "100"})["environments"] == with_all["environments"]
+
+      delete_summaries()
+      assert read(ctx, %{"limit" => "100"})["environments"] == with_all["environments"]
+
+      assert GoodFlows.Release.backfill_report_summaries() == :ok
+      assert read(ctx, %{"limit" => "100"})["environments"] == with_all["environments"]
+    end
+
+    test "are enough: with them no report is read", ctx do
+      expected = read(ctx)["environments"]
+      Enum.each(ctx.ids, &damage_report/1)
+      assert read(ctx)["environments"] == expected
+    end
+
+    test "are needed for a damaged report, or the read fails", ctx do
+      [id | _] = ctx.ids
+
+      for damage <- [&damage_report/1, &remove_records/1] do
+        damage.(id)
+        delete_summaries([id])
+
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert_error_sent 500, fn ->
+            get(ctx.sk_conn, path(ctx.project), %{"workflow" => "ci"})
+          end
+        end)
+      end
+    end
+
+    defp remove_records(id) do
+      GoodFlows.Repo.query!("UPDATE test_reports SET payload = '{}' WHERE id = $1", [
+        Ecto.UUID.dump!(id)
+      ])
     end
   end
 end

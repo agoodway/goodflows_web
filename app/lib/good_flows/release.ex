@@ -7,6 +7,7 @@ defmodule GoodFlows.Release do
 
   alias GoodFlows.ChangeRequests
   alias GoodFlows.Oauth.Provisioning
+  alias GoodFlows.TestReports
   alias GoodFlows.WorkflowRuns.Backfill
 
   @doc """
@@ -65,6 +66,42 @@ defmodule GoodFlows.Release do
 
     for repo <- repos() do
       {:ok, :ok, _} = Ecto.Migrator.with_repo(repo, &Backfill.run/1)
+    end
+
+    :ok
+  end
+
+  @doc """
+  Stores the summary of every test report that has none
+  (`GoodFlows.TestReports.Summary.backfill/0`) for each repo
+  (rel/overlays/bin/backfill_report_summaries).
+
+  Run it once after the code that stores summaries is serving: reports
+  stored before it, by the old code while the migrations run, or after a
+  rollback have none, and CI health is slow on them. Uploads continue
+  meanwhile, and it is safe to stop and to run again. A report that cannot
+  be summarized is logged and skipped, and the run goes on; at the end it
+  raises naming each such report, so the command exits non-zero.
+  """
+  @spec backfill_report_summaries() :: :ok
+  def backfill_report_summaries do
+    load_app()
+
+    failed =
+      Enum.flat_map(repos(), fn repo ->
+        {:ok, failed, _} =
+          Ecto.Migrator.with_repo(repo, fn _repo -> TestReports.Summary.backfill() end)
+
+        failed
+      end)
+
+    if failed != [] do
+      raise "Could not summarize #{length(failed)} test report(s): " <>
+              Enum.join(failed, ", ") <>
+              ". Every other test report has a summary. The error for each is logged above. " <>
+              "Repair only the damaged ones, then run bin/backfill_report_summaries again: " <>
+              "one that ran out of time needs no repair, only that run. " <>
+              "A CI health read that needs a damaged one fails."
     end
 
     :ok
