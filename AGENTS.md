@@ -25,3 +25,5 @@ Drive verification runs on the first of these models the harness reaches:
 ## CI
 
 - No GitHub Actions or other hosted CI: `goodflows run ci` from the repo root is the only CI, so run it before pushing and don't subscribe to or wait on GitHub checks. See `.agents/skills/run-ci-goodflows`.
+- Before shipping a build, apply the performance check in `.agents/skills/run-ci-goodflows/SKILL.md` after CI if the change could affect run-test reads, change placement, filtering, sorting, editor preview/validation/save, change pushes or validation. Include queries, indexes, shared dependencies, the benchmarks themselves and uncertain impact. Unrelated builds need no benchmark run.
+- Stop shipment without a qualifying pass unless the user explicitly exempts this build. An exemption never covers production deployment.

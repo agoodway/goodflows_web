@@ -84,6 +84,8 @@ defmodule GoodFlowsWeb.Api.V1.RunTestsTest do
     test "slowest lists the tests of every report, longest first and nulls last", ctx do
       body = read(ctx, %{"sort" => "slowest"})
 
+      assert body["counts"]["all"] == 6
+
       assert names(body) == [
                {"browser", "epsilon"},
                {"unit", "beta"},
@@ -471,7 +473,8 @@ defmodule GoodFlowsWeb.Api.V1.RunTestsTest do
     assert %{"failed" => 1, "retried" => 1} = body["counts"]
   end
 
-  @tag :slow
+  @tag :performance
+  @tag timeout: 180_000, ownership_timeout: 190_000
   test "a run of 100,000 tests reads within 5 seconds", ctx do
     tests =
       for n <- 1..4_000,

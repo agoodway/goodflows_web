@@ -101,6 +101,8 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeValidationSpeedTest do
   end
 
   describe "scenario 12: validation stays fast" do
+    @describetag :performance
+
     test "the fixture change pushes in under 200 ms median of 5", ctx do
       upload(ctx) |> json_response(201)
 
@@ -116,63 +118,77 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeValidationSpeedTest do
     end
 
     test "a change at the push limits against a snapshot at its limits validates in 2 s", ctx do
-      filler = String.duplicate("Text SHALL be long enough to fill the snapshot.\n", 340)
-
-      specs =
-        Map.new(1..500, fn n ->
-          {"goodflows/specs/cap-#{n}/spec.md",
-           "# cap-#{n}\n\n## Requirements\n\n### Requirement: Rule #{n}\n" <> filler}
-        end)
-
-      assert specs |> Map.values() |> Enum.map(&byte_size/1) |> Enum.sum() < 8_388_608
-      upload(ctx, specs, "1234567") |> json_response(201)
-
-      capabilities = Enum.map(1..98, &"cap-#{&1}")
-      delta_filler = String.duplicate("The rule SHALL hold in every case here.\n", 500)
-
-      deltas =
-        Map.new(capabilities, fn cap ->
-          n = String.replace_prefix(cap, "cap-", "")
-
-          {"specs/#{cap}/spec.md",
-           "## MODIFIED Requirements\n\n### Requirement: Rule #{n}\nRefs: G1\n" <> delta_filler}
-        end)
-
-      base = small_change("big-one", [])
-
-      covers =
-        Enum.map_join(capabilities, "", fn cap ->
-          n = String.replace_prefix(cap, "cap-", "")
-          "      - {capability: \"#{cap}\", requirement: \"Rule #{n}\", implied: true}\n"
-        end)
-
-      files =
-        deltas
-        |> Map.put(
-          "change.md",
-          String.replace(
-            base["change.md"],
-            "capabilities: [stored-changes]",
-            "capabilities: [#{Enum.join(capabilities, ", ")}]"
-          )
-        )
-        |> Map.put(
-          "qa-scenarios.md",
-          String.replace(
-            base["qa-scenarios.md"],
-            ~r/      - capability: "stored-changes"\n.*\n.*\n/,
-            covers
-          )
-        )
-
-      assert map_size(files) == 100
-      assert files |> Map.values() |> Enum.map(&byte_size/1) |> Enum.sum() < 2_097_152
-
+      files = files_at_limits(ctx)
       {micros, conn} = :timer.tc(fn -> push_files(ctx, "big-one", files) end)
-      validation = json_response(conn, 201)["data"]["validation"]
       assert micros < 2_000_000
-      refute Enum.any?(validation["errors"], &(&1["message"] =~ "could not finish"))
-      assert validation["valid"], inspect(Enum.take(validation["errors"], 3))
+      assert_valid_push(conn)
     end
+  end
+
+  @tag :slow
+  test "a change at the push limits validates against a snapshot at its limits", ctx do
+    files = files_at_limits(ctx)
+    assert_valid_push(push_files(ctx, "big-one", files))
+  end
+
+  defp files_at_limits(ctx) do
+    filler = String.duplicate("Text SHALL be long enough to fill the snapshot.\n", 340)
+
+    specs =
+      Map.new(1..500, fn n ->
+        {"goodflows/specs/cap-#{n}/spec.md",
+         "# cap-#{n}\n\n## Requirements\n\n### Requirement: Rule #{n}\n" <> filler}
+      end)
+
+    assert specs |> Map.values() |> Enum.map(&byte_size/1) |> Enum.sum() < 8_388_608
+    upload(ctx, specs, "1234567") |> json_response(201)
+
+    capabilities = Enum.map(1..98, &"cap-#{&1}")
+    delta_filler = String.duplicate("The rule SHALL hold in every case here.\n", 500)
+
+    deltas =
+      Map.new(capabilities, fn cap ->
+        n = String.replace_prefix(cap, "cap-", "")
+
+        {"specs/#{cap}/spec.md",
+         "## MODIFIED Requirements\n\n### Requirement: Rule #{n}\nRefs: G1\n" <> delta_filler}
+      end)
+
+    base = small_change("big-one", [])
+
+    covers =
+      Enum.map_join(capabilities, "", fn cap ->
+        n = String.replace_prefix(cap, "cap-", "")
+        "      - {capability: \"#{cap}\", requirement: \"Rule #{n}\", implied: true}\n"
+      end)
+
+    files =
+      deltas
+      |> Map.put(
+        "change.md",
+        String.replace(
+          base["change.md"],
+          "capabilities: [stored-changes]",
+          "capabilities: [#{Enum.join(capabilities, ", ")}]"
+        )
+      )
+      |> Map.put(
+        "qa-scenarios.md",
+        String.replace(
+          base["qa-scenarios.md"],
+          ~r/      - capability: "stored-changes"\n.*\n.*\n/,
+          covers
+        )
+      )
+
+    assert map_size(files) == 100
+    assert files |> Map.values() |> Enum.map(&byte_size/1) |> Enum.sum() < 2_097_152
+    files
+  end
+
+  defp assert_valid_push(conn) do
+    validation = json_response(conn, 201)["data"]["validation"]
+    refute Enum.any?(validation["errors"], &(&1["message"] =~ "could not finish"))
+    assert validation["valid"], inspect(Enum.take(validation["errors"], 3))
   end
 end

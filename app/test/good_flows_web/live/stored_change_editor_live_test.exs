@@ -1485,6 +1485,7 @@ defmodule GoodFlowsWeb.StoredChangeEditorLiveTest do
   end
 
   describe "editing stays fast (QA 8)" do
+    @tag :performance
     @tag timeout: 120_000
     test "add-change-states' change validates, previews and saves within the bars", ctx do
       {:ok, :created, _snapshot} =

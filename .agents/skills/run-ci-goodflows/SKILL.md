@@ -7,7 +7,7 @@ description: "Use when running GoodFlows checks or reading a goodflows failure i
 
 ## What GoodFlows runs
 
-Config: `goodflows.toml` at the repository root. It has no default workflow, only the named workflow `ci`, which mirrors `mix precommit` (see `app/mix.exs`) and adds two checks of the version the server reports.
+Config: `goodflows.toml` at the repository root. It has no default workflow. `ci` mirrors `mix precommit` (see `app/mix.exs`) and adds two checks of the version the server reports. `performance` runs `benchmarks` (`mix test --only performance`) separately. `tooling` runs the `setup` and `control-goodflows` script tests from the root.
 
 - `[settings]`: `workdir = "app"`, `fail_fast = false`, and `MIX_ENV = "test"`, `CI = "true"` for every job. `parallelism` is unset, so a run uses every logical CPU.
 - `[environments.orb]`: `parallelism = 4`.
@@ -36,14 +36,32 @@ The binary is `goodflows` on `PATH`. `.agents/setup` installs the latest goodflo
 
 | For | Run |
 |---|---|
-| **Default:** every check, before finishing a change or shipping a change request | `goodflows run ci` |
-| Every check in an Amp orb, with the orb's parallelism | `goodflows run ci --env orb` |
+| **Default:** regular checks before finishing a change or shipping a change request | `goodflows run ci` |
+| Regular checks in an Amp orb, with the orb's parallelism | `goodflows run ci --env orb` |
+| Local benchmarks, credentials optional | `goodflows run performance` |
+| Orb setup and verification control scripts | `goodflows run tooling` |
 | Only the tests (and `compile`) while iterating | `goodflows run ci --jobs test` |
 | Selected jobs, such as format and credo | `goodflows run ci --jobs format,credo` |
 | Only the checks of the server version and the minimum CLI | `goodflows run ci --jobs api-version,minimum-cli` |
 | Check the config parses, running nothing | `goodflows validate` |
 
 A run's upload records the commit and whether the tree was dirty. A change request only counts a `ci` run from a clean tree at its head, so commit before the run that should satisfy it.
+
+## Performance check
+
+Apply the build rule in the root `AGENTS.md` before pushing, and check every production release except emergency rollback to a previously deployed image. Only `ci` is required by server policy.
+
+1. From the repository root, run `goodflows history list --workflow performance --commit "$(git rev-parse HEAD)" --json` for `goodflows-web`. Check the latest attempt across environments, not the latest success. Check earlier attempts for retries and account for any known newer attempt that did not upload. Never fall back past a failure, cancellation, dirty or partial run. A qualifying pass has no age limit.
+2. If there's no attempt for this commit, wait for CI to finish successfully. From a clean checkout run `goodflows run performance --require-reporting` (add `--env orb` in an orb). Keep CI jobs off the machine throughout every run. Check the resulting run ID against history again.
+3. Use `goodflows history show RUN_ID --json` to confirm server receipt, exact commit, `source.dirty: false`, `execution.scope: full`, passed workflow and job, and a complete `benchmarks` report. The acknowledgement alone does not prove the timings arrived. With `RUN_ID` set to that ID, read the actual results:
+
+   ```sh
+   curl -fsS -H "Authorization: Bearer $GOODFLOWS_API_KEY" \
+     "$GOODFLOWS_URL/api/v1/projects/goodflows-web/workflow-runs/$RUN_ID/tests?outcome=passed"
+   ```
+
+   Require six distinct passing results with numeric `duration_us`, one each for the 100,000-result read, placements, filters/sorts, editor, fixture push and maximum-size validation. Excluded tests can appear as skipped. Stop and name any missing or unverifiable evidence, including failed uploads. An unreported local pass cannot qualify. Missing evidence is not a benchmark failure.
+4. For a benchmark failure or timeout, name the benchmark and investigate before at most one isolated rerun of all six on the unchanged commit using step 2, never `--failed`. Report both outcomes and run IDs even if the rerun qualifies. A verified pass clears the check. After a second failure stop for a user decision; don't restart the retry cycle on that commit.
 
 ## Run it locally
 

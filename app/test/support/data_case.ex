@@ -37,7 +37,8 @@ defmodule GoodFlows.DataCase do
   Sets up the sandbox based on the test tags.
   """
   def setup_sandbox(tags) do
-    pid = Sandbox.start_owner!(GoodFlows.Repo, shared: not tags[:async])
+    opts = Map.to_list(Map.take(tags, [:ownership_timeout]))
+    pid = Sandbox.start_owner!(GoodFlows.Repo, [shared: not tags[:async]] ++ opts)
     on_exit(fn -> Sandbox.stop_owner(pid) end)
   end
 

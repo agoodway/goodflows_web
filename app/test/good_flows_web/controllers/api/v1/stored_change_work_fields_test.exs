@@ -365,6 +365,9 @@ defmodule GoodFlowsWeb.Api.V1.StoredChangeWorkFieldsTest do
         expected = if moved == "x", do: ~w(a y x b), else: ~w(a x y b)
         assert ids(ctx, "?sort=rank") == expected
       end
+
+      ranks = Repo.all(from c in Change, where: c.project_id == ^ctx.project.id, select: c.rank)
+      assert length(Enum.uniq(ranks)) == 4
     end
 
     test "scenario 6: set a change's tags by name", ctx do

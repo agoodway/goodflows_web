@@ -50,7 +50,7 @@ No output means `main` has no app changes since the live release.
 ## Deploy
 
 1. Deploy a pushed commit from `main`, normally `origin/main`. Check out a clean tree at that commit (`git status --short` is empty), so `GIT_SHA` names exactly what was built. If the user wants a different commit, use that one and say so.
-2. Make sure `goodflows run ci` passed on that commit. If you have no passing run for it, run it from the repository root (see the `run-ci-goodflows` skill) and stop on failure.
+2. Make sure `goodflows run ci` passed on that commit. If you have no passing run for it, run it from the repository root and stop on failure. Then follow the performance check in `../run-ci-goodflows/SKILL.md`. Require a qualifying pass for this exact production commit even for unrelated changes and builds with an exception.
 3. If `app/fly.toml` is missing, fetch the live config: `cd app && fly config save -a goodflows`. Leave the file uncommitted.
 4. Deploy from `app/`:
 
@@ -78,7 +78,7 @@ Report the release version, the deployed commit as a link to `https://github.com
 
 ## Roll back
 
-Only when the user asks. Pick the last good release's image from `fly releases -a goodflows --image`, then redeploy that image without building:
+Only when the user asks. Pick the last good release's image from `fly releases -a goodflows --image`. Only an emergency rollback to a previously deployed image skips the performance check. Otherwise apply deploy step 2 to the image's commit before redeploying it without building:
 
 ```bash
 cd app

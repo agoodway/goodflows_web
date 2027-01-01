@@ -11,7 +11,6 @@ defmodule GoodFlows.StoredChangeListSpeedTest do
   alias GoodFlows.StoredChanges
   alias GoodFlows.StoredChanges.Change
 
-  @moduletag :slow
   @count 10_000
   @gap 4_294_967_296
 
@@ -76,7 +75,17 @@ defmodule GoodFlows.StoredChangeListSpeedTest do
     times |> Enum.sort() |> Enum.at(2) |> div(1000)
   end
 
+  @tag :slow
+  test "every filter and sort uses an index and returns matching rows", ctx do
+    check_list(ctx)
+  end
+
+  @tag :performance
   test "scenario 13: every filter and sort uses an index and answers in under 100 ms", ctx do
+    check_list(ctx)
+  end
+
+  defp check_list(ctx) do
     cases = [
       {%{"state" => "backlog"}, &(&1.state == "backlog")},
       {%{"tag" => "hot"}, &(Enum.sort(Enum.map(&1.tags, fn t -> t.name end)) == ~w(common hot))},
@@ -100,8 +109,10 @@ defmodule GoodFlows.StoredChangeListSpeedTest do
       assert length(page.changes) == 50
       assert Enum.all?(page.changes, matches?), inspect(params)
 
-      ms = median(fn -> StoredChanges.list(ctx.project, params) end)
-      assert ms < 100, "#{inspect(params)} took #{ms} ms"
+      if ctx[:performance] do
+        ms = median_list_time(ctx.project, params)
+        assert ms < 100, "#{inspect(params)} took #{ms} ms"
+      end
     end
 
     # Two tags, one on every change: reading that tag's links in full is
@@ -110,12 +121,20 @@ defmodule GoodFlows.StoredChangeListSpeedTest do
     {:ok, page} = StoredChanges.list(ctx.project, two_tags)
     assert length(page.changes) == 50
     assert Enum.all?(page.changes, &(length(&1.tags) == 2))
-    assert median(fn -> StoredChanges.list(ctx.project, two_tags) end) < 100
+
+    if ctx[:performance] do
+      assert median_list_time(ctx.project, two_tags) < 100
+    end
 
     {:ok, page} = StoredChanges.list(ctx.project, %{"sort" => "priority", "limit" => "200"})
     assert page.changes |> Enum.take(100) |> Enum.all?(&(&1.priority == :urgent))
   end
 
+  defp median_list_time(project, params) do
+    median(fn -> StoredChanges.list(project, params) end)
+  end
+
+  @tag :performance
   test "scenario 13: placements at one spot stay under 100 ms after 1,000", ctx do
     place = fn id, neighbor ->
       {:ok, _change} =
@@ -168,6 +187,7 @@ defmodule GoodFlows.StoredChangeListSpeedTest do
   # add-change-board scenario 10: the board reads one page of each of its
   # six columns. Each column's query uses an index, alone and under a tag
   # filter: the proxy for the board's 1 second bar, which is not timed here.
+  @tag :slow
   test "add-change-board scenario 10: every board column's query uses an index", ctx do
     columns =
       for(

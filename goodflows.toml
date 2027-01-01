@@ -3,6 +3,7 @@
 #   goodflows run ci                # every check
 #   goodflows run ci --jobs test    # test and its prerequisites
 #   goodflows run ci --env orb      # Amp orb sizing
+#   goodflows run performance       # six benchmarks, separate from ci
 #
 # The ci workflow mirrors `mix precommit` (see app/mix.exs), plus the two checks
 # that keep the version the server reports true: api-version and minimum-cli.
@@ -79,6 +80,11 @@ name = "minimum-cli"
 command = "mix minimum_cli.check"
 depends_on = ["compile"]
 timeout_secs = 590
+
+[[workflows.performance.jobs]]
+name = "benchmarks"
+command = "mix test --only performance"
+reports = ["test-timings"]
 
 # Tests for the orb setup and the verify skill's control script, run with stub
 # commands. They need no app build, so they are not part of ci.
