@@ -107,6 +107,28 @@ defmodule GoodFlows.Release do
     :ok
   end
 
+  @doc """
+  Ends every active service grant (`GoodFlows.ServiceAccounts.end_all_grants/1`)
+  and prints how many. Run it before rolling back past the release that
+  added service accounts: an older release honours a service token with
+  plain membership and no grant check. Safe to run again.
+  """
+  @spec end_service_grants() :: :ok
+  def end_service_grants do
+    load_app()
+
+    for repo <- repos() do
+      {:ok, count, _} =
+        Ecto.Migrator.with_repo(repo, fn _repo ->
+          GoodFlows.ServiceAccounts.end_all_grants("ended by an operator before a rollback")
+        end)
+
+      IO.puts("ended #{count} service grant(s)")
+    end
+
+    :ok
+  end
+
   defp repos do
     Application.fetch_env!(@app, :ecto_repos)
   end

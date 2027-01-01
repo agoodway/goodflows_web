@@ -17,6 +17,8 @@ defmodule GoodFlows.Oauth.TokenResource do
     field :value, :string
     field :refresh_token, :string
     field :resource, :string
+    field :scope, :string
+    field :service_grant_id, :binary_id
   end
 
   @type t :: %__MODULE__{}
@@ -67,6 +69,25 @@ defmodule GoodFlows.Oauth.TokenResource do
   end
 
   def stamp_value(_, _), do: :error
+
+  @doc """
+  Records the service grant a code or token was issued for, and the scope
+  it reports. A person's rows have none.
+  """
+  @spec stamp_grant(String.t(), Ecto.UUID.t(), [String.t()]) :: :ok | :error
+  def stamp_grant(value, grant_id, scopes) when is_binary(value) and is_binary(grant_id) do
+    query = from t in __MODULE__, where: t.value == ^value
+
+    case Repo.update_all(query, set: [service_grant_id: grant_id, scope: Enum.join(scopes, " ")]) do
+      {count, _} when count > 0 -> :ok
+      _ -> :error
+    end
+  end
+
+  @doc "The service grant a code or token row belongs to, or nil for a person's."
+  @spec service_grant_id(t() | nil) :: Ecto.UUID.t() | nil
+  def service_grant_id(%__MODULE__{service_grant_id: id}), do: id
+  def service_grant_id(nil), do: nil
 
   @doc "Deletes credential rows whose `value` is `value`."
   @spec delete_by_value(String.t()) :: :ok

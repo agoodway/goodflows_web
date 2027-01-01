@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="csrf-token" content={get_csrf_token()} />
+    <meta
+      :if={@view == :status and @hook.state == "verifying"}
+      http-equiv="refresh"
+      content="3"
+    />
+    <title>Webhook setup · GoodFlows</title>
+    <link rel="stylesheet" href={~p"/assets/css/app.css"} />
+  </head>
+  <body class="flex min-h-screen items-center justify-center bg-base-200 px-4">
+    <main
+      id="webhook-setup"
+      class="w-full max-w-md rounded-xl border border-base-300/60 bg-base-100 p-6"
+    >
+      <h1 class="text-xl font-bold tracking-tight text-base-content">Webhook setup</h1>
+      <p :if={@hook} class="mt-1 text-sm text-muted">
+        Project {@hook.project.slug} · sends to {@hook.url_host}
+        <span :if={@hook.types != []}>· {Enum.join(@hook.types, ", ")}</span>
+      </p>
+
+      <div :if={@view == :form} class="mt-5 space-y-4">
+        <p class="text-sm text-muted">
+          Enter the key the receiver expects as its bearer token. GoodFlows sends a
+          verification ping with it and starts sending events only once the receiver
+          answers 200. This link takes one key and expires 15 minutes after it was made.
+        </p>
+        <.notice :if={@problem} kind="warning">{problem_text(@problem)}</.notice>
+        <.form
+          :let={f}
+          for={to_form(%{}, as: :setup)}
+          id="webhook-setup-form"
+          action={~p"/webhook-setup/#{@token}"}
+          method="post"
+        >
+          <.input
+            field={f[:bearer_token]}
+            type="password"
+            label="Receiver key"
+            autocomplete="off"
+            maxlength={@max_key_bytes}
+            required
+          />
+          <.button id="webhook-setup-submit" type="submit" variant="primary">Save key</.button>
+        </.form>
+      </div>
+
+      <div :if={@view == :status} id="webhook-setup-status" class="mt-5 space-y-2">
+        <p class="text-sm text-base-content">{state_text(@hook)}</p>
+        <p class="text-sm text-muted">
+          This link has taken its key and takes no other. The connection's list_webhooks
+          tool shows the same state.
+        </p>
+      </div>
+
+      <div :if={@view == :gone} id="webhook-setup-gone" class="mt-5">
+        <.notice kind="warning">{problem_text(@problem)}</.notice>
+      </div>
+    </main>
+  </body>
+</html>

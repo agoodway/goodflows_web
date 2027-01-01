@@ -9,6 +9,7 @@ defmodule GoodFlows.MCPVerifyRunTest do
 
   alias GoodFlows.Accounts
   alias GoodFlows.Caches.ObjectStore.Fake
+  alias GoodFlows.MCP.Authorization
   alias GoodFlowsWeb.ConnCase
 
   @files %{
@@ -299,6 +300,13 @@ defmodule GoodFlows.MCPVerifyRunTest do
     mcp = %{ctx.mcp | token: access_token(ctx.user, ctx.account, decide: true, policy: true)}
     tools = json_response(mcp_post(mcp, "tools/list", %{}), 200)["result"]["tools"]
     tools = Enum.filter(tools, &("project" in (&1["inputSchema"]["required"] || [])))
+    # A person never holds mcp:webhooks; the service webhook tests cover those tools.
+    tools =
+      Enum.reject(
+        tools,
+        &(Authorization.tool_scopes()[&1["name"]] == "mcp:webhooks")
+      )
+
     assert length(tools) >= 10
 
     for tool <- tools do

@@ -132,6 +132,7 @@ defmodule GoodFlows.Accounts do
       from u in User,
         as: :user,
         where: is_nil(u.confirmed_at) and is_nil(u.hashed_password),
+        where: not u.service,
         where: u.inserted_at < ^cutoff,
         where: not exists(in_use),
         limit: 1000,
@@ -398,32 +399,45 @@ defmodule GoodFlows.Accounts do
 
   @doc """
   The email of each membership of the account, as `%{account_user_id =>
-  email}`, for pages that name who did something.
+  email}`, for pages that name who did something. A service identity,
+  which has no email, is named "<name> (service account)".
   """
   @spec member_emails(Account.t()) :: %{Ecto.UUID.t() => String.t()}
-  def member_emails(%Account{id: account_id}) do
-    Repo.all(
-      from au in AccountUser,
-        join: u in assoc(au, :user),
-        where: au.account_id == ^account_id,
-        select: {au.id, u.email}
-    )
-    |> Map.new()
+  def member_emails(%Account{} = account) do
+    account |> member_labels() |> Map.new(fn {id, _user_id, label} -> {id, label} end)
   end
 
   @doc """
   The email of each member of the account, as `%{user_id => email}`, for
-  records that name a person by user id.
+  records that name a person by user id. A service identity is named as in
+  `member_emails/1`.
   """
   @spec member_emails_by_user(Account.t()) :: %{Ecto.UUID.t() => String.t()}
-  def member_emails_by_user(%Account{id: account_id}) do
+  def member_emails_by_user(%Account{} = account) do
+    account |> member_labels() |> Map.new(fn {_id, user_id, label} -> {user_id, label} end)
+  end
+
+  @doc "The sorted emails of the account's people, who can be assigned work."
+  @spec assignable_emails(Account.t()) :: [String.t()]
+  def assignable_emails(%Account{id: account_id}) do
     Repo.all(
       from au in AccountUser,
         join: u in assoc(au, :user),
-        where: au.account_id == ^account_id,
-        select: {u.id, u.email}
+        where: au.account_id == ^account_id and not u.service,
+        select: u.email
     )
-    |> Map.new()
+    |> Enum.sort()
+  end
+
+  defp member_labels(%Account{id: account_id}) do
+    Repo.all(
+      from au in AccountUser,
+        join: u in assoc(au, :user),
+        left_join: s in GoodFlows.ServiceAccounts.ServiceAccount,
+        on: s.user_id == u.id,
+        where: au.account_id == ^account_id,
+        select: {au.id, u.id, fragment("coalesce(?, ? || ' (service account)')", u.email, s.name)}
+    )
   end
 
   @doc """
@@ -585,11 +599,18 @@ defmodule GoodFlows.Accounts do
     end)
   end
 
-  @doc "Changes a member's role."
+  @doc "Changes a member's role. A service identity's membership is never promoted."
   def update_account_user_role(%AccountUser{} = account_user, role) do
-    account_user
-    |> AccountUser.changeset(%{role: role})
-    |> Repo.update()
+    if Repo.exists?(from u in User, where: u.id == ^account_user.user_id and u.service) do
+      {:error,
+       account_user
+       |> AccountUser.changeset(%{})
+       |> Ecto.Changeset.add_error(:role, "a service account's role cannot change")}
+    else
+      account_user
+      |> AccountUser.changeset(%{role: role})
+      |> Repo.update()
+    end
   end
 
   @doc """

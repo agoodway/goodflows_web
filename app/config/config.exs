@@ -136,7 +136,8 @@ config :good_flows, :oauth,
   redirect_uri: "http://127.0.0.1/callback",
   client_id: "11111111-1111-4111-8111-111111111111",
   provision_local_client: false,
-  scopes: ["mcp:read", "mcp:write", "mcp:decide", "mcp:policy"],
+  # mcp:webhooks is granted only to service identities (service webhooks).
+  scopes: ["mcp:read", "mcp:write", "mcp:decide", "mcp:policy", "mcp:webhooks"],
   # What a client that names no scope is told to ask for, and gets.
   default_scopes: ["mcp:read", "mcp:write"],
   dcr_body_limit: 16_384,
@@ -163,6 +164,10 @@ config :good_flows, :oauth,
     "https://www.cursor.com/agents/mcp/oauth/callback",
     "https://ampcode.com/auth/mcp/callback"
   ]
+
+# Whether service identities may connect through OAuth. Production sets it
+# from SERVICE_ACCOUNTS_ENABLED (runtime.exs) once every node enforces it.
+config :good_flows, :service_accounts, enabled: config_env() in [:dev, :test]
 
 config :boruta, Boruta.Oauth,
   repo: GoodFlows.Repo,

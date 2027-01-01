@@ -72,6 +72,17 @@ defmodule GoodFlowsWeb.HowToLive do
             changes the rules that decide whether change requests can merge, so it needs <code>mcp:policy</code>. That scope has its own box on the same page and works the same
             way. The tool works only for an owner or admin of this account.
           </p>
+          <p id="how-to-webhooks-note" class="text-muted">
+            <code>register_webhook</code>, <code>list_webhooks</code>
+            and <code>delete_webhook</code>
+            need <code>mcp:webhooks</code>, which only a service account connection holds: when
+            an owner or admin connects the service account, they tick Manage its own webhooks for
+            each project where it is the orchestrator. A webhook goes to a Grok routine URL or to
+            a URL an owner or admin approved on the service accounts page. It starts sending events
+            only after someone enters the receiver's key on the <code>setup_url</code>
+            the registration returns, which works once and for 15 minutes, and the receiver
+            answers 200 to a verification ping.
+          </p>
         </div>
       </.panel>
 
@@ -234,7 +245,8 @@ defmodule GoodFlowsWeb.HowToLive do
           {"mcp:read", "Read (mcp:read)"},
           {"mcp:write", "Write (mcp:write)"},
           {"mcp:decide", "Decide (mcp:decide)"},
-          {"mcp:policy", "Review policy (mcp:policy)"}
+          {"mcp:policy", "Review policy (mcp:policy)"},
+          {"mcp:webhooks", "Webhooks (mcp:webhooks)"}
         ] do
       tools = for {tool, ^scope} <- scopes, do: tool
       {String.replace(scope, ":", "-"), label, Enum.sort(tools)}

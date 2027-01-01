@@ -60,6 +60,14 @@ defmodule GoodFlowsWeb.HowToLiveTest do
     refute has_element?(view, "#how-to-scope-mcp-write", "set_review_policy")
     assert has_element?(view, "#how-to-policy-note", "mcp:policy")
     assert has_element?(view, "#how-to-policy-note", "owner or admin")
+
+    for tool <- ~w(register_webhook list_webhooks delete_webhook) do
+      assert has_element?(view, "#how-to-scope-mcp-webhooks", tool)
+    end
+
+    assert has_element?(view, "#how-to-webhooks-note", "mcp:webhooks")
+    assert has_element?(view, "#how-to-webhooks-note", "service account")
+    assert has_element?(view, "#how-to-webhooks-note", "setup_url")
   end
 
   test "links the agent and API setup to this account's keys", %{

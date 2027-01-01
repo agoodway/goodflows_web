@@ -5,7 +5,9 @@ defmodule GoodFlows.Webhooks.Dispatcher do
   (`GoodFlows.Webhooks.fan_out/1`), then leases webhooks with a due
   delivery (`GoodFlows.Webhooks.claim/3`) up to its free capacity and runs
   `GoodFlows.Webhooks.deliver/2` for each in its own task, so a slow
-  receiver holds only its own task. Capacity is
+  receiver holds only its own task. It also leases service subscriptions
+  whose verification ping is due (`GoodFlows.ServiceWebhooks.claim_probes/3`)
+  and sends each ping the same way (`GoodFlows.ServiceWebhooks.probe/2`). Capacity is
   `config :good_flows, :webhook_max_concurrency` (default 20) per node.
 
   Every node runs one; outbox rows are taken with `SKIP LOCKED` and
@@ -18,6 +20,7 @@ defmodule GoodFlows.Webhooks.Dispatcher do
 
   require Logger
 
+  alias GoodFlows.ServiceWebhooks
   alias GoodFlows.Webhooks
 
   @default_interval_ms 1_000
@@ -74,20 +77,25 @@ defmodule GoodFlows.Webhooks.Dispatcher do
     _taken = Webhooks.fan_out(now)
 
     ids = Webhooks.claim(state.max - map_size(state.running), state.token, now)
+    running = start(state, ids, &Webhooks.deliver/2)
 
-    running =
-      Enum.reduce(ids, state.running, fn id, running ->
-        task =
-          Task.Supervisor.async_nolink(state.tasks, fn -> Webhooks.deliver(id, state.token) end)
+    probes =
+      ServiceWebhooks.claim_probes(state.max - map_size(running), state.token, now)
 
-        Map.put(running, task.ref, id)
-      end)
+    running = start(%{state | running: running}, probes, &ServiceWebhooks.probe/2)
 
     %{state | running: running}
   rescue
     error ->
       Logger.warning("Webhook dispatch failed: #{Exception.message(error)}")
       state
+  end
+
+  defp start(state, ids, fun) do
+    Enum.reduce(ids, state.running, fn id, running ->
+      task = Task.Supervisor.async_nolink(state.tasks, fn -> fun.(id, state.token) end)
+      Map.put(running, task.ref, id)
+    end)
   end
 
   defp schedule(interval_ms), do: Process.send_after(self(), :tick, interval_ms)

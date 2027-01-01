@@ -212,6 +212,12 @@ defmodule GoodFlowsWeb.Layouts do
         label="Account settings"
         active={@active_nav == :account_settings}
       />
+      <.sidebar_nav_item
+        href={"#{@account_base}/service-accounts"}
+        icon="hero-cpu-chip"
+        label="Service accounts"
+        active={@active_nav == :service_accounts}
+      />
 
       <div class="nav-section-header">// Developers</div>
       <.sidebar_nav_item

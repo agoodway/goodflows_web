@@ -6,7 +6,8 @@ Usage: webhook-receiver <port> <log.jsonl>
 Every request not under /__ is appended to the log as one JSON line
 (time, method, path, headers, body). The answer comes from a queue set with
 POST /__script (JSON list of {"status": int, "headers": {...}} or
-{"hang": true}); when the queue is empty the default answer is used
+{"hang": true}; an answer with "delay_ms": int is sent that many
+milliseconds late, such as {"status": 200, "delay_ms": 5000}); when the queue is empty the default answer is used
 (POST /__default with one such object; initially 200). GET /__log returns
 the log lines; POST /__reset clears log, queue and default.
 """
@@ -81,6 +82,8 @@ class Handler(BaseHTTPRequestHandler):
         if answer.get("hang"):
             time.sleep(3600)
             return
+        if answer.get("delay_ms"):
+            time.sleep(answer["delay_ms"] / 1000)
         self._send(answer.get("status", 200), answer.get("headers"))
 
     do_GET = do_POST = do_PUT = do_DELETE = _handle

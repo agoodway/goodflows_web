@@ -69,6 +69,7 @@ defmodule GoodFlows.Webhooks do
   alias GoodFlows.ProjectEvents.Event
   alias GoodFlows.Projects.Project
   alias GoodFlows.Repo
+  alias GoodFlows.ServiceWebhooks
   alias GoodFlows.Webhooks.{Address, Delivery, Sender, Signature, Webhook}
   alias GoodFlowsWeb.Api.V1.EventJSON
 
@@ -106,7 +107,8 @@ defmodule GoodFlows.Webhooks do
   LEFT JOIN change_requests c
     ON w.state = 'active' AND c.project_id = w.project_id
     AND c.number = w.change_request_number AND c.state IN ('merged', 'closed')
-  WHERE w.project_id = $1 AND (w.state = 'disabled' OR c.id IS NOT NULL)
+  WHERE w.project_id = $1 AND w.service_grant_id IS NULL
+    AND (w.state = 'disabled' OR c.id IS NOT NULL)
   ORDER BY w.state = 'disabled' DESC,
     CASE WHEN w.state = 'disabled' THEN w.disabled_at ELSE #{@finish_sql} END,
     w.inserted_at, w.id
@@ -162,7 +164,13 @@ defmodule GoodFlows.Webhooks do
   def register(%Project{}, %ApiKey{}, _body),
     do: {:error, {:invalid_body, %{body: ["must be a JSON object"]}}}
 
-  defp registration_params(project, body) do
+  @doc """
+  Validates the `url`, `change_request`, `types` and `auth_token` of a
+  registration body with the rules of `register/3`. Also used by service
+  registrations (`GoodFlows.ServiceWebhooks`).
+  """
+  @spec registration_params(Project.t(), map()) :: {:ok, map()} | {:error, Ecto.Changeset.t()}
+  def registration_params(project, body) do
     types = %{url: :string, change_request: :integer, types: {:array, :string}}
 
     {%{change_request: nil, types: [], auth_token: nil}, Map.put(types, :auth_token, :string)}
@@ -327,33 +335,43 @@ defmodule GoodFlows.Webhooks do
        "or closed change request; delete one it no longer needs, then register again"}
   end
 
-  defp existing(project_id, sha, nil),
+  defp existing(project_id, sha, number),
+    do: Repo.one(from w in rest(), where: ^identity(project_id, sha, number))
+
+  @doc """
+  The condition of a webhook with the project, URL SHA-256 and change
+  request (nil matching nil) of a registration.
+  """
+  @spec identity(Ecto.UUID.t(), String.t(), pos_integer() | nil) :: Ecto.Query.dynamic_expr()
+  def identity(project_id, sha, nil),
     do:
-      Repo.one(
-        from w in Webhook,
-          where:
-            w.project_id == ^project_id and w.url_sha256 == ^sha and
-              is_nil(w.change_request_number)
+      dynamic(
+        [w],
+        w.project_id == ^project_id and w.url_sha256 == ^sha and is_nil(w.change_request_number)
       )
 
-  defp existing(project_id, sha, number),
+  def identity(project_id, sha, number),
     do:
-      Repo.one(
-        from w in Webhook,
-          where:
-            w.project_id == ^project_id and w.url_sha256 == ^sha and
-              w.change_request_number == ^number
+      dynamic(
+        [w],
+        w.project_id == ^project_id and w.url_sha256 == ^sha and
+          w.change_request_number == ^number
       )
+
+  # REST webhooks: those no service grant owns. Every REST read and write
+  # goes through it, so REST never sees a service subscription.
+  defp rest, do: from(w in Webhook, where: is_nil(w.service_grant_id))
 
   # Not logged: Ecto logs the token and secrets before encrypting them.
   defp update!(webhook, changes),
     do: webhook |> Ecto.Changeset.change(changes) |> Repo.update!(log: false)
 
   defp count(project_id),
-    do: Repo.aggregate(from(w in Webhook, where: w.project_id == ^project_id), :count)
+    do: Repo.aggregate(from(w in rest(), where: w.project_id == ^project_id), :count)
 
-  # The highest event id the project has had; read under the feed lock.
-  defp watermark(project_id) do
+  @doc "The highest event id the project has had; read under the feed lock."
+  @spec watermark(Ecto.UUID.t()) :: non_neg_integer()
+  def watermark(project_id) do
     Repo.one(
       from p in Project,
         left_join: e in Event,
@@ -385,7 +403,7 @@ defmodule GoodFlows.Webhooks do
     |> case do
       {:ok, %{change_request: number}} ->
         {:ok,
-         Webhook
+         rest()
          |> where(project_id: ^project_id)
          |> then(&if number, do: where(&1, change_request_number: ^number), else: &1)
          |> order_by(desc: :inserted_at, desc: :id)
@@ -401,9 +419,7 @@ defmodule GoodFlows.Webhooks do
   def delete(%Project{id: project_id}, id) do
     with {:ok, uuid} <- Ecto.UUID.cast(id),
          {1, _rows} <-
-           Repo.delete_all(
-             from w in Webhook, where: w.id == ^uuid and w.project_id == ^project_id
-           ) do
+           Repo.delete_all(from w in rest(), where: w.id == ^uuid and w.project_id == ^project_id) do
       :ok
     else
       _missing -> {:error, :not_found}
@@ -440,7 +456,7 @@ defmodule GoodFlows.Webhooks do
 
   defp rotate_locked(project_id, uuid) do
     Repo.one(
-      from w in Webhook,
+      from w in rest(),
         where: w.id == ^uuid and w.project_id == ^project_id,
         lock: "FOR UPDATE"
     )
@@ -508,6 +524,10 @@ defmodule GoodFlows.Webhooks do
             AND e.id > w.deliver_after_event_id
             AND (w.change_request_number IS NULL OR w.change_request_number = e.change_request_number)
             AND (cardinality(w.types) = 0 OR e.type = ANY(w.types))
+            AND (w.service_user_id IS NULL OR NOT EXISTS (
+              SELECT 1 FROM account_users au
+              WHERE au.id = e.actor_membership_id AND au.user_id = w.service_user_id
+            ))
           ON CONFLICT DO NOTHING
           RETURNING 1
         )
@@ -623,13 +643,13 @@ defmodule GoodFlows.Webhooks do
   defp attempt(webhook, delivery) do
     now = DateTime.utc_now()
 
-    with nil <- key_refusal(webhook.api_key_id, now),
+    with nil <- refusal(webhook, now),
          {%Event{} = event, slug} <- event_and_slug(delivery.event_id),
          %Webhook{} = webhook <- with_secret(webhook) do
       body = payload(webhook, slug, event)
       outcome(Sender.send(webhook, body, headers(webhook, event.id, body)), webhook, delivery)
     else
-      nil ->
+      skip when skip in [nil, :skip] ->
         Repo.delete_all(from d in Delivery, where: d.id == ^delivery.id)
         :continue
 
@@ -641,6 +661,13 @@ defmodule GoodFlows.Webhooks do
         :stop
     end
   end
+
+  # A REST webhook needs its registering key; a service subscription its
+  # grant's live webhook permission on the project and its destination.
+  defp refusal(%Webhook{service_grant_id: nil} = webhook, now),
+    do: key_refusal(webhook.api_key_id, now)
+
+  defp refusal(%Webhook{} = webhook, _now), do: ServiceWebhooks.delivery_refusal(webhook)
 
   # A webhook registered before signing, or by the code before it during
   # a deploy, gets a secret before its first signed attempt. A rotation
@@ -744,7 +771,7 @@ defmodule GoodFlows.Webhooks do
        when status in [401, 403] and is_binary(token) do
     reason =
       "the receiver at #{webhook.url_host} answered #{status}, rejecting this webhook's " <>
-        "credentials; register the webhook again with an auth_token the receiver accepts"
+        "credentials; " <> credentials_advice(webhook)
 
     record_attempt(webhook.id, delivery.event_id, DateTime.utc_now(), status, reason)
     disable(webhook.id, reason, DateTime.utc_now())
@@ -800,6 +827,12 @@ defmodule GoodFlows.Webhooks do
     disable(webhook.id, reason, now)
     :stop
   end
+
+  defp credentials_advice(%Webhook{service_grant_id: nil}),
+    do: "register the webhook again with an auth_token the receiver accepts"
+
+  defp credentials_advice(%Webhook{}),
+    do: "register the webhook again and submit a key the receiver accepts on its setup page"
 
   defp finish(webhook, delivery, status, error) do
     Repo.transaction(fn ->
@@ -999,7 +1032,7 @@ defmodule GoodFlows.Webhooks do
         from w in Webhook,
           left_join: k in ApiKey,
           on: k.id == w.api_key_id,
-          where: w.state == "active",
+          where: w.state == "active" and is_nil(w.service_grant_id),
           where:
             is_nil(k.id) or k.status == :revoked or
               (not is_nil(k.expires_at) and k.expires_at <= ^DateTime.truncate(now, :second)),

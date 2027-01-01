@@ -11,11 +11,14 @@ defmodule GoodFlows.MCP.Result do
       @explained_tools ["move_change"]
 
   after `use Arbor.MCP.Server.DSL` answers such an error for those tools with
-  what the schema allows appended. When Arbor gave up on checking the
+  what the schema allows appended. Every call of such a module runs inside
+  `GoodFlows.MCP.CurrentTool.within/2`, so a handler can read its tool's
+  name. When Arbor gave up on checking the
   arguments, which it words like an error in them, the answer says so instead.
   """
 
   alias Arbor.MCP.Server.{Context, Result}
+  alias GoodFlows.MCP.CurrentTool
 
   # The most `fits_message?/1` lets a page take. Arbor drops a message over its
   # own `max_output_frame_bytes` or `max_output_term_bytes`, which
@@ -32,11 +35,14 @@ defmodule GoodFlows.MCP.Result do
       def handle_call_tool(name, arguments, state) when name in @explained_tools do
         {:ok, %{inputSchema: schema}, _state} = handle_get_tool(name, state)
 
-        with {:ok, result, state} <- super(name, arguments, state),
-             do: {:ok, unquote(__MODULE__).explain_input_error(result, schema), state}
+        unquote(CurrentTool).within(name, fn ->
+          with {:ok, result, state} <- super(name, arguments, state),
+               do: {:ok, unquote(__MODULE__).explain_input_error(result, schema), state}
+        end)
       end
 
-      def handle_call_tool(name, arguments, state), do: super(name, arguments, state)
+      def handle_call_tool(name, arguments, state),
+        do: unquote(CurrentTool).within(name, fn -> super(name, arguments, state) end)
     end
   end
 

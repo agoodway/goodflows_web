@@ -416,6 +416,11 @@ if config_env() == :prod do
     dcr_initial_access_token: System.get_env("OAUTH_DCR_INITIAL_ACCESS_TOKEN"),
     rate_limit_pepper: System.get_env("OAUTH_RATE_LIMIT_PEPPER") || secret_key_base
 
+  # Service identities connect only once every serving node checks their
+  # grants: turn this on after the release that brings them runs everywhere.
+  config :good_flows, :service_accounts,
+    enabled: System.get_env("SERVICE_ACCOUNTS_ENABLED") == "true"
+
   config :good_flows, :dns_cluster_query, System.get_env("DNS_CLUSTER_QUERY")
 
   config :good_flows, GoodFlowsWeb.Endpoint,

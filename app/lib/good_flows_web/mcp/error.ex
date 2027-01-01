@@ -111,8 +111,16 @@ defmodule GoodFlowsWeb.MCP.Error do
     )
   end
 
+  # mcp:webhooks has no box for a person: an owner or admin ticks it for
+  # an orchestrator project when connecting a service account.
+  defp next_step(["mcp:webhooks"]) do
+    "Only a service account connection can hold mcp:webhooks: an owner or admin connects " <>
+      "the client as the service account and ticks Manage its own webhooks for each " <>
+      "project where it is the orchestrator."
+  end
+
   defp next_step(missing) do
-    case Enum.filter(Oauth.choice_scopes(), &(&1 in missing)) do
+    case Enum.filter(Oauth.choice_scopes() -- ["mcp:webhooks"], &(&1 in missing)) do
       [] ->
         "Sign in again with the scopes this challenge names, and allow the client."
 

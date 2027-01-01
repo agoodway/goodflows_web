@@ -8,6 +8,12 @@ defmodule GoodFlowsWeb.Oauth.TokenController do
   Parameters come from the request body only. Boruta would also take them from
   an unsigned JWT in `request` or behind `request_uri`, so those are dropped:
   the request checked here has to be the one Boruta runs.
+
+  A code or refresh token of a service grant works only while the grant is
+  live, checked under a lock on the grant so a revocation or a removed
+  project cannot race it. Its new token is stamped with the grant, and its
+  `scope` is the union of the grant's live project scopes: a summary, not
+  authority (`GoodFlows.ServiceAccounts.Access`).
   """
 
   @behaviour Boruta.Oauth.TokenApplication
@@ -21,6 +27,7 @@ defmodule GoodFlowsWeb.Oauth.TokenController do
   alias GoodFlows.Oauth
   alias GoodFlows.Oauth.TokenResource
   alias GoodFlows.Repo
+  alias GoodFlows.ServiceAccounts.Access
 
   @doc "OAuth implementation module (overridable in tests)."
   def oauth_module, do: Application.get_env(:good_flows, :oauth_module, Boruta.Oauth)
@@ -64,8 +71,69 @@ defmodule GoodFlowsWeb.Oauth.TokenController do
     if Oauth.request_param(conn, "grant_type") == "refresh_token" do
       conn |> ignore_scope() |> rotate_refresh()
     else
-      oauth_module().token(conn, __MODULE__)
+      exchange_code(conn)
     end
+  end
+
+  defp exchange_code(conn) do
+    case source_grant(conn) do
+      nil ->
+        oauth_module().token(conn, __MODULE__)
+
+      grant_id ->
+        conn
+        |> with_live_grant(grant_id, fn conn -> oauth_module().token(conn, __MODULE__) end)
+        |> case do
+          {:ok, result_conn} -> result_conn
+          {:error, result_conn} -> result_conn
+        end
+    end
+  end
+
+  # The service grant of the code or refresh token being exchanged, or nil.
+  defp source_grant(conn) do
+    row =
+      case Oauth.request_param(conn, "grant_type") do
+        "refresh_token" ->
+          TokenResource.get_by_refresh_token(Oauth.request_param(conn, "refresh_token"))
+
+        _code ->
+          TokenResource.get_by_value(Oauth.request_param(conn, "code"))
+      end
+
+    TokenResource.service_grant_id(row)
+  end
+
+  # Runs the exchange while holding the grant, with the grant's live
+  # scopes as the request's, and rolls it back when it fails.
+  defp with_live_grant(conn, grant_id, exchange) do
+    Repo.transaction(fn ->
+      case Access.lock_for_refresh(grant_id) do
+        {:ok, scopes} ->
+          conn
+          |> Oauth.put_scopes(scopes)
+          |> Plug.Conn.assign(:service_grant, {grant_id, scopes})
+          |> exchange.()
+          |> keep_success()
+
+        :error ->
+          Repo.rollback(ended_grant(conn))
+      end
+    end)
+  end
+
+  defp keep_success(result_conn) do
+    if is_integer(result_conn.status) and result_conn.status >= 400,
+      do: Repo.rollback(result_conn),
+      else: result_conn
+  end
+
+  defp ended_grant(conn) do
+    token_error(conn, %Error{
+      status: :bad_request,
+      error: :invalid_grant,
+      error_description: "the connection has ended; an owner or admin can approve a new one"
+    })
   end
 
   defp ignore_scope(%{body_params: params} = conn),
@@ -86,7 +154,17 @@ defmodule GoodFlowsWeb.Oauth.TokenController do
   end
 
   defp exchange_claimed_refresh(conn) do
-    result_conn = oauth_module().token(conn, __MODULE__)
+    result_conn =
+      case source_grant(conn) do
+        nil ->
+          oauth_module().token(conn, __MODULE__)
+
+        grant_id ->
+          case with_live_grant(conn, grant_id, &oauth_module().token(&1, __MODULE__)) do
+            {:ok, result_conn} -> result_conn
+            {:error, result_conn} -> Repo.rollback(result_conn)
+          end
+      end
 
     if is_integer(result_conn.status) and result_conn.status >= 400 do
       Repo.rollback(result_conn)
@@ -113,6 +191,7 @@ defmodule GoodFlowsWeb.Oauth.TokenController do
     resource = Oauth.request_param(conn, "resource")
 
     with :ok <- TokenResource.stamp_value(response.access_token, resource),
+         :ok <- stamp_grant(conn, response),
          :ok <- require_complete_owner(response) do
       render_token(conn, response)
     else
@@ -126,6 +205,13 @@ defmodule GoodFlowsWeb.Oauth.TokenController do
           :invalid_target,
           "resource does not match this authorization server"
         )
+    end
+  end
+
+  defp stamp_grant(conn, response) do
+    case conn.assigns[:service_grant] do
+      {grant_id, scopes} -> TokenResource.stamp_grant(response.access_token, grant_id, scopes)
+      nil -> :ok
     end
   end
 
@@ -177,7 +263,7 @@ defmodule GoodFlowsWeb.Oauth.TokenController do
         "expires_in" => response.expires_in,
         "refresh_token" => response.refresh_token,
         "id_token" => response.id_token,
-        "scope" => token_scope(response)
+        "scope" => reported_scope(conn, response)
       }
       |> Enum.reject(fn {_key, value} -> is_nil(value) end)
       |> Map.new()
@@ -186,6 +272,13 @@ defmodule GoodFlowsWeb.Oauth.TokenController do
     |> put_resp_header("pragma", "no-cache")
     |> put_resp_header("cache-control", "no-store")
     |> json(body)
+  end
+
+  defp reported_scope(conn, response) do
+    case conn.assigns[:service_grant] do
+      {_grant_id, scopes} -> Enum.join(scopes, " ")
+      nil -> token_scope(response)
+    end
   end
 
   defp token_scope(%{token: %{scope: scope}}) when is_binary(scope) and scope != "", do: scope

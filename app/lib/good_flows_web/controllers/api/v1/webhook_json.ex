@@ -18,7 +18,8 @@ defmodule GoodFlowsWeb.Api.V1.WebhookJSON do
   @doc "Renders a list of webhooks."
   def index(%{webhooks: webhooks}), do: %{data: Enum.map(webhooks, &webhook/1)}
 
-  defp webhook(%Webhook{} = webhook) do
+  @doc "The WEBHOOK object of one webhook."
+  def webhook(%Webhook{} = webhook) do
     %{
       id: webhook.id,
       change_request: webhook.change_request_number,

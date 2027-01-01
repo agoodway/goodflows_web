@@ -4,8 +4,9 @@ defmodule GoodFlows.WebhookReceiver do
   test process as `{:webhook_request, ref, request}`, where `request` has
   `method`, `path`, `query`, `headers` (a map of lowercase names) and
   `body`. Responses come from a script (`script/2`), one per request:
-  `{status, headers}`, or `:hang` to answer only after 15 seconds. An
-  empty script answers `200`.
+  `{status, headers}`, `{:delay, ms, status}` to answer `status` after
+  `ms` milliseconds, or `:hang` to answer only after 15 seconds. An empty
+  script answers `200`.
   """
   @behaviour Plug
 
@@ -79,6 +80,10 @@ defmodule GoodFlows.WebhookReceiver do
       :hang ->
         Process.sleep(15_000)
         send_resp(conn, 200, "")
+
+      {:delay, ms, status} ->
+        Process.sleep(ms)
+        send_resp(conn, status, "receiver body")
 
       {status, headers} ->
         conn |> merge_resp_headers(headers) |> send_resp(status, "receiver body")

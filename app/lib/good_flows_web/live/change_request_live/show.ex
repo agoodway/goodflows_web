@@ -92,7 +92,11 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   Builders' questions (`GoodFlows.OrchestratorDecisions`) show below the
   review items in every state of the change request, open ones first, each
   with its risk and its answer, and the merge approval shows in the merge
-  panel. The page offers no control for either. Their texts come from API
+  panel under its original author. On an active change request, an
+  approval that no longer counts under the current policy
+  (`OrchestratorDecisions.merge_approval_standing/2`), such as one from a
+  former orchestrator, says why and that a person's merge approval is
+  needed. The page offers no control for either. Their texts come from API
   keys: they render as plain text, and long ones scroll in their own box.
 
   The code reviews panel lists every review (`GoodFlows.CodeReviews.list_at/2`)
@@ -316,6 +320,7 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
       end
 
     lease = if active?, do: MergeLeases.held(change_request)
+    merge_approval = OrchestratorDecisions.merge_approval(change_request)
     policy_version = loaded.verdict && loaded.verdict.policy_version
 
     socket
@@ -327,7 +332,10 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
       packet: packet,
       tasks: tasks,
       questions: OrchestratorDecisions.questions(change_request),
-      merge_approval: OrchestratorDecisions.merge_approval(change_request),
+      merge_approval: merge_approval,
+      merge_standing:
+        merge_approval &&
+          OrchestratorDecisions.merge_approval_standing(change_request, merge_approval),
       lease: lease && Repo.preload(lease, :api_key),
       resolution_commit: resolution_commit(change_request),
       claims: Packet.claims(change_request),
@@ -1398,6 +1406,14 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
             <span class="whitespace-nowrap font-mono text-xs text-muted">
               · {format_time(@merge_approval.approved_at)}
             </span>
+          </p>
+          <p
+            :if={@active? and match?({:lapsed, _}, @merge_standing)}
+            id="merge-approval-lapsed"
+            class="break-words text-sm text-warning"
+            role="note"
+          >
+            {lapsed_approval(@merge_standing, email(@emails, @merge_approval.account_user_id))}
           </p>
           <.submitted_text
             :if={@merge_approval.note}
@@ -3075,6 +3091,20 @@ defmodule GoodFlowsWeb.ChangeRequestLive.Show do
   defp task_verb(task), do: answer_verb(task)
 
   defp note_required?(answer), do: answer in ~w(reject request_change)
+
+  # Why a recorded merge approval no longer counts, naming its author, and
+  # what the builder needs instead. A handoff never moves the approval.
+  defp lapsed_approval({:lapsed, reason}, author) do
+    why =
+      case reason do
+        :not_orchestrator -> "#{author} is no longer the project's orchestrator"
+        :admin -> "#{author} is now an owner or admin and cannot act as the orchestrator"
+        {setting, value} -> "the review policy's orchestrator.#{setting} is now #{value}"
+      end
+
+    "This approval by #{author} no longer counts: #{why}. " <>
+      "Before merging, get a person's merge approval."
+  end
 
   defp email(emails, account_user_id),
     do: Map.get(emails, account_user_id, "a former member")

@@ -12,7 +12,11 @@ defmodule GoodFlows.ReviewPolicies do
   current version, with the current version's `policy` and `note`) returns
   the current version. Only owners and admins write, and a version cannot
   name anyone but a plain member of the account as `orchestrator.user_id`
-  (`GoodFlows.ReviewPolicies.Orchestrator`).
+  (`GoodFlows.ReviewPolicies.Orchestrator`). A version that changes
+  `orchestrator.user_id` also changes the service assignments it names or
+  drops, in the same transaction
+  (`GoodFlows.ServiceAccounts.policy_orchestrator_changed!/4`), so every
+  writer (REST, CLI, MCP and the dashboard) follows the same rules.
 
   A new version recomputes the verdict of every `draft` and `open` change
   request of the project in the same transaction
@@ -30,6 +34,7 @@ defmodule GoodFlows.ReviewPolicies do
   alias GoodFlows.Repo
   alias GoodFlows.Review
   alias GoodFlows.ReviewPolicies.{Document, Glob, Orchestrator, Version}
+  alias GoodFlows.ServiceAccounts
 
   @default_page_size 50
   @max_page_size 200
@@ -182,7 +187,8 @@ defmodule GoodFlows.ReviewPolicies do
   Writes a new version as `actor` from a normalized body. Returns `{:ok, :created,
   version}`, `{:ok, :retry, version}` for an exact retry, or an error:
   `:forbidden` (not an owner or admin), `{:invalid_body, errors}` (also
-  for an orchestrator that is not a plain member of the account),
+  for an orchestrator that is not a plain member of the account, or a
+  newly named service identity that is suspended or revoked),
   `:policy_version_conflict`, `:not_found` when the project is gone, or
   `{:enqueue_failed, reason}` when the verdict recompute can't be queued.
   """
@@ -224,6 +230,8 @@ defmodule GoodFlows.ReviewPolicies do
         Repo.rollback({:invalid_body, %{"policy.orchestrator.user_id" => [error]}})
 
       write.previous_version == current.version ->
+        sync_orchestrator!(project, actor, current, write.policy)
+
         version =
           %Version{}
           |> Version.changeset(%{
@@ -251,6 +259,19 @@ defmodule GoodFlows.ReviewPolicies do
 
       true ->
         Repo.rollback(:policy_version_conflict)
+    end
+  end
+
+  # A new orchestrator selection changes the service assignments it names
+  # or drops, in this transaction (`GoodFlows.ServiceAccounts`).
+  defp sync_orchestrator!(project, actor, current, policy) do
+    old = Orchestrator.user_id(Document.effective(current.document)["orchestrator"] || %{})
+    new = Orchestrator.user_id(policy["orchestrator"] || %{})
+
+    with false <- old == new,
+         {:error, error} <-
+           ServiceAccounts.policy_orchestrator_changed!(project, actor.account_user, old, new) do
+      Repo.rollback({:invalid_body, %{"policy.orchestrator.user_id" => [error]}})
     end
   end
 

@@ -232,12 +232,18 @@ defmodule GoodFlows.Projects do
              | :has_releases
              | :has_deployments}
   def delete_project(%Account{id: account_id}, %Project{account_id: account_id} = project) do
-    case project |> Project.delete_changeset() |> Repo.delete(stale_error_field: :id) do
-      {:ok, _project} ->
-        :ok
+    Repo.transact(fn ->
+      # Ends each service grant the project was the last project of.
+      GoodFlows.ServiceAccounts.project_deleted(project)
 
-      {:error, %Ecto.Changeset{errors: errors}} ->
-        {:error, delete_blocker(errors)}
+      case project |> Project.delete_changeset() |> Repo.delete(stale_error_field: :id) do
+        {:ok, _project} -> {:ok, :deleted}
+        {:error, %Ecto.Changeset{errors: errors}} -> {:error, delete_blocker(errors)}
+      end
+    end)
+    |> case do
+      {:ok, :deleted} -> :ok
+      {:error, reason} -> {:error, reason}
     end
   end
 

@@ -88,6 +88,35 @@ defmodule GoodFlows.OrchestratorDecisions do
     do: MergeApproval |> Repo.get_by(change_request_id: id) |> Repo.preload(:account_user)
 
   @doc """
+  Whether a stored merge approval still counts under the project's current
+  policy: `:counts` while its author is the orchestrator and
+  `orchestrator.merge` allows the door of the linked change's approved
+  version, else `{:lapsed, reason}`. A handoff never moves the approval to
+  the new orchestrator; it only stops counting, and a person approves the
+  merge instead.
+  """
+  @spec merge_approval_standing(ChangeRequest.t(), MergeApproval.t()) ::
+          :counts | {:lapsed, :not_orchestrator | Orchestrator.reason()}
+  def merge_approval_standing(%ChangeRequest{} = change_request, %MergeApproval{} = approval) do
+    approval = Repo.preload(approval, :account_user)
+
+    orchestrator =
+      approval.account_user &&
+        Orchestrator.for_member(change_request.project_id, approval.account_user)
+
+    if orchestrator do
+      door = StoredChanges.approved_door(change_request.project_id, change_request.change_id)
+
+      case Orchestrator.allow(orchestrator, {:merge, door}) do
+        :ok -> :counts
+        {:error, {:orchestrator_forbidden, reason}} -> {:lapsed, reason}
+      end
+    else
+      {:lapsed, :not_orchestrator}
+    end
+  end
+
+  @doc """
   Stores a question from a normalized body of `question` and optional
   `recommendation` and `risk` (`risky` when absent). A question with the
   same text, open or answered, is returned unchanged as `:existing`, also

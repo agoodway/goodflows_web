@@ -47,7 +47,10 @@ defmodule GoodFlowsWeb.Endpoint do
     cookie_key: "request_logger"
 
   plug Plug.RequestId
-  plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint]
+
+  plug Plug.Telemetry,
+    event_prefix: [:phoenix, :endpoint],
+    log: {__MODULE__, :log_level, []}
 
   # Plug.Parsers for every route except raw-body uploads (test reports, and
   # POST workflow runs), which read their own body after authentication.
@@ -63,4 +66,12 @@ defmodule GoodFlowsWeb.Endpoint do
   plug Plug.Head
   plug Plug.Session, @session_options
   plug GoodFlowsWeb.Router
+
+  @doc """
+  The level of the request log line: none for a service webhook setup link,
+  whose path carries its secret token.
+  """
+  @spec log_level(Plug.Conn.t()) :: Logger.level() | false
+  def log_level(%Plug.Conn{path_info: ["webhook-setup" | _rest]}), do: false
+  def log_level(_conn), do: :info
 end

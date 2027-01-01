@@ -16,6 +16,11 @@ defmodule GoodFlowsWeb.MCP.AuthPlug do
   request's principal and the account its tenant, so MCP sessions and stored
   tasks cannot be shared between users or accounts.
 
+  A service identity's token also needs its grant to be live
+  (`GoodFlows.ServiceAccounts.Access.token_access/3`); its scopes are then
+  the union of the grant's live project scopes, and the tools check each
+  project on its own.
+
   Runs after `GoodFlowsWeb.MCP.LoadAccount`.
   """
 
@@ -32,6 +37,7 @@ defmodule GoodFlowsWeb.MCP.AuthPlug do
   alias GoodFlows.MCP.{Authorization, Runtime, Scope}
   alias GoodFlows.Oauth
   alias GoodFlows.Oauth.TokenResource
+  alias GoodFlows.ServiceAccounts.Access
   alias GoodFlowsWeb.MCP.Error
   alias Plug.Conn.Utils
 
@@ -64,12 +70,13 @@ defmodule GoodFlowsWeb.MCP.AuthPlug do
     with {:ok, value} <- bearer_token(conn),
          {:ok, token} <- AccessToken.authorize(value: value),
          true <- TokenResource.matches_value?(value, resource),
-         %User{} = user <- Accounts.get_user(token.sub) do
-      authorize_member(conn, user, token, %AuthInfo{
+         %User{} = user <- Accounts.get_user(token.sub),
+         {:ok, service, scopes} <- token_scopes(value, user, token, conn.assigns.mcp_account) do
+      authorize_member(conn, user, token, service, %AuthInfo{
         token: value,
         client_id: token.client && token.client.id,
         subject: token.sub,
-        scopes: Authorization.granted(token.scope),
+        scopes: scopes,
         expires_at: token.expires_at,
         audience: resource
       })
@@ -82,7 +89,15 @@ defmodule GoodFlowsWeb.MCP.AuthPlug do
     end
   end
 
-  defp authorize_member(conn, user, token, auth_info) do
+  defp token_scopes(value, user, token, account) do
+    case Access.token_access(value, user, account) do
+      :person -> {:ok, nil, Authorization.granted(token.scope)}
+      {:ok, access} -> {:ok, access, access.scopes}
+      :error -> :error
+    end
+  end
+
+  defp authorize_member(conn, user, token, service, auth_info) do
     account = conn.assigns.mcp_account
     granted = auth_info.scopes
 
@@ -100,7 +115,12 @@ defmodule GoodFlowsWeb.MCP.AuthPlug do
       true ->
         conn
         |> assign(:mcp_user, user)
-        |> assign(:mcp_scope, %Scope{user: user, account: account, scopes: granted})
+        |> assign(:mcp_scope, %Scope{
+          user: user,
+          account: account,
+          scopes: granted,
+          service: service
+        })
         |> assign(:mcp_token_client_id, token.client && token.client.id)
         |> HttpPlug.put_auth_info(auth_info)
         |> put_checked_body()

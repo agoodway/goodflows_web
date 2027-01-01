@@ -110,6 +110,25 @@ Then:
 
 After rolling forward to 1.14.0 or later, the verdicts the older release computed still lack the code review rules. Run `fly ssh console -a goodflows -C /app/bin/recompute_verdicts` once the new release is live. It applies each project's current policy again, so a change request without a passing review is held again. It cannot undo a merge made in between.
 
+### Rolling back past service accounts
+
+The release that added service accounts (migration `20270101090000_create_service_accounts`) checks each service token against its grant and per-project entries. An older release does not: it honours a service token with the service user's plain membership, so a connected bot could read and write every project in its account.
+
+When the image you roll back to is older than that release, before the rollback:
+
+1. Note whether `fly secrets list -a goodflows` shows `SERVICE_ACCOUNTS_ENABLED`. The roll-forward step below depends on it.
+2. Turn service access off so no new grant is issued: `fly secrets unset SERVICE_ACCOUNTS_ENABLED -a goodflows` (this restarts the machines), and wait until the restart completes.
+3. End every active service grant, with its tokens and webhook subscriptions:
+
+   ```bash
+   fly ssh console -a goodflows -C "/app/bin/good_flows eval GoodFlows.Release.end_service_grants"
+   ```
+
+   It prints how many grants it ended and is safe to run again. Run it once more right before the rollback if anyone could have connected in between.
+4. Roll back as above and verify it.
+
+After rolling forward, wait until every machine runs the new release. If `SERVICE_ACCOUNTS_ENABLED` was set before the rollback, turn service access back on: `fly secrets set SERVICE_ACCOUNTS_ENABLED=true -a goodflows` (the value must be exactly `true`; this restarts the machines). Until then no bot can connect. Once the restart completes, ask owners and admins for fresh consent for each bot, and register its webhooks again. If it was not set, leave it unset and skip the consent request.
+
 ## Failures
 
 - Build fails: read the builder output; it is the same Dockerfile `mix release` path, so reproduce locally with `MIX_ENV=prod mix release` in `app/` if the error is unclear.

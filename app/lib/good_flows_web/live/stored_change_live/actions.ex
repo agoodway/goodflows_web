@@ -667,8 +667,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Actions do
       change_id: change.change_id,
       opened: Map.put(fields, "tags", Enum.map(change.tags, & &1.id)),
       form: to_form(fields, as: :edit),
-      emails:
-        socket.assigns.current_account |> Accounts.member_emails() |> Map.values() |> Enum.sort(),
+      emails: Accounts.assignable_emails(socket.assigns.current_account),
       tags: ChangeTags.list(socket.assigns.project),
       picked: Enum.map(change.tags, &%{id: &1.id, name: &1.name}),
       gone: [],

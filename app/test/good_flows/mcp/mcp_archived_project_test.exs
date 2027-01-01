@@ -10,6 +10,7 @@ defmodule GoodFlows.MCPArchivedProjectTest do
 
   alias GoodFlows.Accounts
   alias GoodFlows.ChangeRequests.ChangeRequest
+  alias GoodFlows.MCP.Authorization
   alias GoodFlows.ProjectEvents.Event
   alias GoodFlows.Projects
   alias GoodFlows.Repo
@@ -61,6 +62,14 @@ defmodule GoodFlows.MCPArchivedProjectTest do
     %{mcp: mcp, beta: beta, number: number} = ctx
     tools = json_response(mcp_post(mcp, "tools/list", %{}), 200)["result"]["tools"]
     writes = Enum.reject(tools, &get_in(&1, ["annotations", "readOnlyHint"]))
+    # A person never holds mcp:webhooks, and a service grant never sees an
+    # archived project; the service webhook tests cover those tools.
+    writes =
+      Enum.reject(
+        writes,
+        &(Authorization.tool_scopes()[&1["name"]] == "mcp:webhooks")
+      )
+
     assert length(writes) >= 9
 
     before = Repo.get_by!(ChangeRequest, project_id: beta.id, number: number)

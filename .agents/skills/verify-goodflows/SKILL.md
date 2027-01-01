@@ -94,6 +94,7 @@ To make the plain member an admin, or a plain member again, use `role`. It write
 ```bash
 $C role admin      # member@example.com is now an admin of Acme Corp
 $C role member     # and a plain member again
+$C role removed    # no longer a member; the seeded owner and teammate stay
 $C db "select u.id, u.email, au.role from account_users au join users u on u.id = au.user_id join accounts a on a.id = au.account_id where a.name = 'Acme Corp'"   # user ids and roles
 ```
 
@@ -221,5 +222,5 @@ It closes this run's browser sessions (each person's), sends TERM and then KILL 
 
 - `scripts/control-goodflows` runs as shown above. With no arguments it prints its usage.
 - `scripts/object-store <port> <dir> [<origin>...]` is the run's local S3-compatible store, which launch starts with the run's dashboard origins (`http://127.0.0.1:<port>` and `http://localhost:<port>`). It handles path-style `PUT`, `HEAD`, `GET` and `DELETE`, and answers CORS preflights from those origins for `PUT`, `GET` and `HEAD` with the `content-type` and `x-amz-checksum-sha256` headers, as a bucket's CORS rule does, so the change editor's browser uploads work. To make uploads fail, stop it with `kill $GF_STORE_PID` (from `instance.env`); to start it again, run it with the same arguments under `setsid` and append the new `GF_STORE_PID=` to `instance.env`, so cleanup stops it. Like S3, it refuses a body whose SHA-256 differs from the signed `x-amz-checksum-sha256` header (`400`), an expired presigned URL (`403`), and a presigned `PUT` missing a header its `X-Amz-SignedHeaders` names (`403`). Like S3, it answers a `GET` or `HEAD` whose query has `response-content-type` or `response-content-disposition` with those as its `Content-Type` and `Content-Disposition`, so a non-image artifact's download link arrives as an `application/octet-stream` attachment. It checks no signatures otherwise and answers `501` to multipart uploads, so cache entries that need multipart cannot be uploaded to it.
-- `scripts/webhook-receiver <port> <log.jsonl>` is a loopback HTTP receiver for webhook deliveries that logs every request and answers from a script. Run it as an orb service; [Project event webhooks](features/project-webhooks.md) shows how to drive it.
+- `scripts/webhook-receiver <port> <log.jsonl>` is a loopback HTTP receiver for webhook deliveries that logs every request and answers from a script. A scripted answer with `"delay_ms"` is sent that many milliseconds late, such as `{"status": 200, "delay_ms": 5000}` for a ping whose success arrives after a re-registration. Run it as an orb service; [Project event webhooks](features/project-webhooks.md) shows how to drive it.
 - `scripts/e2e-cli-smoke.sh` at the repository root is the separate CLI upload smoke. It starts its own server on port 4123.

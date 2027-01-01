@@ -57,7 +57,9 @@ defmodule GoodFlowsWeb.OauthTest do
 
       assert metadata["resource"] == Oauth.account_mcp_url(account.slug)
       assert metadata["authorization_servers"] == [Oauth.issuer()]
-      assert metadata["scopes_supported"] == ["mcp:read", "mcp:write", "mcp:decide", "mcp:policy"]
+
+      assert metadata["scopes_supported"] ==
+               ["mcp:read", "mcp:write", "mcp:decide", "mcp:policy", "mcp:webhooks"]
     end
 
     test "protected-resource metadata is a 404 for an unknown account" do
@@ -75,7 +77,9 @@ defmodule GoodFlowsWeb.OauthTest do
       assert metadata["token_endpoint"] == Oauth.issuer() <> "/oauth/token"
       assert metadata["registration_endpoint"] == Oauth.issuer() <> "/oauth/register"
       assert metadata["code_challenge_methods_supported"] == ["S256"]
-      assert metadata["scopes_supported"] == ["mcp:read", "mcp:write", "mcp:decide", "mcp:policy"]
+
+      assert metadata["scopes_supported"] ==
+               ["mcp:read", "mcp:write", "mcp:decide", "mcp:policy", "mcp:webhooks"]
     end
   end
 
@@ -193,6 +197,8 @@ defmodule GoodFlowsWeb.OauthTest do
         assert found?.("[inert] " <> @box)
         for id <- ~w(allow deny), do: assert(found?.("#oauth-consent-#{id}[disabled]"))
         assert found?.("#oauth-consent-connecting")
+        # Outside the review, which narrow screens hide until the last step.
+        refute found?.("#oauth-consent-review #oauth-consent-connecting")
         refute found?.(@box <> "[checked]")
       end
 

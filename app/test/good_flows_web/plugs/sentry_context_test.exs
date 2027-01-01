@@ -42,6 +42,18 @@ defmodule GoodFlowsWeb.Plugs.SentryContextTest do
     end
   end
 
+  test "a service webhook setup request leaves out its token and key" do
+    conn =
+      %{build_conn(:post, "/webhook-setup/TOKENSECRET") | query_string: "a=TOKENSECRET"}
+      |> Map.put(:body_params, %{"setup" => %{"bearer_token" => "KEYSECRET"}})
+      |> Map.put(:params, %{"setup" => %{"bearer_token" => "KEYSECRET"}})
+
+    request = context(conn)
+    assert request.url =~ "/webhook-setup/[FILTERED]"
+    refute inspect(request) =~ "TOKENSECRET"
+    refute inspect(request) =~ "KEYSECRET"
+  end
+
   test "a map with a nil key is kept" do
     assert query_context("x[][a]=1&x[a]=2&search=SECRET").data ==
              %{"x" => %{nil => %{"a" => "1"}, "a" => "2"}}

@@ -22,6 +22,12 @@ defmodule GoodFlowsWeb.MCP.Tools do
   tools' refusals start with the API's error code where
   it has one, and name the values an argument takes when one is outside the
   input schema (`GoodFlows.MCP.Result`).
+
+  A service identity acts under one grant (`GoodFlows.MCP.Scope` `service`).
+  `list_projects` lists only the live projects of that grant it may read,
+  and every tool on a project checks that project's own entry for the
+  tool's scope: a project outside the grant answers as an unknown one, and
+  `set_review_policy` is never allowed.
   """
 
   use Arbor.MCP.Server.Handler
@@ -45,9 +51,11 @@ defmodule GoodFlowsWeb.MCP.Tools do
   }
 
   alias GoodFlows.Accounts.AccountUser
-  alias GoodFlows.MCP.{Result, Scope}
+  alias GoodFlows.MCP.{Authorization, CurrentTool, Result, Scope}
   alias GoodFlows.Projects.Project
   alias GoodFlows.ReviewPolicies.Orchestrator
+  alias GoodFlows.ServiceAccounts.Access
+  alias GoodFlows.ServiceWebhooks
   alias GoodFlows.StorageErrors
   alias GoodFlows.TestReports.RunTests
 
@@ -62,6 +70,7 @@ defmodule GoodFlowsWeb.MCP.Tools do
     ReviewPolicyJSON,
     StoredChangeJSON,
     VerifyRunJSON,
+    WebhookJSON,
     WorkflowRunJSON
   }
 
@@ -78,7 +87,7 @@ defmodule GoodFlowsWeb.MCP.Tools do
       result =
         with_account(fn account ->
           ProjectJSON.index(%{
-            projects: Projects.list_projects(account),
+            projects: listed_projects(account),
             current_account: account
           })
         end)
@@ -703,6 +712,105 @@ defmodule GoodFlowsWeb.MCP.Tools do
       else: {:error, reason}
   end
 
+  tool "register_webhook",
+       "Register this connection's webhook on a project, or replace its filters: events of the project (or of one change request) go to url once a person or a secure fill enters the receiver's key on the returned setup_url, which works once, for 15 minutes. Registering again pauses delivery until a new key is entered and verified" do
+    annotations(readOnlyHint: false, destructiveHint: false, idempotentHint: false)
+    param(:project, :string, required: true, description: "Project slug from list_projects")
+
+    param(:url, :string,
+      required: true,
+      description:
+        "A Grok routine URL, https://api2.cursor.sh/automations/webhook/<uuid>, or an exact URL an owner or admin approved for the account"
+    )
+
+    param(:types, {:array, :string},
+      description: "Event types of the project event feed; every type when empty or left out"
+    )
+
+    param(:change_request, :integer,
+      schema: %{type: ["integer", "null"], minimum: 1},
+      description: "Only this change request's events; every change request when left out"
+    )
+
+    run(fn args, state -> {:ok, with_checked_args(args, &register_webhook/1), state} end)
+  end
+
+  tool "list_webhooks",
+       "List this connection's webhooks on a project, newest first, with their setup state and latest verification ping" do
+    annotations(readOnlyHint: true)
+    param(:project, :string, required: true, description: "Project slug from list_projects")
+
+    run(fn args, state ->
+      result =
+        with_checked_args(args, fn args ->
+          with_service_project(args, fn access, project ->
+            {:ok, %{data: Enum.map(ServiceWebhooks.list(access, project), &webhook_data/1)}}
+          end)
+        end)
+
+      {:ok, result, state}
+    end)
+  end
+
+  tool "delete_webhook",
+       "Delete one of this connection's webhooks with its setup link and queued deliveries" do
+    annotations(readOnlyHint: false, destructiveHint: true, idempotentHint: true)
+    param(:project, :string, required: true, description: "Project slug from list_projects")
+    param(:id, :string, required: true, description: "Webhook id from list_webhooks")
+
+    run(fn args, state ->
+      result =
+        with_checked_args(args, fn args ->
+          with_service_project(args, fn access, project ->
+            case ServiceWebhooks.delete(access, project, args[:id]) do
+              :ok -> {:ok, %{deleted: args[:id]}}
+              {:error, :not_found} -> {:error, :webhook_not_found}
+            end
+          end)
+        end)
+
+      {:ok, result, state}
+    end)
+  end
+
+  defp register_webhook(args) do
+    with_service_project(args, fn access, project ->
+      with :ok <- refuse_archived(project),
+           {:ok, hook, token} <- ServiceWebhooks.register(access, project, args) do
+        {:ok,
+         %{
+           data: webhook_data(hook),
+           setup_url: GoodFlowsWeb.Endpoint.url() <> "/webhook-setup/" <> token,
+           setup_expires_at: hook.setup_expires_at
+         }}
+      end
+    end)
+  end
+
+  # A project tool only a service grant may use.
+  defp with_service_project(args, fun) do
+    case Scope.current() do
+      %Scope{service: nil} ->
+        error(:not_service, args)
+
+      _scope ->
+        with_project(args, fn _account, project -> fun.(Scope.current().service, project) end)
+    end
+  end
+
+  defp webhook_data(hook) do
+    ping =
+      hook.ping_at &&
+        %{at: hook.ping_at, status: hook.ping_status, error: hook.ping_error}
+
+    hook
+    |> WebhookJSON.webhook()
+    |> Map.merge(%{
+      ping: ping,
+      setup_expires_at: if(hook.state == "awaiting_key", do: hook.setup_expires_at)
+    })
+  end
+
   tool "get_review_policy",
        "Show a project's review policy, the rules that decide whether its change requests can merge: policy as written, and effective with the defaults filled in" do
     annotations(readOnlyHint: true)
@@ -899,14 +1007,36 @@ defmodule GoodFlowsWeb.MCP.Tools do
     end
   end
 
+  defp listed_projects(account) do
+    case Scope.current() do
+      %Scope{service: nil} -> Projects.list_projects(account)
+      %Scope{service: access} -> Access.readable_projects(access)
+    end
+  end
+
   defp with_project(args, fun) do
-    with %Scope{account: account} <- Scope.current(),
+    with %Scope{account: account} = scope <- Scope.current(),
          {:ok, project} <- get_project(account, args[:project]),
+         :ok <- service_may(scope, project),
          {:ok, rendered} <- fun.(account, project) do
       Result.ok(rendered)
     else
       nil -> Result.error("This tool needs an account's MCP endpoint.")
       {:error, reason} -> error(reason, args)
+    end
+  end
+
+  # A service grant's entry for this very project must carry the tool's
+  # scope; a project outside the grant is not revealed.
+  defp service_may(%Scope{service: nil}, _project), do: :ok
+
+  defp service_may(%Scope{service: access}, project) do
+    scope = Map.get(Authorization.tool_scopes(), CurrentTool.name())
+
+    case Access.authorize_project(access, project, scope) do
+      :ok -> :ok
+      :hidden -> {:error, :unknown_project}
+      {:error, :scope} -> {:error, {:service_scope, scope, project.slug}}
     end
   end
 
@@ -1027,6 +1157,51 @@ defmodule GoodFlowsWeb.MCP.Tools do
   defp error(:unknown_project, _args) do
     Result.error(
       "The account has no project with the given project slug. Call list_projects for its slugs."
+    )
+  end
+
+  defp error({:service_scope, scope, slug}, _args) do
+    Result.error(
+      "forbidden: this connection does not have #{scope} on project #{slug}, so nothing was " <>
+        "done. An owner or admin can approve a new connection that includes it, when the " <>
+        "service account's role on the project allows it."
+    )
+  end
+
+  defp error(:not_service, _args) do
+    Result.error(
+      "Only a service account connection manages webhooks over MCP, so nothing was done. " <>
+        "Register a webhook for yourself with POST /api/v1/projects/<project>/webhooks and an sk_ key."
+    )
+  end
+
+  defp error(:destination_not_approved, args) do
+    Result.error(
+      "The url is not an approved destination for #{inspect(args[:project])}, so nothing was " <>
+        "registered. Use a Grok routine URL (https://api2.cursor.sh/automations/webhook/<uuid>), " <>
+        "or ask an owner or admin to approve the exact URL on the service accounts page."
+    )
+  end
+
+  defp error(:taken, _args) do
+    Result.error(
+      "Another connection or an API key already registered this url for this project and " <>
+        "change request, so nothing was registered. Use another url, or ask an owner or " <>
+        "admin to remove the other registration."
+    )
+  end
+
+  defp error(:limit, _args) do
+    Result.error(
+      "The project already holds #{ServiceWebhooks.max_subscriptions()} service webhooks, so " <>
+        "nothing was registered. Delete one with delete_webhook, then register again."
+    )
+  end
+
+  defp error(:webhook_not_found, args) do
+    Result.error(
+      "No webhook #{inspect(args[:id])} of this connection on project #{inspect(args[:project])}, " <>
+        "so nothing was deleted. Call list_webhooks for its ids."
     )
   end
 

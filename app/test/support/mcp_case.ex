@@ -96,6 +96,92 @@ defmodule GoodFlows.MCPCase do
     |> json_response(200)
   end
 
+  @doc """
+  Runs the OAuth flow as the owner or admin `approver`, connecting the
+  service identity `service` with `projects` (`%{project_id => scopes}`),
+  and returns the token endpoint response.
+
+  Options: `:scope` (what the client asks for, default every scope but
+  `mcp:policy`) and `:client_id` (default the shared local client).
+  """
+  def service_token_response(approver, account, service, projects, opts \\ []) do
+    {verifier, challenge} = pkce_pair()
+    resource = Oauth.account_mcp_url(account.slug)
+    client_id = Keyword.get(opts, :client_id, Oauth.client_id())
+
+    code =
+      build_conn()
+      |> GoodFlowsWeb.ConnCase.log_in_user(approver)
+      |> get("/oauth/authorize", %{
+        "response_type" => "code",
+        "client_id" => client_id,
+        "redirect_uri" => Oauth.redirect_uri(),
+        "code_challenge" => challenge,
+        "code_challenge_method" => "S256",
+        "scope" => Keyword.get(opts, :scope, "mcp:read mcp:write mcp:decide"),
+        "state" => "test-state",
+        "resource" => resource
+      })
+      |> allow_service_consent(service, projects)
+      |> code_from_redirect()
+
+    build_conn()
+    |> post("/oauth/token", %{
+      "grant_type" => "authorization_code",
+      "code" => code,
+      "redirect_uri" => Oauth.redirect_uri(),
+      "client_id" => client_id,
+      "code_verifier" => verifier,
+      "resource" => resource
+    })
+    |> json_response(200)
+  end
+
+  @doc """
+  On the consent screen an authorize request redirected to, chooses
+  `service` as the actor, ticks each project of `projects` with exactly its
+  scopes, allows, and follows the way back to the authorize endpoint.
+  """
+  def allow_service_consent(conn, service, projects) do
+    view = consent_view(conn)
+    choose_service(view, service, projects)
+
+    {:error, {:redirect, %{to: authorize_path}}} =
+      view |> form("#oauth-consent-form") |> render_submit()
+
+    conn |> recycle() |> get(authorize_path)
+  end
+
+  @doc "Chooses `service` and ticks exactly `projects`' scopes on a consent view."
+  def choose_service(view, service, projects) do
+    view
+    |> form("#oauth-consent-form", %{"consent" => %{"actor" => service.id}})
+    |> render_change()
+
+    selected = Map.new(projects, fn {id, _scopes} -> {id, %{"selected" => "true"}} end)
+
+    view
+    |> form("#oauth-consent-form", %{"consent" => %{"projects" => selected}})
+    |> render_change()
+
+    boxes =
+      Map.new(projects, fn {id, scopes} ->
+        offered =
+          for scope <- ~w(mcp:read mcp:write mcp:decide mcp:webhooks),
+              has_element?(
+                view,
+                "input[name='consent[projects][#{id}][#{scope}]'][type=checkbox]"
+              ),
+              into: %{},
+              do: {scope, to_string(scope in scopes)}
+
+        {id, Map.put(offered, "selected", "true")}
+      end)
+
+    view |> form("#oauth-consent-form", %{"consent" => %{"projects" => boxes}}) |> render_change()
+    view
+  end
+
   @doc "A PKCE `{verifier, S256 challenge}` pair."
   def pkce_pair do
     verifier = 32 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)

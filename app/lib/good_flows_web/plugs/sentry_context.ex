@@ -13,7 +13,9 @@ defmodule GoodFlowsWeb.Plugs.SentryContext do
 
   For `/api/v1/projects/:project/verify-runs/:run_id` and an account's MCP
   endpoint the copy has no query at all: a client may send a presigned URL that
-  they returned as `scenario`, `result` or any other parameter.
+  they returned as `scenario`, `result` or any other parameter. For a service
+  webhook's setup page (`/webhook-setup/:token`) the copy has neither the
+  token in its path nor any parameter, since the body holds a receiver's key.
 
   No query string makes this plug raise. When a query cannot be decoded, the
   Sentry context has no query; the plugs that need the query answer `400`.
@@ -38,8 +40,24 @@ defmodule GoodFlowsWeb.Plugs.SentryContext do
     case BodyParsers.decoded_path(conn) do
       ["api", "v1", "projects", _project, "verify-runs", _run_id] -> without_query(conn)
       ["accounts", _account, "mcp"] -> without_query(conn)
+      ["webhook-setup" | _token] -> without_setup_token(conn)
       _other -> conn
     end
+  end
+
+  # A service webhook's setup path is its secret token, and its body the
+  # receiver's key: neither goes to Sentry.
+  defp without_setup_token(conn) do
+    %{
+      conn
+      | request_path: "/webhook-setup/[FILTERED]",
+        path_info: ["webhook-setup", "[FILTERED]"],
+        query_string: "",
+        query_params: %{},
+        path_params: %{},
+        body_params: %{},
+        params: %{}
+    }
   end
 
   # The parsed body stays: it names the MCP tool that failed.

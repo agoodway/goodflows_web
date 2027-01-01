@@ -948,7 +948,7 @@ defmodule GoodFlowsWeb.StoredChangeLive.Index do
   defp resolve_work(socket) do
     %{project: project, current_account: account, raw: raw} = socket.assigns
     tags = project |> ChangeTags.list() |> Enum.map(& &1.name)
-    emails = account |> Accounts.member_emails() |> Map.values() |> Enum.sort()
+    emails = Accounts.assignable_emails(account)
     by_lower = Map.new(tags, &{String.downcase(&1), &1})
 
     tag =

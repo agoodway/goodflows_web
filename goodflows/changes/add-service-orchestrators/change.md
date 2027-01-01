@@ -83,6 +83,54 @@ decisions:
     by: agent
     why: OAuth reports one scope list. Treating it as authority would let a reader act as orchestrator elsewhere.
     rejected: [account-wide scope checks, dormant grants that can regain access]
+  - id: D12
+    question: How long may a service identity's name and purpose be?
+    answer: A name takes at most 40 characters and a purpose at most 120, as in the approved prototype.
+    by: agent
+    why: "Found while building: the requirement asked for a trimmed, nonblank, unique name but set no length, and the creation form must refuse some length."
+    rejected: [no limit]
+  - id: D13
+    question: How do pages that name members show a service identity?
+    answer: As "<name> (service account)". It never appears among the people a stored change can be assigned to.
+    by: agent
+    why: "Found while building: a service identity has no email, and pages name members by email, so the events it writes would show no author."
+    rejected: [show nothing, list it as an assignee]
+  - id: D14
+    question: Which boxes does selecting a project on service consent tick?
+    answer: Read and write, where the project offers them. Decisions and webhooks stay unticked.
+    by: agent
+    why: "Found while building: the requirement said decisions and webhooks start off but not how read and write start, and the approved prototype ticks them."
+    rejected: [tick nothing]
+  - id: D15
+    question: What do service subscriptions do while service access is off or their project is archived?
+    answer: They send nothing. Deliveries that come due are dropped, pings wait and setup links refuse keys while service access is off. The subscriptions stay and resume once access is back and the project is unarchived.
+    by: agent
+    why: "Found while building: the rollout switch turns service tokens off and an archived project is hidden from service calls, so a subscription must not keep sending that project's events to the service's receiver."
+    rejected: [keep delivering, delete the subscriptions]
+  - id: D16
+    question: Does service consent offer the decision and webhook boxes when the client did not ask for those scopes?
+    answer: No. An orchestrator project offers each box only when the client asked for its scope.
+    by: agent
+    why: "Found while building: the requirement limited read and write to the requested scopes but did not say whether the request limits the decision and webhook boxes, and service consent issues only scopes the client asked for."
+    rejected: [offer them whether or not the client asked]
+  - id: D17
+    question: May a REST key register a URL that a service subscription already holds on the project?
+    answer: Yes. REST never sees or matches a service subscription, so it registers the same project, URL and change request as its own webhook, and that destination receives each event from both.
+    by: agent
+    why: "Found while building: the requirement said service registration refuses a REST match but not the reverse, and refusing the REST call would change the REST webhook API and tell a REST caller that a service subscription exists."
+    rejected: [refuse the REST registration]
+  - id: D18
+    question: May a grant re-register its own subscription after a REST key or another grant registered the same project, URL and change request?
+    answer: No. The re-registration is refused as taken, and the grant's subscription keeps its filters, setup and key until an owner or admin removes the other registration.
+    by: agent
+    why: "Found while building: the requirement refused a matching REST or other-grant subscription and let the same grant replace its own, but did not say which rule wins when both match, and the code refuses."
+    rejected: [let the grant's own subscription win]
+  - id: D19
+    question: Can an operator end every service grant at once?
+    answer: Yes, before rolling back past this release. Each grant ends as a revoked connection does, with its tokens, entries and subscriptions, and its activity names the operator and the reason.
+    by: agent
+    why: "Found while building: an older release honours a service token with the service user's plain membership, so the rollout needs a way to end every grant before a rollback, and no requirement stated it."
+    rejected: [leave grants active across a rollback]
 left_to_builder:
   - Choose isolated verification helpers for scenarios 3 and 7. Support removing only the run's disposable approver membership, preserving the seeded owner and teammate, and delaying a scripted loopback response by five seconds. Expose no production controls.
   - Choose storage and rollout so existing users, OAuth grants, policy history and REST hooks keep working. Enable service access only when all serving nodes enforce it.

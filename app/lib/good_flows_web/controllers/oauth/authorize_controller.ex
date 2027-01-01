@@ -4,6 +4,12 @@ defmodule GoodFlowsWeb.Oauth.AuthorizeController do
   for every request: a code is issued only when the browser returns with the
   `GoodFlowsWeb.Oauth.ConsentChoice` made on the screen, and it carries the
   scopes of that choice instead of the ones in the query.
+
+  A choice to connect a service identity is issued to that identity, not to
+  the signed-in person, and only after `GoodFlows.ServiceAccounts.Access`
+  checked it again and recorded the grant; the code is stamped with the
+  grant. The grant and the code are written in one transaction, so a
+  refused request leaves neither.
   """
 
   @behaviour Boruta.Oauth.AuthorizeApplication
@@ -16,7 +22,11 @@ defmodule GoodFlowsWeb.Oauth.AuthorizeController do
   alias GoodFlows.Oauth
   alias GoodFlows.Oauth.ResourceOwners
   alias GoodFlows.Oauth.TokenResource
+  alias GoodFlows.Repo
+  alias GoodFlows.ServiceAccounts.Access
   alias GoodFlowsWeb.Oauth.ConsentChoice
+
+  @stale_choice "The service account's access changed while you chose. Nothing was connected. Review the request again."
 
   @doc "OAuth implementation module (overridable in tests)."
   def oauth_module, do: Application.get_env(:good_flows, :oauth_module, Boruta.Oauth)
@@ -88,19 +98,72 @@ defmodule GoodFlowsWeb.Oauth.AuthorizeController do
         invalid_scope(conn)
 
       true ->
-        authorize_consent(conn, resource_owner)
+        authorize_consent(conn, user, account, resource_owner)
     end
   end
 
-  defp authorize_consent(conn, resource_owner) do
+  defp authorize_consent(conn, user, account, resource_owner) do
     nonce = get_session(conn, :oauth_consent_nonce)
 
     case ConsentChoice.verify(conn.query_params["consent_ok"], nonce) do
-      {:ok, scopes} ->
+      {:ok, scopes, nil} ->
         conn |> Oauth.put_scopes(scopes) |> oauth_module().authorize(resource_owner, __MODULE__)
 
+      {:ok, _scopes, binding} ->
+        authorize_service(conn, user, account, resource_owner, binding)
+
       :error ->
-        conn |> restore_asked_scope() |> oauth_module().preauthorize(resource_owner, __MODULE__)
+        ask_again(conn, resource_owner)
+    end
+  end
+
+  defp ask_again(conn, resource_owner) do
+    conn |> restore_asked_scope() |> oauth_module().preauthorize(resource_owner, __MODULE__)
+  end
+
+  # The choice must be for this very request and person; the grant is
+  # checked again and recorded with the code, or neither is.
+  defp authorize_service(conn, user, account, resource_owner, binding) do
+    if binding["user_id"] == user.id and binding["client_id"] == conn.assigns.oauth_client.id and
+         binding["resource"] == conn.query_params["resource"] do
+      conn
+      |> issue_service_code(user, account, binding)
+      |> case do
+        {:ok, issued} -> issued
+        {:error, :stale} -> conn |> put_flash(:error, @stale_choice) |> ask_again(resource_owner)
+        {:error, refused} -> refused
+      end
+    else
+      ask_again(conn, resource_owner)
+    end
+  end
+
+  defp issue_service_code(conn, user, account, binding) do
+    resource = conn.query_params["resource"]
+    client = conn.assigns.oauth_client
+
+    Repo.transaction(fn ->
+      with {:ok, grant, service_user, scopes} <-
+             Access.issue_grant(user, account, client, resource, asked_scopes(conn), binding) do
+        conn
+        |> Oauth.put_scopes(scopes)
+        |> assign(:service_grant, {grant.id, scopes})
+        |> oauth_module().authorize(ResourceOwners.to_resource_owner(service_user), __MODULE__)
+        |> keep_issued()
+      else
+        {:error, _reason} -> Repo.rollback(:stale)
+      end
+    end)
+  end
+
+  defp keep_issued(issued),
+    do: if(issued.assigns[:service_code_issued], do: issued, else: Repo.rollback(issued))
+
+  # What the client asked for on the screen the choice was made on.
+  defp asked_scopes(conn) do
+    case ConsentChoice.asked(conn.query_params["consent_ok"]) do
+      {:ok, scopes} -> scopes
+      :error -> []
     end
   end
 
@@ -118,7 +181,7 @@ defmodule GoodFlowsWeb.Oauth.AuthorizeController do
   def authorize_success(conn, %AuthorizeResponse{} = response) do
     resource = conn.query_params["resource"]
 
-    case TokenResource.stamp_value(response.code, resource) do
+    case stamp_code(conn, response.code, resource) do
       :ok ->
         url =
           response
@@ -127,11 +190,21 @@ defmodule GoodFlowsWeb.Oauth.AuthorizeController do
 
         conn
         |> Plug.Conn.delete_session(:oauth_consent_nonce)
+        |> assign(:service_code_issued, conn.assigns[:service_grant] != nil)
         |> return_to_client(url)
 
       :error ->
         TokenResource.delete_by_value(response.code)
         invalid_request(conn, "failed to bind authorization code to resource")
+    end
+  end
+
+  defp stamp_code(conn, code, resource) do
+    with :ok <- TokenResource.stamp_value(code, resource) do
+      case conn.assigns[:service_grant] do
+        {grant_id, scopes} -> TokenResource.stamp_grant(code, grant_id, scopes)
+        nil -> :ok
+      end
     end
   end
 

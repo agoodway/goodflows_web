@@ -3,8 +3,10 @@ defmodule GoodFlows.MCP.Authorization do
   Which OAuth scope each MCP tool needs.
 
   The scopes are independent: none implies another. `mcp:decide` covers what
-  a project's orchestrator decides and `mcp:policy` writing the review policy,
-  and a client is never told to ask for either at sign-in
+  a project's orchestrator decides, `mcp:policy` writing the review policy
+  and `mcp:webhooks` a service grant managing its own webhook
+  subscriptions, which only a service identity can hold. A client is never
+  told to ask for any of them at sign-in
   (`GoodFlows.Oauth.default_scopes/0`). Every tool the server exposes must
   appear here; a test checks the two lists match.
   """
@@ -15,6 +17,7 @@ defmodule GoodFlows.MCP.Authorization do
   @write "mcp:write"
   @decide "mcp:decide"
   @policy "mcp:policy"
+  @webhooks "mcp:webhooks"
 
   @tool_scopes %{
     "list_projects" => @read,
@@ -41,12 +44,15 @@ defmodule GoodFlows.MCP.Authorization do
     "move_change" => @decide,
     "answer_question" => @decide,
     "approve_merge" => @decide,
-    "set_review_policy" => @policy
+    "set_review_policy" => @policy,
+    "register_webhook" => @webhooks,
+    "list_webhooks" => @webhooks,
+    "delete_webhook" => @webhooks
   }
 
   @doc "Every MCP scope."
   @spec scopes() :: [String.t()]
-  def scopes, do: [@read, @write, @decide, @policy]
+  def scopes, do: [@read, @write, @decide, @policy, @webhooks]
 
   @doc "The tool-to-scope policy."
   @spec tool_scopes() :: %{String.t() => String.t()}

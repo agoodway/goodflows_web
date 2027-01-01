@@ -138,6 +138,16 @@ defmodule GoodFlowsWeb.Router do
     get "/", PageController, :home
   end
 
+  # A service webhook's private setup link: no login, so a person or a
+  # secure fill can enter the receiver's key. :browser for the CSRF check;
+  # the token and key never reach a log (see GoodFlowsWeb.Endpoint).
+  scope "/webhook-setup", GoodFlowsWeb do
+    pipe_through :browser
+
+    get "/:token", WebhookSetupController, :show, log: false
+    post "/:token", WebhookSetupController, :submit, log: false
+  end
+
   ## MCP and its OAuth 2.1 authorization server
 
   scope "/accounts/:account_slug" do
@@ -497,6 +507,7 @@ defmodule GoodFlowsWeb.Router do
       live "/settings", AccountLive.Settings, :edit
       live "/how-to", HowToLive, :index
       live "/api-keys", ApiKeyLive.Index, :index
+      live "/service-accounts", ServiceAccountLive.Index, :index
     end
 
     get "/projects/:slug/verify-runs/:run_id/artifacts/:artifact_id",

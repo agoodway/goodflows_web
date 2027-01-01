@@ -1,5 +1,9 @@
 defmodule GoodFlows.Accounts.User do
-  @moduledoc "A person who can sign in and belong to accounts."
+  @moduledoc """
+  A person who can sign in and belong to accounts, or, with `service: true`,
+  a service identity (`GoodFlows.ServiceAccounts`) with no email, password or
+  login.
+  """
   use Ecto.Schema
   import Ecto.Changeset
 
@@ -9,6 +13,7 @@ defmodule GoodFlows.Accounts.User do
 
   schema "users" do
     field :email, :string
+    field :service, :boolean, default: false
     field :password, :string, virtual: true, redact: true
     field :hashed_password, :string, redact: true
     field :confirmed_at, :utc_datetime

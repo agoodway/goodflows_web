@@ -17,7 +17,7 @@
 #                                       # signs an MCP client in to Acme Corp through the consent page
 #   control-goodflows mcp <name> <method> [params-json]   # one MCP request as that client
 #   control-goodflows db <sql> [output-file]
-#   control-goodflows role <member|admin>   # the plain member's role in Acme Corp, in this run's database
+#   control-goodflows role <member|admin|removed>   # the plain member's role in Acme Corp, or no membership, in this run's database
 #   control-goodflows record <feature-id> <entry-point> <pass|fail> <artifact>...
 #   control-goodflows result <scenario-id> <passed|failed|not_run> [--step N] [--reason TEXT] [evidence...]
 #   control-goodflows drift <text>
@@ -596,10 +596,19 @@ cmd_db() {
 # Changes the plain member's role in Acme Corp in this run's own database, for
 # scenarios about a member who becomes an admin; the app has no page or route
 # that does. Nobody else's role can change, so the seeded owner and admin stay.
+# `removed` deletes only that membership and its keys, the way removing a
+# member does, for scenarios about an approver who leaves.
 cmd_role() {
   load_run
-  [[ $# -eq 1 && $1 =~ ^(member|admin)$ ]] || die "usage: role <member|admin> (changes $member_email in Acme Corp)"
+  [[ $# -eq 1 && $1 =~ ^(member|admin|removed)$ ]] || die "usage: role <member|admin|removed> (changes $member_email in Acme Corp)"
   [[ $GF_DB == good_flows_verify_* ]] || die "$GF_DB is not a run database; launch a new run and use its RUN_ID"
+  if [[ $1 == removed ]]; then
+    local gone
+    gone=$(psql -X -q -v ON_ERROR_STOP=1 -d "$GF_DB" -tA -c "with m as (select au.id from account_users au join users u on u.id = au.user_id join accounts a on a.id = au.account_id where u.email = '$member_email' and a.name = 'Acme Corp' for update of au), k as (delete from api_keys where account_user_id in (select id from m)) delete from account_users where id in (select id from m) returning id")
+    [[ -n $gone ]] || die "$GF_DB has no $member_email in Acme Corp; launch a new run without --on-db and use its RUN_ID"
+    echo "$member_email is no longer a member of Acme Corp"
+    return
+  fi
   local role
   role=$(psql -X -q -v ON_ERROR_STOP=1 -d "$GF_DB" -tA -c "update account_users au set role = '$1', updated_at = now() from users u, accounts a where u.id = au.user_id and a.id = au.account_id and u.email = '$member_email' and a.name = 'Acme Corp' returning au.role")
   [[ $role == "$1" ]] || die "$GF_DB has no $member_email in Acme Corp; launch a new run without --on-db and use its RUN_ID"
