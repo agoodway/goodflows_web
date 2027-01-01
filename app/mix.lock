@@ -32,7 +32,7 @@
   "elixir_make": {:hex, :elixir_make, "0.10.1", "f5a44ab6b48421de1c4fd33c147e22cd2f82fd86e8a9a4d24809d466cad63c5e", [:mix], [], "hexpm", "ce1eaa234bc87f0279718e793fd6f8ad35b4e8ee8d412329e3879eee8d40adba"},
   "erlex": {:hex, :erlex, "0.2.9", "7debbbaa9f4f368b8cd648983e0f1d7963028508e9c59e9d4ed504e94ef52a55", [:mix], [], "hexpm", "8cfffc0ec7159e6d73de2ab28a588064de80f88b2798d5cbe4482cbbc200178b"},
   "esbuild": {:hex, :esbuild, "0.10.1", "32b44b468d2c6386b6bf9229617cbf51be025ce4380eacd383a8979cbb8327ef", [:mix], [{:jason, "~> 1.4", [hex: :jason, repo: "hexpm", optional: false]}], "hexpm", "890f251330052dcacafa40c409769e7c42e3876fb0ae450707bde831be7b34ea"},
-  "ex_dna": {:git, "https://github.com/dannote/ex_dna.git", "11fdb52e1dda6541b198d5c4eb688f61cc433236", [branch: "master"]},
+  "ex_dna": {:git, "https://github.com/agoodway/ex_dna.git", "5cbd717cc46d01f7379bb46d416798606fa6b167", [branch: "bounded-clone-detection"]},
   "ex_hash_ring": {:hex, :ex_hash_ring, "7.0.0", "2d92d90669019536abaab7db6ccf00cb33c323e43a1fb44f1f16177a3d777a99", [:mix], [], "hexpm", "9f61f33f043a69e9df9febe6df05ddb0ec78227a43aad8407503e2cd81715c5b"},
   "ex_json_schema": {:hex, :ex_json_schema, "0.11.5", "ea45f3238be135949dbbbcc9e8eb4682d6e561b8a66374e75d85a2e1d2bd4107", [:mix], [{:decimal, "~> 3.0", [hex: :decimal, repo: "hexpm", optional: false]}], "hexpm", "61ed2a8f07bd115e7ab6d45c147642a8c73b962bc419fadbb248046b9d3d0f20"},
   "ex_slop": {:git, "https://github.com/dannote/ex_slop.git", "10f508ecc3b84b3e7dfbc8daa6d7e9b64a24ce04", [branch: "master"]},
