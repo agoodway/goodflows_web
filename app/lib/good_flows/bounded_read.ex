@@ -11,10 +11,10 @@ defmodule GoodFlows.BoundedRead do
 
   The caller passes a function that runs the statement, so that its SQL stays a
   literal at the `Repo.query!` call, where Sobelow can check it. Everything that
-  limits the read is set here: the transaction with its `statement_timeout` and
-  `work_mem`, and the options the function must hand to `Repo.query!`. Those are
-  the connection's timeout and `log: false`, because the results can hold test
-  names and file paths.
+  limits the read is set here: the transaction with its `statement_timeout`,
+  `work_mem` and `jit`, and the options the function must hand to `Repo.query!`.
+  Those are the connection's timeout and `log: false`, because the results can
+  hold test names and file paths.
   """
 
   alias GoodFlows.Admission
@@ -35,12 +35,14 @@ defmodule GoodFlows.BoundedRead do
     * `:timeout_ms` – the limit of the statement, from `timeout_ms/1`
     * `:label` – prefix of the error log, see `GoodFlows.StorageErrors`
     * `:work_mem` – the statement's `work_mem`, when the default is too low
+    * `:jit` – `"off"` for a statement that takes longer to compile than to run
   """
   @type opts :: [
           caps: Admission.caps(),
           timeout_ms: pos_integer(),
           label: String.t(),
-          work_mem: String.t()
+          work_mem: String.t(),
+          jit: String.t()
         ]
 
   @typedoc """
@@ -99,6 +101,7 @@ defmodule GoodFlows.BoundedRead do
       fn ->
         set_local("statement_timeout", "#{opts[:timeout_ms]}")
         if opts[:work_mem], do: set_local("work_mem", opts[:work_mem])
+        if opts[:jit], do: set_local("jit", opts[:jit])
         %{rows: [row]} = statement.(log: false, timeout: timeout)
         row
       end,

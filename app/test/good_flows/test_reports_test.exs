@@ -504,8 +504,8 @@ defmodule GoodFlows.TestReportsTest do
     end
 
     test "a lost commit confirmation is unavailable; the exact retry finds the row", ctx do
-      expect(Store, :insert_all, fn schema, rows, opts ->
-        _committed = call_original(Store, :insert_all, [schema, rows, opts])
+      expect(Store, :transaction, fn fun, limit ->
+        _committed = call_original(Store, :transaction, [fun, limit])
         raise DBConnection.ConnectionError, "connection closed before the reply"
       end)
 
@@ -524,9 +524,13 @@ defmodule GoodFlows.TestReportsTest do
     test "storage queries are not logged and use the configured timeout", ctx do
       timeout = TestReports.db_timeout_ms()
 
+      expect(Store, :transaction, fn fun, limit ->
+        assert limit == timeout
+        call_original(Store, :transaction, [fun, limit])
+      end)
+
       expect(Store, :insert_all, fn schema, rows, opts ->
         assert opts[:log] == false
-        assert opts[:timeout] == timeout
         call_original(Store, :insert_all, [schema, rows, opts])
       end)
 

@@ -11,8 +11,10 @@ defmodule GoodFlows.CiHealth do
   A test is one `job`, `group`, `path`, `name` and `parameter_id`, as in
   `GoodFlows.TestReports.RunTests`, whichever partition ran it.
 
-  Nothing is precomputed. One SQL statement reads the runs and their reports
-  from one snapshot and returns only the rows of the answer. It runs through
+  One SQL statement reads the runs and the summaries of their reports
+  (`GoodFlows.TestReports.Summary`) from one snapshot and returns only the rows
+  of the answer. It reads a report that has no summary itself, with the same
+  result, and fails when it cannot. It runs through
   `GoodFlows.BoundedRead`, which cancels it after 15 seconds
   (`config :good_flows, :ci_health_timeout_ms` can shorten that). At most 2
   reads run at once on a node, and 1 for one account
@@ -28,6 +30,7 @@ defmodule GoodFlows.CiHealth do
   alias GoodFlows.BoundedRead
   alias GoodFlows.Projects.Project
   alias GoodFlows.Repo
+  alias GoodFlows.TestReports.Summary
   alias GoodFlows.WorkflowRuns.Validator
 
   @max_runs 100
@@ -215,7 +218,8 @@ defmodule GoodFlows.CiHealth do
   distinct_sql = fn array -> "(SELECT count(DISTINCT value) FROM unnest(#{array}) AS value)" end
 
   identity_json = """
-  'job', test->1, 'group', test->2, 'path', test->3, 'name', test->4, 'parameter_id', test->5
+  'job', test->1, 'group', test->2->0, 'path', test->2->1, 'name', test->2->2,
+  'parameter_id', test->2->3
   """
 
   # How it stays fast on 200 reports of 4,000 tests: each report's tests are
@@ -230,7 +234,10 @@ defmodule GoodFlows.CiHealth do
   #   - it prefers when it expects a single row, which it does for
   #     `->>'event' =` by itself: inside `coalesce` it expects half the records
   #
-  # `test` is `[env, job, group, path, name, parameter_id]`.
+  # Compiling the statement took up to 3 seconds, hence `jit: "off"`.
+  #
+  # `test` is `[env, job, [group, path, name, parameter_id]]`, which `results`
+  # builds as text around the key of the summary.
   #
   # `run` numbers the counted runs, the newest first, so the lowest number is
   # the newest. `place` is the number of a report, in the same order and with
@@ -269,30 +276,29 @@ defmodule GoodFlows.CiHealth do
       ON r.account_id = $1 AND r.project_id = $2 AND r.workflow_run_id = runs.run_id
   ),
   results AS (
-    SELECT reports.run, reports.current, result.*,
+    SELECT reports.run, reports.current, result.outcome, result.duration_us,
+      '[' || reports.env || ',' || to_jsonb(reports.job) || ',' || result.key || ']' AS test,
       result.outcome IN ('failed', 'errored') AS failed,
       result.outcome = 'passed' AND result.ever_failed AS retried,
       result.outcome = 'passed' AND result.duration_us IS NOT NULL AS timed,
-      ARRAY[reports.number::text, result.file, result.line] AS place
+      ARRAY[reports.number::text, result.file, result.line::text] AS place
     FROM reports
-    JOIN test_reports r ON r.id = reports.id
     CROSS JOIN LATERAL (
-      SELECT jsonb_build_array(reports.env, reports.job, record->>'group', record->'path',
-          record->>'name', nullif(record->'meta'->'parameter_id', 'null')) AS test,
-        bool_or(record->>'outcome' IN ('failed', 'errored')) AS ever_failed,
-        (array_agg(record->>'outcome' ORDER BY i DESC))[1] AS outcome,
-        (array_agg((record->>'duration_us')::bigint ORDER BY i DESC))[1] AS duration_us,
-        (array_agg(record->>'file' ORDER BY i DESC))[1] AS file,
-        (array_agg(record->>'line' ORDER BY i DESC))[1] AS line
-      FROM jsonb_array_elements(r.payload->'report'->'records')
-        WITH ORDINALITY AS entry(record, i)
-      WHERE coalesce(record->>'event' = 'test_finished', false)
-      GROUP BY record->>'group', record->'path', record->>'name',
-        nullif(record->'meta'->'parameter_id', 'null')
+      SELECT summary.*
+      FROM test_report_summaries s
+      CROSS JOIN LATERAL unnest(s.keys, s.outcomes, s.ever_failed, s.durations_us, s.files,
+        s.lines) AS summary(key, outcome, ever_failed, duration_us, file, line)
+      WHERE s.report_id = reports.id
+      UNION ALL
+      SELECT summary.*
+      FROM test_reports r
+      CROSS JOIN LATERAL (#{Summary.tests_sql()}) AS summary
+      WHERE r.id = reports.id
+        AND NOT EXISTS (SELECT 1 FROM test_report_summaries s WHERE s.report_id = r.id)
     ) AS result
   ),
   tests AS MATERIALIZED (
-    SELECT (test->0)::int AS env, test,
+    SELECT (test::jsonb->0)::int AS env, test::jsonb AS test,
       array_agg(duration_us) FILTER (WHERE current AND timed) AS durations,
       array_agg(run) FILTER (WHERE current AND timed) AS timed_runs,
       min(place COLLATE "C") FILTER (WHERE current AND timed) AS timed_place,
@@ -303,7 +309,7 @@ defmodule GoodFlows.CiHealth do
       min(run) FILTER (WHERE current AND (failed OR retried)) AS last_run,
       min(place COLLATE "C") FILTER (WHERE current AND (failed OR retried)) AS last_place
     FROM results
-    GROUP BY test
+    GROUP BY results.test
   ),
   slow AS (
     SELECT *, row_number() OVER (PARTITION BY env ORDER BY median DESC, test) AS rank
@@ -457,6 +463,7 @@ defmodule GoodFlows.CiHealth do
       caps: caps(),
       timeout_ms: BoundedRead.timeout_ms(:ci_health_timeout_ms),
       work_mem: @work_mem,
+      jit: "off",
       label: "Reading CI health failed"
     )
   end

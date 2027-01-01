@@ -34,6 +34,7 @@ defmodule GoodFlows.TestReportFixtures do
 
   alias GoodFlows.Accounts.Account
   alias GoodFlows.Projects.Project
+  alias GoodFlows.Repo
   alias GoodFlows.TestReports
 
   @dir Path.expand("test_reports", __DIR__)
@@ -216,6 +217,34 @@ defmodule GoodFlows.TestReportFixtures do
     document = if is_binary(document), do: report(document), else: document
     {:ok, ack} = TestReports.ingest(account, project, nil, document)
     ack
+  end
+
+  @doc """
+  The stored summary rows by report id, each with its `xmin`, which tells
+  whether the row was written again.
+  """
+  def summaries do
+    %{rows: rows} =
+      Repo.query!("SELECT report_id::text, xmin::text, to_jsonb(s) FROM test_report_summaries s")
+
+    Map.new(rows, fn [id, xmin, summary] -> {id, {xmin, summary}} end)
+  end
+
+  @doc "Deletes the summaries of the reports `ids`, or all of them."
+  def delete_summaries, do: Repo.query!("DELETE FROM test_report_summaries")
+
+  def delete_summaries(ids) do
+    Repo.query!("DELETE FROM test_report_summaries WHERE report_id = ANY($1)", [
+      Enum.map(ids, &Ecto.UUID.dump!/1)
+    ])
+  end
+
+  @doc "Damages the stored report `id`: its list of records becomes a string."
+  def damage_report(id) do
+    Repo.query!(
+      "UPDATE test_reports SET payload = jsonb_set(payload, '{report,records}', '\"x\"') WHERE id = $1",
+      [Ecto.UUID.dump!(id)]
+    )
   end
 
   defp deep_merge(left, right) when is_map(left) and is_map(right) do

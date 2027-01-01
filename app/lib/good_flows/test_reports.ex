@@ -23,6 +23,10 @@ defmodule GoodFlows.TestReports do
   payload is sent once per request and the stored payload is never loaded
   into the application.
 
+  A new report is stored in one transaction with its summary
+  (`GoodFlows.TestReports.Summary`), which `GoodFlows.CiHealth` reads instead
+  of the report. A retry adds no summary.
+
   A connection failure, timeout or other transient database error while
   storing returns `{:error, :test_report_storage_unavailable}`. The commit
   outcome is then unknown: the row may exist. Publishers retry the same
@@ -38,7 +42,8 @@ defmodule GoodFlows.TestReports do
   runs. There is no update, delete or retention API and no link to Spry runs.
   Insert and comparison queries run with `log: false` so the document never
   reaches Ecto logs, and with the
-  timeout `config :good_flows, :test_report_db_timeout_ms` (default 15,000).
+  timeout `config :good_flows, :test_report_db_timeout_ms` (default 15,000),
+  which the insert of the report and that of its summary each have in full.
   """
   import Ecto.Query
 
@@ -46,7 +51,7 @@ defmodule GoodFlows.TestReports do
   alias GoodFlows.Projects.Project
   alias GoodFlows.Repo
   alias GoodFlows.StorageErrors
-  alias GoodFlows.TestReports.{Document, Report, StorageError, Store, Validator}
+  alias GoodFlows.TestReports.{Document, Report, StorageError, Store, Summary, Validator}
 
   @identity [:account_id, :project_id, :workflow_run_id, :job, :report_id]
 
@@ -97,7 +102,7 @@ defmodule GoodFlows.TestReports do
 
   def ingest(%Account{}, %Project{}, _api_key, _document), do: {:error, :not_found}
 
-  @doc "The timeout for the insert and comparison queries, in milliseconds."
+  @doc "The timeout for each insert and comparison query, in milliseconds."
   @spec db_timeout_ms() :: pos_integer()
   def db_timeout_ms,
     do: Application.get_env(:good_flows, :test_report_db_timeout_ms, @default_db_timeout_ms)
@@ -523,16 +528,23 @@ defmodule GoodFlows.TestReports do
   defp store(project, api_key, payload, status) do
     row = row(project, api_key, payload, status)
 
-    case Store.insert_all(Report, [row],
-           on_conflict: :nothing,
-           conflict_target: @identity,
-           returning: [:id, :status],
-           log: false,
-           timeout: db_timeout_ms()
-         ) do
+    case Store.transaction(fn -> insert(row) end, db_timeout_ms()) do
       {1, [%Report{id: id, status: status}]} -> {:ok, ack(id, row.report_id, status, false)}
       {0, []} -> compare(row)
     end
+  end
+
+  defp insert(row) do
+    inserted =
+      Store.insert_all(Report, [row],
+        on_conflict: :nothing,
+        conflict_target: @identity,
+        returning: [:id, :status],
+        log: false
+      )
+
+    with {1, _report} <- inserted, do: Summary.insert!(Ecto.UUID.dump!(row.id))
+    inserted
   end
 
   # Only the digest is sent: the payload went once with the insert.
