@@ -226,6 +226,94 @@ defmodule GoodFlows.MCPServicePolicyTest do
     end
   end
 
+  describe "while service access is off" do
+    setup do
+      owner_token =
+        fn ctx ->
+          access_token(ctx.user, ctx.account,
+            scope: "mcp:read mcp:write mcp:policy",
+            policy: true
+          )
+        end
+
+      on_exit(fn -> Application.put_env(:good_flows, :service_accounts, enabled: true) end)
+      %{owner_token: owner_token}
+    end
+
+    defp access_off!, do: Application.put_env(:good_flows, :service_accounts, enabled: false)
+
+    test "REST and the CLI refuse newly naming a service, and say why", ctx do
+      access_off!()
+      current = current!(ctx, "beta")
+      policy = orchestrator(current["policy"], ctx.scout.user_id)
+
+      assert %{"errors" => %{"policy.orchestrator.user_id" => [message]}} =
+               ctx |> put_policy("beta", current["version"], policy) |> json_response(422)
+
+      assert message =~ "service access is off"
+      assert message =~ "ask an operator to turn it on"
+      assert ReviewPolicies.current(ctx.beta).version == current["version"]
+      assert role(ctx.scout, ctx.beta) == nil
+    end
+
+    test "set_review_policy refuses newly naming a service, and says why", ctx do
+      owner_mcp = %{account: ctx.account, token: ctx.owner_token.(ctx)}
+      access_off!()
+      current = current!(ctx, "beta")
+
+      assert {:error, message} =
+               call_tool(owner_mcp, "set_review_policy", %{
+                 "project" => "beta",
+                 "previous_version" => current["version"],
+                 "policy" => orchestrator(current["policy"], ctx.pilot.user_id),
+                 "note" => "Pilot reviews beta"
+               })
+
+      assert message =~ "service access is off"
+      assert role(ctx.pilot, ctx.beta) == :reader
+    end
+
+    test "the dashboard refuses naming a service orchestrator, and says why", ctx do
+      access_off!()
+
+      {:ok, view, _html} =
+        build_conn()
+        |> ConnCase.log_in_user(ctx.user)
+        |> live("/dashboard/accounts/#{ctx.account.slug}/service-accounts?id=#{ctx.scout.id}")
+
+      view |> element("#assign-project") |> render_click()
+
+      view
+      |> form("#assign-project-form", assign: %{project: ctx.beta.id, role: "orchestrator"})
+      |> render_submit()
+
+      before = ReviewPolicies.current(ctx.beta).version
+      html = view |> form("#access-review-form") |> render_submit()
+      assert html =~ "Scout, and service access is off"
+      assert html =~ "ask an operator to turn it on"
+      assert role(ctx.scout, ctx.beta) == nil
+      assert ReviewPolicies.current(ctx.beta).version == before
+    end
+
+    test "keeping a named service or naming a person still works", ctx do
+      access_off!()
+      current = current!(ctx, "alpha")
+      policy = Map.put(current["policy"], "size", %{"max_changed_files" => 10})
+      ctx |> put_policy("alpha", current["version"], policy) |> json_response(201)
+      assert role(ctx.pilot, ctx.alpha) == :orchestrator
+
+      member = user_fixture()
+      account_user_fixture(ctx.account, member, :member)
+      current = current!(ctx, "alpha")
+
+      ctx
+      |> put_policy("alpha", current["version"], orchestrator(current["policy"], member.id))
+      |> json_response(201)
+
+      assert role(ctx.pilot, ctx.alpha) == nil
+    end
+  end
+
   describe "service consent" do
     test "never offers or issues mcp:policy", ctx do
       {_verifier, challenge} = pkce_pair()

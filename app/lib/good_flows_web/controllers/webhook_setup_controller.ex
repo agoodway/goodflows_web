@@ -21,8 +21,7 @@ defmodule GoodFlowsWeb.WebhookSetupController do
     case ServiceWebhooks.setup_status(token) do
       {:form, hook} -> page(conn, 200, :form, hook, nil)
       {:used, hook} -> page(conn, 200, :status, hook, nil)
-      :expired -> page(conn, 410, :gone, nil, :expired)
-      :invalid -> page(conn, 404, :gone, nil, :invalid)
+      refusal -> refused(conn, refusal)
     end
   end
 
@@ -37,19 +36,19 @@ defmodule GoodFlowsWeb.WebhookSetupController do
       {:error, :invalid_key} ->
         case ServiceWebhooks.setup_status(token) do
           {:form, hook} -> page(conn, 422, :form, hook, :invalid_key)
-          _other -> page(conn, 404, :gone, nil, :invalid)
+          :paused -> refused(conn, :paused)
+          _other -> refused(conn, :invalid)
         end
 
-      {:error, :used} ->
-        page(conn, 409, :gone, nil, :used)
-
-      {:error, :expired} ->
-        page(conn, 410, :gone, nil, :expired)
-
-      {:error, _invalid} ->
-        page(conn, 404, :gone, nil, :invalid)
+      {:error, refusal} ->
+        refused(conn, refusal)
     end
   end
+
+  defp refused(conn, :used), do: page(conn, 409, :gone, nil, :used)
+  defp refused(conn, :expired), do: page(conn, 410, :gone, nil, :expired)
+  defp refused(conn, :paused), do: page(conn, 404, :gone, nil, :paused)
+  defp refused(conn, _invalid), do: page(conn, 404, :gone, nil, :invalid)
 
   defp page(conn, status, view, hook, problem) do
     conn

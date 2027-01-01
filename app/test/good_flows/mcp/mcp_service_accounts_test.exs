@@ -652,6 +652,28 @@ defmodule GoodFlows.MCPServiceAccountsTest do
     assert has_element?(page, "#new-service-account")
   end
 
+  test "while service access is off a refresh of an active grant is told to retry", ctx do
+    response = approve(ctx, ctx.user, %{ctx.beta.id => ["mcp:read"]})
+    Application.put_env(:good_flows, :service_accounts, enabled: false)
+    on_exit(fn -> Application.put_env(:good_flows, :service_accounts, enabled: true) end)
+
+    assert json_response(refresh(ctx, response), 503)["error"] == "temporarily_unavailable"
+
+    Application.put_env(:good_flows, :service_accounts, enabled: true)
+    refreshed = json_response(refresh(ctx, response), 200)
+    assert refreshed["scope"] == "mcp:read"
+    assert slugs(call_tool(mcp(ctx, refreshed), "list_projects")) == ["beta"]
+  end
+
+  test "while service access is off a refresh of an ended grant is invalid_grant", ctx do
+    response = approve(ctx, ctx.user, %{ctx.beta.id => ["mcp:read"]})
+    Repo.update_all(Grant, set: [status: :ended])
+    Application.put_env(:good_flows, :service_accounts, enabled: false)
+    on_exit(fn -> Application.put_env(:good_flows, :service_accounts, enabled: true) end)
+
+    assert json_response(refresh(ctx, response), 400)["error"] == "invalid_grant"
+  end
+
   test "the service accounts page shows no notice while service access is on", ctx do
     {:ok, page, _html} =
       build_conn()

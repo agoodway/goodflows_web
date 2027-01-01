@@ -116,11 +116,23 @@ defmodule GoodFlowsWeb.Oauth.TokenController do
           |> exchange.()
           |> keep_success()
 
-        :error ->
-          Repo.rollback(ended_grant(conn))
+        refused ->
+          Repo.rollback(refused_grant(conn, refused, Oauth.request_param(conn, "grant_type")))
       end
     end)
   end
+
+  # A refresh of an active grant while service access is off: the client
+  # keeps its refresh token and retries once access is back on.
+  defp refused_grant(conn, :unavailable, "refresh_token") do
+    token_error(conn, %Error{
+      status: :service_unavailable,
+      error: :temporarily_unavailable,
+      error_description: "service access is off for now; retry this refresh later"
+    })
+  end
+
+  defp refused_grant(conn, _refused, _grant_type), do: ended_grant(conn)
 
   defp keep_success(result_conn) do
     if is_integer(result_conn.status) and result_conn.status >= 400,

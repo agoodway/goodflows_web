@@ -145,6 +145,20 @@ defmodule GoodFlows.MCPServiceWebhooksTest do
     hook(id)
   end
 
+  # A link that took a key, opened or submitted to during a pause.
+  defp assert_used_link_paused!(result) do
+    for page <- [
+          build_conn() |> get(setup_path(result)) |> html_response(404),
+          submit(result, "key-during-pause") |> html_response(404)
+        ] do
+      assert page =~ "paused"
+      assert page =~ "state again"
+      refute page =~ "expired"
+      refute page =~ "nothing was changed"
+      refute page =~ "Register the webhook again"
+    end
+  end
+
   describe "ownership and destinations (scenario 5)" do
     test "needs mcp:webhooks and an approved destination, and lists the scope", ctx do
       # No webhook permission anywhere on the grant: refused before the tool.
@@ -367,6 +381,32 @@ defmodule GoodFlows.MCPServiceWebhooksTest do
       assert eventually(fn -> hook(id).state == "disabled" end)
       assert hook(id).disabled_reason =~ "within 24 hours"
       no_request!(ctx.receiver)
+    end
+
+    test "repeated 429s with Retry-After: 0 keep the ping's 24-hour deadline", ctx do
+      id = ctx.result["data"]["id"]
+      WebhookReceiver.script(ctx.receiver, List.duplicate({429, [{"retry-after", "0"}]}, 200))
+      assert submit(ctx.result, "key-429").status == 200
+      original = DateTime.add(hook(id).setup_used_at, 24, :hour)
+
+      for _ping <- 1..5, do: next_request!(ctx.receiver)
+      assert eventually(fn -> hook(id).probe_attempts >= 5 end)
+      assert %Webhook{state: "verifying"} = retried = hook(id)
+      assert DateTime.compare(retried.probe_deadline_at, original) == :eq
+
+      # Bring the deadline close: the hook is disabled when it comes.
+      deadline = DateTime.add(DateTime.utc_now(), 500, :millisecond)
+
+      Repo.update_all(from(w in Webhook, where: w.id == ^id),
+        set: [probe_deadline_at: deadline]
+      )
+
+      assert eventually(fn -> hook(id).state == "disabled" end)
+      disabled = hook(id)
+      assert DateTime.compare(disabled.probe_deadline_at, deadline) == :eq
+      assert DateTime.compare(disabled.disabled_at, deadline) != :lt
+      assert DateTime.diff(disabled.disabled_at, deadline, :millisecond) < 400
+      assert disabled.disabled_reason =~ "within 24 hours"
     end
 
     test "one key wins, only pings arrive before success, and no early event", ctx do
@@ -674,6 +714,79 @@ defmodule GoodFlows.MCPServiceWebhooksTest do
       no_request!(ctx.receiver)
       assert hook(active["data"]["id"]).state == "active"
     end
+
+    test "the setup page says a link is paused while service access is off", ctx do
+      token = mcp(ctx, grant!(ctx, %{ctx.alpha.id => ["mcp:read", "mcp:webhooks"]}))
+      pending = register!(token, "alpha", @cursor)
+
+      env = Application.fetch_env!(:good_flows, :service_accounts)
+      on_exit(fn -> Application.put_env(:good_flows, :service_accounts, env) end)
+      Application.put_env(:good_flows, :service_accounts, enabled: false)
+
+      page = build_conn() |> get(setup_path(pending)) |> html_response(404)
+      assert page =~ "paused"
+      assert page =~ "works again"
+      refute page =~ "Register the webhook again"
+      submitted = submit(pending, "key-off") |> html_response(404)
+      assert submitted =~ "paused"
+      refute submitted =~ "Register the webhook again"
+      assert %Webhook{state: "awaiting_key", setup_used_at: nil} = hook(pending["data"]["id"])
+
+      Application.put_env(:good_flows, :service_accounts, env)
+      assert build_conn() |> get(setup_path(pending)) |> html_response(200) =~ ~s(type="password")
+    end
+
+    test "a used setup link says paused while service access is off, at any age", ctx do
+      token = mcp(ctx, grant!(ctx, %{ctx.alpha.id => ["mcp:read", "mcp:webhooks"]}))
+      used = register!(token, "alpha", ctx.receiver.url)
+      activate!(used, ctx.receiver, "key-used-off")
+
+      env = Application.fetch_env!(:good_flows, :service_accounts)
+      on_exit(fn -> Application.put_env(:good_flows, :service_accounts, env) end)
+      Application.put_env(:good_flows, :service_accounts, enabled: false)
+      assert_used_link_paused!(used)
+
+      id = used["data"]["id"]
+      expired = DateTime.add(DateTime.utc_now(), -1, :hour)
+      Repo.update_all(from(w in Webhook, where: w.id == ^id), set: [setup_expires_at: expired])
+      assert_used_link_paused!(used)
+
+      Application.put_env(:good_flows, :service_accounts, env)
+      assert build_conn() |> get(setup_path(used)) |> html_response(200) =~ "Active."
+    end
+
+    test "a ping that waits while access is off keeps the rest of its 24 hours", ctx do
+      Application.put_env(:good_flows, :webhook_backoff_base_ms, 60_000)
+      token = mcp(ctx, grant!(ctx, %{ctx.alpha.id => ["mcp:read", "mcp:webhooks"]}))
+      verifying = register!(token, "alpha", ctx.receiver.url)
+      id = verifying["data"]["id"]
+      WebhookReceiver.script(ctx.receiver, [{503, []}, {503, []}])
+      assert submit(verifying, "key-off-window").status == 200
+      next_request!(ctx.receiver)
+      assert eventually(fn -> hook(id).probe_attempts == 1 end)
+
+      env = Application.fetch_env!(:good_flows, :service_accounts)
+      on_exit(fn -> Application.put_env(:good_flows, :service_accounts, env) end)
+      Application.put_env(:good_flows, :service_accounts, enabled: false)
+
+      # The ping came due two hours ago with one hour of its window left,
+      # and access stayed off past the deadline.
+      now = DateTime.utc_now()
+
+      Repo.update_all(from(w in Webhook, where: w.id == ^id),
+        set: [
+          probe_next_at: DateTime.add(now, -2, :hour),
+          probe_deadline_at: DateTime.add(now, -1, :hour)
+        ]
+      )
+
+      no_request!(ctx.receiver)
+      Application.put_env(:good_flows, :service_accounts, env)
+      next_request!(ctx.receiver)
+      assert eventually(fn -> hook(id).probe_attempts == 2 end)
+      assert %Webhook{state: "verifying"} = waited = hook(id)
+      assert DateTime.diff(waited.probe_deadline_at, now, :minute) in 55..65
+    end
   end
 
   describe "an archived project" do
@@ -691,6 +804,139 @@ defmodule GoodFlows.MCPServiceWebhooksTest do
       {:ok, _} = GoodFlows.Projects.unarchive_project(ctx.account, archived)
       event = record!(ctx.alpha, "question_asked")
       assert Jason.decode!(next_request!(ctx.receiver).body)["event"]["id"] == event.id
+    end
+
+    test "pauses its subscriptions: keys refused, pings wait, none deleted", ctx do
+      Application.put_env(:good_flows, :webhook_backoff_base_ms, 60_000)
+      token = mcp(ctx, grant!(ctx, %{ctx.alpha.id => ["mcp:read", "mcp:webhooks"]}))
+      pending = register!(token, "alpha", @cursor)
+      verifying = register!(token, "alpha", ctx.receiver.url)
+      id = verifying["data"]["id"]
+      WebhookReceiver.script(ctx.receiver, [{503, []}])
+      assert submit(verifying, "key-paused").status == 200
+      next_request!(ctx.receiver)
+      assert eventually(fn -> hook(id).probe_attempts == 1 end)
+
+      {:ok, archived} = GoodFlows.Projects.archive_project(ctx.account, ctx.alpha)
+
+      Repo.update_all(from(w in Webhook, where: w.id == ^id),
+        set: [probe_next_at: DateTime.utc_now()]
+      )
+
+      assert submit(pending, "key-archived").status == 404
+      no_request!(ctx.receiver, 600)
+      assert %Webhook{state: "verifying", probe_attempts: 1} = hook(id)
+      assert %Webhook{state: "awaiting_key", setup_used_at: nil} = hook(pending["data"]["id"])
+
+      {:ok, _} = GoodFlows.Projects.unarchive_project(ctx.account, archived)
+      assert next_request!(ctx.receiver).body == ~s({"type":"webhook_ping"})
+      assert eventually(fn -> hook(id).state == "active" end)
+      assert build_conn() |> get(setup_path(pending)) |> html_response(200) =~ ~s(type="password")
+    end
+
+    test "the setup page says a link is paused, not broken", ctx do
+      token = mcp(ctx, grant!(ctx, %{ctx.alpha.id => ["mcp:read", "mcp:webhooks"]}))
+      pending = register!(token, "alpha", @cursor)
+      {:ok, archived} = GoodFlows.Projects.archive_project(ctx.account, ctx.alpha)
+
+      page = build_conn() |> get(setup_path(pending)) |> html_response(404)
+      assert page =~ "paused"
+      assert page =~ "archived"
+      assert page =~ "works again"
+      refute page =~ "Register the webhook again"
+      submitted = submit(pending, "key-archived") |> html_response(404)
+      assert submitted =~ "paused"
+      refute submitted =~ "Register the webhook again"
+
+      {:ok, _} = GoodFlows.Projects.unarchive_project(ctx.account, archived)
+      assert build_conn() |> get(setup_path(pending)) |> html_response(200) =~ ~s(type="password")
+    end
+
+    test "a used setup link says paused while the project is archived, at any age", ctx do
+      token = mcp(ctx, grant!(ctx, %{ctx.alpha.id => ["mcp:read", "mcp:webhooks"]}))
+      used = register!(token, "alpha", ctx.receiver.url)
+      activate!(used, ctx.receiver, "key-used-archive")
+      {:ok, archived} = GoodFlows.Projects.archive_project(ctx.account, ctx.alpha)
+      assert_used_link_paused!(used)
+
+      id = used["data"]["id"]
+      expired = DateTime.add(DateTime.utc_now(), -1, :hour)
+      Repo.update_all(from(w in Webhook, where: w.id == ^id), set: [setup_expires_at: expired])
+      assert_used_link_paused!(used)
+
+      {:ok, _} = GoodFlows.Projects.unarchive_project(ctx.account, archived)
+      assert build_conn() |> get(setup_path(used)) |> html_response(200) =~ "Active."
+    end
+
+    test "a link whose connection lost webhooks there does not promise to work again", ctx do
+      token = mcp(ctx, grant!(ctx, %{ctx.alpha.id => ["mcp:read", "mcp:webhooks"]}))
+      pending = register!(token, "alpha", @cursor)
+      {:ok, _archived} = GoodFlows.Projects.archive_project(ctx.account, ctx.alpha)
+
+      Repo.update_all(
+        from(e in GoodFlows.ServiceAccounts.GrantProject, where: e.project_id == ^ctx.alpha.id),
+        set: [scopes: ["mcp:read"]]
+      )
+
+      page = build_conn() |> get(setup_path(pending)) |> html_response(404)
+      assert page =~ "does not work"
+      refute page =~ "paused"
+      refute page =~ "works again"
+      submitted = submit(pending, "key-lost") |> html_response(404)
+      assert submitted =~ "does not work"
+      refute submitted =~ "paused"
+    end
+
+    test "a ping that waits through the archive keeps the rest of its 24 hours", ctx do
+      Application.put_env(:good_flows, :webhook_backoff_base_ms, 60_000)
+      token = mcp(ctx, grant!(ctx, %{ctx.alpha.id => ["mcp:read", "mcp:webhooks"]}))
+      verifying = register!(token, "alpha", ctx.receiver.url)
+      id = verifying["data"]["id"]
+      WebhookReceiver.script(ctx.receiver, [{503, []}, {503, []}])
+      assert submit(verifying, "key-window").status == 200
+      next_request!(ctx.receiver)
+      assert eventually(fn -> hook(id).probe_attempts == 1 end)
+
+      {:ok, archived} = GoodFlows.Projects.archive_project(ctx.account, ctx.alpha)
+
+      # The ping came due two hours ago with one hour of its window left,
+      # and the project stayed archived past the deadline.
+      now = DateTime.utc_now()
+
+      Repo.update_all(from(w in Webhook, where: w.id == ^id),
+        set: [
+          probe_next_at: DateTime.add(now, -2, :hour),
+          probe_deadline_at: DateTime.add(now, -1, :hour)
+        ]
+      )
+
+      no_request!(ctx.receiver)
+      {:ok, _} = GoodFlows.Projects.unarchive_project(ctx.account, archived)
+      next_request!(ctx.receiver)
+      assert eventually(fn -> hook(id).probe_attempts == 2 end)
+      assert %Webhook{state: "verifying"} = waited = hook(id)
+      assert DateTime.diff(waited.probe_deadline_at, now, :minute) in 55..65
+    end
+
+    test "a ping leased before the archive is not sent and keeps the hook", ctx do
+      Application.put_env(:good_flows, :webhook_backoff_base_ms, 60_000)
+      token = mcp(ctx, grant!(ctx, %{ctx.alpha.id => ["mcp:read", "mcp:webhooks"]}))
+      verifying = register!(token, "alpha", ctx.receiver.url)
+      id = verifying["data"]["id"]
+      WebhookReceiver.script(ctx.receiver, [{503, []}, {401, []}])
+      assert submit(verifying, "key-leased").status == 200
+      next_request!(ctx.receiver)
+      assert eventually(fn -> hook(id).probe_attempts == 1 and hook(id).lease_token == nil end)
+
+      # Lease the next ping at its due time, ahead of the dispatcher.
+      lease = Ecto.UUID.generate()
+      due = hook(id).probe_next_at
+      assert ServiceWebhooks.claim_probes(1, lease, due) == [id]
+      {:ok, _archived} = GoodFlows.Projects.archive_project(ctx.account, ctx.alpha)
+
+      assert ServiceWebhooks.probe(id, lease) == :ok
+      no_request!(ctx.receiver)
+      assert %Webhook{state: "verifying", probe_attempts: 1, lease_token: nil} = hook(id)
     end
   end
 

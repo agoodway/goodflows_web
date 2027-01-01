@@ -188,7 +188,8 @@ defmodule GoodFlows.ReviewPolicies do
   version}`, `{:ok, :retry, version}` for an exact retry, or an error:
   `:forbidden` (not an owner or admin), `{:invalid_body, errors}` (also
   for an orchestrator that is not a plain member of the account, or a
-  newly named service identity that is suspended or revoked),
+  newly named service identity that is suspended or revoked, or any newly
+  named service identity while service access is off),
   `:policy_version_conflict`, `:not_found` when the project is gone, or
   `{:enqueue_failed, reason}` when the verdict recompute can't be queued.
   """

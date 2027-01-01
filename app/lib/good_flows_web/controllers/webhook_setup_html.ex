@@ -27,6 +27,13 @@ defmodule GoodFlowsWeb.WebhookSetupHTML do
       "A key was already submitted with this link, and a link takes one key. " <>
         "Register the webhook again for a new link."
 
+  def problem_text(:paused),
+    do:
+      "This webhook is paused because service access is off or its project is archived. " <>
+        "Once service access is back and the project is unarchived, this page shows the " <>
+        "webhook's state again, and a link that has not taken a key yet works again until " <>
+        "it expires 15 minutes after it was made."
+
   def problem_text(:invalid_key),
     do: "Enter the key the receiver expects: 1 to 4096 visible ASCII characters, with no spaces."
 

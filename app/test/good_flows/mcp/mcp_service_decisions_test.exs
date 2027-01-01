@@ -89,11 +89,11 @@ defmodule GoodFlows.MCPServiceDecisionsTest do
 
       scout_mcp = %{account: ctx.account, token: scout["access_token"]}
 
-      assert {:ok, %{"data" => returned}} =
+      assert {:error, refused} =
                call_tool(scout_mcp, "approve_merge", Map.put(ctx.args, "note", "Mine now"))
 
-      assert returned == ctx.approval
-      assert returned["approved_by"]["user_id"] == ctx.pilot.user_id
+      assert refused =~ "Pilot (service account)"
+      assert refused =~ "a person's merge approval"
 
       assert [%MergeApproval{note: "Ship it"} = stored] = Repo.all(MergeApproval)
       assert Repo.preload(stored, :account_user).account_user.user_id == ctx.pilot.user_id
@@ -122,6 +122,34 @@ defmodule GoodFlows.MCPServiceDecisionsTest do
       assert has_element?(page, "#merge-approval-lapsed", "orchestrator.merge")
       assert has_element?(page, "#merge-approval-lapsed", "a person's merge approval")
       assert [%MergeApproval{}] = Repo.all(MergeApproval)
+
+      # The same author's retry still gets its approval back.
+      assert {:ok, %{"data" => returned}} =
+               call_tool(ctx.pilot_mcp, "approve_merge", Map.put(ctx.args, "note", "Again"))
+
+      assert returned == ctx.approval
+    end
+
+    test "REST refuses a successor's approval and names the first author", ctx do
+      member = user_fixture()
+      account_user_fixture(ctx.account, member, :member)
+      current = current!(ctx, "alpha")
+      policy = put_in(current["policy"], ["orchestrator", "user_id"], member.id)
+      ctx |> put_policy("alpha", current["version"], policy) |> json_response(201)
+
+      {_key, sk} =
+        api_key_fixture(Accounts.get_account_user(member, ctx.account), %{type: :private})
+
+      body =
+        sk
+        |> ConnCase.api_conn()
+        |> post_json(cr_path("alpha", ctx.number, "/merge-approval"), %{"note" => "Mine"})
+        |> json_response(409)
+
+      assert body["errors"]["error"] == "merge_approval_lapsed"
+      assert body["errors"]["detail"] =~ "Pilot (service account)"
+      assert body["errors"]["detail"] =~ "a person's merge approval"
+      assert approval!(ctx, ctx.number) == ctx.approval
     end
 
     test "revoking the first author keeps its approval and names it", ctx do

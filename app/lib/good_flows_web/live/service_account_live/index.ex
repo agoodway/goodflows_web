@@ -871,6 +871,9 @@ defmodule GoodFlowsWeb.ServiceAccountLive.Index do
 
   defp failure(:revoked), do: "This service account is already revoked."
 
+  defp failure({:policy, {:invalid_body, %{"policy.orchestrator.user_id" => [reason]}}}),
+    do: "Nothing was saved. The review policy cannot name this orchestrator: it #{reason}."
+
   defp failure({:policy, _reason}),
     do:
       "The review policy could not be updated, so nothing was saved. Check the project's review policy and try again."

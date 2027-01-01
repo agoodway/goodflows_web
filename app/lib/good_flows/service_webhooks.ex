@@ -397,14 +397,16 @@ defmodule GoodFlows.ServiceWebhooks do
 
   @doc """
   What the setup page for `token` shows: `{:form, hook}` while the link
-  takes a key, `{:used, hook}` once one was submitted, `:expired`, or
+  takes a key, `{:used, hook}` once one was submitted, `:expired`,
+  `:paused` while service access is off or the project is archived, or
   `:invalid` for a link that is unknown, replaced, canceled or whose
   connection lost the project. Opening the page changes nothing.
   """
-  @spec setup_status(String.t()) :: {:form | :used, Webhook.t()} | :expired | :invalid
+  @spec setup_status(String.t()) ::
+          {:form | :used, Webhook.t()} | :expired | :paused | :invalid
   def setup_status(token) when is_binary(token) do
     with %Webhook{} = hook <- by_token(token),
-         true <- live?(hook) do
+         :live <- setup_pause(hook) do
       cond do
         hook.setup_used_at != nil -> {:used, hook}
         expired?(hook, DateTime.utc_now()) -> :expired
@@ -412,6 +414,7 @@ defmodule GoodFlows.ServiceWebhooks do
         true -> :invalid
       end
     else
+      refusal when refusal in [:expired, :paused] -> refusal
       _invalid -> :invalid
     end
   end
@@ -425,12 +428,15 @@ defmodule GoodFlows.ServiceWebhooks do
   and the destination are checked again first.
   """
   @spec submit_key(String.t(), term()) ::
-          {:ok, Webhook.t()} | {:error, :invalid_key | :expired | :used | :invalid}
+          {:ok, Webhook.t()} | {:error, :invalid_key | :expired | :used | :paused | :invalid}
   def submit_key(token, key) when is_binary(token) do
-    with true <- ServiceAccounts.enabled?() || {:error, :invalid},
-         :ok <- check_key(key),
-         %Webhook{} = found <- by_token(token) || {:error, :invalid} do
+    with %Webhook{} = found <- by_token(token) || {:error, :invalid},
+         :live <- setup_pause(found),
+         :ok <- check_key(key) do
       Repo.transaction(fn -> submit_locked(found, token, key) end)
+    else
+      refusal when refusal in [:expired, :paused, :invalid] -> {:error, refusal}
+      error -> error
     end
   end
 
@@ -446,6 +452,7 @@ defmodule GoodFlows.ServiceWebhooks do
       hook.setup_used_at != nil -> Repo.rollback(:used)
       hook.state != "awaiting_key" -> Repo.rollback(:invalid)
       expired?(hook, now) -> Repo.rollback(:expired)
+      Project.archived?(project) -> Repo.rollback(:paused)
       true -> :ok
     end
 
@@ -502,27 +509,66 @@ defmodule GoodFlows.ServiceWebhooks do
 
   defp expired?(hook, now), do: DateTime.compare(hook.setup_expires_at, now) != :gt
 
+  # Whether a setup link works now (`:live`), lost its grant's permission
+  # on the project, archived or not (`:invalid`), or waits while its
+  # project is archived or service access is off (`:paused`, or `:expired`
+  # once the time of a link that took no key is up).
+  defp setup_pause(hook) do
+    cond do
+      not Access.permits?(hook.service_grant_id, hook.project_id, "mcp:webhooks") -> :invalid
+      Project.archived?(hook.project) -> paused_or_expired(hook)
+      not ServiceAccounts.enabled?() -> paused_or_expired(hook)
+      true -> :live
+    end
+  end
+
+  defp paused_or_expired(%Webhook{setup_used_at: nil} = hook),
+    do: if(expired?(hook, DateTime.utc_now()), do: :expired, else: :paused)
+
+  defp paused_or_expired(_used), do: :paused
+
   # Whether service access is on and the subscription's grant still has
   # webhooks on its project.
-  defp live?(%Webhook{} = hook) do
-    project = hook.project || Repo.get!(Project, hook.project_id)
+  defp live?(%Webhook{} = hook), do: ServiceAccounts.enabled?() and grant_allows?(hook)
 
-    ServiceAccounts.enabled?() and
-      Access.authorize_project(%{grant_id: hook.service_grant_id}, project, "mcp:webhooks") ==
-        :ok
+  defp grant_allows?(hook) do
+    project = hook.project || Repo.get!(Project, hook.project_id)
+    Access.authorize_project(%{grant_id: hook.service_grant_id}, project, "mcp:webhooks") == :ok
   end
 
   ## Verification
 
   @doc """
   Leases up to `limit` subscriptions whose ping is due to `token`, while
-  service access is on. Returns their ids.
+  service access is on. A ping on an archived project waits for the
+  unarchive. First, each due ping that waits because service access is
+  off or its project is archived, and has waited over a minute, moves its
+  due time and its 24-hour deadline on together to `now`, so a pause does
+  not use up its retries (at most its last minute counts) and nothing
+  else, such as a late dispatcher, moves the deadline.
+  Returns their ids.
   """
   @spec claim_probes(non_neg_integer(), Ecto.UUID.t(), DateTime.t()) :: [Ecto.UUID.t()]
-  def claim_probes(0, _token, _now), do: []
-
   def claim_probes(limit, token, now) do
-    if ServiceAccounts.enabled?(), do: lease_probes(limit, token, now), else: []
+    enabled = ServiceAccounts.enabled?()
+    hold_paused_probes(now, enabled)
+    if enabled and limit > 0, do: lease_probes(limit, token, now), else: []
+  end
+
+  defp hold_paused_probes(now, enabled) do
+    Repo.query!(
+      """
+      UPDATE project_webhooks w
+      SET probe_deadline_at = w.probe_deadline_at + ($1 - w.probe_next_at), probe_next_at = $1
+      FROM projects p
+      WHERE p.id = w.project_id AND w.state = 'verifying'
+        AND w.probe_next_at + interval '1 minute' < $1
+        AND (w.lease_until IS NULL OR w.lease_until < $1)
+        AND (p.archived_at IS NOT NULL OR NOT $2)
+      """,
+      [now, enabled],
+      log: false
+    )
   end
 
   defp lease_probes(limit, token, now) do
@@ -531,11 +577,13 @@ defmodule GoodFlows.ServiceWebhooks do
         """
         WITH picked AS MATERIALIZED (
           SELECT w.id FROM project_webhooks w
+          JOIN projects p ON p.id = w.project_id
           WHERE w.state = 'verifying' AND w.probe_next_at <= $3
             AND (w.lease_until IS NULL OR w.lease_until < $3)
+            AND p.archived_at IS NULL
           ORDER BY w.probe_next_at
           LIMIT $4
-          FOR UPDATE SKIP LOCKED
+          FOR UPDATE OF w SKIP LOCKED
         )
         UPDATE project_webhooks w SET lease_token = $1, lease_until = $2
         FROM picked WHERE w.id = picked.id
@@ -563,7 +611,7 @@ defmodule GoodFlows.ServiceWebhooks do
       )
 
     cond do
-      hook == nil or not ServiceAccounts.enabled?() ->
+      hook == nil or paused?(hook) ->
         :ok
 
       not live?(hook) ->
@@ -586,6 +634,9 @@ defmodule GoodFlows.ServiceWebhooks do
 
     :ok
   end
+
+  # A ping waits while service access is off or its project is archived.
+  defp paused?(hook), do: not ServiceAccounts.enabled?() or Project.archived?(hook.project)
 
   # Applies a ping's result only to the setup it was sent for.
   defp apply_ping(sent, result, now) do

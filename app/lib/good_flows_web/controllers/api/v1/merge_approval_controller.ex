@@ -63,7 +63,11 @@ defmodule GoodFlowsWeb.Api.V1.MergeApprovalController do
     policy names in `orchestrator.user_id` may (`403` `not_orchestrator`).
     A change request has one approval: once stored it is returned as it is
     (`200`), and it stays at a new head, after a policy change, and when the
-    change request closes and reopens. A new one needs the policy's
+    change request closes and reopens. When it is another member's and no
+    longer counts under the current policy, such as a former orchestrator's
+    after a handoff, it stays theirs and the call is refused (`409`
+    `merge_approval_lapsed`, whose `detail` names its author): a person's
+    merge approval is needed. A new one needs the policy's
     `orchestrator.merge` to allow it (`403` `orchestrator_forbidden`):
     `two_way` allows only a change request whose linked change's approved
     version has `door` `two_way`. It does not change the verdict, and no
@@ -76,7 +80,9 @@ defmodule GoodFlowsWeb.Api.V1.MergeApprovalController do
       [
         created: {"Recorded", "application/json", MergeApprovalResponse},
         ok: {"Already recorded", "application/json", MergeApprovalResponse},
-        conflict: {"Not `draft` or `open`", "application/json", ErrorResponse}
+        conflict:
+          {"Not `draft` or `open`, or another member's approval that no longer counts",
+           "application/json", ErrorResponse}
       ] ++
         Keyword.merge(write_errors(),
           forbidden:

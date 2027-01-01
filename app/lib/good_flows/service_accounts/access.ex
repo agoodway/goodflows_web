@@ -232,12 +232,13 @@ defmodule GoodFlows.ServiceAccounts.Access do
 
   @doc """
   For a token exchange or refresh of `grant_id`: locks the grant, so a
-  revocation or removal cannot race it, and returns its live scopes, or
-  `:error` when the grant has ended or has no live project left.
+  revocation or removal cannot race it, and returns its live scopes,
+  `:unavailable` while service access is off and the grant is still
+  active, or `:error` when the grant has ended or has no live project left.
   """
-  @spec lock_for_refresh(Ecto.UUID.t()) :: {:ok, [String.t()]} | :error
+  @spec lock_for_refresh(Ecto.UUID.t()) :: {:ok, [String.t()]} | :unavailable | :error
   def lock_for_refresh(grant_id) do
-    with true <- ServiceAccounts.enabled?(),
+    with {:enabled, true} <- {:enabled, ServiceAccounts.enabled?()},
          %Grant{} <-
            Repo.one(
              from g in Grant, where: g.id == ^grant_id and g.status == :active, lock: "FOR UPDATE"
@@ -246,6 +247,7 @@ defmodule GoodFlows.ServiceAccounts.Access do
          [_ | _] = scopes <- live_scopes(grant_id) do
       {:ok, scopes}
     else
+      {:enabled, false} -> if live_grant(grant_id), do: :unavailable, else: :error
       _ended -> :error
     end
   end
@@ -284,6 +286,18 @@ defmodule GoodFlows.ServiceAccounts.Access do
           true -> {:error, :scope}
         end
     end
+  end
+
+  @doc """
+  Whether the grant's live entry for `project_id` permits `scope`, whether
+  or not the project is archived: what the grant may do there once the
+  project is unarchived.
+  """
+  @spec permits?(Ecto.UUID.t(), Ecto.UUID.t(), String.t()) :: boolean()
+  def permits?(grant_id, project_id, scope) do
+    Enum.any?(live_entries(grant_id), fn {entry, assignment} ->
+      entry.project_id == project_id and scope in entry_scopes(entry, assignment)
+    end)
   end
 
   defp entry_scopes(entry, assignment) do

@@ -1366,6 +1366,13 @@ defmodule GoodFlowsWeb.MCP.Tools do
     )
   end
 
+  defp error({:merge_approval_lapsed, author}, _args),
+    do:
+      Result.error(
+        "merge_approval_lapsed: " <>
+          FallbackController.merge_approval_lapsed_detail(author) <> "."
+      )
+
   defp error({:decisions_closed, state}, _args),
     do: Result.error(FallbackController.decisions_closed_detail(state))
 

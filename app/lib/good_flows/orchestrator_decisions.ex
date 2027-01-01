@@ -24,11 +24,14 @@ defmodule GoodFlows.OrchestratorDecisions do
   """
   import Ecto.Query
 
+  alias GoodFlows.Accounts
+  alias GoodFlows.Accounts.Account
   alias GoodFlows.ChangeRequests
   alias GoodFlows.ChangeRequests.ChangeRequest
   alias GoodFlows.DocumentErrors
   alias GoodFlows.OrchestratorDecisions.{MergeApproval, Question}
   alias GoodFlows.ProjectEvents
+  alias GoodFlows.Projects.Project
   alias GoodFlows.Repo
   alias GoodFlows.Review
   alias GoodFlows.ReviewPolicies.Orchestrator
@@ -229,13 +232,19 @@ defmodule GoodFlows.OrchestratorDecisions do
   Records the orchestrator's yes to merging the change request, from a
   normalized body of an optional `note`. Any member but the project's
   orchestrator is refused (`:not_orchestrator`). A stored approval is
-  returned unchanged (`:existing`); a new one needs `orchestrator.merge`
-  to allow the door of the linked change's approved version.
+  returned unchanged (`:existing`), except that another member's approval
+  that no longer counts (`merge_approval_standing/2`) is refused with its
+  author's label (`{:merge_approval_lapsed, author}`): a person's merge
+  approval is needed. A new one needs `orchestrator.merge` to allow the
+  door of the linked change's approved version.
   """
   @spec approve_merge(ChangeRequest.t(), Review.actor(), term()) ::
           {:ok, :created | :existing, MergeApproval.t()}
           | {:error,
-             refusal() | :not_orchestrator | {:orchestrator_forbidden, Orchestrator.reason()}}
+             refusal()
+             | :not_orchestrator
+             | {:orchestrator_forbidden, Orchestrator.reason()}
+             | {:merge_approval_lapsed, String.t()}}
   def approve_merge(%ChangeRequest{} = change_request, actor, body) do
     with {:ok, attrs} <- check_body(body, @approval_fields),
          do: write(change_request, &approve_merge_locked(&1, actor, attrs))
@@ -246,8 +255,18 @@ defmodule GoodFlows.OrchestratorDecisions do
       Orchestrator.for_member(change_request.project_id, actor.account_user) ||
         Repo.rollback(:not_orchestrator)
 
+    actor_id = actor.account_user.id
+
     case Repo.get_by(MergeApproval, change_request_id: change_request.id) do
+      %MergeApproval{account_user_id: ^actor_id} = approval ->
+        {:existing, approval}
+
+      # Another member's approval that no longer counts stays theirs: the
+      # successor is told to get a person's merge approval instead.
       %MergeApproval{} = approval ->
+        with {:lapsed, _reason} <- merge_approval_standing(change_request, approval),
+             do: Repo.rollback({:merge_approval_lapsed, author_label(change_request, approval)})
+
         {:existing, approval}
 
       nil ->
@@ -260,6 +279,14 @@ defmodule GoodFlows.OrchestratorDecisions do
         record_event(change_request, "merge_approved", data, actor)
         {:created, approval}
     end
+  end
+
+  defp author_label(change_request, approval) do
+    %Project{account_id: account_id} = Repo.get!(Project, change_request.project_id)
+
+    %Account{id: account_id}
+    |> Accounts.member_emails()
+    |> Map.get(approval.account_user_id, "a former member")
   end
 
   defp store_approval(change_request, actor, attrs) do

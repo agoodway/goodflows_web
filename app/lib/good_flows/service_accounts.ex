@@ -357,6 +357,16 @@ defmodule GoodFlows.ServiceAccounts do
     do: {:error, "is the revoked service account #{service.name}; name another member"}
 
   defp take_orchestrator!(project, actor, %ServiceAccount{} = service) do
+    if enabled?() do
+      put_orchestrator_assignment!(project, actor, service)
+    else
+      {:error,
+       "is the service account #{service.name}, and service access is off on this server; " <>
+         "ask an operator to turn it on, or name another member"}
+    end
+  end
+
+  defp put_orchestrator_assignment!(project, actor, service) do
     old_role =
       Repo.one(
         from a in Assignment,

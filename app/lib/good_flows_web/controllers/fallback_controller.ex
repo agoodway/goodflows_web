@@ -373,6 +373,10 @@ defmodule GoodFlowsWeb.FallbackController do
     })
   end
 
+  def call(conn, {:error, {:merge_approval_lapsed, author}}) do
+    conflict(conn, %{error: "merge_approval_lapsed", detail: merge_approval_lapsed_detail(author)})
+  end
+
   def call(conn, {:error, {:decisions_closed, state}}) do
     conn
     |> put_status(:conflict)
@@ -831,6 +835,17 @@ defmodule GoodFlowsWeb.FallbackController do
     do:
       "The change request is merged, which is final, so it takes no question, answer or " <>
         "merge approval; open a new change request for further work"
+
+  @doc """
+  Why the orchestrator cannot take over a stored merge approval by
+  `author` that no longer counts, and what the builder needs instead.
+  """
+  @spec merge_approval_lapsed_detail(String.t()) :: String.t()
+  def merge_approval_lapsed_detail(author),
+    do:
+      "The change request already has a merge approval by #{author}, which no longer counts " <>
+        "under the current review policy and stays theirs; a person's merge approval is " <>
+        "needed before merging"
 
   defp code_review_refused_detail("closed"),
     do: "The change request is closed, so it takes no new code review; reopen it first"
