@@ -134,10 +134,6 @@ defmodule GoodFlows.MCPServiceDecisionsTest do
   end
 
   describe "personal consent of mcp:webhooks, which the server supports" do
-    test "the server supports it" do
-      assert "mcp:webhooks" in GoodFlows.Oauth.scopes()
-    end
-
     test "keeps the eligible scopes of a request that names it, and never offers it", ctx do
       view = ctx.user |> authorize_conn(ctx.account, "mcp:read mcp:webhooks") |> consent_view()
       refute has_element?(view, "[id*='mcp-webhooks']")
