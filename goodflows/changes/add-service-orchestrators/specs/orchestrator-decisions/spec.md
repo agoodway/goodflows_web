@@ -2,7 +2,7 @@
 
 ### Requirement: Handoff preserves original merge authority records
 Refs: G1, D4, D22
-Changing orchestrators SHALL leave recorded merge approvals and answers intact under their original authors. The successor cannot overwrite or inherit the first approval. When it no longer counts under current policy, the review UI SHALL identify the original author and tell the builder to obtain a person's merge approval. When `approve_merge` finds a stored merge approval by another member that no longer counts, such as a former orchestrator's after a handoff, it answers a tool error that names the original author and says a person's merge approval is needed. A retry by the same author still gets the idempotent success. This does not add a lease or merge-report prerequisite.
+Changing orchestrators SHALL leave recorded merge approvals and answers intact under their original authors. The successor cannot overwrite or inherit the first approval. When it no longer counts under current policy, the review UI SHALL identify the original author and tell the builder to obtain a person's merge approval. When `approve_merge` finds a stored merge approval by another member that no longer counts, such as a former orchestrator's after a handoff, it answers a tool error that names the original author and says a person's merge approval is needed. The REST route answers the same refusal as 409 with error `merge_approval_lapsed` and the same detail. A retry by the same author still gets the idempotent success. This does not add a lease or merge-report prerequisite.
 
 ## MODIFIED Requirements
 

@@ -145,9 +145,9 @@ decisions:
     rejected: [allow the assignment and only show a notice]
   - id: D22
     question: What does approve_merge answer when it finds a stored merge approval by another member that no longer counts?
-    answer: A tool error that names the original author and says a person's merge approval is needed. A retry by the same author still gets the idempotent success.
+    answer: A tool error that names the original author and says a person's merge approval is needed. The REST route answers the same refusal as 409 with error merge_approval_lapsed and the same detail. A retry by the same author still gets the idempotent success.
     by: user
-    why: "The owner answered \"4 yes\" in https://ampcode.com/threads/T-fc5e5de2-0346-4937-aa55-3b2faa70528e, accepting the recommendation. Returning a lapsed approval as a success reads as if the successor inherited it."
+    why: "The owner answered \"4 yes\" in https://ampcode.com/threads/T-fc5e5de2-0346-4937-aa55-3b2faa70528e, accepting the recommendation, and later typed \"Yes, REST answers 409 merge_approval_lapsed\" in the same thread. Returning a lapsed approval as a success reads as if the successor inherited it."
     rejected: [return the lapsed approval as a success]
 left_to_builder:
   - Choose isolated verification helpers for scenarios 3 and 7. Support removing only the run's disposable approver membership, preserving the seeded owner and teammate, and delaying a scripted loopback response by five seconds. Expose no production controls.
