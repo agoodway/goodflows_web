@@ -103,9 +103,9 @@ decisions:
     rejected: [tick nothing]
   - id: D15
     question: What do service subscriptions do while service access is off or their project is archived?
-    answer: They send nothing. Deliveries that come due are dropped, pings wait and setup links refuse keys while service access is off. The subscriptions stay and resume once access is back and the project is unarchived.
-    by: agent
-    why: "Found while building: the rollout switch turns service tokens off and an archived project is hidden from service calls, so a subscription must not keep sending that project's events to the service's receiver."
+    answer: They pause. They send nothing and drop deliveries that come due, verification pings wait and setup links refuse keys. GoodFlows keeps the subscriptions and resumes them once access is back and the project is unarchived.
+    by: user
+    why: "The owner answered \"1 yes\" in https://ampcode.com/threads/T-fc5e5de2-0346-4937-aa55-3b2faa70528e, accepting the recommendation to pause: an archived project is hidden from the service's calls, so its events should not reach the service either."
     rejected: [keep delivering, delete the subscriptions]
   - id: D16
     question: Does service consent offer the decision and webhook boxes when the client did not ask for those scopes?
@@ -131,6 +131,24 @@ decisions:
     by: agent
     why: "Found while building: an older release honours a service token with the service user's plain membership, so the rollout needs a way to end every grant before a rollback, and no requirement stated it."
     rejected: [leave grants active across a rollback]
+  - id: D20
+    question: How does the token endpoint answer a refresh for an active service grant while service access is off?
+    answer: With a retryable 503 and the error temporarily_unavailable. It answers invalid_grant only for grants that have ended.
+    by: user
+    why: "The owner answered \"2 yes\" in https://ampcode.com/threads/T-fc5e5de2-0346-4937-aa55-3b2faa70528e, accepting the recommendation. An OAuth client throws away its refresh token on invalid_grant, so every bot would need new consent once access is back."
+    rejected: [answer invalid_grant while access is off]
+  - id: D21
+    question: May a policy write name a service account as a project's orchestrator while service access is off?
+    answer: No. Every policy write, from the dashboard page, REST, CLI or MCP, refuses to newly name a service account as orchestrator, with an error that says service access is off and to ask an operator to turn it on. The service accounts page shows a notice that service access is off.
+    by: user
+    why: "The owner answered \"3 yes\" in https://ampcode.com/threads/T-fc5e5de2-0346-4937-aa55-3b2faa70528e, accepting the recommendation. Naming a bot while it cannot connect would make approve_merge refuse the human orchestrator it replaced."
+    rejected: [allow the assignment and only show a notice]
+  - id: D22
+    question: What does approve_merge answer when it finds a stored merge approval by another member that no longer counts?
+    answer: A tool error that names the original author and says a person's merge approval is needed. A retry by the same author still gets the idempotent success.
+    by: user
+    why: "The owner answered \"4 yes\" in https://ampcode.com/threads/T-fc5e5de2-0346-4937-aa55-3b2faa70528e, accepting the recommendation. Returning a lapsed approval as a success reads as if the successor inherited it."
+    rejected: [return the lapsed approval as a success]
 left_to_builder:
   - Choose isolated verification helpers for scenarios 3 and 7. Support removing only the run's disposable approver membership, preserving the seeded owner and teammate, and delaying a scripted loopback response by five seconds. Expose no production controls.
   - Choose storage and rollout so existing users, OAuth grants, policy history and REST hooks keep working. Enable service access only when all serving nodes enforce it.
