@@ -21,6 +21,10 @@
 #   new head when the item's content and its files did not change, instead of
 #   resetting on every rebase, merge of main or fix elsewhere (bottleneck a1).
 #   Approved by tbrewer.
+# - code_review: every change request needs a code review of its head, so code
+#   added after a review gets one too; ci and verify runs already work this way.
+#   A review that says fix_first or dont_ship goes to a person, who can approve
+#   past it.
 format = "review-policy/1"
 
 [coverage]
@@ -51,6 +55,11 @@ max_changed_lines = 7000
 
 [review]
 carry = "unchanged_items"
+
+[code_review]
+required = true
+cover_head = true
+failed_outcome = "needs_review"
 
 [[paths]]
 glob = "goodflows/review-policy.toml"
